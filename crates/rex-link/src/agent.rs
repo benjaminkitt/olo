@@ -908,25 +908,63 @@ fn iso_ms(s: &str) -> Option<u64> {
     u64::try_from(((days * 24 + h) * 60 + min) * 60_000 + sec * 1000 + ms).ok()
 }
 
+/// Keep the last 512 KiB for messages and tools. If a large tool
+/// result displaced the start of the turn, look back for that one
+/// record. Carry a split line between pages only while it can fit.
+fn transcript_rows(path: &Path, starts_turn: fn(&Value) -> bool) -> Vec<Value> {
+    use std::os::unix::fs::FileExt as _;
+    const PAGE: usize = 512 * 1024;
+    let Ok(file) = File::open(path) else { return Vec::new() };
+    let Ok(meta) = file.metadata() else { return Vec::new() };
+    let mut end = meta.len();
+    let mut page = Vec::new();
+    let mut rows = Vec::new();
+    while end > 0 {
+        let start = end.saturating_sub(PAGE as u64);
+        let n = (end - start) as usize;
+        // The beginning of the newer page completes the last row in
+        // this one. A row spanning a full page can be skipped whole.
+        let prefix = page.iter().take(PAGE).position(|&ch| ch == b'\n').unwrap_or(page.len().min(PAGE));
+        page.resize(n + prefix, 0);
+        page.copy_within(..prefix, n);
+        if file.read_exact_at(&mut page[..n], start).is_err() {
+            break;
+        }
+        let mut lines = page.split(|&ch| ch == b'\n');
+        if start > 0 {
+            lines.next();
+        }
+        let records = lines.filter(|line| line.len() <= PAGE).filter_map(|line| serde_json::from_slice::<Value>(line).ok());
+        if end == meta.len() {
+            rows.extend(records);
+            if rows.iter().rev().any(starts_turn) {
+                break;
+            }
+        } else if let Some(first) = records.rev().find(starts_turn) {
+            rows.insert(0, first);
+            break;
+        }
+        end = start;
+    }
+    rows
+}
+
+fn claude_turn_start(v: &Value) -> bool {
+    v["type"].as_str() == Some("user")
+        && !v["isMeta"].as_bool().unwrap_or(false)
+        && !v.pointer("/message/content").and_then(Value::as_array).is_some_and(|parts| !parts.is_empty() && parts.iter().all(|p| p["type"].as_str() == Some("tool_result")))
+        // (What Claude Code writes in their name *begins* so. A
+        // person's own message that speaks of such a tag,
+        // "Explain <command-name> in this transcript", is theirs.)
+        && !extract_claude_text(v).is_some_and(|t| t.trim_start().starts_with("<local-command-") || t.trim_start().starts_with("<command-name>"))
+}
+
 fn inspect_claude_transcript(path: &Path) -> TranscriptInspection {
-    // Read last 512 KiB so even long final assistant messages & tool args are complete!
-    let tail = read_tail_text(path, 512 * 1024);
+    let parsed = transcript_rows(path, claude_turn_start);
     let mut state: &'static str = "unknown";
     let mut error: Option<String> = None;
     let mut pending_tools: Vec<PendingToolInfo> = Vec::new();
     let mut completed_tool_ids: HashSet<String> = HashSet::new();
-
-    // Collect entries in order so we can join multi-line chunks of the same assistant message.id.
-    let mut parsed: Vec<Value> = Vec::new();
-    for line in tail.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-            parsed.push(v);
-        }
-    }
 
     // Track completed tool_use_ids from user tool_result entries.
     for v in &parsed {
@@ -946,20 +984,7 @@ fn inspect_claude_transcript(path: &Path) -> TranscriptInspection {
     // When the last turn began: the time on the person's last message
     // (not on what a tool gave back, which is written as theirs too, nor
     // on what Claude Code writes of itself in their name).
-    let turn_started_ms = parsed
-        .iter()
-        .rev()
-        .find(|v| {
-            v["type"].as_str() == Some("user")
-                && !v["isMeta"].as_bool().unwrap_or(false)
-                && !v.pointer("/message/content").and_then(Value::as_array).is_some_and(|parts| !parts.is_empty() && parts.iter().all(|p| p["type"].as_str() == Some("tool_result")))
-                // (What Claude Code writes in their name *begins* so. A
-                // person's own message that speaks of such a tag,
-                // "Explain <command-name> in this transcript", is theirs.)
-                && !extract_claude_text(v).is_some_and(|t| t.trim_start().starts_with("<local-command-") || t.trim_start().starts_with("<command-name>"))
-        })
-        .and_then(|v| v["timestamp"].as_str())
-        .and_then(iso_ms);
+    let turn_started_ms = parsed.iter().rev().find(|v| claude_turn_start(v)).and_then(|v| v["timestamp"].as_str()).and_then(iso_ms);
 
     // Determine tail state, error, and any uncompleted pending tool_use by scanning backwards.
     // (What tools gave back, a line of its own, is passed over to the calls
@@ -1332,23 +1357,12 @@ impl CodexQueue {
 }
 
 fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
-    let tail = read_tail_text(path, 512 * 1024);
+    let parsed = transcript_rows(path, |v| v["type"] == "event_msg" && v["payload"]["type"] == "task_started");
     let mut state: &'static str = "unknown";
     let mut last_message: Option<String> = None;
     let mut error: Option<String> = None;
     let mut pending_tools: Vec<PendingToolInfo> = Vec::new();
     let mut completed_calls: HashSet<String> = HashSet::new();
-
-    let mut parsed: Vec<Value> = Vec::new();
-    for line in tail.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-            parsed.push(v);
-        }
-    }
 
     for v in &parsed {
         if v["type"].as_str() == Some("response_item") {
@@ -1497,13 +1511,24 @@ fn run_inspect() -> i32 {
 /// whole, the tool call it waits on, the programs it runs. One pass over
 /// `/proc` for all of them.
 pub(crate) fn inspect_items(items: &[InspectItemRequest]) -> Vec<InspectItemResult> {
-    inspect_items_with(items, Places::here(), read_transcript)
+    inspect_watching(items, |_| {})
+}
+
+/// The service can first learn the file's name during this inspection.
+/// Give it the actual path before the read so a later write wakes it.
+pub(crate) fn inspect_watching(items: &[InspectItemRequest], mut before_read: impl FnMut(&Path)) -> Vec<InspectItemResult> {
+    inspect_items_with(items, Places::here(), |cli, path| {
+        if let Some(path) = path {
+            before_read(path);
+        }
+        read_transcript(cli, path)
+    })
 }
 
 /// A mock service has a private rollout directory and no host daemon.
 /// Its explicitly named transcripts must be in the same fixture.
 #[cfg(test)]
-pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path) -> Vec<InspectItemResult> {
+pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path, mut before_read: impl FnMut(&Path)) -> Vec<InspectItemResult> {
     let places = Places { home: dir.to_owned(), claude: dir.join("claude"), codex: dir.join("codex") };
     for item in &mut items {
         // A mock pane has no live process. Use the same transcript-only
@@ -1511,7 +1536,13 @@ pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path) ->
         item.exited = true;
         item.known_transcript = item.known_transcript.take().filter(|p| Path::new(p).starts_with(dir));
     }
-    inspect_items_with(&items, places, |cli, path| read_transcript(cli, path.filter(|p| p.starts_with(dir))))
+    inspect_items_with(&items, places, |cli, path| {
+        let path = path.filter(|p| p.starts_with(dir));
+        if let Some(path) = path {
+            before_read(path);
+        }
+        read_transcript(cli, path)
+    })
 }
 
 fn read_transcript(cli: &str, path: Option<&Path>) -> TranscriptInspection {
