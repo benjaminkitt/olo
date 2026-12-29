@@ -211,8 +211,14 @@ fn thursday_note_survives_a_preview_live_activation_and_restart() -> Result<()> 
 
 fn check(effective: &Effective) -> Result<Proof> {
     let program = Arc::new(effective.compile(&[])?);
-    let report = otalk_check::run(program.clone());
-    ensure!(report.passed(), "{:?}", report.evidence);
+    // Parallel profile tests share the desktop's bounded check queue.
+    // Submit one suite at a time here. Its cases still run in parallel.
+    static CHECK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let report = {
+        let _turn = CHECK.lock().unwrap();
+        otalk_check::run(program.clone())
+    };
+    ensure!(report.passed(), "{} {:?} {:?}", program.name, report.issue, report.evidence);
     Ok(Proof::new(&program))
 }
 

@@ -1007,7 +1007,21 @@ mod tests {
         socket.write_all(b"{\"move\":{}}\n").unwrap();
         let mut line = String::new();
         BufReader::new(socket).read_line(&mut line).unwrap();
-        assert!(app.wait().unwrap().success());
+        // Child::wait closes stdin. That can wake the child's main
+        // thread between the listener's last write and process::exit.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = app.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = app.kill();
+                let _ = app.wait();
+                panic!("the moving app did not exit after replying");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(line.ends_with('\n'), "the app left without a complete line: {line:?}");
         assert_eq!(serde_json::from_str::<Moved>(&line).unwrap(), Moved { ok: true, error: None, pid: Some(pid) });
     }
