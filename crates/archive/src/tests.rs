@@ -13,10 +13,29 @@ use std::{
 use super::*;
 
 thread_local! {
+    pub(super) static NO_HARD_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CAPACITY: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static REPLACEMENT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     static UNREADABLE_ENTRIES: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static REDIRECT_WALK: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     /// A folder to move away, where to, and how many things have been placed.
     static SWAPPED_WHILE_PLACING: std::cell::RefCell<Option<(PathBuf, PathBuf, usize)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The tiny test volume holds the regular files directly in the output
+/// folder and any RAR sources kept beside them for Extract Selected.
+pub(super) fn space_left(root: &Path) -> Option<u64> {
+    let mut room = CAPACITY.get()?;
+    for dir in [root.to_owned(), root.with_file_name("aside")] {
+        let Ok(entries) = fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let meta = entry.metadata().ok()?;
+            if meta.is_file() {
+                room = room.saturating_sub(meta.len());
+            }
+        }
+    }
+    Some(room)
 }
 
 /// Before the check that comes before each thing an extraction puts in
@@ -36,6 +55,10 @@ pub(super) fn before_placing() {
 }
 
 pub(super) fn walk_entries(path: &Path, entries: fs::ReadDir) -> impl Iterator<Item = io::Result<fs::DirEntry>> {
+    if let Some(other) = REDIRECT_WALK.take() {
+        fs::rename(path, path.with_file_name("moved")).unwrap();
+        std::os::unix::fs::symlink(other, path).unwrap();
+    }
     let fails = UNREADABLE_ENTRIES.with_borrow(|dir| dir.as_deref() == Some(path));
     entries.enumerate().map(move |(i, entry)| if fails && i == 1 { Err(io::Error::from_raw_os_error(libc::EIO)) } else { entry })
 }
@@ -183,6 +206,56 @@ fn listing_and_extracting_keep_the_archive_that_was_probed() {
     File::create(&path).unwrap();
     assert_eq!(super::kind(&path), None);
     assert!(matches!(list(&path, None, &stop), Err(Error::Unsupported(_))));
+}
+
+#[test]
+fn compression_never_reads_a_folder_that_took_the_sources_name() {
+    let scratch = crate::test_dir::new("archive-redirect-");
+    let (source, other, out) = (scratch.path().join("source"), scratch.path().join("other"), scratch.path().join("out.zip"));
+    for dir in [&source, &other] {
+        fs::create_dir(dir).unwrap();
+        fs::write(dir.join("same"), dir.as_os_str().as_bytes()).unwrap();
+    }
+    let (stop, mut said) = quiet();
+    REDIRECT_WALK.set(Some(other));
+    let result = compress(&[source], Format::Zip, &out, None, &Control::new(&stop, &mut said));
+    assert!(result.is_err() && !out.exists(), "{result:?}");
+}
+
+#[test]
+fn compression_keeps_both_sources_and_refuses_lossy_names() {
+    let scratch = crate::test_dir::new("archive-names-");
+    let root = scratch.path();
+    let sources = ["first", "second"].map(|name| {
+        let dir = root.join(name);
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("notes.txt");
+        fs::write(&path, name).unwrap();
+        path
+    });
+    let (stop, mut said) = quiet();
+    for format in [Format::Zip, Format::Tar, Format::SevenZip] {
+        let out = root.join(format!("..{}", format.extension()));
+        compress(&sources, format, &out, None, &Control::new(&stop, &mut said)).unwrap();
+        let made = extract(&out, root, None, &Control::new(&stop, &mut said)).unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].parent(), Some(root));
+        assert_eq!(fs::read(made[0].join("notes.txt")).unwrap(), b"first");
+        assert_eq!(fs::read(made[0].join("notes 2.txt")).unwrap(), b"second");
+    }
+    let out = root.join("bad.zip");
+    let input = root.join("bad");
+    fs::create_dir(&input).unwrap();
+    let bad = OsStr::from_bytes(b"notes-\xff.txt");
+    fs::write(input.join(bad), "original").unwrap();
+    for link in [false, true] {
+        if link {
+            fs::remove_file(input.join(bad)).unwrap();
+            std::os::unix::fs::symlink(bad, input.join("link")).unwrap();
+        }
+        assert!(compress(std::slice::from_ref(&input), Format::Zip, &out, None, &Control::new(&stop, &mut said)).is_err());
+        assert!(!out.exists());
+    }
 }
 
 #[test]
@@ -410,6 +483,7 @@ fn one_thing_comes_out_beside_and_names_are_kept_free() {
     assert_eq!(unique(&d.join("report.pdf.zip")), d.join("report.pdf 2.zip"));
     assert_eq!(base_name(Path::new("photos.tar.gz"), Kind::Tar(Codec::Gzip)), "photos");
     assert_eq!(base_name(Path::new("x.TGZ"), Kind::Tar(Codec::Gzip)), "x");
+    assert_eq!(base_name(Path::new("..zip"), Kind::Zip), "..zip contents");
 }
 
 #[test]
@@ -494,11 +568,15 @@ fn nothing_is_written_outside() {
 
 /// A newc cpio of `entries` (name, mode, data), with its trailer.
 fn newc(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {
+    newc_links(entries, 1)
+}
+
+fn newc_links(entries: &[(&str, u32, &[u8])], links: u32) -> Vec<u8> {
     let mut c = Vec::new();
     for (name, mode, data) in entries.iter().chain(&[("TRAILER!!!", 0, &b""[..])]) {
         let ns = name.len() + 1;
         c.extend_from_slice(
-            format!("070701{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}", 1, mode, 0, 0, 1, 1_600_000_000u32, data.len(), 0, 0, 0, 0, ns, 0).as_bytes(),
+            format!("070701{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}", 1, mode, 0, 0, links, 1_600_000_000u32, data.len(), 0, 0, 0, 0, ns, 0).as_bytes(),
         );
         c.extend_from_slice(name.as_bytes());
         c.push(0);
@@ -511,6 +589,120 @@ fn newc(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {
         }
     }
     c
+}
+
+#[test]
+fn selected_hard_links_share_the_data_without_extracting_the_other_names() {
+    let root = crate::test_dir::new("archive-hard-links-");
+    let (stop, mut said) = quiet();
+    for (name, bytes) in [
+        ("links.tar", raw_tar(&[("hidden", b'0', "", b"original"), ("top/one", b'1', "hidden", b""), ("top/two", b'1', "top/one", b"")])),
+        ("links.rar", rar5(&[("hidden", 0o100644, b"original", None), ("top/one", 0o100644, b"", Some((4, "hidden"))), ("top/two", 0o100644, b"", Some((4, "hidden")))])),
+        ("last.cpio", newc_links(&[("top/one", 0o100644, b""), ("top/two", 0o100644, b""), ("hidden", 0o100644, b"original")], 3)),
+        ("first.cpio", newc_links(&[("hidden", 0o100644, b"original"), ("top/one", 0o100644, b""), ("top/two", 0o100644, b"")], 3)),
+    ] {
+        let archive = root.path().join(name);
+        fs::write(&archive, bytes).unwrap();
+        let into = root.path().join(format!("{name}.output"));
+        fs::create_dir(&into).unwrap();
+        let ctl = Control::new(&stop, &mut said);
+        let made = extract_some(&archive, &["top/one".into(), "top/two".into()], "top", &into, None, &ctl).unwrap();
+        assert_eq!(made, [into.join("one"), into.join("two")], "{name}");
+        assert_eq!(fs::read(&made[0]).unwrap(), b"original", "{name}");
+        assert_eq!(made[0].metadata().unwrap().ino(), made[1].metadata().unwrap().ino(), "{name}");
+        assert_eq!(fs::read_dir(&into).unwrap().count(), 2, "{name}");
+    }
+}
+
+#[test]
+fn the_next_block_must_fit_before_extraction_writes_it() {
+    let scratch = crate::test_dir::new("archive-space-");
+    let (stop, mut said) = quiet();
+    let mut missed = Vec::new();
+    for (name, bytes) in [
+        ("two.tar", raw_tar(&[("one", b'0', "", b"1234"), ("two", b'0', "", b"5678")])),
+        ("link.tar", raw_tar(&[("one", b'0', "", b"1234"), ("two", b'1', "one", b"")])),
+        ("two.rar", rar5(&[("one", 0o100644, b"1234", None), ("two", 0o100644, b"5678", None)])),
+        ("copy.rar", rar5(&[("one", 0o100644, b"1234", None), ("two", 0o100644, b"", Some((5, "one")))])),
+    ] {
+        let archive = scratch.path().join(name);
+        fs::write(&archive, bytes).unwrap();
+        for capacity in [7, 8] {
+            let into = scratch.path().join(format!("{name}-{capacity}"));
+            fs::create_dir(&into).unwrap();
+            fs::write(into.join("kept"), "untouched").unwrap();
+            let ctl = Control::new(&stop, &mut said);
+            CAPACITY.set(Some(capacity));
+            NO_HARD_LINKS.set(true);
+            let result = if name == "copy.rar" { extract_some(&archive, &["two".into()], "", &into, None, &ctl) } else { extract(&archive, &into, None, &ctl) };
+            NO_HARD_LINKS.set(false);
+            CAPACITY.set(None);
+            assert_eq!(fs::read(into.join("kept")).unwrap(), b"untouched");
+            if capacity == 8 {
+                assert!(result.is_ok(), "{name} fits: {result:?}");
+            } else if matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::StorageFull) {
+                assert_eq!(fs::read_dir(&into).unwrap().count(), 1, "{name} left a partial result");
+            } else {
+                missed.push(name);
+            }
+        }
+    }
+    assert!(missed.is_empty(), "the final block exceeded the space left for {missed:?}");
+}
+
+#[test]
+fn hard_link_copies_are_counted_and_can_be_stopped() {
+    let root = crate::test_dir::new("archive-link-fallback-");
+    let path = root.path().join("input.tar");
+    let into = root.path().join("output");
+    fs::create_dir(&into).unwrap();
+    let data = vec![7u8; 192 << 10];
+    fs::write(&path, raw_tar(&[("top/one", b'0', "", &data), ("top/two", b'1', "top/one", b"")])).unwrap();
+    let size = path.metadata().unwrap().len();
+    for cancel in [true, false] {
+        let stop = AtomicBool::new(false);
+        let mut last = (0, 0);
+        let mut progress = |p: &Progress| {
+            last = (p.done, p.total);
+            if cancel && p.done > size {
+                stop.store(true, Ordering::Relaxed);
+            }
+        };
+        let mut ctl = Control::new(&stop, &mut progress);
+        ctl.report_each_read = true;
+        NO_HARD_LINKS.set(true);
+        let result = extract(&path, &into, None, &ctl);
+        NO_HARD_LINKS.set(false);
+        if cancel {
+            assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+            assert_eq!(fs::read_dir(&into).unwrap().count(), 0);
+        } else {
+            let made = result.unwrap();
+            assert_eq!(last, (size + data.len() as u64, size + data.len() as u64));
+            assert_eq!(fs::read(made[0].join("two")).unwrap(), data);
+        }
+    }
+}
+
+#[test]
+fn large_tar_headers_are_refused_but_data_of_the_same_size_streams() {
+    let root = crate::test_dir::new("archive-tar-headers-");
+    let archive = root.path().join("headers.tar");
+    let into = root.path().join("output");
+    fs::create_dir(&into).unwrap();
+    let (stop, mut said) = quiet();
+    let big = vec![b'x'; 2 << 20];
+    for kind in [b'L', b'K', b'x'] {
+        fs::write(&archive, raw_tar(&[("meta", kind, "", &big), ("file", b'0', "", b"contents")])).unwrap();
+        assert!(list(&archive, None, &stop).is_err());
+        assert!(extract(&archive, &into, None, &Control::new(&stop, &mut said)).is_err());
+        assert_eq!(fs::read_dir(&into).unwrap().count(), 0);
+    }
+    fs::write(&archive, raw_tar(&[("file", b'0', "", &big), ("next", b'0', "", b"contents")])).unwrap();
+    assert_eq!(list(&archive, None, &stop).unwrap().len(), 2);
+    let made = extract(&archive, &into, None, &Control::new(&stop, &mut said)).unwrap();
+    assert_eq!(fs::read(made[0].join("file")).unwrap(), big);
+    assert_eq!(fs::read(made[0].join("next")).unwrap(), b"contents");
 }
 
 #[test]
@@ -761,6 +953,8 @@ fn rar_is_read() {
             fs::create_dir_all(&into).unwrap();
             let r = extract(&rar, &into, None, &Control::new(&stop, &mut said));
             assert!(matches!(r, Err(Error::Password(false))), "{name}: {r:?}");
+            let r = extract(&rar, &into, Some("wrong"), &Control::new(&stop, &mut said));
+            assert!(matches!(r, Err(Error::Password(true))), "{name}: {r:?}");
             // (No password has a NUL in it: the unpacker's wrapper panics on one.)
             let r = extract(&rar, &into, Some("un\0rar"), &Control::new(&stop, &mut said));
             assert!(matches!(r, Err(Error::Password(true))), "{name}: {r:?}");
@@ -896,6 +1090,29 @@ fn an_extraction_is_private_and_lands_only_in_the_folder_it_began_in() {
     let left = |dir: &Path| fs::read_dir(dir).unwrap().count();
     assert_eq!((matches!(&result, Err(Error::Io(_))), left(&moved), left(&into)), (true, 0, 0), "{result:?}");
     assert_eq!(modes, [0o700], "all that is in the folder meanwhile is the extraction's own, closed to others");
+}
+
+#[test]
+fn a_late_placement_failure_reports_the_actual_name_for_undo() {
+    let scratch = crate::test_dir::new("extract-partial-");
+    let into = scratch.path().join("output");
+    fs::create_dir(&into).unwrap();
+    let (stop, mut said) = quiet();
+    let long = "z".repeat(255);
+    fs::write(into.join("a.txt"), "earlier").unwrap();
+    fs::write(into.join(&long), "keep").unwrap();
+    let src = scratch.path().join("source");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a.txt"), "new").unwrap();
+    fs::write(src.join(&long), "too long once numbered").unwrap();
+    let zip = scratch.path().join("both.zip");
+    compress(&[src.join("a.txt"), src.join(&long)], Format::Zip, &zip, None, &Control::new(&stop, &mut said)).unwrap();
+    let result = extract_some(&zip, &["a.txt".into(), long.clone()], "", &into, None, &Control::new(&stop, &mut said));
+    let Err(Error::Partial { made, .. }) = result else { panic!("{result:?}") };
+    assert_eq!(made, [into.join("a 2.txt")]);
+    assert_eq!(fs::read(&made[0]).unwrap(), b"new");
+    assert_eq!(fs::read(into.join("a.txt")).unwrap(), b"earlier");
+    assert_eq!(fs::read(into.join(long)).unwrap(), b"keep");
 }
 
 #[test]

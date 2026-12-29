@@ -5,8 +5,9 @@
 use std::{
     ffi::OsStr,
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Write},
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use zip::{AesMode, CompressionMethod, DateTime, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
@@ -58,10 +59,13 @@ fn zip_error(e: ZipError) -> Error {
     }
 }
 
-pub fn list(file: File) -> Result<Vec<Entry>> {
+pub fn list(file: File, cancel: &AtomicBool) -> Result<Vec<Entry>> {
     let mut z = ZipArchive::new(file).map_err(zip_error)?;
     let mut out = Vec::with_capacity(z.len());
     for i in 0..z.len() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
         let f = z.by_index_raw(i).map_err(zip_error)?;
         let kind = if f.is_dir() {
             EntryKind::Dir
@@ -78,9 +82,14 @@ pub fn list(file: File) -> Result<Vec<Entry>> {
 
 pub fn extract(file: File, sink: &mut Sink, password: Option<&str>, ctl: &Control) -> Result<()> {
     let mut z = ZipArchive::new(file).map_err(zip_error)?;
-    let total: u64 = (0..z.len()).filter_map(|i| z.by_index_raw(i).ok().map(|f| f.size())).sum();
+    let mut total = 0u64;
+    for i in 0..z.len() {
+        ctl.check()?;
+        total = total.saturating_add(z.by_index_raw(i).map_err(zip_error)?.size());
+    }
     ctl.total(total);
     for i in 0..z.len() {
+        ctl.check()?;
         let f = match password {
             Some(pw) => z.by_index_decrypt(i, pw.as_bytes()),
             None => z.by_index(i),
@@ -102,8 +111,9 @@ pub fn extract(file: File, sink: &mut Sink, password: Option<&str>, ctl: &Contro
                 sink.symlink(&rel, OsStr::from_bytes(&target));
             }
         } else {
+            let (size, encrypted) = (f.size(), f.encrypted());
             let mut r = ctl.counted(&mut f);
-            sink.file(&rel, &mut r, mode, mtime).map_err(|e| match zip_io(&e) {
+            sink.sized(&rel, &mut r, size, mode, mtime).map_err(|e| match encrypted.then(|| zip_io(&e)).flatten() {
                 Some(err) => err,
                 None => stopped_or(e, ctl),
             })?;
@@ -139,6 +149,8 @@ pub fn compress(walked: &[Walked], file: File, password: Option<&str>, ctl: &Con
             }
         }
     }
-    z.finish().map_err(zip_error)?;
+    let mut file = z.finish().map_err(zip_error)?;
+    file.flush()?;
+    file.get_ref().sync_all()?;
     Ok(())
 }

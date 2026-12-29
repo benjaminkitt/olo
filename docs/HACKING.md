@@ -36156,6 +36156,15 @@ over 4095 bytes (`LINK_LIMIT`, the most Linux lets a link hold) is
 left out, never cut: zip's and cpio's readers read no more of it than
 that.
 
+Extraction counts output bytes across entries and checks that the
+next block fits the free space reported by the staging filesystem.
+There is no fixed limit on total size. Another writer can consume that
+space after the check. If space is unknown or the write fails, the
+filesystem's error reaches Tracker. Copies on a filesystem without
+hard links also check Stop and count their output. When Extract
+Selected can place only some items, Undo is offered for the names
+that still hold the files Tracker placed.
+
 RAR goes through the same sink. unrar resolves links, hard links and
 copies of a file ("file references", `rar -oi`) by its own rules, and
 through the `unrar` crate's `extract_to` it resolved a hard link's or a
@@ -36187,9 +36196,11 @@ A hard link to a file kept aside comes out as a file with the same
 bytes. What the second pass does with an entry is decided by the
 header it has just read, never by the first pass.
 
-`rar::list` goes through the same interface. No callback is set, so
-none of our code runs inside unrar: a missing password comes back as
-an error number. `rar.rs` declares `RARHeaderDataEx` and
+`rar::list` uses no callback. A missing password comes back as an
+error number. While writing a plain file, `Raw::write` installs a
+callback for `UCM_PROCESSDATA`. Each block checks Stop and the space
+left before unrar writes it. The callback is removed before the
+worker handles the result. `rar.rs` declares `RARHeaderDataEx` and
 `RAROpenArchiveDataEx` itself, packed to one byte as unrar's `dll.hpp`
 has them, with their sizes and offsets checked when it's compiled.
 `unrar_sys` 0.5.8 declares both unpacked. That puts every field of the

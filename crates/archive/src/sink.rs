@@ -27,6 +27,8 @@ use crate::{Control, Error, Result, unique};
 
 pub struct Sink {
     root: PathBuf,
+    /// Output bytes checked before writing, independent of compressed-read progress.
+    written_bytes: u64,
     /// Folders made (relative).
     dirs: HashSet<PathBuf>,
     /// Files written (relative), for hard links to point to.
@@ -88,7 +90,18 @@ pub(crate) fn set_mtime(path: &Path, mtime: i64) {
 
 impl Sink {
     pub fn new(root: &Path) -> Sink {
-        Sink { root: root.to_owned(), dirs: HashSet::new(), files: HashSet::new(), symlinks: Vec::new(), hardlinks: Vec::new(), dir_meta: Vec::new(), only: None }
+        Sink { root: root.to_owned(), written_bytes: 0, dirs: HashSet::new(), files: HashSet::new(), symlinks: Vec::new(), hardlinks: Vec::new(), dir_meta: Vec::new(), only: None }
+    }
+
+    /// Check the whole output block before either Olo or unrar writes it.
+    /// The free space can change independently of the bytes we have sent,
+    /// including on compressed filesystems. The write can still fail.
+    pub(crate) fn before_write(&mut self, n: u64) -> io::Result<()> {
+        if available(&self.root).is_some_and(|left| left < n) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.written_bytes = self.written_bytes.checked_add(n).ok_or(io::ErrorKind::FileTooLarge)?;
+        Ok(())
     }
 
     /// Only `names` (entries' paths, folders with what's in them), each
@@ -169,12 +182,24 @@ impl Sink {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             };
+            self.before_write(n as u64)?;
             f.write_all(&buf[..n])?;
         }
+        f.set_permissions(fs::Permissions::from_mode(plain(mode.unwrap_or(0o644)) | 0o400))?;
         drop(f);
-        fs::set_permissions(&full, fs::Permissions::from_mode(plain(mode.unwrap_or(0o644)) | 0o400))?;
         if let Some(t) = mtime {
             set_mtime(&full, t);
+        }
+        Ok(())
+    }
+
+    /// A size in the directory is a claim. Read one byte beyond it to
+    /// detect extra output without expanding the rest of the stream.
+    pub(crate) fn sized(&mut self, rel: &Path, r: &mut dyn Read, size: u64, mode: Option<u32>, mtime: Option<i64>) -> io::Result<()> {
+        let start = self.written_bytes;
+        self.file(rel, &mut r.take(size.saturating_add(1)), mode, mtime)?;
+        if self.written_bytes - start != size {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("“{}” has a different size than the archive lists.", rel.display())));
         }
         Ok(())
     }
@@ -198,13 +223,27 @@ impl Sink {
 
     /// The links, then the folders' permissions and times.
     pub fn finish(&mut self) -> Result<()> {
+        self.finish_with(&Control::new(&AtomicBool::new(false), &mut |_| {}))
+    }
+
+    pub(crate) fn finish_with(&mut self, ctl: &Control) -> Result<()> {
         for (rel, target) in std::mem::take(&mut self.hardlinks) {
+            ctl.check()?;
             if !self.files.contains(&target) {
                 continue;
             }
             let full = self.file_path(&rel)?;
-            if fs::hard_link(self.root.join(&target), &full).is_err() {
-                fs::copy(self.root.join(&target), &full)?;
+            if let Err(e) = link(&self.root.join(&target), &full) {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    return Err(e.into());
+                }
+                // A filesystem without hard links gets an exclusive,
+                // counted copy. A competing file keeps its name.
+                let file = self.written(&target)?.ok_or(e)?;
+                let m = file.metadata()?;
+                ctl.more(m.len());
+                ctl.item(&rel.to_string_lossy())?;
+                self.sized(&rel, &mut ctl.counted(file), m.len(), Some(m.mode()), Some(m.mtime())).map_err(|e| crate::stopped_or(e, ctl))?;
             }
         }
         let symlinks = std::mem::take(&mut self.symlinks);
@@ -248,6 +287,7 @@ impl Sink {
         }
         // (In the archive's order.)
         for (rel, _) in &symlinks {
+            ctl.check()?;
             let Some(target) = links.remove(rel.as_path()) else { continue };
             self.parents(rel)?;
             std::os::unix::fs::symlink(target, self.root.join(rel))?;
@@ -255,6 +295,7 @@ impl Sink {
         let mut metas = std::mem::take(&mut self.dir_meta);
         metas.sort_by_key(|(p, ..)| std::cmp::Reverse(p.components().count()));
         for (rel, mode, mtime) in metas {
+            ctl.check()?;
             let full = self.root.join(&rel);
             if let Some(m) = mode {
                 let _ = fs::set_permissions(&full, fs::Permissions::from_mode(plain(m) | 0o700));
@@ -265,6 +306,30 @@ impl Sink {
         }
         Ok(())
     }
+}
+
+fn available(root: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(bytes) = crate::tests::space_left(root) {
+        return Some(bytes);
+    }
+    let name = std::ffi::CString::new(root.as_os_str().as_bytes()).ok()?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: a NUL-terminated stage name and space for the filesystem statistics.
+    if unsafe { libc::statvfs(name.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statvfs wrote the structure on success.
+    let st = unsafe { st.assume_init() };
+    (st.f_blocks != 0 && st.f_frsize != 0).then(|| st.f_bavail.saturating_mul(st.f_frsize))
+}
+
+fn link(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if crate::tests::NO_HARD_LINKS.get() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    fs::hard_link(from, to)
 }
 
 /// Whether a link at `rel` to `target` ends inside what came out. The
@@ -403,13 +468,37 @@ pub(crate) fn settle_each(stage: &Stage, into: &Path) -> Result<Vec<PathBuf>> {
 fn put(stage: &Stage, into: &Path, things: &[(PathBuf, OsString)]) -> Result<Vec<PathBuf>> {
     let held = crate::descriptor_path(&stage.into);
     let mut made = Vec::new();
-    for (from, name) in things {
-        #[cfg(test)]
-        crate::tests::before_placing();
-        stage.bound(into)?;
-        made.push(into.join(place(from, &held.join(name))?.file_name().unwrap_or_default()));
-    }
+    let mut placed = Vec::new();
+    let result = (|| -> Result<()> {
+        for (from, name) in things {
+            #[cfg(test)]
+            crate::tests::before_placing();
+            stage.bound(into)?;
+            // Only a selection with several moves can leave a partial
+            // result. Keep the identities of the items for Undo.
+            if things.len() > 1 {
+                let m = from.symlink_metadata()?;
+                placed.push((m.dev(), m.ino()));
+            }
+            made.push(into.join(place(from, &held.join(name))?.file_name().unwrap_or_default()));
+        }
+        Ok(())
+    })();
     stage.bound(into)?;
+    if let Err(error) = result {
+        // A replacement at an earlier name must never go into the
+        // Trash when the person chooses Undo.
+        let made: Vec<_> = made
+            .into_iter()
+            .zip(placed)
+            .filter_map(|(p, id)| {
+                let m = p.symlink_metadata().ok()?;
+                ((m.dev(), m.ino()) == id).then_some(p)
+            })
+            .collect();
+        stage.bound(into)?;
+        return Err(if made.is_empty() { error } else { Error::Partial { made, error: Box::new(error) } });
+    }
     Ok(made)
 }
 
@@ -497,36 +586,57 @@ impl Walked {
 /// out).
 pub(crate) fn walk(sources: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<Walked>> {
     let mut out = Vec::new();
+    let mut names = HashSet::new();
     for s in sources {
-        let name = s.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| Error::Unsupported(format!("{} has no name", s.display())))?;
-        walk_one(s, name, &mut out, cancel)?;
+        let leaf = s.file_name().ok_or_else(|| Error::Unsupported(format!("{} has no name", s.display())))?;
+        let original = member_name(leaf)?;
+        let name = if names.insert(original.to_owned()) { original.to_owned() } else { crate::numbered(original).find(|n| names.insert(n.clone())).expect("a free name") };
+        walk_one(s, s, name, &mut out, cancel)?;
     }
     Ok(out)
 }
 
-fn walk_one(path: &Path, name: String, out: &mut Vec<Walked>, cancel: &AtomicBool) -> Result<()> {
+fn member_name(name: &OsStr) -> Result<&str> {
+    let text = name.to_str().ok_or_else(|| Error::Unsupported(format!("The name {name:?} isn’t valid UTF-8.")))?;
+    if text.contains('\\') || text.as_bytes().get(1) == Some(&b':') {
+        return Err(Error::Unsupported(format!("An archive can’t keep the name “{text}”. Rename it and try again.")));
+    }
+    Ok(text)
+}
+
+/// Read each child through its open parent. `path` is the original name
+/// used for messages and for the checked read when compression starts.
+fn walk_one(path: &Path, through: &Path, name: String, out: &mut Vec<Walked>, cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::Cancelled);
     }
-    let m = path.symlink_metadata()?;
+    let pinned = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(through)?;
+    let m = pinned.metadata()?;
     let base = |kind, size| Walked { path: path.to_owned(), name: name.clone(), kind, size, metadata: m.clone() };
     let ft = m.file_type();
     if ft.is_symlink() {
-        let target = fs::read_link(path)?.to_string_lossy().into_owned();
+        let target = fs::read_link(through)?.into_os_string().into_string().map_err(|_| Error::Unsupported(format!("The link “{name}” has a target that isn’t valid UTF-8.")))?;
         out.push(base(WalkKind::Symlink(target), 0));
     } else if ft.is_dir() {
         out.push(base(WalkKind::Dir, 0));
-        let children = fs::read_dir(path)?;
+        let dir = crate::descriptor_path(&pinned);
+        let children = fs::read_dir(&dir)?;
         #[cfg(test)]
         let children = crate::tests::walk_entries(path, children);
-        let mut children = children.collect::<io::Result<Vec<_>>>()?;
-        children.sort_by_key(|e| e.file_name());
+        let mut children = children.map(|e| e.map(|e| e.file_name())).collect::<io::Result<Vec<_>>>()?;
+        children.sort_unstable();
         for c in children {
-            let child = format!("{name}/{}", c.file_name().to_string_lossy());
-            walk_one(&c.path(), child, out, cancel)?;
+            let child = format!("{name}/{}", member_name(&c)?);
+            walk_one(&path.join(&c), &dir.join(&c), child, out, cancel)?;
         }
     } else if ft.is_file() {
         out.push(base(WalkKind::File, m.len()));
+    }
+    if ft.is_dir() || ft.is_symlink() {
+        let now = through.symlink_metadata()?;
+        if (m.dev(), m.ino()) != (now.dev(), now.ino()) {
+            return Err(io::Error::other(format!("{} changed during compression", path.display())).into());
+        }
     }
     Ok(())
 }

@@ -259,6 +259,12 @@ pub enum Error {
     Unsupported(String),
     /// Broken, or not what it says it is.
     Bad(String),
+    /// Extract Selected placed these items before a later move failed.
+    /// The destination and these names still matched at the last check.
+    Partial {
+        made: Vec<PathBuf>,
+        error: Box<Error>,
+    },
     Io(io::Error),
 }
 
@@ -270,6 +276,7 @@ impl std::fmt::Display for Error {
             Error::Cancelled => write!(f, "Stopped."),
             Error::Unsupported(s) => write!(f, "{s}"),
             Error::Bad(s) => write!(f, "It's damaged or isn't what it says it is: {s}"),
+            Error::Partial { error, .. } => error.fmt(f),
             Error::Io(e) => write!(f, "{e}"),
         }
     }
@@ -327,6 +334,11 @@ impl<'a> Control<'a> {
         self.inner.borrow_mut().at.total = total;
     }
 
+    fn more(&self, bytes: u64) {
+        let mut i = self.inner.borrow_mut();
+        i.at.total = i.at.total.saturating_add(bytes);
+    }
+
     fn item(&self, item: &str) -> Result<()> {
         self.inner.borrow_mut().at.item = item.to_owned();
         self.report(true);
@@ -334,7 +346,9 @@ impl<'a> Control<'a> {
     }
 
     fn advance(&self, bytes: u64) -> Result<()> {
-        self.inner.borrow_mut().at.done += bytes;
+        let mut i = self.inner.borrow_mut();
+        i.at.done = i.at.done.checked_add(bytes).ok_or_else(|| io::Error::from(io::ErrorKind::FileTooLarge))?;
+        drop(i);
         self.report(false);
         self.check()
     }
@@ -448,10 +462,13 @@ fn open_archive(path: &Path) -> Result<(File, Kind)> {
 }
 
 fn list_at(file: File, name: &Path, kind: Kind, password: Option<&str>, cancel: &AtomicBool) -> Result<Vec<Entry>> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
     match kind {
-        Kind::Zip => zipfmt::list(file),
+        Kind::Zip => zipfmt::list(file, cancel),
         Kind::SevenZip => sevenz::list(file, password),
-        Kind::Rar => rar::list(&file, password),
+        Kind::Rar => rar::list(&file, password, cancel),
         Kind::Iso => iso::list(&file),
         Kind::Tar(c) => tarfmt::list(file, c, cancel),
         Kind::Cpio(c) => cpio::list(file, c, cancel),
@@ -478,7 +495,7 @@ pub fn base_name(path: &Path, kind: Kind) -> String {
         Kind::Cpio(_) => cut(&[".cpio.gz", ".cpio.xz", ".cpio.zst", ".cpio.bz2", ".cpio"]),
         Kind::Single(_) => cut(&[".gz", ".bz2", ".xz", ".zst", ".zstd", ".z"]),
     };
-    base.unwrap_or_else(|| format!("{name} contents"))
+    base.filter(|s| s != "." && s != "..").unwrap_or_else(|| format!("{name} contents"))
 }
 
 /// `path`, or "name 2.ext", "name 3.ext", … if it's taken.
@@ -488,14 +505,18 @@ pub fn unique(path: &Path) -> PathBuf {
     }
     let parent = path.parent().unwrap_or(Path::new(""));
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    parent.join(numbered(&name).find(|n| parent.join(n).symlink_metadata().is_err()).expect("a free name"))
+}
+
+fn numbered(name: &str) -> impl Iterator<Item = String> + '_ {
     // (The endings stay: "photos 2.tar.gz".)
     let lower = name.to_lowercase();
     let ext_at = [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"].iter().find(|e| lower.ends_with(*e)).map(|e| name.len() - e.len()).or_else(|| name.rfind('.').filter(|&i| i > 0));
     let (stem, ext) = match ext_at {
         Some(i) => (&name[..i], &name[i..]),
-        None => (name.as_str(), ""),
+        None => (name, ""),
     };
-    (2..).map(|n| parent.join(format!("{stem} {n}{ext}"))).find(|p| p.symlink_metadata().is_err()).expect("a free name")
+    (2..).map(move |n| format!("{stem} {n}{ext}"))
 }
 
 /// Extract everything in the archive at `path` into the folder `into`
@@ -517,6 +538,7 @@ pub fn extract_some(path: &Path, names: &[String], strip: &str, into: &Path, pas
 }
 
 fn extract_with(path: &Path, into: &Path, password: Option<&str>, ctl: &Control, only: Option<(Vec<PathBuf>, PathBuf)>) -> Result<Vec<PathBuf>> {
+    ctl.check()?;
     let (mut file, kind) = open_archive(path)?;
     #[cfg(test)]
     tests::after_probe(path);
@@ -546,8 +568,9 @@ fn extract_with(path: &Path, into: &Path, password: Option<&str>, ctl: &Control,
             sink.file(&rel, &mut src, None, None).map_err(|e| stopped_or(e, ctl))?;
         }
     }
-    sink.finish()?;
+    sink.finish_with(ctl)?;
     ctl.done();
+    ctl.check()?;
     if some { sink::settle_each(&stage, into) } else { sink::settle(&stage, into, &base_name(path, kind)) }
 }
 
@@ -627,7 +650,7 @@ pub fn compress(sources: &[PathBuf], format: Format, dest: &Path, password: Opti
         return Err(exists().into());
     }
     let walked = sink::walk(sources, ctl.cancel)?;
-    ctl.total(walked.iter().map(|w| w.size).sum());
+    ctl.total(walked.iter().map(|w| w.size).fold(0, u64::saturating_add));
     let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     // Each temporary path drops before the descriptor it uses is closed.
     let parent_dir = File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(parent)?;

@@ -2,10 +2,14 @@
 //! headers, long names, permissions, times, symbolic and hard links).
 
 use std::{
+    cell::Cell,
+    collections::{HashMap, hash_map::Entry as Slot},
     ffi::OsStr,
     fs::File,
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     os::unix::ffi::OsStrExt,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use tar::{Archive, Builder, EntryType, Header, HeaderMode};
@@ -20,14 +24,55 @@ fn bad(e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::Other || e.kind() == io::ErrorKind::InvalidData || e.kind() == io::ErrorKind::UnexpectedEof { Error::Bad(e.to_string()) } else { Error::Io(e) }
 }
 
-pub fn list(file: File, codec: Codec, cancel: &std::sync::atomic::AtomicBool) -> Result<Vec<Entry>> {
-    let mut a = Archive::new(codec.reader(file)?);
-    let mut out = Vec::new();
-    for e in a.entries().map_err(bad)? {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+// tar reads long names, long link targets and PAX extensions into
+// memory before returning an entry. Bound the headers for one entry,
+// leaving its payload to stream regardless of size.
+const HEADER_BYTES: u64 = 1 << 20;
+
+struct Stream<'a, R> {
+    reader: R,
+    left: &'a Cell<u64>,
+    cancel: &'a AtomicBool,
+}
+
+impl<R: Read> Read for Stream<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::other(Error::Cancelled));
+        }
+        let left = self.left.get();
+        if left == 0 && !buf.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "A tar entry has too much header data."));
+        }
+        let allowed = left.min(buf.len() as u64) as usize;
+        let n = self.reader.read(&mut buf[..allowed])?;
+        self.left.set(left - n as u64);
+        Ok(n)
+    }
+}
+
+fn entries<R: Read>(reader: R, cancel: &AtomicBool, mut visit: impl FnMut(&mut tar::Entry<'_, Stream<'_, R>>) -> Result<bool>) -> Result<()> {
+    let left = Cell::new(HEADER_BYTES);
+    let mut a = Archive::new(Stream { reader, left: &left, cancel });
+    for entry in a.entries().map_err(bad)? {
+        if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
-        let e = e.map_err(bad)?;
+        let mut e = entry.map_err(bad)?;
+        // Skipping an entry also reads its data and the padding up to
+        // the next 512-byte block. Sparse holes take no bytes in the tar.
+        let size = if e.header().entry_type().is_gnu_sparse() { e.header().entry_size().map_err(bad)? } else { e.size() };
+        left.set((size.saturating_add(511) & !511).saturating_add(HEADER_BYTES));
+        if !visit(&mut e)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub fn list(file: File, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    entries(codec.reader(file)?, cancel, |e| {
         let h = e.header();
         let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
         let link = || e.link_name_bytes().map(|l| String::from_utf8_lossy(&l).into_owned()).unwrap_or_default();
@@ -36,35 +81,96 @@ pub fn list(file: File, codec: Codec, cancel: &std::sync::atomic::AtomicBool) ->
             EntryType::Symlink => EntryKind::Symlink(link()),
             EntryType::Link => EntryKind::Hardlink(link()),
             EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => EntryKind::File,
-            _ => continue,
+            _ => return Ok(true),
         };
-        out.push(Entry { path: safe_path(&name), name, kind, size: h.size().unwrap_or(0), mode: h.mode().ok(), mtime: h.mtime().ok().map(|t| t as i64), encrypted: false });
-    }
+        out.push(Entry { path: safe_path(&name), name, kind, size: e.size(), mode: h.mode().ok(), mtime: h.mtime().ok().map(|t| t as i64), encrypted: false });
+        Ok(true)
+    })?;
     Ok(out)
 }
 
-pub fn extract(file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> Result<()> {
-    // (How far is how much of the file has been read: its size is known.)
-    ctl.total(file.metadata()?.len());
-    let mut a = Archive::new(codec.reader(ctl.counted(file))?);
-    for e in a.entries().map_err(|e| stopped_or(e, ctl))? {
-        let mut e = e.map_err(|e| stopped_or(e, ctl))?;
+/// Resolve chains in archive names before stripping the chosen folder.
+/// Remember the end of each chain so a long chain is walked only once.
+fn original(links: &mut HashMap<PathBuf, PathBuf>, mut path: PathBuf) -> Result<PathBuf> {
+    let mut chain = Vec::new();
+    while let Some(target) = links.remove(&path) {
+        chain.push(path);
+        path = target;
+    }
+    if chain.contains(&path) {
+        return Err(Error::Bad("A hard link refers to itself.".into()));
+    }
+    for link in chain {
+        links.insert(link, path.clone());
+    }
+    Ok(path)
+}
+
+pub fn extract(mut file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> Result<()> {
+    let size = file.metadata()?.len();
+    ctl.total(size);
+    let mut links = HashMap::new();
+    let mut wanted = Vec::new();
+    entries(codec.reader(ctl.counted(&file))?, ctl.cancel, |e| {
         let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
-        let Some(rel) = safe_path(&name).and_then(|r| sink.map(r)) else { continue };
-        ctl.item(&name)?;
+        let Some(path) = safe_path(&name) else { return Ok(true) };
         let h = e.header();
         let (kind, mode, mtime) = (h.entry_type(), h.mode().ok(), h.mtime().ok().map(|t| t as i64));
-        let link = e.link_name_bytes().map(|l| l.into_owned()).unwrap_or_default();
-        match kind {
-            EntryType::Directory => sink.dir(&rel, mode, mtime)?,
-            EntryType::Symlink => sink.symlink(&rel, OsStr::from_bytes(&link)),
-            EntryType::Link => {
-                if let Some(target) = safe_path(&String::from_utf8_lossy(&link)).and_then(|t| sink.map(t)) {
-                    sink.hardlink(&rel, target);
+        if kind == EntryType::Link {
+            if let Some(target) = e.link_name_bytes().and_then(|t| safe_path(&String::from_utf8_lossy(&t))) {
+                links.insert(path.clone(), target.clone());
+                if let Some(rel) = sink.map(path) {
+                    ctl.item(&name)?;
+                    wanted.push((rel, target));
                 }
             }
-            EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => sink.file(&rel, &mut e, mode, mtime).map_err(|err| stopped_or(err, ctl))?,
+            return Ok(true);
+        }
+        let Some(rel) = sink.map(path) else { return Ok(true) };
+        ctl.item(&name)?;
+        match kind {
+            EntryType::Directory => sink.dir(&rel, mode, mtime)?,
+            EntryType::Symlink => {
+                if let Some(link) = e.link_name_bytes() {
+                    sink.symlink(&rel, OsStr::from_bytes(&link));
+                }
+            }
+            EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => sink.file(&rel, e, mode, mtime).map_err(|err| stopped_or(err, ctl))?,
             _ => {}
+        }
+        Ok(true)
+    })?;
+    let mut needed = HashMap::new();
+    for (rel, target) in wanted {
+        ctl.check()?;
+        let target = original(&mut links, target)?;
+        if let Some(plain) = sink.map(target.clone()) {
+            sink.hardlink(&rel, plain);
+        } else {
+            match needed.entry(target) {
+                Slot::Vacant(slot) => {
+                    slot.insert(rel);
+                }
+                Slot::Occupied(slot) => sink.hardlink(&rel, slot.get().clone()),
+            }
+        }
+    }
+    // A selected hard link can refer to an earlier file outside the
+    // selection. Read that file under the first selected name only.
+    if !needed.is_empty() {
+        file.rewind()?;
+        ctl.total(size.saturating_mul(2));
+        entries(codec.reader(ctl.counted(file))?, ctl.cancel, |e| {
+            if matches!(e.header().entry_type(), EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse)
+                && let Some(rel) = safe_path(&String::from_utf8_lossy(&e.path_bytes())).and_then(|path| needed.remove(&path))
+            {
+                let (mode, mtime) = (e.header().mode().ok(), e.header().mtime().ok().map(|t| t as i64));
+                sink.file(&rel, e, mode, mtime).map_err(|err| stopped_or(err, ctl))?;
+            }
+            Ok(!needed.is_empty())
+        })?;
+        if !needed.is_empty() {
+            return Err(Error::Bad("A linked file is missing.".into()));
         }
     }
     Ok(())
