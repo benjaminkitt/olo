@@ -61,6 +61,7 @@ struct Seen {
     /// It says the session is unlocked right after `Entered`, as if the
     /// person had passed the lock screen.
     unlocks: bool,
+    refuse: bool,
 }
 
 /// A test's certificate, made once for all its copies of the service.
@@ -260,6 +261,9 @@ impl Rig {
                 let _ = units_tx.send(on);
                 Ok(())
             }),
+            refresh_unit: Box::new(|| Ok(())),
+            // The stand-in for the unit runs in this test process.
+            in_unit: Box::new(|pid| pid.cast_unsigned() == std::process::id()),
             unit_state: Box::new(move || *unit_run.lock().unwrap()),
             lock_wrong: dir.join("run/wrong"),
             seen: dir.join("kept/seen"),
@@ -388,6 +392,7 @@ fn serve_remote(stream: tokio::net::UnixStream, s: Arc<Mutex<Seen>>, changed_tx:
             let Ok(Some(line)) = line else { break };
             let ask: Ask = serde_json::from_str(&line).unwrap();
             let mut replies = match &ask {
+                Ask::Enter { .. } if s.lock().unwrap().refuse => vec![Said::Refused { message: "The display is busy.".into() }],
                 Ask::Enter { size, .. } => vec![Said::Entered { size: *size }],
                 _ => Vec::new(),
             };
@@ -842,6 +847,12 @@ fn settings_that_cant_be_read_for_a_moment_change_nothing() {
         assert_eq!(unit.after(Wake::Network).await.status, Status::Listening, "the unit stopped on settings it couldn't read");
         assert!(nla.exists(), "the password's file for before sign-in went");
         assert!(unit.units.try_recv().is_err(), "the unit asked not to start again");
+
+        // The watcher has already announced the edit. A temporary read
+        // error mustn't leave the old listener up until another edit.
+        Settings { enabled: false, ..on(&[Network::Ethernet]) }.save_to(&rig.dir.path().join("settings.json")).unwrap();
+        tokio::time::timeout(Duration::from_secs(6), rig.state("turned off", |s| s.status == Status::Off)).await.expect("the service never read the settings again");
+        assert!(!answers(rig.at(rig.ethernet)).await);
     });
 }
 
@@ -1045,22 +1056,49 @@ fn a_connection_keeps_its_own_row_beside_wrong_passwords_from_its_address() {
     });
 }
 
-/// Recent Connections that can't be read (a damaged file, a read that
-/// fails) are left as they are: a connection adds nothing to them, so
-/// nothing in them is lost.
+/// The desktop can refuse a device after the remote password passed.
 #[test]
-fn recent_connections_that_cant_be_read_are_left_alone() {
+fn a_device_refused_by_the_desktop_is_marked_turned_away() {
     run(async || {
-        let mut rig = Rig::start_holding(29, &on(&[Network::Ethernet])).await;
+        let mut rig = Rig::start(36, &on(&[Network::Ethernet])).await;
         rig.state("listening", |s| s.status == Status::Listening).await;
-        let recent = rig.dir.path().join("recent.json");
-        std::fs::write(&recent, "{\"connections\": [").unwrap();
+        rig.seen.lock().unwrap().refuse = true;
+        let _device = connect_with(rig.at(rig.ethernet), SignIn::Right, async || {}).await;
+        rig.seen("Enter", |s| !s.asks.is_empty()).await;
+        rig.state("no device", |s| s.connected.is_none()).await;
+        let row = rig.recent().connections.pop().expect("the device");
+        assert!(row.ended.is_some() && row.turned_away && row.did_not_sign_in, "{row:?}");
+    });
+}
+
+#[test]
+fn damaged_recent_connections_are_kept_beside_the_next_connection() {
+    async fn visit(rig: &mut Rig) {
         let stream = connect_with(rig.at(rig.ethernet), SignIn::Right, async || {}).await.expect("the password");
         rig.state("a device", |s| s.connected.is_some()).await;
         rig.wake.send(Wake::Disconnect).unwrap();
         until_closed(stream).await;
         rig.state("no device", |s| s.connected.is_none()).await;
-        assert_eq!(std::fs::read_to_string(&recent).unwrap(), "{\"connections\": [");
+    }
+    run(async || {
+        let mut rig = Rig::start_holding(29, &on(&[Network::Ethernet])).await;
+        rig.state("listening", |s| s.status == Status::Listening).await;
+        let recent = rig.dir.path().join("recent.json");
+        let future = r#"{"version":42,"connections":[]}"#;
+        std::fs::write(&recent, future).unwrap();
+        visit(&mut rig).await;
+        assert_eq!(std::fs::read_to_string(&recent).unwrap(), future);
+
+        let damaged = rig.dir.path().join("recent.json.damaged");
+        let partial = "{\"connections\": [";
+        std::fs::write(&recent, partial).unwrap();
+        visit(&mut rig).await;
+        assert_eq!(std::fs::read_to_string(&damaged).unwrap(), partial);
+        assert!(rig.recent().connections[0].ended.is_some());
+        std::fs::write(&recent, "{").unwrap();
+        visit(&mut rig).await;
+        assert_eq!(std::fs::read_to_string(&damaged).unwrap(), partial);
+        assert_eq!(std::fs::read_to_string(rig.dir.path().join("recent.json.damaged.1")).unwrap(), "{");
     });
 }
 
@@ -1315,7 +1353,15 @@ fn a_session_copy_that_starts_while_the_unit_serves_stands_by() {
         let mut rig = Rig::start_as(24, &before(&[Network::Ethernet]), Mode::Unit).await;
         rig.state("the unit listening", |s| s.status == Status::Listening).await;
         rig.keyring.store(false, SeqCst);
-        let (session, ended) = rig.run(Mode::Session);
+        let refreshed = Arc::new(AtomicBool::new(false));
+        let updated = Arc::clone(&refreshed);
+        let mut world = rig.world(Mode::Session);
+        world.refresh_unit = Box::new(move || {
+            updated.store(true, SeqCst);
+            Ok(())
+        });
+        let (session, rx) = mpsc::unbounded_channel();
+        let ended = tokio::task::spawn_local(Service::run(world, rx));
         // (It has done what it does as it starts by the time it stops.)
         session.send(Wake::Stop).unwrap();
         tokio::time::timeout(HANG_GUARD, ended).await.expect("hit the hang guard waiting for the session's copy to end").unwrap();
@@ -1323,6 +1369,63 @@ fn a_session_copy_that_starts_while_the_unit_serves_stands_by() {
         assert_eq!(state.status, Status::Listening, "the unit's state was written over or taken away");
         assert!(answers(rig.at(rig.ethernet)).await, "the unit stopped answering");
         assert!(rig.units.try_recv().is_err(), "the unit was started again");
+        assert!(refreshed.load(SeqCst), "the unit still names the previous version");
+    });
+}
+
+#[test]
+fn a_live_pid_outside_the_unit_cannot_keep_the_session_on_standby() {
+    run(async || {
+        let mut rig = Rig::start(37, &Settings::default()).await;
+        rig.wake.send(Wake::Stop).unwrap();
+        tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("stopping the first copy").unwrap();
+        before(&[Network::Ethernet]).save_to(&rig.dir.path().join("settings.json")).unwrap();
+        let stale = State { pid: std::process::id(), status: Status::Listening, ..State::default() };
+        stale.save_to(&rig.dir.path().join("state.json")).unwrap();
+        let mut world = rig.world(Mode::Session);
+        world.in_unit = Box::new(|_| false);
+        world.unit_state = Box::new(|| UnitRun::Stopped);
+        let (wake, rx) = mpsc::unbounded_channel();
+        wake.send(Wake::Stop).unwrap();
+        tokio::time::timeout(HANG_GUARD, Service::run(world, rx)).await.expect("the second copy did not stop");
+        assert!(matches!(rig.units.try_recv(), Ok(true)), "the real unit was never started");
+    });
+}
+
+#[test]
+fn a_session_starting_after_switch_off_leaves_the_unit_to_finish() {
+    run(async || {
+        let mut rig = Rig::start_as(35, &before(&[Network::Ethernet]), Mode::Unit).await;
+        rig.state("the unit listening", |s| s.status == Status::Listening).await;
+        // The unit has yet to hear that it should stop. The session
+        // mustn't remove its files or claim that nothing is listening.
+        let nla = rig.dir.path().join("nla");
+        std::fs::write(&nla, "kept").unwrap();
+        Settings::default().save_to(&rig.dir.path().join("settings.json")).unwrap();
+        let (session, ended) = rig.run(Mode::Session);
+        session.send(Wake::Stop).unwrap();
+        tokio::time::timeout(HANG_GUARD, ended).await.expect("the session's copy did not exit").unwrap();
+        assert_eq!(State::load_from(&rig.dir.path().join("state.json")).status, Status::Listening);
+        assert!(nla.exists());
+        assert!(rig.units.try_recv().is_err());
+
+        // A queued start has no published PID yet. The first network
+        // change must leave its files alone too.
+        std::fs::remove_file(rig.dir.path().join("state.json")).unwrap();
+        *rig.unit_run.lock().unwrap() = UnitRun::Running(None);
+        let (session, ended) = rig.run(Mode::Session);
+        session.send(Wake::Network).unwrap();
+        session.send(Wake::Stop).unwrap();
+        tokio::time::timeout(HANG_GUARD, ended).await.expect("the session's copy did not exit").unwrap();
+        assert!(nla.exists(), "the unit lost its file before it published a PID");
+        assert!(rig.units.try_recv().is_err());
+
+        // Once the unit has stopped, the stale file can go.
+        rig.wake.send(Wake::Stop).unwrap();
+        tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("the unit did not stop").unwrap();
+        *rig.unit_run.lock().unwrap() = UnitRun::Stopped;
+        rig.next_version(Mode::Session).await;
+        assert!(!nla.exists());
     });
 }
 
