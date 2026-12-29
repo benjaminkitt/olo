@@ -4937,46 +4937,16 @@ impl RexWindow {
         }
         let terminal = keymap::terminal_key(e, cx);
         let e = terminal.as_ref();
-        let k = &e.keystroke;
-        // To the pane the keyboard is in (to every pane of the tab while Type in All Panes is on).
+        let bytes = e.keystroke.key.len() + e.keystroke.key_char.as_ref().map_or(0, String::len);
+        if self.hold_tab_input(bytes, || new_tab::Input::Key(e.clone(), cmd), cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(bk) = self.focused_block_key() else { return };
-        let targets = self.input_target_blocks(&bk);
-        let hub = the_hub().clone();
-
-        // (What the pane's program asked of its keys.)
-        let (modes, kitty_flags) = hub.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(&bk).map_or_else(Default::default, |b| {
-            let b = b.lock().unwrap_or_else(|e| e.into_inner());
-            let flags = b.terminal.kitty_keyboard_flags();
-            (olo_kit::term_keys::Modes { app_cursor: b.terminal.dec_mode(1), kitty: flags != 0 }, flags)
-        });
-        // A program that asked for the kitty keyboard protocol is told
-        // its keys by the server's own encoder, which has the protocol
-        // and the program's flags as they stand: sent as bytes from
-        // here, Ctrl+Enter reached Claude Code as a Return (Ben,
-        // 2026-11-26; `term_keys::kitty_encodes`).
-        if !cmd && !k.modifiers.platform && olo_kit::term_keys::kitty_encodes(olo_kit::term_keys::Key::of(k), kitty_flags) {
-            let rex_ev = keymap::to_rex_key_event(e, false);
-            for t in targets {
-                hub.send_rex_key(&t, rex_ev.clone());
+        for target in self.input_target_blocks(&bk) {
+            if new_tab::send_key(the_hub(), &target, e, cmd, None) {
+                cx.stop_propagation();
             }
-            cx.stop_propagation();
-        } else if let Some(bytes) = encode_terminal_special_key(k, modes).filter(|_| !cmd) {
-            for t in targets {
-                hub.send_input(&t, bytes.clone());
-            }
-            cx.stop_propagation();
-        } else if k.modifiers.control || k.modifiers.alt || k.modifiers.platform {
-            let rex_ev = keymap::to_rex_key_event(e, cmd);
-            for t in targets {
-                hub.send_rex_key(&t, rex_ev.clone());
-            }
-            cx.stop_propagation();
-        } else if let Some(ch) = e.keystroke.key_char.as_deref().filter(|s| !s.is_empty()) {
-            let bytes = ch.as_bytes().to_vec();
-            for t in targets {
-                hub.send_input(&t, bytes.clone());
-            }
-            cx.stop_propagation();
         }
     }
 

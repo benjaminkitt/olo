@@ -18652,6 +18652,12 @@ Stop the login server
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 「{}」{}を停止しますか？エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で履歴とともに開き直せます。
 
+Stop the screen {}?
+画面 {} を停止しますか？
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で履歴とともに画面を開き直せます。
+
 Stopped
 停止中
 

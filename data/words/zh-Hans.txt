@@ -18652,6 +18652,12 @@ Stop the login server
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 停止“{}”{}？代理的程序将关闭，未保存的工作将丢失。“启动屏幕”可连同历史记录重新打开它。
 
+Stop the screen {}?
+停止屏幕{}？
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+智能体的程序将关闭，未保存的工作将丢失。选择“启动屏幕”可重新打开屏幕并保留其历史记录。
+
 Stopped
 已停止
 

@@ -18652,6 +18652,12 @@ Stop the login server
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 “{}”{}을(를) 중지할까요? 에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. 화면 시작을 누르면 기록과 함께 다시 열립니다.
 
+Stop the screen {}?
+{} 화면을 중지할까요?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. “화면 시작”을 누르면 기록과 함께 화면이 다시 열립니다.
+
 Stopped
 중지됨
 

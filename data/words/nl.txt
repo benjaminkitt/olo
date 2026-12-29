@@ -18748,6 +18748,12 @@ Aanmeldserver stoppen
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 ‘{}’{} stoppen? De programma’s van de agent sluiten en niet-opgeslagen werk gaat verloren. Met Scherm starten open je het weer met de geschiedenis.
 
+Stop the screen {}?
+Scherm {} stoppen?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+De programma’s van de agent sluiten en niet-opgeslagen werk gaat verloren. Met ‘Scherm starten’ open je het scherm weer met de geschiedenis.
+
 Stopped
 Gestopt
 

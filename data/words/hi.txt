@@ -18748,6 +18748,12 @@ Stop the login server
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 “{}”{} रोकें? एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। स्क्रीन शुरू करें से यह अपने इतिहास के साथ फिर खुलेगी।
 
+Stop the screen {}?
+क्या स्क्रीन {} रोकें?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। “स्क्रीन शुरू करें” से स्क्रीन अपने इतिहास के साथ फिर खुलेगी।
+
 Stopped
 रुका हुआ
 

@@ -18748,6 +18748,12 @@ Arresta il server di accesso
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Fermare «{}»{}? I programmi dell’agente si chiuderanno e il lavoro non salvato andrà perso. Avvia schermo lo riapre con la cronologia.
 
+Stop the screen {}?
+Arrestare lo schermo {}?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+I programmi dell’agente si chiuderanno e il lavoro non salvato andrà perso. «Avvia schermo» riapre lo schermo con la sua cronologia.
+
 Stopped
 Interrotto
 

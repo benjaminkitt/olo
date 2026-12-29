@@ -18748,6 +18748,12 @@ Detener el servidor de inicio de sesión
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 ¿Detener «{}»{}? Se cerrarán los programas del agente y se perderá el trabajo sin guardar. Iniciar pantalla vuelve a abrirla con su historial.
 
+Stop the screen {}?
+¿Detener la pantalla {}?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+Se cerrarán los programas del agente y se perderá el trabajo sin guardar. «Iniciar pantalla» vuelve a abrir la pantalla con su historial.
+
 Stopped
 Detenido
 

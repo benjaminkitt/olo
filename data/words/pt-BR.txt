@@ -18748,6 +18748,12 @@ Parar o servidor de login
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Parar “{}”{}? Os programas do agente serão fechados e o trabalho não salvo será perdido. Iniciar tela a reabre com seu histórico.
 
+Stop the screen {}?
+Parar a tela {}?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+Os programas do agente serão fechados e o trabalho não salvo será perdido. “Iniciar tela” reabre a tela com seu histórico.
+
 Stopped
 Parado
 

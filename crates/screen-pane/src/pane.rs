@@ -174,6 +174,23 @@ fn screen_location(info: &ScreenInfo) -> Option<String> {
     }
 }
 
+/// Name the screen and, when needed, which host it runs on.
+pub fn screen_target(title: &str, host: Option<&str>, show_local: bool) -> String {
+    let name = tr!("“{}”", title);
+    match host {
+        Some(host) => tr!("{} on {}", name, host),
+        None if show_local => tr!("{} on this computer", name),
+        None => name,
+    }
+}
+
+/// Keep the question in the alert's heading in Rex and Agent Screens.
+pub fn stop_confirmation(target: &str) -> String {
+    let question = tr!("Stop the screen {}?", target);
+    let consequence = tr!("The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.");
+    format!("{question}\n\n{consequence}")
+}
+
 fn screen_state_word(info: &ScreenInfo) -> &'static str {
     match (info.capabilities.host_disconnected, info.state) {
         (true, ScreenState::Running) => tr!("Last seen running"),
@@ -2536,11 +2553,8 @@ impl ScreenPane {
                 return;
             }
         };
-        let where_str = screen_location(&info).map_or_else(String::new, |location| format!(" {location}"));
-        let message = tr!(
-            "Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.",
-            info.display_name(), where_str
-        );
+        let target = screen_target(info.display_name(), screen_host_label(&info), info.capabilities.show_location);
+        let message = stop_confirmation(&target);
         let me = cx.view_ref();
         let id = info.id.clone();
         let captured_gen = self.source_binding_gen;

@@ -18940,6 +18940,12 @@ Stop the login server
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Остановить «{}»{}? Программы агента закроются, а несохранённая работа будет потеряна. Кнопка «Запустить экран» снова открывает экран с его историей.
 
+Stop the screen {}?
+Остановить экран {}?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+Программы агента закроются, а несохранённая работа будет потеряна. Команда «Запустить экран» снова откроет экран с его историей.
+
 Stopped
 Остановлено
 

@@ -6215,6 +6215,8 @@ Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
 Stop the login server
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
+Stop the screen {}?
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 Stopped
 Stopped after ending too often
 Stopped and removed

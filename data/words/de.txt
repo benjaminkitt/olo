@@ -18748,6 +18748,12 @@ Anmeldeserver stoppen
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 „{}“{} stoppen? Die Programme des Agenten werden geschlossen. Ungespeicherte Arbeit geht verloren. Mit „Bildschirm starten“ öffnen Sie ihn samt Verlauf erneut.
 
+Stop the screen {}?
+Bildschirm {} stoppen?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+Die Programme des Agenten werden geschlossen. Ungespeicherte Arbeit geht verloren. Mit „Bildschirm starten“ öffnen Sie den Bildschirm samt Verlauf erneut.
+
 Stopped
 Gestoppt
 

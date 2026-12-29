@@ -18748,6 +18748,12 @@ Arrêter le serveur de connexion
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Arrêter « {} »{} ? Les programmes de l’agent seront fermés et le travail non enregistré sera perdu. Démarrer l’écran le rouvre avec son historique.
 
+Stop the screen {}?
+Arrêter l’écran {} ?
+
+The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+Les programmes de l’agent seront fermés et le travail non enregistré sera perdu. « Démarrer l’écran » rouvre l’écran avec son historique.
+
 Stopped
 Arrêté
 
