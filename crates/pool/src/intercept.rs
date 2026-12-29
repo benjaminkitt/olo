@@ -186,7 +186,7 @@ async fn connection(mut client: TcpStream, peer: SocketAddr, shared: Arc<Shared>
             return Err(format!("not tunnelling to {host}:{port} (OLO_POOL_NO_TUNNEL)"));
         }
         // Not ours to look into: straight through.
-        let mut upstream = match tokio::time::timeout(Duration::from_secs(20), TcpStream::connect((host.as_str(), port))).await {
+        let mut upstream = match tokio::time::timeout(Duration::from_secs(20), crate::connect::connect(&host, port)).await {
             Ok(Ok(s)) => s,
             _ => {
                 let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;

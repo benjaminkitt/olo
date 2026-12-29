@@ -12,6 +12,86 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ureq::unversioned::{
+    resolver::{DefaultResolver, Resolver},
+    transport::{ConnectProxyConnector, ConnectionDetails, Connector, RustlsConnector, TcpConnector, Transport, time},
+};
+
+/// Keep the caller's proxy, TLS policy and timeouts. Give both address
+/// families a chance before spending the connect budget on one of them.
+pub fn download_agent(config: ureq::config::Config) -> ureq::Agent {
+    download_with(config, DefaultResolver::default())
+}
+
+fn download_with(config: ureq::config::Config, resolver: impl Resolver) -> ureq::Agent {
+    if config.tls_config().provider() != ureq::tls::TlsProvider::Rustls || config.proxy().is_some_and(|p| !matches!(p.protocol(), ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https)) {
+        return config.into();
+    }
+    let connector = ().chain(ConnectProxyConnector::default()).chain(DualStackTcp::default()).chain(RustlsConnector::default());
+    ureq::Agent::with_parts(config, connector, resolver)
+}
+
+#[derive(Debug, Default)]
+struct DualStackTcp(TcpConnector);
+
+impl<In: Transport> Connector<In> for DualStackTcp {
+    type Out = <TcpConnector as Connector<In>>::Out;
+
+    fn connect(&self, details: &ConnectionDetails, chained: Option<In>) -> Result<Option<Self::Out>, ureq::Error> {
+        // A CONNECT tunnel already reaches the destination. Never open a
+        // separate connection to the origin or retry a TLS or HTTP error.
+        if chained.is_some() || *details.timeout.after < Duration::from_millis(30) {
+            return self.0.connect(details, chained);
+        }
+        let Some(order) = crate::dual_stack_order(&details.addrs) else {
+            return self.0.connect(details, chained);
+        };
+        // ureq divides the time geometrically across addresses. Eight
+        // unreachable AAAA records can leave almost no time for the first A.
+        // Try each address briefly, then leave at least half the budget
+        // for ureq in case both paths were just slow.
+        let start = Instant::now();
+        let budget = *details.timeout.after;
+        let slice = (budget / (2 * order.len() as u32)).min(Duration::from_millis(250));
+        let mut attempt = ConnectionDetails {
+            uri: details.uri,
+            addrs: details.resolver.empty(),
+            config: details.config,
+            request_level: details.request_level,
+            resolver: details.resolver,
+            now: details.now,
+            timeout: details.timeout,
+            current_time: details.current_time.clone(),
+            run_connector: details.run_connector.clone(),
+            register_shutdown: details.register_shutdown.clone(),
+        };
+        for address in order {
+            let remaining = budget.saturating_sub(start.elapsed());
+            if remaining <= budget / 2 || slice < Duration::from_millis(10) {
+                break;
+            }
+            attempt.addrs = details.resolver.empty();
+            attempt.addrs.push(address);
+            attempt.now = (details.current_time)();
+            attempt.timeout.after = time::Duration::Exact(slice);
+            match self.0.connect(&attempt, None::<In>) {
+                Err(ureq::Error::Timeout(_)) => {}
+                Err(ureq::Error::Io(e))
+                    if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::AddrNotAvailable | io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable) => {}
+                other => return other,
+            }
+        }
+        let remaining = budget.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return Err(ureq::Error::Timeout(details.timeout.reason));
+        }
+        attempt.now = (details.current_time)();
+        attempt.timeout.after = if details.timeout.after.is_not_happening() { details.timeout.after } else { time::Duration::Exact(remaining) };
+        attempt.addrs = details.addrs.clone();
+        self.0.connect(&attempt, None::<In>)
+    }
+}
+
 /// Does this HTTP URL name a loopback address? Never resolve a name
 /// here. A remote hostname can contain the text of a local address.
 pub fn is_loopback(url: &str) -> bool {
@@ -208,6 +288,86 @@ mod tests {
         io::{BufRead, BufReader, Write},
         net::TcpListener,
     };
+
+    const HTTP_HANG_GUARD: Duration = Duration::from_secs(15);
+
+    fn request_line(client: &std::net::TcpStream) -> String {
+        client.set_read_timeout(Some(HTTP_HANG_GUARD)).unwrap();
+        let mut headers = BufReader::new(client).lines();
+        let line = headers.next().unwrap().unwrap();
+        // Closing a socket with unread headers would reset the connection.
+        for header in headers {
+            if header.unwrap().is_empty() {
+                return line;
+            }
+        }
+        panic!("incomplete HTTP request")
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stalled_family_does_not_block_a_download() {
+        use std::{net::SocketAddr, os::fd::AsRawFd};
+        use ureq::unversioned::{
+            resolver::{ResolvedSocketAddrs, Resolver},
+            transport::NextTimeout,
+        };
+        #[derive(Debug)]
+        struct Addresses(SocketAddr, SocketAddr, SocketAddr);
+        impl Resolver for Addresses {
+            fn resolve(&self, _: &ureq::http::Uri, _: &ureq::config::Config, _: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+                let mut result = self.empty();
+                for _ in 0..8 {
+                    result.push(self.0);
+                }
+                result.push(self.1);
+                result.push(self.2);
+                Ok(result)
+            }
+        }
+        fn stalled(address: &str) -> (TcpListener, std::net::TcpStream) {
+            let listener = TcpListener::bind(address).unwrap();
+            // SAFETY: this listener owns the descriptor. Reduce its backlog to
+            // zero so the next connect after the first stalls on loopback.
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+            let full = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            (listener, full)
+        }
+        let (v6, _full6) = stalled("[::1]:0");
+        let (v4, _full4) = stalled("127.0.0.1:0");
+        let ready = TcpListener::bind("127.0.0.1:0").unwrap();
+        let resolver = Addresses(v6.local_addr().unwrap(), v4.local_addr().unwrap(), ready.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = ready.accept().unwrap();
+            assert!(request_line(&client).starts_with("GET /file "));
+            client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        });
+        let config = ureq::Agent::config_builder().proxy(None).timeout_global(Some(HTTP_HANG_GUARD)).build();
+        let agent = download_with(config, resolver);
+        let body = agent.get("http://download.test/file").call().unwrap().body_mut().read_to_string().unwrap();
+        assert_eq!(body, "ok");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_proxy_failure_never_retries_the_download_directly() {
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = origin.local_addr().unwrap();
+        let url = format!("http://{}", proxy.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = proxy.accept().unwrap();
+            let line = request_line(&client);
+            assert!(line.starts_with(&format!("CONNECT {target} ")), "{line}");
+            client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        let config = ureq::Agent::config_builder().proxy(Some(ureq::Proxy::new(&url).unwrap())).timeout_global(Some(HTTP_HANG_GUARD)).build();
+        let error = download_agent(config).get(format!("https://{target}/file")).call().unwrap_err();
+        assert!(error.to_string().contains("502"), "{error}");
+        server.join().unwrap();
+        origin.set_nonblocking(true).unwrap();
+        assert_eq!(origin.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    }
 
     /// A server of `data` that breaks off the first answer after `cut`
     /// bytes. It refuses two range requests before sending the rest,

@@ -1474,6 +1474,13 @@ starts.
 
 ## The network changing (crates/net, applies to every program that uses it)
 
+A route can stay up while dropping packets. When DNS gives both IPv4 and
+IPv6 addresses, the Token Manager proxy alternates families every 250 ms
+and uses the first successful TCP connection. Chrome and release downloads
+use `olo_net::http::download_agent` to try the addresses briefly in the
+same order, then give the remaining time to ureq. Proxy selection
+still happens before the TCP connection. TLS and the HTTP request run once.
+
 A cable pulled, Wi-Fi joined or left, a VPN coming up: anything that
 talks over the network goes on, on the new one, without hanging or
 failing (Ben, 2026-11-09). A connection lives on the network it was made
