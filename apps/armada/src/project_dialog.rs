@@ -416,7 +416,7 @@ impl View for ProjectDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projects::test_host::{comes_to_show, drained, project, serve};
+    use crate::projects::test_host::{comes_to_show, project, serve};
     use olo_armada_proto::{AuthLevel, DirListing, TreeManifest, UserIdentity};
     use std::sync::mpsc;
 
@@ -467,14 +467,14 @@ mod tests {
         // (The words in the person's language, so the test passes in German too.)
         let taken = olo_kit::tr!("There’s already a project named “{}” on this host. Choose another name.", "Site");
         assert!(comes_to_show(&window, &taken), "a name taken isn't said under the name");
-        assert!(drained(&asked).is_empty(), "a name taken was asked of the host");
+        assert!(matches!(asked.try_recv(), Err(mpsc::TryRecvError::Empty)), "a name taken was asked of the host");
         typed(&window, "Été 2026", "~/src/x");
         assert!(comes_to_show(&window, olo_kit::words::tr("Make Folder")), "a folder that isn't there isn't asked about");
         assert!(made.try_recv().is_err(), "made with no folder");
         window.update(|d, cx| d.message(ProjectMsg::MakeFolder, cx));
         assert_eq!(made.recv_timeout(crate::projects::test_host::WAIT).as_deref(), Ok("été-2026"));
-        let creates: Vec<(String, String, bool)> = drained(&asked)
-            .into_iter()
+        let creates: Vec<(String, String, bool)> = asked
+            .try_iter()
             .filter_map(|r| match r {
                 Request::ProjectCreate { name, root_cwd, make_folder, .. } => Some((name, root_cwd, make_folder)),
                 _ => None,
@@ -498,8 +498,8 @@ mod tests {
             d.message(ProjectMsg::Submit, cx);
         });
         assert_eq!(made.recv_timeout(crate::projects::test_host::WAIT).as_deref(), Ok("été-2026"));
-        let manifest: TreeManifest = drained(&asked)
-            .into_iter()
+        let manifest: TreeManifest = asked
+            .try_iter()
             .find_map(|r| match r {
                 Request::TreeCreate { manifest } => Some(manifest),
                 _ => None,
@@ -579,8 +579,8 @@ mod tests {
             }
             typed(&window, "Site", "~/src/site");
             assert_eq!(made.recv_timeout(crate::projects::test_host::WAIT).as_deref(), Ok("site"));
-            let accents: Vec<Option<String>> = drained(&asked)
-                .into_iter()
+            let accents: Vec<Option<String>> = asked
+                .try_iter()
                 .filter_map(|r| match r {
                     Request::ProjectCreate { accent, .. } => Some(accent),
                     _ => None,

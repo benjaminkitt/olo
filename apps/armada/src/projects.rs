@@ -605,9 +605,22 @@ pub(crate) mod test_host {
         }
     }
 
-    /// The requests asked by now, past those `asked` held.
-    pub(crate) fn drained(asked: &mpsc::Receiver<Request>) -> Vec<Request> {
-        std::thread::sleep(Duration::from_millis(100));
-        asked.try_iter().collect()
+    /// Wait for the host to receive a matching request, then include any
+    /// others already received. Unrelated traffic cannot extend the deadline.
+    pub(crate) fn requested<R>(asked: &mpsc::Receiver<Request>, what: &str, take: impl Fn(Request) -> Option<R>) -> Vec<R> {
+        let end = std::time::Instant::now() + WAIT;
+        let first = loop {
+            let left = end.checked_duration_since(std::time::Instant::now()).unwrap_or_else(|| panic!("waiting for {what}"));
+            let request = asked.recv_timeout(left).unwrap_or_else(|e| panic!("waiting for {what}: {e}"));
+            if let Some(first) = take(request) {
+                break first;
+            }
+        };
+        std::iter::once(first).chain(asked.try_iter().filter_map(take)).collect()
+    }
+
+    /// Read a result after the app has processed a worker's reply.
+    pub(crate) fn comes<R: Send + 'static>(window: &WindowHandle<crate::ArmadaApp>, read: impl Fn(&crate::ArmadaApp) -> Option<R> + Send + 'static) -> Option<R> {
+        after_flush_until(window, move |cx| cx.update_main_view(|app: &mut crate::ArmadaApp, _| read(app)).flatten())
     }
 }

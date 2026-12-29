@@ -245,7 +245,6 @@ impl ArmadaApp {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex, mpsc};
-    use std::time::Instant;
 
     use olo_armada_proto::{AuthLevel, ServerPush, UserIdentity};
     use olo_kit::widgets::alert::AlertMessage;
@@ -253,7 +252,7 @@ mod tests {
 
     use super::*;
     use crate::config::{ClientConfig, HostEntry};
-    use crate::projects::test_host::{WAIT, alone_in, ask, drained, serve, status};
+    use crate::projects::test_host::{alone_in, ask, comes, serve, status};
     use crate::test_dir::TestDir;
     use crate::transport::ArmadaConn;
 
@@ -341,19 +340,6 @@ mod tests {
         ask(window, move |app, cx| app.message(Msg::Push(Box::new(ServerPush::ScrollbackChanged { lines })), cx));
     }
 
-    /// What `read` reads of the app once it reads something, in time.
-    fn comes<R: Send + 'static>(window: &WindowHandle<ArmadaApp>, read: impl Fn(&ArmadaApp) -> Option<R> + Send + Sync + Clone + 'static) -> Option<R> {
-        let until = Instant::now() + WAIT;
-        while Instant::now() < until {
-            let read = read.clone();
-            if let Some(found) = ask(window, move |app, _| read(app)) {
-                return Some(found);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        None
-    }
-
     /// The alert about keeping fewer lines, open, its button `button` pressed.
     fn press(window: &WindowHandle<ArmadaApp>, button: usize) {
         let pressed = ask(window, move |app, cx| app.lowering.as_ref().and_then(|open| open.window).and_then(|alert| alert.update(cx, |alert, cx| alert.message(AlertMessage::Choose(button), cx))));
@@ -371,7 +357,7 @@ mod tests {
     }
 
     fn sets(asked: &mpsc::Receiver<Request>) -> Vec<(u32, bool)> {
-        drained(asked).into_iter().filter_map(|r| if let Request::DaemonScrollback { lines, lower } = r { Some((lines, lower)) } else { None }).collect()
+        asked.try_iter().filter_map(|r| if let Request::DaemonScrollback { lines, lower } = r { Some((lines, lower)) } else { None }).collect()
     }
 
     /// The menu checks the host's number, a fourth in its place where the host keeps
