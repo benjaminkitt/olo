@@ -19829,8 +19829,6 @@ spaces when another filter changes. Four tests, each failing on main
   Retain ordinary directories on other filesystems.
 
 - **P2 · Armada busy-terminal follow-ups and pre-existing presence/board races (`crates/armada-core/src/{engine.rs:6398-6440,6494-6507,6631-6641,presence.rs:490-587}`, `apps/armada/src/{terminal_view/picture.rs:90-94,163-186,term_sync.rs:66-69,312-341,421-431}`):** (a) Move scoped terminal output onto a dedicated QUIC stream (or trim per-stream buffering) so control pushes bypass in-flight 8 MiB QUIC stream buffers; (b) allow interrupting a continuously flooding terminal (`Ctrl+C`) instead of dropping held input after 2 s while `attached_pty` stays `None`; (c) bound manifest project IDs in `tree_create` to 160 bytes so `PresenceSays` never exceeds `SAYS_LINE_MOST`; (d) handle >8 MiB post-snapshot contiguous output in `TermSync::keep` without evicting the first post-snapshot change; (`JobsPane` `view_seq` landed in `97d6581a9`); (f) recompute and republish `PresenceUpdated` to surviving peers after evicting a full-queue peer; (g) serialize `BoardAdd`/`BoardRemove`/`BoardMove` read+publish (or tag snapshots with a monotonic revision).
-- **P2 · Agent Pins submission, source-revision, and attachment pre-existing races (`apps/armada/src/{pins.rs:1012-1027,1257-1288,1327-1342,1421,1462,1564,2754-2760,2787,pins/forms.rs:12-19,37-38,pin_attach.rs:304-309}`, `crates/armada-core/src/{engine.rs:7685,10045,pin_source.rs:658-661,709-733}`, `crates/armada-proto/src/pin_view.rs:594-611`):** (a) Compare submitted field revision before clearing a non-keep field on Send success so edits typed during a slow Send are not wiped; (b) guard duplicate field/select IDs and reserve `"row"` cleanly; (c) bind pin source Update Now and Stop Updating alerts to `source.set_at` (not `PinOf` alone, since replacing a pin's source command keeps the same pin `created_at`; pin-creation identity checks landed in `53021ad10`, `069f3838e`); (d) skip attachment pruning on failed/unknown `PinList` replies and include grid cell counts when checking attach-block visibility in `pin_view.rs`.
-- **P2 · Armada client draft undo isolation, pasted-file removal errors, Pin attachments `agent_id`, and `PinAttention` daemon race (`apps/armada/src/{message_row.rs:488-492,transfers.rs:245-246,350,1154-1159,pin_attach.rs:53-54,202,276-281,327,pins.rs:1064-1065,pins/folds.rs:306}`, `crates/kit/src/widgets/text_field.rs:609-620,1209-1236`, `crates/armada-core/src/{files.rs:651-658,705,713-714,808-814,1098-1102,runs.rs:84-90,engine.rs:8973-8988}`):** (a) `TextField::set_text` retains the previous draft's undo stack across draft switches so Undo in agent B's empty field can restore agent A's text (clear or isolate undo/redo per draft); (c) `transfers.rs` `remove_named` discards non-empty surviving `Pasted` entries returned with OK by older hosts; (d) bind pending/held pin attachments to owner `agent_id` at selection; (e) carry optional expected `ask_id` and `created_at` on `Request::PinAttention { why: None }` to close the in-flight new-question race.
 - **Armada test writes under load (P2).** Check the remaining guest
   fixtures that still choose `/var/tmp` directly. Recheck filesystem
   stalls in a busy Btrfs guest. `home_files.rs` uses `syncfs` as a
@@ -19922,7 +19920,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing, review) · Pre-existing rustfmt drift in `crates/kit/src/lint.rs:431` (`click_tab` closure):** Clean up formatting separately.
 - **P3 (pre-existing, review) · 53 pre-existing clippy warnings in `crates/kit` lib tests and Armada `tsession review` near-level findings:** Clean up old kit test clippy warnings and audit Armada near-level findings (`"With open requests"` / `"Projects (3)"`, `"Cedar Market"` / `"lead"` at 1.25×/1.75×, `"Manage Hosts…"` / `"Billing on This Computer"`, tile head `"Starting"` / `"Open"`, `"Agent (1)"` / `"lead"` in folded window).
 - **P3 (pre-existing, code review & design review, base `7ec5119ff`) · `apps/armada/src/main.rs:1945,5315,5443,6361` `say()` status messages hidden below 270 pt and in horizontal-third tiling (`1280×800`), plus late folder-change failure (`ProjectMoved`) shown on wrong project:** Below 270 pt and in standard horizontal-third layout (`273 pt`), there is no status strip so every `say()` refusal/error goes unseen (needs design); and a late `ProjectMoved` error displays after switching projects without naming the project. Also audit Armada's `Agent` menu when the selected agent changes underneath an open menu inside one project.
-- **P3 (pre-existing, code review, base `7ec5119ff`) · Polling test helpers in `apps/armada/src/projects.rs:200,249,407` and `crates/kit/src/lint.rs:218-227`:** Existing helpers poll with sleeps or treat 100 ms silence as no request; migrate to event-driven waits.
 - **P3 (pre-existing layout, design review, base `main`) · `apps/armada/src/helm_table.rs:528,590` Latest activity cell's first line starts 3 pt right of heading and second line:** At 2× `"pinned"` starts at `x 1744` while `"Latest activity"` and `"Reading every landing"` start at `x 1738` (1×: `872` vs `869`). Align both lines of Latest activity with the column heading like Project and Lead.
 - **P3 (pre-existing layout, review) · Folded Armada agent page `"Agent"` field (`x 22`) and agent name (`x 26`) sit 4 pt apart on the left:** Near-miss alignment on `main` in every folded layout (also noted beside Helm `"With open requests"` / `"Projects (3)"` 6 px offset).
 - **P3 (pre-existing, review) · Remaining `trim_end_matches(':')` label trims outside kit (`apps/activity/src/sections.rs:2263`, `apps/kache/src/data.rs:928`, `apps/preferences/src/lint.rs:208,277,328`):** Leave French narrow spaces and Chinese full-width colons (`：`); migrate to `olo_kit::words::label_name`.
@@ -19940,7 +19937,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing rustfmt drift, review, `apps/armada`) · `olo-armada` has 624 rustfmt hunks across 60 files at base `6dd66d6d0`:** Clean up formatting in a dedicated formatting pass so `cargo fmt -p olo-armada -- --check` passes cleanly.
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
-- **P3 (German localization column width, live QA FINDING 100, `apps/armada`) · German Armada Status list truncates `"Entscheidungen"` to `"Entscheidu…"` in the Section column:** At 1060 pt window width the Item column has ~230 pt spare while Section clips `"Entscheidungen"`; size the Section column to fit the translated section labels.
 - **P3 (German localization, live QA, `apps/kache`) · German Kache `"Builds nach Stunde"` graph X-axis ticks show English `"4 AM / 10 AM / 4 PM / 10 PM"` instead of 24-hour/localized German hour labels.**
 - **P3 (test hygiene, `apps/armada/src/board.rs:1233`) · Existing Status board test sleeps 300 ms to assert nothing was dismissed early:** Replace clock-based negative assertion with event/message ordering.
 - **P3 (UX design item, design review, `apps/browser`) · Reload during a stalled initial load could restart the requested address directly:** Today Stop then Reload retries a stalled initial load; consider letting Reload during an initial load restart the requested address in one key as other browsers do (separate behavioral design change).
@@ -19976,17 +19972,6 @@ spaces when another filter changes. Four tests, each failing on main
   run checks the same files through upload. A separate dry run still
   builds its own copies. The proposed workflow would let the lead
   review the files and publish them later without a second build.
-- **Olo Passwords `SshKeysFor` returns all SSH keys before host
-  approval (P2).** `apps/passwords/src/store.rs:1333` lists every SSH
-  key for a host before the person approves the host. Return no keys
-  until the host is approved and test the unapproved case.
-- **Armada pin preview rendering for folded pins with many pictures
-  (P2).** Rendering an agent's pin preview (`oa pin look`) in
-  `apps/armada/src/pin_draw.rs` left all 12 picture boxes empty on a
-  folded pin (and timed out past 5 s on first calls for a wide pin
-  with 8 pictures) because the folded tab does not hold the images
-  before the render deadline. Wait cleanly for pin pictures or load
-  them independently of the folded tab's cache.
 - **Animated GIF playback across Olo image surfaces (P3 feature request,
   from Ben 2026-12-18).** Decode multi-frame GIFs off the UI thread with
   frame delays, disposal modes, loop counts, and bounded memory across
@@ -20373,13 +20358,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Armada tests.** Check whether the automatic answer counts and
   German Host Wizard coverage reports recur after the Antigravity
   and socket fixes. Keep the live layout checks in both languages.
-- **Armada spacing (P3).** A picture and its caption have a four-point
-  gap that the kit reports as crowded. In a German quarter tile at
-  1.5×, the project name and Providers heading differ by four points.
-  In the Agent tab's quarter tile at 3024 × 1890 and 2×, the sidebar's
-  Show button is three pixels off the typing notice in the other column
-  in English, French and German. Check whether they should align and
-  review all themes and sizes with the existing kit lint.
 - **Pull request #55, one frame per display (WS1, P3).** Reviewed the
   revised tab groups on December 16. A shared stack number can hide
   the front window on another display. Asked the contributor to keep
@@ -36122,6 +36100,31 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada pins and drafts (`80b0f2228`, `17449cf8e`).**~~ A late
+  answer can't dismiss a new question. Updating a source checks
+  that the same command is still set. A grid can move an attachment
+  off the page without sending it from a hidden control. A replacement
+  agent with the same name gets neither the files nor the Undo history
+  of the previous agent. Armada reports files an older host kept.
+- ~~**Pin pictures and status labels (`5a1178646`).**~~ Previews
+  load pictures even when the pin is folded. A loaded picture has
+  six points of space before its caption. The German Status column
+  fits “Entscheidungen”. At five scales the Agent sidebar's Show
+  button lined up with its own count. Providers is now in the sidebar.
+- ~~**Passwords and forwarded SSH keys (`a8c6b38b1`).**~~ The first
+  request for a host's list of keys needs approval. Declining it
+  leaves the list empty. A later request can use the same host's
+  approval.
+- ~~**Tracker and Rex folders (`94f301216`, `0dc6c09f0`).**~~
+  Tracker reports filenames a host can't send without confusing
+  them with names containing “�”. It preserves link targets. Open
+  in Tracker asks the selected pane for its current folder without
+  blocking the window.
+- ~~**Waiting for a window (`4d732f668`, `3308e9d58`).**~~
+  Armada's private tests wait for the host request or the reply
+  on screen. Kit follows the menu through a resize and fails the
+  review if that menu closes before the check.
 
 - ~~**Armada on a busy host (`0ac450b3d`, `e2fedd59a`, `5536d1fc2`,
   `523d2e69d`).**~~ A private database write held open during a test
