@@ -561,6 +561,12 @@ fn triangle(g: &mut Painter, mid: Point<Pixels>, open: bool, color: olo_kit::Hsl
     }
 }
 
+/// Where a tree row's triangle begins, `depth` deep in a Name cell whose
+/// left edge is at `cell`.
+fn triangle_left(cell: Pixels, depth: u16) -> Pixels {
+    cell + px(m::CELL_INSET - 4.0 + depth as f32 * INDENT)
+}
+
 /// The list of processes.
 fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
     let mut columns = vec![
@@ -594,22 +600,18 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
         };
         columns.push(Column::new(SharedString::from(title), 96.0).right());
     }
-    let triangles = app.triangles.clone();
-    let (cell_rows, cell_triangles) = (rows.clone(), triangles.clone());
-    let (key_rows, columns_n) = (rows.clone(), columns.len());
+    let columns: Rc<[Column]> = columns.into();
+    let press_columns = columns.clone();
+    let (cell_rows, key_rows, columns_n) = (rows.clone(), rows.clone(), columns.len());
     let (names, select_rows, press_rows, open_rows, menu_rows) = (rows.clone(), rows.clone(), rows.clone(), rows.clone(), rows.clone());
     let list = ColumnListView::new(cx, "activity-processes", &app.list, columns, rows.refs.len(), move |app: &Activity, cell, g| {
         let Some(&r) = cell_rows.refs.get(cell.row) else { return };
         let (text, tree) = cell_text(app, r, cell.column);
         if let Some((depth, open)) = tree {
-            let x = cell.bounds.left() + px(m::CELL_INSET - 4.0 + depth as f32 * INDENT);
+            let x = triangle_left(cell.bounds.left(), depth);
             if let Some(open) = open {
                 let mid = point(x + px(TRIANGLE / 2.0), cell.bounds.center().y);
                 triangle(g, mid, open, cell.text_color);
-                let hit = Bounds::from_corners(point(x - px(2.0), cell.bounds.top()), point(x + px(TRIANGLE + 2.0), cell.bounds.bottom()));
-                cell_triangles.borrow_mut().insert(cell.row, hit);
-            } else {
-                cell_triangles.borrow_mut().remove(&cell.row);
             }
             cell.bounds = Bounds::from_corners(point(x + px(TRIANGLE + 2.0 - m::CELL_INSET), cell.bounds.top()), cell.bounds.bottom_right());
         }
@@ -645,9 +647,14 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
         drop(state);
         cx.invalidate();
     }))
-    // A press on a tree row's triangle opens or closes it.
+    // A press on a tree row's triangle opens or closes it. (Where the
+    // triangle is comes from the list as it is now: a row that scrolls is
+    // moved without its cells being drawn again.)
     .on_press(cx.asks(move |a: &mut Activity, &(row, at): &(usize, Point<Pixels>), cx| {
-        let hit = a.settings.tree && press_rows.refs.get(row).is_some_and(|r| r.children) && triangles.borrow().get(&row).is_some_and(|b| b.contains(&at));
+        let Some(r) = press_rows.refs.get(row).filter(|r| a.settings.tree && r.children) else { return false };
+        let rows_left = a.list.rows_bounds().left() + a.list.scroll().offset().x;
+        let x = triangle_left(rows_left + a.list.cell_bounds(&press_columns, row, 0).left(), r.depth);
+        let hit = (x - px(2.0)..x + px(TRIANGLE + 2.0)).contains(&at.x);
         let Some(&id) = press_rows.ids.get(row).filter(|_| hit) else { return false };
         if !a.collapsed.remove(&id) {
             a.collapsed.insert(id);

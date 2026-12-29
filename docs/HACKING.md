@@ -25525,8 +25525,9 @@ name) are made only when the processes, the sort, the query, Tree or
 what's folded change; its cells read the processes from the view as
 they're drawn (a row is drawn again only when what it says does,
 `row_key`), and a tree's triangles are drawn by the Name cell and
-taken by `on_press` where they were drawn. The filters' menus are made
-again only for a new list of processes. The search field is a view of
+taken by `on_press`, which works out where the triangle is now: a row
+that scrolls is moved without being drawn again. The filters' menus are
+made again only for a new list of processes. The search field is a view of
 its own: its caret blinking draws nothing else. Settings are the main
 window's while it's open; each change is told to the hub
 (`Msg::Settings`), which writes them whole (beside, then renamed) on a
