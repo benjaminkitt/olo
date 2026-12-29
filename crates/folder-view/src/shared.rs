@@ -119,6 +119,7 @@ impl WinInfo {
 /// never waits for the disk.
 struct PlacesCache {
     places: Arc<places::Places>,
+    standard: Arc<Vec<(String, PathBuf)>>,
     read: Option<Instant>,
     reading: bool,
 }
@@ -142,7 +143,7 @@ pub fn shared() -> &'static Shared {
         hidden: AtomicBool::new(false),
         show_navigator: AtomicBool::new(true),
         undo: Mutex::new([("Undo".into(), false), ("Redo".into(), false)]),
-        places: Mutex::new(PlacesCache { places: Arc::new(places::Places::default()), read: None, reading: false }),
+        places: Mutex::new(PlacesCache { places: Arc::default(), standard: Arc::new(vec![("Home".into(), fs::home())]), read: None, reading: false }),
         infos: Mutex::new(HashMap::new()),
     })
 }
@@ -225,9 +226,10 @@ pub fn places() -> Arc<places::Places> {
             // Only folders that are there.
             p.favorites.retain(|d| d.is_dir());
             p.recent.retain(|d| d.is_dir());
+            let standard = places::standard();
             let mut c = shared().places.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = *c.places != p;
-            *c = PlacesCache { places: Arc::new(p), read: Some(Instant::now()), reading: false };
+            let changed = *c.places != p || *c.standard != standard;
+            *c = PlacesCache { places: Arc::new(p), standard: Arc::new(standard), read: Some(Instant::now()), reading: false };
             drop(c);
             if changed {
                 ask(FolderAsk::Refresh);
@@ -235,6 +237,11 @@ pub fn places() -> Arc<places::Places> {
         });
     }
     c.places.clone()
+}
+
+/// The Go menu always has Home, even before its first disk read finishes.
+pub(crate) fn standard_places() -> Arc<Vec<(String, PathBuf)>> {
+    shared().places.lock().unwrap_or_else(|e| e.into_inner()).standard.clone()
 }
 
 /// The places were changed here (a favourite added): read again.

@@ -6798,6 +6798,14 @@ it.
   folders, favourites and recent ones; Save asks before replacing;
   Space looks in the Viewer; an item's menu has Quick Look, Open With
   ▸ and Show in Tracker.
+  Workers check the initial folder, install the watch and load the
+  places menu. A missing folder cancels any pending Replace question
+  before falling back to Home. The field shows one line but keeps the
+  exact suggested or selected name until the person edits it.
+  Keys that arrive while a menu is opening wait for its first draw.
+  Go To opens on the panel's looper. Until the panel loses activation
+  it forwards the remaining keys of the same burst to that window
+  (`LocalWindow::take_key`).
   Use `FilePanel::open(dir).multiple().preselect(paths)` to highlight
   matching files when the first listing arrives. The panel skips folders,
   filtered files and paths outside `dir`. Without `multiple()` it selects

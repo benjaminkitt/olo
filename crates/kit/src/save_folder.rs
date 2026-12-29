@@ -88,16 +88,19 @@ pub fn choose(settings: &mut Settings, entry: &str, folder: Option<&Path>) -> bo
     true
 }
 
-/// The person's Documents folder, as `user-dirs.dirs` names it, or Home
-/// where it names none, or names one that isn't there: most apps' own
-/// folder for new documents. Reads that file and looks at the disk: call
-/// it from a worker.
-///
-/// (Not the file panels' list of usual folders: that one finds an old
-/// `~/Documents` that `user-dirs.dirs` turned off, and leaves Documents
-/// out where it is the same folder as Desktop.)
+/// The Documents folder for new files. Without `user-dirs.dirs`, use
+/// ~/Documents if it exists. An explicit choice to turn Documents off
+/// still means Home. Call this from a worker.
 pub fn documents() -> PathBuf {
-    olo_xdg::user_dir("DOCUMENTS").unwrap_or_else(|| std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from))
+    let Some(home) = olo_xdg::home_dir() else { return PathBuf::from("/") };
+    let Some(config) = olo_xdg::user_config_home() else { return home };
+    if std::fs::symlink_metadata(config.join("user-dirs.dirs")).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        let documents = home.join("Documents");
+        if documents.is_dir() {
+            return documents;
+        }
+    }
+    olo_xdg::user_dir_in("DOCUMENTS", &home, &config).unwrap_or(home)
 }
 
 /// The usual folders (Home, Desktop, Documents and the rest that are
@@ -473,21 +476,24 @@ mod tests {
         let dir = crate::test_dir::new("documents-");
         let off = dir.path().join("off");
         std::fs::create_dir_all(off.join("Documents")).unwrap();
-        in_own_home(&off, "XDG_DOCUMENTS_DIR=\"$HOME/\"\n", &off);
+        in_own_home(&off, None, &off.join("Documents"));
+        in_own_home(&off, Some("XDG_DOCUMENTS_DIR=\"$HOME/\"\n"), &off);
         let (home, shared) = (dir.path().join("home"), dir.path().join("work"));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&shared).unwrap();
         let dirs = format!("XDG_DESKTOP_DIR=\"{0}\"\nXDG_DOCUMENTS_DIR=\"{0}\"\n", shared.display());
-        in_own_home(&home, &dirs, &shared);
+        in_own_home(&home, Some(&dirs), &shared);
     }
 
     /// Runs this thread's test again in a process of its own, with `home`
     /// as its home and `dirs` as its `user-dirs.dirs`. There the test
     /// checks that Documents is `want`.
     #[cfg(feature = "lint")]
-    fn in_own_home(home: &Path, dirs: &str, want: &Path) {
+    fn in_own_home(home: &Path, dirs: Option<&str>, want: &Path) {
         std::fs::create_dir_all(home.join(".config")).unwrap();
-        std::fs::write(home.join(".config/user-dirs.dirs"), dirs).unwrap();
+        if let Some(dirs) = dirs {
+            std::fs::write(home.join(".config/user-dirs.dirs"), dirs).unwrap();
+        }
         let test = std::thread::current().name().unwrap().to_owned();
         crate::lint::own_program_with(&test, |command| {
             command.env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).env("SAVE_FOLDER_DOCUMENTS", want).env("OLO_LANGUAGE", "en");

@@ -3822,6 +3822,34 @@ mod tests {
         crate::lint::on(window, f).expect("the window answers")
     }
 
+    #[test]
+    fn a_new_menu_takes_keys_queued_before_it_draws() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        let (send, choices) = std::sync::mpsc::channel();
+        asked(&window, move |cx| {
+            let menu = Menu::new("").item("First", "first").item("Second", "second");
+            let popup = context_menu(cx, menu, Point::default(), move |choice, _| send.send(choice.to_owned()).unwrap()).unwrap();
+            popup
+                .with(cx, |cx| {
+                    for key in ["down", "down", "enter"] {
+                        cx.headless_key(key).recv_timeout(HANG_GUARD).unwrap();
+                    }
+                    // Keep the first draw waiting for the release, even
+                    // if the looper would otherwise draw between keys.
+                    cx.headless_button(Default::default(), MouseButton::Right, false).recv_timeout(HANG_GUARD).unwrap();
+                })
+                .unwrap();
+            popup.handle(cx).with(|cx| {
+                let _ = cx.flush_now();
+            });
+        });
+        let closed = asked(&window, |cx| shown(cx).is_none());
+        window.close();
+        assert_eq!(choices.try_iter().collect::<Vec<_>>(), ["second"]);
+        assert!(closed);
+    }
+
     /// Where the field agents call `name` is, as they read it once the
     /// window has drawn, and what it says.
     fn field<V: View>(window: &olo_interface::WindowHandle<V>, name: &str) -> (Bounds<Pixels>, String) {
@@ -3853,9 +3881,6 @@ mod tests {
     /// What agents read of the menu open over the window, once the menu
     /// has drawn: read in the menu's own window as its flush ends
     /// (`flush_then`), its view in its place. None while no menu is open.
-    /// A menu just opened has no frame yet: nothing in it to read, to
-    /// click or to take a key, so a test asks this before it sends the
-    /// menu either.
     fn menu_nodes<V: View>(window: &olo_interface::WindowHandle<V>) -> Option<Vec<olo_kit_base::commands::UiNode>> {
         let (tx, rx) = std::sync::mpsc::channel();
         asked(window, move |cx| {
@@ -3881,15 +3906,8 @@ mod tests {
         KeyDownEvent { keystroke, is_held: false }
     }
 
-    /// A key pressed with a menu of the window's bar open: sent to the
-    /// innermost menu open, as the display sends it, once that menu has
-    /// drawn. A key the display queues for a menu before the menu's
-    /// first frame is answered before that frame and finds nothing in
-    /// the menu to take it. Return sent straight after a submenu opened
-    /// chose nothing when the key won that race, and the test waited out
-    /// its hang guard (2 runs in 8, 2026-12-17).
+    /// Send the key to the innermost menu open from the bar.
     fn bar_key<V: View>(window: &olo_interface::WindowHandle<V>, name: &'static str) {
-        let (send, taken) = std::sync::mpsc::channel();
         asked(window, move |cx| {
             let (_, mut popup, _) = cx.window_state::<Bar>().open.unwrap();
             while let Some((_, child)) = popup.update(cx, |menu, _| menu.sub).unwrap() {
@@ -3898,16 +3916,14 @@ mod tests {
                 }
                 popup = child;
             }
-            popup.with(cx, |cx| cx.flush_then(move |cx| send.send(cx.headless_key(name)).unwrap())).unwrap();
-        });
-        taken.recv_timeout(HANG_GUARD).unwrap().recv_timeout(HANG_GUARD).unwrap();
+            popup.with(cx, |cx| cx.headless_key(name)).unwrap()
+        })
+        .recv_timeout(HANG_GUARD)
+        .unwrap();
     }
 
-    /// Keys pressed with a menu open, each through the display to the
-    /// menu's own window, as a person's reach it: once the menu has
-    /// drawn, as a person's do (its first frame gives it the keyboard).
+    /// Send each key through the display to the menu's window.
     fn press<V: View>(window: &olo_interface::WindowHandle<V>, keys: &'static [&'static str]) {
-        menu_nodes(window).expect("a menu is open");
         for name in keys {
             let event = key(name);
             in_menu(window, move |_, cx| cx.headless_key_event(event)).expect("a menu is open").recv_timeout(HANG_GUARD).expect("the display took the key");

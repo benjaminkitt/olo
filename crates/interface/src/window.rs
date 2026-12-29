@@ -460,6 +460,17 @@ impl<V: View> LocalWindow<V> {
         self.with(cx, |window| window.close_window());
     }
 
+    /// Pass a key already queued for the opener to its new dialog while
+    /// the keyboard changes hands. The two windows share one event queue.
+    pub fn take_key(&self, cx: &mut WindowCx, event: impl crate::KeyEvent) -> bool {
+        let input = WindowEvent::Input(event.to_platform_input(), 0, crate::platform::right_control_held(), cx.core.input_key);
+        if self.with(cx, |window| window.handle(input)).is_none() {
+            return false;
+        }
+        cx.stop_propagation();
+        true
+    }
+
     /// Whether it's still open.
     pub fn is_open(&self, cx: &WindowCx) -> bool {
         cx.looper.state::<Windows>().is_some_and(|w| w.map.contains_key(&self.id))
@@ -1560,10 +1571,23 @@ impl<'a> WindowCx<'a> {
                 if matches!(input, I::MouseMove(_) | I::PointerArrived(_) | I::MouseDown(_) | I::MouseUp(_) | I::MouseExited(_) | I::ScrollWheel(_) | I::Pinch(_) | I::FileDrop(_)) {
                     self.core.mouse_from = number;
                 }
-                crate::platform::taking_input(command);
-                self.core.input_key = keycode;
-                self.dispatch_input(input);
-                self.core.input_key = None;
+                // A popup can have the keyboard before its first draw
+                // installs the listeners. Keep presses and releases in
+                // order, including when the window still awaits a size.
+                let before_draw = self.core.commits == 0 && matches!(input, I::KeyDown(_) | I::KeyUp(_) | I::ModifiersChanged(_));
+                let dispatch = move |cx: &mut WindowCx| {
+                    if !cx.core.closed {
+                        crate::platform::taking_input(command);
+                        cx.core.input_key = keycode;
+                        cx.dispatch_input(input);
+                        cx.core.input_key = None;
+                    }
+                };
+                if before_draw {
+                    self.flush_then(dispatch);
+                } else {
+                    dispatch(self);
+                }
             }
             WindowEvent::Ime(ime) => self.dispatch_ime(ime),
             WindowEvent::Drawn(drawn) => self.offscreen_drawn(drawn),

@@ -71,6 +71,56 @@ impl View for Counter {
 }
 
 #[test]
+fn a_popup_takes_queued_presses_and_releases_in_order_until_escape() {
+    use crate::{Corner, InteractiveElement as _, WindowKind};
+
+    struct Keys(mpsc::Sender<String>);
+    impl View for Keys {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let (press, release) = (self.0.clone(), self.0.clone());
+            div()
+                .on_key_down(move |e, cx| {
+                    press.send(format!("+{}", e.keystroke.key)).unwrap();
+                    if e.keystroke.key == "escape" {
+                        cx.close_window();
+                    }
+                })
+                .on_key_up(move |e, _| release.send(format!("-{}", e.keystroke.key)).unwrap())
+        }
+    }
+
+    crate::clock_tests::program();
+    let (send, events) = mpsc::channel();
+    let (done, queued) = mpsc::channel();
+    let owner = crate::open_window(WindowSpec::new("owner", 100., 100.), |_| Counter(0));
+    owner.with(move |cx| {
+        let kind = WindowKind::Popup { parent: cx.window_id(), anchor: Default::default(), corner: Corner::TopLeft, offset: Default::default() };
+        let popup = cx.open_window_here(WindowSpec { kind, ..WindowSpec::new("keys", 80., 80.) }, |_| Keys(send)).unwrap();
+        popup
+            .with(cx, |cx| {
+                for key in ["a", "b", "escape", "c"] {
+                    cx.headless_key(key).recv_timeout(HANG_GUARD).unwrap();
+                }
+                // This release keeps even a busy looper from drawing
+                // between the keys. The popup must ignore c after Escape.
+                cx.headless_button(Default::default(), crate::MouseButton::Left, false).recv_timeout(HANG_GUARD).unwrap();
+            })
+            .unwrap();
+        popup.handle(cx).with(|cx| {
+            let _ = cx.flush_now();
+        });
+        done.send(()).unwrap();
+    });
+    queued.recv_timeout(HANG_GUARD).unwrap();
+    let (done, drained) = mpsc::channel();
+    owner.with(move |_| done.send(()).unwrap());
+    drained.recv_timeout(HANG_GUARD).unwrap();
+    owner.close();
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), ["+a", "-a", "+b", "-b", "+escape"]);
+}
+
+#[test]
 fn a_flush_asked_for_from_a_view_s_own_handler_waits_for_the_view() {
     crate::clock_tests::program();
     let window = crate::open_window(WindowSpec::new("flush", 100.0, 100.0), |_| Counter(1));

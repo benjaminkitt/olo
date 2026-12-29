@@ -1654,9 +1654,10 @@ impl FolderWin {
             .item("Go to File or Folder…", "go-to")
             .shift_key("g")
             .separator();
-        for (label, dir) in olo_kit_base::places::standard() {
-            let cmd = if dir == fs::home() { "go-home".to_owned() } else { format!("go-place:{}", dir.display()) };
-            go = go.item(label, cmd);
+        let home = fs::home();
+        for (label, dir) in crate::standard_places().iter() {
+            let cmd = if dir == &home { "go-home".to_owned() } else { format!("go-place:{}", dir.display()) };
+            go = go.item(label.clone(), cmd);
         }
         go = go.item(fs::volume_label(), "go-root").item("Trash", "go-trash").separator().submenu(favorites);
         let recent: Vec<&PathBuf> = places.recent.iter().filter(|r| **r != here).collect();
