@@ -419,7 +419,8 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
     };
     say(Event::Note(olo_kit::tr!("{}: {}", "Olo", source.name)));
     let skip = if WITHOUT_WALLPAPERS.load(Ordering::Relaxed) {
-        match bundle::left_out(&source, &["olo-wallpapers-"]) {
+        let prefixes = ["olo-wallpapers-"];
+        match release.as_ref().map_or_else(|| bundle::left_out(&source, &prefixes), |r| Ok(bundle::omitted_parts(&source, &r.sums, &prefixes))) {
             Ok(hashes) => hashes,
             Err(e) => return say(fail(olo_kit::tr!("Finding Olo"), e, olo_kit::tr!("Check the network connection, then try again."))),
         }
@@ -449,7 +450,10 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
     };
 
     let what = stage();
-    let staging = bundle::cache_dir().join("unpacked");
+    let staging = match bundle::staging_dir(&bundle::cache_dir()) {
+        Ok(dir) => dir,
+        Err(e) => return say(fail(what, e, olo_kit::tr!("Make some room in your home folder, then try again."))),
+    };
     let tell_unpack = {
         let mut last = -1i64;
         let tell = tell.clone();
@@ -461,7 +465,7 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
             }
         }
     };
-    let olo = match bundle::unpack(&archives, &staging, &stop, Box::new(tell_unpack)) {
+    let olo = match bundle::unpack(&archives, &staging.path().join("unpacked"), &stop, Box::new(tell_unpack)) {
         Ok(o) => o,
         Err(_) if stopped() => return say(Event::Stopped),
         Err(e) => return say(fail(what, e, olo_kit::tr!("Try again: if the archive was damaged, it's downloaded again."))),
@@ -529,8 +533,7 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
     }
     if choices.boot_splash {
         let what = stage();
-        let theme = bundle::cache_dir().join("plymouth-theme");
-        let _ = std::fs::remove_dir_all(&theme);
+        let theme = staging.path().join("plymouth-theme");
         let made = std::process::Command::new(c.home.join(".local/bin/olo-app-server")).arg("--plymouth-theme").arg(&theme).status();
         match made {
             Ok(s) if s.success() => {}
@@ -547,8 +550,7 @@ pub fn install(choices: Choices, given: Option<String>, stop: Arc<AtomicBool>, t
         Ok(()) => say(Event::Note(olo_kit::tr!("Olo is your session from your next login.").into())),
         Err(e) => say(Event::Note(olo_kit::tr!("Olo couldn't be made your session ({}): choose it from the login screen's gear.", e))),
     }
-    let _ = std::fs::remove_dir_all(&staging);
-    if let Err(e) = placement.record_install(release.as_ref()) {
+    if let Err(e) = placement.record_install_skipping(release.as_ref(), &skip) {
         return say(fail(what, e, olo_kit::tr!("Make some room in your home folder, then try again.")));
     }
     say(Event::Done { version, restart });
