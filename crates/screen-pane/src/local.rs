@@ -1372,6 +1372,7 @@ impl ScreenSource for LocalScreenSource {
                             let texts = actions.iter().map(replay::search_text).collect();
                             on_event(HistoryEvent::Loaded {
                                 actions,
+                                first_action: 0,
                                 texts,
                                 reset: first || recovered || reset,
                                 index_reset: first || recovered || reset || index_replaced,

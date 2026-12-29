@@ -980,27 +980,27 @@ impl LastUsedDebouncer {
 /// Pin `pid` (reusing an existing still-alive `pidfd` when available) BEFORE
 /// verifying `check(pid)`, eliminating exit/PID-reuse races between discovery
 /// and `pidfd_open`.
-fn ensure_pinned(pid: i32, existing: &mut HashMap<i32, OwnedFd>, next: &mut HashMap<i32, OwnedFd>, check: impl FnOnce(i32) -> bool) -> bool {
-    if next.contains_key(&pid) {
-        return check(pid) && next.get(&pid).is_some_and(|fd| !pidfd_exited(fd));
+fn ensure_pinned(pid: i32, existing: &mut HashMap<i32, OwnedFd>, next: &mut HashMap<i32, OwnedFd>, check: impl FnOnce(i32) -> io::Result<bool>) -> io::Result<bool> {
+    if let Some(fd) = next.get(&pid) {
+        return Ok(check(pid)? && !pidfd_exited(fd));
     }
     if let Some(fd) = existing.remove(&pid) {
-        if !pidfd_exited(&fd) && check(pid) && !pidfd_exited(&fd) {
+        if !pidfd_exited(&fd) {
+            let verified = check(pid);
+            if pidfd_exited(&fd) || matches!(verified, Ok(false)) {
+                return Ok(false);
+            }
             next.insert(pid, fd);
-            return true;
+            return verified;
         }
-        return false;
     }
     match pin_live_pid(pid, check) {
         PinResult::Alive(fd) => {
             next.insert(pid, fd);
-            true
+            Ok(true)
         }
-        PinResult::Exited => false,
-        PinResult::Failed(e) => {
-            eprintln!("olo screen follow: pidfd_open({pid}): {e}");
-            false
-        }
+        PinResult::Exited => Ok(false),
+        PinResult::Failed(e) => Err(e),
     }
 }
 
@@ -1015,8 +1015,9 @@ fn scan_screens(
     action_cache: &mut HashMap<String, ActionMeta>,
     deferred_counts: &mut VecDeque<String>,
     mut scan_budget: u64,
-) -> (BTreeMap<String, HostScreen>, HashMap<i32, OwnedFd>) {
+) -> (BTreeMap<String, HostScreen>, HashMap<i32, OwnedFd>, HashSet<String>) {
     let mut running: HashMap<String, (PathBuf, RuntimeScreen)> = HashMap::new();
+    let mut unverified = HashSet::new();
     let mut next_pidfds: HashMap<i32, OwnedFd> = HashMap::new();
 
     for rt in runtime_dirs {
@@ -1032,8 +1033,16 @@ fn scan_screens(
                 continue;
             }
             let sname = rt_screen.name.clone();
-            if ensure_pinned(rt_screen.pid, existing_pidfds, &mut next_pidfds, |p| screen_pid_running(&sname, p)) {
-                running.insert(sname, (rt.clone(), rt_screen));
+            match ensure_pinned(rt_screen.pid, existing_pidfds, &mut next_pidfds, |p| screen_pid_running(&sname, p)) {
+                Ok(true) => {
+                    unverified.remove(&sname);
+                    running.insert(sname, (rt.clone(), rt_screen));
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("olo screen follow: couldn't verify screen {name}: {error}");
+                    unverified.insert(sname);
+                }
             }
         }
     }
@@ -1047,7 +1056,7 @@ fn scan_screens(
                 continue;
             }
             let Ok(name) = entry.file_name().into_string() else { continue };
-            if !valid_name(&name) {
+            if !valid_name(&name) || unverified.contains(&name) {
                 continue;
             }
             if let Ok(dir_fd) = open_verified_subdir(state_root, &name)
@@ -1098,13 +1107,18 @@ fn scan_screens(
 
         let screen = if let Some((rt, s)) = rt_entry {
             let controlled = match read_control_meta(rt, &name) {
-                Some((pid, expected_ticks)) => {
-                    let active = ensure_pinned(pid, existing_pidfds, &mut next_pidfds, |p| is_controller_pid_alive_with_ticks(p, expected_ticks));
-                    if !active {
-                        try_cleanup_stale_control(rt, &name);
+                Some((pid, expected_ticks)) => match ensure_pinned(pid, existing_pidfds, &mut next_pidfds, |p| Ok(is_controller_pid_alive_with_ticks(p, expected_ticks))) {
+                    Ok(active) => {
+                        if !active {
+                            try_cleanup_stale_control(rt, &name);
+                        }
+                        active
                     }
-                    active
-                }
+                    Err(error) => {
+                        eprintln!("olo screen follow: couldn't verify control of screen {name}: {error}");
+                        false
+                    }
+                },
                 None => false,
             };
             HostScreen {
@@ -1146,7 +1160,7 @@ fn scan_screens(
         out.insert(name, screen);
     }
 
-    (out, next_pidfds)
+    (out, next_pidfds, unverified)
 }
 
 /// Compare two [`HostScreen`] snapshots ignoring activity fields (`last_used`, `actions`).
@@ -1275,7 +1289,7 @@ fn follow_loop() -> i32 {
     let mut pidfds: HashMap<i32, OwnedFd> = HashMap::new();
     let mut action_cache: HashMap<String, ActionMeta> = HashMap::new();
     let mut deferred_counts: VecDeque<String> = VecDeque::new();
-    let (mut known, next_pidfds) = scan_screens(&runtime_dirs, &state_root, &mut pidfds, &mut action_cache, &mut deferred_counts, INITIAL_SCAN_BUDGET_BYTES);
+    let (mut known, next_pidfds, _) = scan_screens(&runtime_dirs, &state_root, &mut pidfds, &mut action_cache, &mut deferred_counts, INITIAL_SCAN_BUDGET_BYTES);
     pidfds = next_pidfds;
 
     let init_list: Vec<HostScreen> = known.values().cloned().collect();
@@ -1538,11 +1552,11 @@ fn follow_loop() -> i32 {
 
         // 7. Full screen rescan when structure/state/metadata changed.
         if need_screens {
-            let (now_screens, next_pidfds) = scan_screens(&runtime_dirs, &state_root, &mut pidfds, &mut action_cache, &mut deferred_counts, INITIAL_SCAN_BUDGET_BYTES);
+            let (now_screens, next_pidfds, unverified) = scan_screens(&runtime_dirs, &state_root, &mut pidfds, &mut action_cache, &mut deferred_counts, INITIAL_SCAN_BUDGET_BYTES);
             pidfds = next_pidfds;
 
             // Screens removed completely.
-            let gone: Vec<String> = known.keys().filter(|k| !now_screens.contains_key(*k)).cloned().collect();
+            let gone: Vec<String> = known.keys().filter(|k| !now_screens.contains_key(*k) && !unverified.contains(*k)).cloned().collect();
             for name in gone {
                 known.remove(&name);
                 action_cache.remove(&name);
@@ -1731,6 +1745,24 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_host_descriptor_cannot_publish_a_stopped_history() {
+        let scratch = tempfile::tempdir().unwrap();
+        let runtime = scratch.path().join("olo-screens");
+        let state = scratch.path().join("state");
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::create_dir_all(state.join("qa")).unwrap();
+        std::fs::write(state.join("qa/screen.json"), b"{}").unwrap();
+        let scan = || scan_screens(std::slice::from_ref(&runtime), &state, &mut HashMap::new(), &mut HashMap::new(), &mut VecDeque::new(), INITIAL_SCAN_BUDGET_BYTES).0;
+        for pid in [0, -1] {
+            let record = serde_json::json!({"name":"qa","pid":pid,"started":100,"width":800,"height":600,"olo_socket":"test.sock"});
+            std::fs::write(runtime.join("qa.json"), record.to_string()).unwrap();
+            assert!(!scan().contains_key("qa"));
+        }
+        std::fs::remove_file(runtime.join("qa.json")).unwrap();
+        assert_eq!(scan()["qa"].state, HostScreenState::Stopped);
+    }
+
+    #[test]
     fn safety_fix1_follow_uses_only_the_canonical_descriptor() {
         use std::os::unix::process::CommandExt as _;
         let scratch = tempfile::tempdir().unwrap();
@@ -1750,6 +1782,19 @@ mod tests {
             let copied = scan().contains_key("qa-settings");
             std::fs::rename(copy, runtime.join("qa-settings.json")).unwrap();
             assert_eq!((copied, scan().contains_key("qa-settings")), (false, true));
+
+            let state = scratch.path().join("state/qa-settings");
+            std::fs::create_dir_all(&state).unwrap();
+            let owner = ScreenOwner { session_id: "session".into(), block_id: "old".into(), ..Default::default() };
+            let unbound = serde_json::to_vec(&owner).unwrap();
+            std::fs::write(state.join("owner.json"), &unbound).unwrap();
+            assert_eq!(scan()["qa-settings"].owner, None);
+
+            // Older releases recorded the launch before they stored kernel start ticks.
+            let bound = ScreenOwner { block_id: "current".into(), screen_pid: Some(pid), screen_started: Some(12), ..owner };
+            std::fs::write(runtime.join("qa-settings.owner.json"), &unbound).unwrap();
+            std::fs::write(state.join("owner.json"), serde_json::to_vec(&bound).unwrap()).unwrap();
+            assert_eq!(scan()["qa-settings"].owner, Some(bound.pane()));
         });
         let _ = child.kill();
         let _ = child.wait();

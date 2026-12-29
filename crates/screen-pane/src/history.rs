@@ -759,9 +759,8 @@ pub(crate) fn has_screen_marker_in(root: &Path, name: &str) -> Result<bool, Stri
 /// dropped, pruned, cleared) or replaced.
 #[derive(Debug, Default)]
 pub struct Reader {
-    /// The file (its `(dev, ino)`) and how far into it was read: up to the end
-    /// of its last whole line.
-    inode: Option<(u64, u64)>,
+    /// The last file snapshot and the offset of its last complete line.
+    previous: Option<std::fs::Metadata>,
     offset: u64,
 }
 
@@ -779,116 +778,83 @@ impl Reader {
         self.more_checked_in(&root_dir(), name)
     }
 
+    fn reset(&mut self) -> (Vec<Action>, bool) {
+        self.offset = 0;
+        (Vec::new(), self.previous.take().is_some())
+    }
+
     pub(crate) fn more_in(&mut self, root: &Path, name: &str) -> (Vec<Action>, bool) {
-        let Ok(dfd) = open_screen_dir_fd(root, name) else {
-            let reset = self.inode.take().is_some();
-            self.offset = 0;
-            return (Vec::new(), reset);
-        };
-        let Ok(mut f) = openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0) else {
-            let reset = self.inode.take().is_some();
-            self.offset = 0;
-            return (Vec::new(), reset);
-        };
-        self.more_file(&mut f)
+        let Ok(dfd) = open_screen_dir_fd(root, name) else { return self.reset() };
+        let Ok(mut f) = openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0) else { return self.reset() };
+        self.more_file(&mut f, false).unwrap_or_else(|_| self.reset())
     }
 
     pub(crate) fn more_checked_in(&mut self, root: &Path, name: &str) -> Result<(Vec<Action>, bool), String> {
         let dfd = match open_screen_dir_fd(root, name) {
             Ok(fd) => fd,
-            Err(e) if e.contains("No such file") => {
-                let reset = self.inode.take().is_some();
-                self.offset = 0;
-                return Ok((Vec::new(), reset));
-            }
+            Err(e) if e.contains("No such file") => return Ok(self.reset()),
             Err(_) => {
-                self.inode = None;
-                self.offset = 0;
+                self.reset();
                 return Err("Couldn’t read this screen’s history.".to_owned());
             }
         };
         let mut f = match openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0) {
             Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let reset = self.inode.take().is_some();
-                self.offset = 0;
-                return Ok((Vec::new(), reset));
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(self.reset()),
             Err(_) => {
-                self.inode = None;
-                self.offset = 0;
+                self.reset();
                 return Err("Couldn’t read this screen’s history.".to_owned());
             }
         };
-        self.more_file_checked(&mut f)
+        // Recovery replaces the visible history, so it needs every earlier
+        // row even when a repair removed only a corrupt append.
+        self.more_file(&mut f, true).inspect_err(|_| {
+            self.reset();
+        })
     }
 
-    fn more_file_checked(&mut self, f: &mut File) -> Result<(Vec<Action>, bool), String> {
-        let meta = f.metadata().map_err(|_| "Couldn’t read this screen’s history.".to_owned())?;
-        if !meta.file_type().is_file() {
+    fn more_file(&mut self, f: &mut File, checked: bool) -> Result<(Vec<Action>, bool), String> {
+        let problem = |_| "Couldn’t read this screen’s history.".to_owned();
+        let meta = f.metadata().map_err(problem)?;
+        if !meta.is_file() || meta.len() > MAX_BYTES * 2 {
             return Err("Couldn’t read this screen’s history.".to_owned());
         }
-        let id = (meta.dev(), meta.ino());
-        let reset = self.inode != Some(id) || meta.len() < self.offset;
-        if reset {
-            self.inode = Some(id);
-            self.offset = 0;
-        }
+        let reset = olo_screen_codec::history_files::action_log_replaced(self.previous.as_ref(), &meta);
+        let offset = if reset { 0 } else { self.offset };
         let mut text = Vec::new();
-        let max_read = (MAX_BYTES * 2).saturating_sub(self.offset);
-        if meta.len() > self.offset && max_read > 0 {
-            f.seek(SeekFrom::Start(self.offset)).map_err(|_| "Couldn’t read this screen’s history.".to_owned())?;
-            f.take(max_read).read_to_end(&mut text).map_err(|_| "Couldn’t read this screen’s history.".to_owned())?;
+        if meta.len() > offset {
+            f.seek(SeekFrom::Start(offset)).map_err(problem)?;
+            (&mut *f).take(meta.len() - offset).read_to_end(&mut text).map_err(problem)?;
+            if f.metadata().map_err(problem)?.len() > MAX_BYTES * 2 {
+                return Err("Couldn’t read this screen’s history.".to_owned());
+            }
         }
+        // A line still being written waits for the next read.
         let whole = text.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let corrupt = |_| "This screen’s history log is corrupt and couldn’t be read.".to_owned();
         let mut actions = Vec::new();
         for line in text[..whole].split(|&b| b == b'\n') {
-            if let Some(action) = action_from_line(line).map_err(corrupt)? {
-                actions.push(action);
+            match action_from_line(line) {
+                Ok(Some(action)) => actions.push(action),
+                Err(e) if checked => return Err(corrupt(e)),
+                _ => {}
             }
         }
-        // Validate a first row without its trailing newline before waiting for more.
-        if whole == 0 && self.offset == 0 {
+        if checked && whole == 0 && offset == 0 {
             action_from_line(&text).map_err(corrupt)?;
         }
-        self.offset += whole as u64;
+        self.previous = Some(meta);
+        self.offset = offset + whole as u64;
         Ok((actions, reset))
-    }
-
-    /// What is new in an already-verified regular `actions.jsonl` file.
-    fn more_file(&mut self, f: &mut File) -> (Vec<Action>, bool) {
-        let Ok(meta) = f.metadata() else { return (Vec::new(), false) };
-        if !meta.file_type().is_file() {
-            return (Vec::new(), false);
-        }
-        let id = (meta.dev(), meta.ino());
-        let reset = self.inode != Some(id) || meta.len() < self.offset;
-        if reset {
-            self.inode = Some(id);
-            self.offset = 0;
-        }
-        let mut text = Vec::new();
-        let max_read = (MAX_BYTES * 2).saturating_sub(self.offset);
-        if meta.len() > self.offset && max_read > 0 && f.seek(SeekFrom::Start(self.offset)).is_ok() {
-            let _ = f.take(max_read).read_to_end(&mut text);
-        }
-        // Only whole lines: one being written is read the next time.
-        let whole = text.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
-        self.offset += whole as u64;
-        let actions = text[..whole].split(|&b| b == b'\n').filter_map(|line| action_from_line(line).ok().flatten()).collect();
-        (actions, reset)
     }
 
     #[cfg(test)]
     fn more_from(&mut self, path: &Path) -> (Vec<Action>, bool) {
         use std::os::unix::fs::OpenOptionsExt as _;
         let Ok(mut f) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path) else {
-            let reset = self.inode.take().is_some();
-            self.offset = 0;
-            return (Vec::new(), reset);
+            return self.reset();
         };
-        self.more_file(&mut f)
+        self.more_file(&mut f, false).unwrap_or_else(|_| self.reset())
     }
 }
 
@@ -977,7 +943,7 @@ pub fn prune(max_age: Option<u64>, held_name: &str, recording: Option<&olo_scree
         let Ok(_actions) = olo_screen_codec::history_files::lock_actions(dfd.as_fd(), false) else { continue };
         let Ok(sdir) = screen_dir_in(&root, &name) else { continue };
         let Ok(all) = read_actions_for_retention(&dfd) else { continue };
-        let keep: Vec<&Action> = all.iter().filter(|a| a.at >= cutoff).collect();
+        let keep: Vec<&Action> = all.iter().filter(|a| a.at.saturating_add(a.ms) >= cutoff).collect();
         if keep.len() != all.len() && replace_actions(&dfd, ".actions-prune", keep.iter().copied()).is_err() {
             continue;
         }
@@ -1177,7 +1143,12 @@ mod tests {
         let missing = seed("missing");
         let empty = seed("empty");
         std::fs::write(&empty, []).unwrap();
+        let crossing = seed("crossing");
+        let crossing_line = action_line(&act(now - 86_430_000, 90_000, "run", &[], None)).unwrap();
+        std::fs::write(&crossing, format!("{expired}\n{crossing_line}\n")).unwrap();
         prune(Some(86_400_000), "caller", None);
+        assert_eq!(last_used_fast("crossing"), Some(now - 86_340_000));
+        assert_eq!(read("crossing").len(), 1);
         let retained = |path: &Path| olo_screen_codec::olof::index_dir(path.parent().unwrap()).len() == 1;
         let cases = [
             (std::fs::symlink_metadata(&fifo).is_ok(), retained(&fifo)),
@@ -1829,6 +1800,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rewrite_of_the_same_length_replaces_the_previous_actions() {
+        let folder = crate::test_dir::new("history-rewritten-");
+        let root = folder.path();
+        std::fs::create_dir(root.join("qa")).unwrap();
+        let path = root.join("qa/actions.jsonl");
+        let mut checked = Reader::default();
+        let mut plain = Reader::default();
+        for (at, kind) in [(10, "move"), (11, "type")] {
+            let row = act(at, 1, kind, &[], None);
+            std::fs::write(&path, format!("{}\n", action_line(&row).unwrap())).unwrap();
+            File::open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();
+            assert_eq!(checked.more_checked_in(root, "qa").unwrap(), (vec![row.clone()], true));
+            assert_eq!(plain.more_in(root, "qa"), (vec![row], true));
+            assert_eq!(checked.more_checked_in(root, "qa").unwrap(), (Vec::new(), false));
+        }
+    }
+
+    #[test]
     fn action_log_host_export_rejects_the_whole_file_over_the_limit() {
         let folder = crate::test_dir::new("history-total-limit-");
         std::fs::create_dir(folder.path().join("qa")).unwrap();
@@ -1840,6 +1829,8 @@ mod tests {
         for contents in [format!("{giant}\n{click}\n{scroll}\n"), format!("{nine}\n{nine}\n{click}\n")] {
             std::fs::write(&path, contents).unwrap();
             assert!(read_in(folder.path(), "qa").is_empty());
+            assert!(Reader::default().more_checked_in(folder.path(), "qa").is_err());
+            assert!(Reader::default().more_in(folder.path(), "qa").0.is_empty());
         }
         std::fs::write(&path, format!("{click}\n{scroll}\n")).unwrap();
         let all = read_in(folder.path(), "qa");
@@ -1959,5 +1950,13 @@ mod tests {
         assert!(reset, "recovery after unreadability/corruption must emit reset = true");
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].kind, "click");
+
+        // A repair that removes only a corrupt append must restore the earlier rows too.
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log_path).unwrap();
+        let len = file.metadata().unwrap().len();
+        file.write_all(b"{broken\n").unwrap();
+        assert!(reader.more_checked_in(scratch, "qa").is_err());
+        file.set_len(len).unwrap();
+        assert_eq!(reader.more_checked_in(scratch, "qa").unwrap(), (recovered, true));
     }
 }

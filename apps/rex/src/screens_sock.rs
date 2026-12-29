@@ -15,7 +15,7 @@
 //! [`olo_screen_pane::rex_sock`] and [`olo_screen_pane::paths`].
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::CString,
     future::Future,
     io::{self, Read as _, Write as _},
@@ -113,11 +113,11 @@ const OLD_HELPER_REASON: &str = "This host’s Olo helper needs an update before
 const OLD_OLO_CONTROL_REASON: &str = "Update Olo on this host to take control.";
 const TOO_MANY_SCREENS_REASON: &str = "Host reported more screens than Rex can publish.";
 
-/// Commands on a desktop screen that update `NAME.owner.json` when driven by a
-/// Rex pane (matches `crates/rex-link/src/screens.rs::OWNER_ACTIONS` and
-/// `crates/screen-pane/src/history.rs::ACTIONS`).
+/// Commands that update `NAME.owner.json` when a Rex pane drives a desktop screen.
+/// Keep these in step with `olo-screen`'s direct owner updates.
 const DESKTOP_OWNER_ACTIONS: &[&str] = &[
     "run",
+    "browser",
     "take",
     "give",
     "click",
@@ -821,8 +821,20 @@ fn read_owner_file_checked_at(dir_fd: &OwnedFd, file_name: &str) -> io::Result<O
     Ok(Some(owner))
 }
 
-fn read_desktop_runtime_screen_at(rt_fd: &OwnedFd, name: &str) -> Option<DesktopRuntimeScreen> {
-    read_desktop_runtime_screen_checked_at(rt_fd, name).ok().flatten()
+fn inspect_desktop_session(rt_dir: &Path, rt_fd: &OwnedFd, name: &str) -> io::Result<Option<DesktopRuntimeScreen>> {
+    let screen = match read_desktop_runtime_screen_checked_at(rt_fd, name) {
+        Ok(Some(screen)) => screen,
+        Ok(None) => return Ok(None),
+        Err(_) if name.ends_with("-settings") && read_bounded_regular_at(rt_fd, &format!("{name}.json"), 256 * 1024).is_some_and(|bytes| olo_screen_pane::screens::legacy_settings(&bytes)) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    match screen_session_presence_in(rt_dir, screen.pid, name, screen.start_ticks) {
+        SessionPresence::Running => Ok(Some(screen)),
+        SessionPresence::Gone => Ok(None),
+        SessionPresence::Unverified => Err(io::Error::other("couldn't verify the screen's session")),
+    }
 }
 
 fn read_desktop_runtime_screen_checked_at(rt_fd: &OwnedFd, name: &str) -> io::Result<Option<DesktopRuntimeScreen>> {
@@ -864,18 +876,7 @@ fn owner_matches_desktop_gen(owner: &ScreenOwner, generation: &DesktopScreenGen)
 }
 
 fn owner_matches_running(owner: &ScreenOwner, s: &DesktopRuntimeScreen) -> bool {
-    if owner.screen_pid.is_some_and(|p| p != s.pid) {
-        return false;
-    }
-    if owner.screen_started.is_some_and(|st| st != s.started) {
-        return false;
-    }
-    if let Some(expected_ticks) = owner.screen_start_ticks
-        && desktop_proc_start_ticks(s.pid).is_some_and(|actual| actual != expected_ticks)
-    {
-        return false;
-    }
-    true
+    owner.screen_pid == Some(s.pid) && owner.screen_started == Some(s.started) && owner.screen_start_ticks.is_none_or(|ticks| desktop_proc_start_ticks(s.pid) == Some(ticks))
 }
 
 /// Observe the target before executing a bridged `olo-screen` command.
@@ -1217,11 +1218,17 @@ fn read_single_desktop_owner(rt_fd: Option<&OwnedFd>, state_root_fd: Option<&Own
     }
 }
 
+#[derive(Default)]
+struct DesktopSessions {
+    running: HashMap<String, DesktopRuntimeScreen>,
+    unverified: HashSet<String>,
+}
+
 /// Scan running desktop screen descriptors in `rt_dir` (verified with `listed_in`
 /// + `start_ticks`, bounded to `MAX_SCREENS_PER_HOST`).
-fn scan_running_desktop_screens(rt_dir: &Path, rt_fd: Option<&OwnedFd>, own: Option<&str>) -> HashMap<String, DesktopRuntimeScreen> {
-    let mut running: HashMap<String, DesktopRuntimeScreen> = HashMap::new();
-    let (Some(rfd), Ok(rd)) = (rt_fd, std::fs::read_dir(rt_dir)) else { return running };
+fn scan_running_desktop_screens(rt_dir: &Path, rt_fd: Option<&OwnedFd>, own: Option<&str>) -> DesktopSessions {
+    let mut sessions = DesktopSessions::default();
+    let (Some(rfd), Ok(rd)) = (rt_fd, std::fs::read_dir(rt_dir)) else { return sessions };
     let mut truncated = false;
     for (scanned, entry) in rd.flatten().enumerate() {
         if scanned >= MAX_DESKTOP_DIR_SCAN {
@@ -1233,25 +1240,31 @@ fn scan_running_desktop_screens(rt_dir: &Path, rt_fd: Option<&OwnedFd>, own: Opt
         if own == Some(name) || rex_sock::validate_screen_name(name).is_err() {
             continue;
         }
-        if let Some(s) = read_desktop_runtime_screen_at(rfd, name)
-            && olo_screen_pane::screens::is_screen_session_alive_in(rt_dir, s.pid, name, s.start_ticks)
-        {
-            if running.len() >= MAX_SCREENS_PER_HOST {
-                truncated = true;
-                break;
+        match inspect_desktop_session(rt_dir, rfd, name) {
+            Ok(Some(s)) => {
+                if sessions.running.len() >= MAX_SCREENS_PER_HOST {
+                    truncated = true;
+                    break;
+                }
+                sessions.running.insert(name.to_owned(), s);
             }
-            running.insert(name.to_owned(), s);
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(name, %error, "Rex couldn't verify this desktop screen");
+                sessions.unverified.insert(name.to_owned());
+            }
         }
     }
     if truncated {
         tracing::warn!("Rex desktop runtime screens scan truncated at cap ({MAX_SCREENS_PER_HOST})");
     }
-    running
+    sessions
 }
 
 /// Scan desktop screen owner records using a pre-captured `running` snapshot
 /// (Neon #4.3: ensures `cur_screens` and `cur_start_ticks` come from one `rt_dir` scan).
-fn load_desktop_owners_with_running(rt_fd: Option<&OwnedFd>, state_root: &Path, state_root_fd: Option<&OwnedFd>, running: &HashMap<String, DesktopRuntimeScreen>) -> HashMap<String, ScreenOwner> {
+fn load_desktop_owners_with_running(rt_fd: Option<&OwnedFd>, state_root: &Path, state_root_fd: Option<&OwnedFd>, sessions: &DesktopSessions) -> HashMap<String, ScreenOwner> {
+    let running = &sessions.running;
     let mut out = HashMap::new();
     // 1. Always inspect all running screens first.
     for (name, rt) in running {
@@ -1272,7 +1285,7 @@ fn load_desktop_owners_with_running(rt_fd: Option<&OwnedFd>, state_root: &Path, 
                 continue;
             }
             let Ok(name) = entry.file_name().into_string() else { continue };
-            if running.contains_key(&name) || rex_sock::validate_screen_name(&name).is_err() {
+            if running.contains_key(&name) || sessions.unverified.contains(&name) || rex_sock::validate_screen_name(&name).is_err() {
                 continue;
             }
             if out.len() >= MAX_SCREENS_PER_HOST {
@@ -1416,16 +1429,17 @@ fn load_desktop_screens_with_running(
     rt_dir: &Path,
     state_root: &Path,
     state_root_fd: Option<&OwnedFd>,
-    running: &HashMap<String, DesktopRuntimeScreen>,
+    sessions: &DesktopSessions,
     owners: &HashMap<String, ScreenOwner>,
     own: Option<&str>,
 ) -> Vec<RexScreen> {
+    let running = &sessions.running;
     // Priority order (Astra #18, #23):
     // 1. Running screens (always included first so stopped histories can never displace them).
     // 2. Owned stopped screens.
     // 3. Verified non-archived standalone stopped screens (for open-pane/restore continuity).
     let mut selected: Vec<String> = Vec::with_capacity(running.len().min(MAX_SCREENS_PER_HOST));
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen = sessions.unverified.clone();
     let mut running_names: Vec<String> = running.keys().cloned().collect();
     running_names.sort();
     for name in running_names {
@@ -2369,6 +2383,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
         let mut cur_owners: HashMap<String, ScreenOwner> = HashMap::new();
         let mut cur_screens: HashMap<String, RexScreen> = HashMap::new();
         let mut cur_start_ticks: HashMap<String, Option<u64>> = HashMap::new();
+        let mut unverified = HashSet::new();
         let mut watched_pids: HashMap<(i32, String), tokio::task::AbortHandle> = HashMap::new();
         let own = std::env::var("OLO_SCREEN").ok();
         loop {
@@ -2396,11 +2411,11 @@ pub(crate) fn watch_desktop_screen_owners_in(
                 let s = state_scan.clone();
                 let watch_io = watch_bg.clone();
                 let own_c = own.clone();
-                let batch_for_publish = batch_names.clone();
+                let mut batch_for_publish = Vec::new();
 
                 enum ScanResult {
-                    Full { owners: HashMap<String, ScreenOwner>, screens: HashMap<String, RexScreen>, ticks: HashMap<String, Option<u64>>, paths: Vec<PathBuf> },
-                    Delta(Vec<DesktopDeltaEntry>),
+                    Full { owners: HashMap<String, ScreenOwner>, screens: HashMap<String, RexScreen>, ticks: HashMap<String, Option<u64>>, paths: Vec<PathBuf>, unknown: HashSet<String> },
+                    Delta(Vec<DesktopDeltaEntry>, HashSet<String>),
                 }
 
                 let Ok(scan_res) = tokio::task::spawn_blocking(move || {
@@ -2410,37 +2425,42 @@ pub(crate) fn watch_desktop_screen_owners_in(
                         // Neon #4.3 & Astra #15: ONE `rt_dir` snapshot feeds watch paths,
                         // owners, screens, and `cur_start_ticks` atomically.
                         let running_rt = scan_running_desktop_screens(&r, rt_fd.as_ref(), own_c.as_deref());
-                        let paths = desktop_owner_watch_paths_with_running(&r, &s, state_root_fd.as_ref(), &running_rt);
+                        let paths = desktop_owner_watch_paths_with_running(&r, &s, state_root_fd.as_ref(), &running_rt.running);
                         let owners = load_desktop_owners_with_running(rt_fd.as_ref(), &s, state_root_fd.as_ref(), &running_rt);
                         let screens_vec = load_desktop_screens_with_running(&r, &s, state_root_fd.as_ref(), &running_rt, &owners, own_c.as_deref());
                         let mut smap = HashMap::with_capacity(screens_vec.len());
-                        let mut tmap = HashMap::with_capacity(running_rt.len());
-                        for (n, rt_s) in &running_rt {
+                        let mut tmap = HashMap::with_capacity(running_rt.running.len());
+                        for (n, rt_s) in &running_rt.running {
                             tmap.insert(n.clone(), rt_s.start_ticks);
                         }
                         for sc in screens_vec {
                             smap.insert(sc.name.clone(), sc);
                         }
-                        ScanResult::Full { owners, screens: smap, ticks: tmap, paths }
+                        ScanResult::Full { owners, screens: smap, ticks: tmap, paths, unknown: running_rt.unverified }
                     } else {
                         // Astra #15: incremental blocking I/O inspects ONLY `batch_names`
                         // without cloning the 1024-entry inventory maps!
                         let mut deltas = Vec::with_capacity(batch_names.len());
+                        let mut unknown = HashSet::new();
                         for name in batch_names {
                             if own_c.as_deref() == Some(name.as_str()) {
                                 continue;
                             }
                             let sub_exists = state_root_fd.as_ref().is_some_and(|sr| open_verified_subdir_at(sr, &name, false).is_ok());
-                            let rt_screen = rt_fd
-                                .as_ref()
-                                .and_then(|rfd| read_desktop_runtime_screen_at(rfd, &name))
-                                .filter(|rt_s| olo_screen_pane::screens::is_screen_session_alive_in(&r, rt_s.pid, &name, rt_s.start_ticks));
+                            let rt_screen = match rt_fd.as_ref().map_or(Ok(None), |fd| inspect_desktop_session(&r, fd, &name)) {
+                                Ok(screen) => screen,
+                                Err(error) => {
+                                    tracing::warn!(name, %error, "Rex couldn't verify this desktop screen");
+                                    unknown.insert(name);
+                                    continue;
+                                }
+                            };
                             let start_ticks = rt_screen.as_ref().map(|rt_s| rt_s.start_ticks);
                             let owner = read_single_desktop_owner(rt_fd.as_ref(), state_root_fd.as_ref(), rt_screen.as_ref(), &name);
                             let screen = load_single_desktop_screen(&r, &s, state_root_fd.as_ref(), rt_screen.as_ref(), owner.as_ref(), &name);
                             deltas.push(DesktopDeltaEntry { name, owner, screen, start_ticks, sub_exists });
                         }
-                        ScanResult::Delta(deltas)
+                        ScanResult::Delta(deltas, unknown)
                     }
                 })
                 .await
@@ -2451,7 +2471,23 @@ pub(crate) fn watch_desktop_screen_owners_in(
                     break;
                 }
                 match scan_res {
-                    ScanResult::Full { owners, screens, ticks, paths } => {
+                    ScanResult::Full { mut owners, mut screens, mut ticks, paths, unknown } => {
+                        // A session replacing its executable can briefly hide its identity.
+                        // Keep the last verified row until the next observation.
+                        unverified = unknown;
+                        for name in &unverified {
+                            if screens.len() < MAX_SCREENS_PER_HOST
+                                && let Some(screen) = cur_screens.remove(name)
+                            {
+                                screens.insert(name.clone(), screen);
+                                if let Some(owner) = cur_owners.remove(name) {
+                                    owners.insert(name.clone(), owner);
+                                }
+                                if let Some(start) = cur_start_ticks.remove(name) {
+                                    ticks.insert(name.clone(), start);
+                                }
+                            }
+                        }
                         if paths != tracked_paths {
                             tracked_paths = paths;
                             if let Some(w) = watch_io.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -2462,7 +2498,12 @@ pub(crate) fn watch_desktop_screen_owners_in(
                         cur_screens = screens;
                         cur_start_ticks = ticks;
                     }
-                    ScanResult::Delta(deltas) => {
+                    ScanResult::Delta(deltas, unknown) => {
+                        unverified.extend(unknown);
+                        for delta in &deltas {
+                            unverified.remove(&delta.name);
+                            batch_for_publish.push(delta.name.clone());
+                        }
                         let paths_changed = apply_desktop_incremental_delta(&state_scan, deltas, &mut cur_owners, &mut cur_screens, &mut cur_start_ticks, &mut tracked_paths, MAX_SCREENS_PER_HOST);
                         if paths_changed && let Some(w) = watch_io.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                             w.set(tracked_paths.clone());
@@ -2496,7 +2537,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
                     }
                     match open_screen_pidfd(pid) {
                         PidfdOpen::Opened(afd) => {
-                            if !olo_screen_pane::screens::is_screen_session_alive_in(&rt_scan, pid, &name, start_ticks) {
+                            if screen_session_presence_in(&rt_scan, pid, &name, start_ticks) == SessionPresence::Gone {
                                 drop(afd);
                                 exited_names.push(name);
                                 continue;
@@ -2564,8 +2605,8 @@ pub(crate) fn watch_desktop_screen_owners_in(
                         st.desktop_screens = next_screens;
                         diff = true;
                     }
-                    if !st.desktop_screens_loaded {
-                        st.desktop_screens_loaded = true;
+                    if st.desktop_screens_loaded != unverified.is_empty() {
+                        st.desktop_screens_loaded = unverified.is_empty();
                         diff = true;
                     }
                     if diff {
@@ -6038,6 +6079,24 @@ mod tests {
     }
 
     #[test]
+    fn a_bridged_browser_launch_records_the_pane_that_drove_the_screen() {
+        let scratch = scratch_dir();
+        let rt_dir = scratch.path().join("olo-screens");
+        let state_root = scratch.path().join("state");
+        std::fs::create_dir(&rt_dir).unwrap();
+        let child = FixtureChild::new(&rt_dir, "olo-session", "qa");
+        std::fs::write(rt_dir.join("qa.json"), serde_json::json!({"name":"qa", "pid":child.pid(), "started":2000}).to_string()).unwrap();
+        let args = ["browser", "qa", "--engine", "chrome", "about:blank"].map(String::from);
+        let name = target_name_for_bridge_args(&args).unwrap();
+        let before = snapshot_desktop_screen_gen_in(&rt_dir, &state_root, &name);
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &args, "", before);
+        let owners = load_desktop_owners_in(&rt_dir, &state_root);
+        assert_eq!(owners["qa"].block_id, "pane");
+        assert_eq!(owners["qa"].screen_pid, Some(child.pid()));
+    }
+
+    #[test]
     fn ownership_followup_late_mutations_cannot_claim_a_replacement() {
         let scratch = scratch_dir();
         let rt_dir = scratch.path().join("olo-screens");
@@ -6380,6 +6439,7 @@ mod tests {
         let mutate =
             || record_bridge_screen_outcome_in(&rt_dir, &state_root, &state, "local", Some("session"), Some("pane"), &["click".into(), "qa".into()], "", DesktopScreenBefore::Running(generation));
         std::fs::write(&state_owner, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(!load_desktop_owners_in(&rt_dir, &state_root).contains_key("qa"));
         mutate();
         let legacy_refused = state.lock().unwrap().desktop_screen_owners.get("qa").unwrap().started_by.is_none();
         let exact = ScreenOwner {
@@ -6392,6 +6452,7 @@ mod tests {
         };
         std::fs::write(&runtime_owner, serde_json::to_vec(&legacy).unwrap()).unwrap();
         std::fs::write(&state_owner, serde_json::to_vec(&exact).unwrap()).unwrap();
+        assert_eq!(load_desktop_owners_in(&rt_dir, &state_root)["qa"].block_id, "current");
         mutate();
         let exact_inherited = state.lock().unwrap().desktop_screen_owners.get("qa").unwrap().started_by.as_ref().is_some_and(|starter| starter.block_id == "starter");
         assert_eq!((legacy_refused, exact_inherited), (true, true));
@@ -6411,7 +6472,7 @@ mod tests {
             std::fs::write(runtime.join("qa-settings.json"), payload.to_string()).unwrap();
             let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
             let running = scan_running_desktop_screens(&runtime, Some(&rt_fd), None);
-            assert_eq!(running.get("qa-settings").and_then(|screen| screen.launch_token), Some(token));
+            assert_eq!(running.running.get("qa-settings").and_then(|screen| screen.launch_token), Some(token));
         });
         let _ = child.kill();
         let _ = child.wait();
@@ -9407,6 +9468,27 @@ mod tests {
         let err = svc.stop_screen_for_host_instance_expected("dev", id, "qa", Some(1000), Some(2000)).await.unwrap_err();
         assert!(err.contains("Update Olo"), "legacy host without stop-expected must be refused, got: {err}");
         svc.shutdown();
+    }
+
+    #[test]
+    fn a_damaged_desktop_descriptor_cannot_publish_a_stopped_history() {
+        let scratch = scratch_dir();
+        let runtime = scratch.path().join("olo-screens");
+        let state = scratch.path().join("state");
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::create_dir_all(state.join("qa")).unwrap();
+        std::fs::write(state.join("qa/screen.json"), b"{}").unwrap();
+        std::fs::write(state.join("qa/owner.json"), br#"{"session_id":"s1","block_id":"b1"}"#).unwrap();
+        for pid in [0, -1] {
+            std::fs::write(runtime.join("qa.json"), serde_json::json!({"name":"qa","pid":pid,"started":100}).to_string()).unwrap();
+            let owners = load_desktop_owners_in(&runtime, &state);
+            assert!(load_desktop_screens_in(&runtime, &state, &owners).is_empty());
+            assert!(owners.is_empty());
+        }
+        std::fs::remove_file(runtime.join("qa.json")).unwrap();
+        let owners = load_desktop_owners_in(&runtime, &state);
+        assert_eq!(load_desktop_screens_in(&runtime, &state, &owners)[0].state, HostScreenState::Stopped);
+        assert_eq!(owners["qa"].block_id, "b1");
     }
 
     #[test]

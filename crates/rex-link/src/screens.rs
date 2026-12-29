@@ -1311,8 +1311,12 @@ fn environ_cut(pid: i32) -> String {
 
 /// Whether process `pid` is alive (not zombie), runs `olo-session` /
 /// `tabula-session`, and carries its screen name in its environment.
-pub(crate) fn screen_pid_running(name: &str, pid: i32) -> bool {
-    screen_presence(name, pid) == ScreenPresence::Running
+pub(crate) fn screen_pid_running(name: &str, pid: i32) -> io::Result<bool> {
+    match screen_presence(name, pid) {
+        ScreenPresence::Running => Ok(true),
+        ScreenPresence::Gone => Ok(false),
+        ScreenPresence::Unknown(reason) => Err(io::Error::other(reason)),
+    }
 }
 
 /// Pin a session or one of its processes. Report a reaped leader as
@@ -1361,15 +1365,14 @@ pub(crate) enum PinResult {
 /// Pin `pid` via `pidfd_open` BEFORE validating `check(pid)`, then verify the
 /// pinned process is still alive after validation (eliminating exit/PID-reuse
 /// TOCTOU races).
-pub(crate) fn pin_live_pid(pid: i32, check: impl FnOnce(i32) -> bool) -> PinResult {
+pub(crate) fn pin_live_pid(pid: i32, check: impl FnOnce(i32) -> io::Result<bool>) -> PinResult {
     match pidfd_open_result(pid) {
-        Ok(fd) => {
-            if check(pid) && !pidfd_exited(&fd) {
-                PinResult::Alive(fd)
-            } else {
-                PinResult::Exited
-            }
-        }
+        Ok(fd) => match check(pid) {
+            _ if pidfd_exited(&fd) => PinResult::Exited,
+            Ok(true) => PinResult::Alive(fd),
+            Ok(false) => PinResult::Exited,
+            Err(error) => PinResult::Failed(error),
+        },
         Err(e) if e.raw_os_error() == Some(libc::ESRCH) => PinResult::Exited,
         Err(e) => PinResult::Failed(e),
     }
@@ -1377,18 +1380,25 @@ pub(crate) fn pin_live_pid(pid: i32, check: impl FnOnce(i32) -> bool) -> PinResu
 
 /// Find a currently running screen `name`, its runtime directory, and a pinned
 /// `pidfd` for its original session process within `rt_dirs`.
-pub(crate) fn find_running_screen_pinned_in(rt_dirs: &[PathBuf], name: &str) -> Option<(PathBuf, RuntimeScreen, OwnedFd)> {
+pub(crate) fn find_running_screen_pinned_in(rt_dirs: &[PathBuf], name: &str) -> io::Result<Option<(PathBuf, RuntimeScreen, OwnedFd)>> {
     for rt in rt_dirs {
         let path = rt.join(format!("{name}.json"));
-        if let Some(screen) = read_runtime_screen(&path)
-            && screen.name == name
-            && screen.pid > 0
-            && let PinResult::Alive(pidfd) = pin_live_pid(screen.pid, |p| screen_pid_running(name, p))
-        {
-            return Some((rt.clone(), screen, pidfd));
+        let Some(screen) = read_runtime_screen(&path) else {
+            if path.try_exists()? || path.is_symlink() {
+                return Err(io::Error::other(format!("couldn't read {}", path.display())));
+            }
+            continue;
+        };
+        if screen.name != name {
+            return Err(io::Error::other(format!("wrong screen name in {}", path.display())));
+        }
+        match pin_live_pid(screen.pid, |p| screen_pid_running(name, p)) {
+            PinResult::Alive(pidfd) => return Ok(Some((rt.clone(), screen, pidfd))),
+            PinResult::Failed(error) => return Err(error),
+            PinResult::Exited => {}
         }
     }
-    None
+    Ok(None)
 }
 
 /// Find a currently running screen `name` using the single fallible runtime
@@ -1396,7 +1406,7 @@ pub(crate) fn find_running_screen_pinned_in(rt_dirs: &[PathBuf], name: &str) -> 
 /// falling back to a symlink path).
 pub(crate) fn find_running_screen_pinned_checked(name: &str) -> io::Result<Option<(PathBuf, RuntimeScreen, OwnedFd)>> {
     let candidates = screens_runtime_dir_candidates_checked()?;
-    Ok(find_running_screen_pinned_in(&candidates, name))
+    find_running_screen_pinned_in(&candidates, name)
 }
 
 /// Whether `exe` (resolved from `/proc/PID/exe`) is an Olo viewer or Rex
@@ -1671,23 +1681,10 @@ fn read_owner_file(path: &Path) -> Option<ScreenOwner> {
     (!owner.block_id.is_empty()).then_some(owner)
 }
 
-/// True when `owner` is unbound (legacy record) or matches the running screen
-/// session's `(pid, started, start_ticks)` identity (Finding 54).
+/// Older owners without a launch identity still describe a stopped history.
+/// A running screen needs its own matching launch.
 pub(crate) fn owner_matches_running(owner: &ScreenOwner, s: &RuntimeScreen) -> bool {
-    if owner.screen_pid.is_some_and(|p| p != s.pid) {
-        return false;
-    }
-    if let Some(st) = owner.screen_started
-        && s.started != Some(st)
-    {
-        return false;
-    }
-    if let Some(expected_ticks) = owner.screen_start_ticks
-        && proc_start_ticks(s.pid).is_some_and(|actual| actual != expected_ticks)
-    {
-        return false;
-    }
-    true
+    owner.screen_pid == Some(s.pid) && s.started.is_some() && owner.screen_started == s.started && owner.screen_start_ticks.is_none_or(|ticks| proc_start_ticks(s.pid) == Some(ticks))
 }
 
 /// Read `NAME.owner.json` for a RUNNING screen `s`, discarding stale records
@@ -2210,11 +2207,10 @@ fn check_expected_started_state(name: &str, verb: GuardedVerb, expected: Expecte
 /// `--expected-last-used` (`Some(0)` matches observed empty history).
 fn check_expected_last_used(name: &str, expected_lu: Option<u64>, actual: Option<u64>) -> Result<(), GuardedError> {
     if let Some(exp_lu) = expected_lu {
-        let actual = actual.unwrap_or(0);
-        if actual > exp_lu {
+        if actual.is_some_and(|at| exp_lu == 0 || at > exp_lu) {
             return Err(GuardedError::Stale(format!("{name} has newer activity since you asked")));
         }
-        if actual < exp_lu {
+        if exp_lu != 0 && actual != Some(exp_lu) {
             return Err(GuardedError::Stale(format!("{name}'s activity changed since you asked")));
         }
     }
@@ -2847,18 +2843,43 @@ fn force_stop_supervisor_and_descendants(
     let Some(ticks) = session_start_ticks else {
         return Err(GuardedError::Other(format!("screen {name} forced stop incomplete (couldn't read session start time to verify children)")));
     };
-    let was_stopped = pre_stat.is_some_and(|(st, _, _)| matches!(st, b'T' | b't'));
-    let sent_sigstop = !was_stopped && signal_pidfd(pidfd, libc::SIGSTOP).is_ok();
-    let descendants = match collect_descendants(ticks) {
+    let Some((state, _, actual)) = pre_stat.filter(|(_, _, start)| *start == ticks) else {
+        return Err(GuardedError::Other(format!("screen {name} forced stop incomplete (couldn't verify the supervisor)")));
+    };
+    let was_stopped = matches!(state, b'T' | b't');
+    if !was_stopped {
+        signal_pidfd(pidfd, libc::SIGSTOP).map_err(|e| GuardedError::Other(format!("couldn't pause screen {name}: {e}")))?;
+    }
+    // A child can start another helper while its parent is being inspected.
+    // Compare two verified snapshots while holding the first set of pins.
+    // Never signal an earlier snapshot after a process leaves the branch.
+    let checked = (|| {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut previous = collect_descendants(actual)?;
+        previous.sort_unstable_by_key(|(pid, _)| *pid);
+        for _ in 0..3 {
+            if Instant::now() >= deadline {
+                break;
+            }
+            let mut current = collect_descendants(actual)?;
+            current.sort_unstable_by_key(|(pid, _)| *pid);
+            if previous.len() == current.len() && previous.iter().zip(&current).all(|((pid, pin), (next, _))| pid == next && !pidfd_exited(pin)) {
+                signal_pidfd(pidfd, libc::SIGKILL).map_err(|e| format!("couldn't end the supervisor: {e}"))?;
+                return Ok(current);
+            }
+            previous = current;
+        }
+        Err("the screen's child processes kept changing".to_owned())
+    })();
+    let descendants = match checked {
         Ok(list) => list,
         Err(why) => {
-            if sent_sigstop {
+            if !was_stopped {
                 let _ = signal_pidfd(pidfd, libc::SIGCONT);
             }
             return Err(GuardedError::Other(format!("screen {name} forced stop incomplete ({why})")));
         }
     };
-    signal_pidfd(pidfd, libc::SIGKILL).map_err(|e| GuardedError::Other(format!("couldn't end screen {name}: {e}")))?;
     for (_, cfd) in &descendants {
         let _ = signal_pidfd(cfd, libc::SIGTERM);
     }
@@ -4522,7 +4543,7 @@ mod tests {
             let tid = tid.file_name().unwrap().to_str().unwrap().parse().unwrap();
             assert_ne!(tid, std::process::id() as i32);
             assert_eq!(pidfd_error(tid, io::Error::from_raw_os_error(libc::EINVAL)).raw_os_error(), Some(libc::EINVAL));
-            assert!(matches!(pin_live_pid(tid, |_| true), PinResult::Failed(_)));
+            assert!(matches!(pin_live_pid(tid, |_| Ok(true)), PinResult::Failed(_)));
         })
         .join()
         .unwrap();
@@ -4556,7 +4577,7 @@ mod tests {
         assert!(matches!(delete(), Err(GuardedError::Stale(_))));
         assert!(marker.exists());
         drop(leader);
-        assert!(matches!(pin_live_pid(pid, |_| true), PinResult::Exited));
+        assert!(matches!(pin_live_pid(pid, |_| Ok(true)), PinResult::Exited));
         // New kernels already return ESRCH here. Exercise the older result too.
         assert_eq!(pidfd_error(pid, io::Error::from_raw_os_error(libc::EINVAL)).raw_os_error(), Some(libc::ESRCH));
         assert_eq!(delete(), Ok(None));
@@ -4582,6 +4603,61 @@ mod tests {
         let mut child = Command::new("/usr/bin/sleep").arg("30").spawn().unwrap();
         std::fs::write(report, format!("{pid} {}\n", child.id())).unwrap();
         child.wait().unwrap();
+    }
+
+    #[test]
+    fn forced_stop_catches_a_helper_created_during_the_descendant_scan() {
+        use std::io::Write as _;
+        let folder = tempfile::tempdir().unwrap();
+        let rt_fd = open_verified_owned_dir(folder.path(), false).unwrap();
+        let ready = folder.path().join("ready");
+        let report = folder.path().join("helper");
+        let mut supervisor = HistoryFixtureChild::spawn(
+            Command::new("/bin/bash")
+                .args([
+                    "-c",
+                    r#"
+                    exec 3<&0
+                    (
+                        echo "$BASHPID" > "$1"
+                        IFS= read -r -u 3 -t 10 || exit 1
+                        /usr/bin/sleep 30 &
+                        echo "$!" > "$2"
+                        wait
+                    ) &
+                    wait
+                "#,
+                    "fixture",
+                ])
+                .arg(&ready)
+                .arg(&report)
+                .env_clear()
+                .env("OLO_SCREEN", "qa")
+                .stdin(std::process::Stdio::piped()),
+        );
+        let pid = supervisor.child.id() as i32;
+        let fd = pidfd_open_result(pid).unwrap();
+        let ticks = proc_start_ticks(pid).unwrap();
+        let worker = history_fixture_report(&ready, 1)[0];
+        let mut trigger = supervisor.child.stdin.take();
+        let mut helper = None;
+        let stopped = force_stop_supervisor_and_descendants("qa", pid, Some(ticks), &fd, proc_state_ppid_start, |start| {
+            let found = collect_verified_session_descendants(pid, start, "qa", &rt_fd, &fd)?;
+            if let Some(mut pipe) = trigger.take() {
+                assert!(found.iter().any(|(p, _)| *p == worker));
+                writeln!(pipe, "start").unwrap();
+                let child = history_fixture_report(&report, 1)[0];
+                helper = Some(pidfd_open_result(child).unwrap());
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !std::fs::read(format!("/proc/{child}/cmdline")).is_ok_and(|cmd| cmd.starts_with(b"/usr/bin/sleep\0")) {
+                    assert!(Instant::now() < deadline, "the fixture helper didn't start");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Ok(found)
+        });
+        assert!(stopped.is_ok(), "{stopped:?}");
+        assert!(pidfd_exited(&helper.unwrap()), "a newly started helper survived Stop");
     }
 
     #[test]
@@ -4985,8 +5061,8 @@ wait
             "pid": pid, "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 1000,
         });
         std::fs::write(dir.path().join("qa.json"), serde_json::to_vec(&descriptor).unwrap()).unwrap();
-        let listed = find_running_screen_pinned_in(&[dir.path().to_owned()], "qa").is_some();
-        let wrong_name = screen_pid_running("elsewhere", pid);
+        let listed = find_running_screen_pinned_in(&[dir.path().to_owned()], "qa").unwrap().is_some();
+        let wrong_name = screen_pid_running("elsewhere", pid).unwrap();
         let dir_fd = open_verified_owned_dir(dir.path(), false).unwrap();
         let verified = matches!(verify_session_process("qa", &dir_fd, dir.path(), pid), PidVerify::Alive);
         child.kill().unwrap();
@@ -5486,7 +5562,7 @@ wait
         let mut s_new = contender.unwrap().join().unwrap();
         let cur = read_runtime_screen(&rt_dir.join("s1.json")).expect("replacement s1.json must survive");
         assert_eq!(cur.started, Some(2000));
-        assert!(screen_pid_running("s1", s_new.id() as i32));
+        assert!(screen_pid_running("s1", s_new.id() as i32).unwrap());
         let stale =
             run_guarded_action_with_hook(&paths, GuardedVerb::Stop, "s1", ExpectedScreen { expected_started: Some(1000), expected_last_used: None }, || panic!("hook must not run when check fails"));
         assert_eq!(stale, Err(GuardedError::Stale("s1 was started again since you asked".into())));
@@ -6194,6 +6270,27 @@ wait
     }
 
     #[test]
+    fn a_confirmation_of_empty_history_cannot_erase_a_legacy_action_at_zero() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("state");
+        let rt = folder.path().join("rt");
+        let trash = folder.path().join("trash");
+        std::fs::create_dir(&rt).unwrap();
+        let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt), state_root: &root, trash_root: &trash };
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        let path = root.join("qa/actions.jsonl");
+        let row = b"{\"at\":0,\"kind\":\"click\"}\n";
+        std::fs::write(&path, row).unwrap();
+        let clear = |at| run_guarded_action_with_hook(&paths, GuardedVerb::ClearHistory, "qa", ExpectedScreen { expected_started: Some(0), expected_last_used: Some(at) }, || {});
+        assert!(matches!(clear(0), Err(GuardedError::Stale(_))));
+        assert_eq!(std::fs::read(&path).unwrap(), row);
+        let dir = open_verified_subdir(&root, "qa").unwrap();
+        let LastUsedProbe::Value { last_used, .. } = probe_last_used_at(&dir) else { panic!("expected checked activity") };
+        assert!(clear(last_used).is_ok());
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn action_log_rex_clear_accepts_the_unchanged_unterminated_tail() {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().join("state");
@@ -6512,7 +6609,7 @@ wait
         let pid = session.pid();
         assert!(std::fs::read(format!("/proc/{pid}/stat")).is_ok_and(|stat| std::str::from_utf8(&stat).is_err()), "the stand-in's name is no UTF-8");
         assert_eq!(screen_presence("work", pid), ScreenPresence::Running);
-        assert!(screen_pid_running("work", pid));
+        assert!(screen_pid_running("work", pid).unwrap());
         assert_eq!(screen_presence("other", pid), ScreenPresence::Gone, "another screen's session");
         assert_eq!(screen_presence("work", std::process::id() as i32), ScreenPresence::Gone, "no session at all");
         drop(session);

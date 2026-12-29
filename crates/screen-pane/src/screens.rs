@@ -732,15 +732,6 @@ fn runtime_from_environ(environ: &[u8]) -> Option<PathBuf> {
     environ.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"XDG_RUNTIME_DIR=")).filter(|d| !d.is_empty()).map(|d| PathBuf::from(std::ffi::OsStr::from_bytes(d)))
 }
 
-/// The screen a process is the session of, if it's a screen's session
-/// (the name from its launch environment).
-fn screen_of(pid: i32) -> Option<String> {
-    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
-    let name = std::str::from_utf8(olo_rex_link::screen_session_name(&cmdline, &environ)?).ok()?;
-    valid_name(name).then(|| name.to_owned())
-}
-
 /// Shared session identity check scoped to `rt_screens_dir`: true iff `pid` is
 /// a live `olo-session` (or `tabula-session`) process whose environment
 /// declares the screen name and an `XDG_RUNTIME_DIR` matching `rt_screens_dir`'s
@@ -766,7 +757,10 @@ pub fn screen_session_presence_in(rt_screens_dir: &Path, pid: i32, name: &str, e
 
 fn session_presence(rt_screens_dir: &Path, pid: i32, name: &str, expected_start_ticks: Option<u64>) -> SessionPresence {
     use SessionPresence::*;
-    if pid <= 0 || !valid_name(name) {
+    if pid <= 0 {
+        return Unverified;
+    }
+    if !valid_name(name) {
         return Gone;
     }
     match read_session_process(pid, expected_start_ticks) {
@@ -794,12 +788,18 @@ fn session_presence(rt_screens_dir: &Path, pid: i32, name: &str, expected_start_
 }
 
 struct SessionProcess {
+    start_ticks: u64,
     cmdline: Vec<u8>,
     environ: Vec<u8>,
     environ_complete: bool,
 }
 
 impl SessionProcess {
+    fn screen_name(&self) -> Option<&str> {
+        let name = std::str::from_utf8(olo_rex_link::screen_session_name(&self.cmdline, &self.environ)?).ok()?;
+        valid_name(name).then_some(name)
+    }
+
     fn has_preferred_screen_name(&self) -> bool {
         let arg0 = self.cmdline.split(|&byte| byte == 0).next().unwrap_or_default();
         let executable = arg0.rsplit(|&byte| byte == b'/').next().unwrap_or_default();
@@ -849,7 +849,7 @@ fn read_session_process(pid: i32, expected_start_ticks: Option<u64>) -> std::io:
     let environ_complete = !may_be_cut && environ.ends_with(&[0]);
     // The trailing fragment cannot establish either a name or a runtime.
     environ.truncate(environ.iter().rposition(|&byte| byte == 0).map_or(0, |end| end + 1));
-    Ok(Some(SessionProcess { cmdline, environ, environ_complete }))
+    Ok(Some(SessionProcess { start_ticks: ticks, cmdline, environ, environ_complete }))
 }
 
 /// Whether the session that began at `started` is the desktop on the
@@ -1025,45 +1025,44 @@ fn session_pids() -> std::io::Result<impl Iterator<Item = std::io::Result<i32>>>
 /// Look for sessions left behind before publishing a descriptor. Check
 /// the requested name at any age and give other launches two minutes
 /// to start. Skip nested screens and sessions listed in another runtime.
-fn strays(rt_dir: &Path, name: &str) -> Vec<StrayCandidate> {
+fn strays(rt_dir: &Path, name: &str) -> Result<Vec<StrayCandidate>, String> {
     #[cfg(test)]
     if let Some(candidates) = tests::stray_candidates() {
-        return candidates;
+        return Ok(candidates);
     }
     let here = rt_dir.parent().unwrap_or(rt_dir);
-    let in_a_screen = |pid: i32| {
+    let unverifiable = || format!("couldn't verify the previous sessions for screen {name:?}");
+    let in_a_screen = |pid: i32| -> Result<bool, String> {
         let mut p = parent(pid);
         for _ in 0..64 {
             match p {
                 #[cfg(test)]
-                Some(q) if q == std::process::id() as i32 => return false,
+                Some(q) if q == std::process::id() as i32 => return Ok(false),
                 Some(q) if q > 1 => {
-                    if screen_of(q).is_some() {
-                        return true;
+                    if settled_session_process(q, None).map_err(|_| unverifiable())?.is_some_and(|process| process.screen_name().is_some()) {
+                        return Ok(true);
                     }
                     p = parent(q);
                 }
-                _ => return false,
+                Some(_) => return Ok(false),
+                None => return Err(unverifiable()),
             }
         }
-        false
+        Err(unverifiable())
     };
     let mut out = Vec::new();
-    for pid in session_pids().into_iter().flatten().flatten() {
-        if std::fs::read_to_string(format!("/proc/{pid}/comm")).map_or(true, |c| !c.trim().ends_with("-session")) {
-            continue;
-        }
-        let start_ticks = proc_start_ticks(pid);
-        let Some(screen) = screen_of(pid) else { continue };
-        if !std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|e| listed_in(&e, here)) {
+    for pid in owned_session_pids(unverifiable)? {
+        let Some(process) = settled_session_process(pid, None).map_err(|_| unverifiable())? else { continue };
+        let Some(screen) = process.screen_name() else { continue };
+        if !listed_in(&process.environ, here) {
             continue;
         }
         let old = age(pid).is_some_and(|a| a > Duration::from_secs(120));
-        if (screen == name || old) && !in_a_screen(pid) {
-            out.push(StrayCandidate { pid, name: screen, start_ticks });
+        if (screen == name || old) && !in_a_screen(pid)? {
+            out.push(StrayCandidate { pid, name: screen.to_owned(), start_ticks: Some(process.start_ticks) });
         }
     }
-    out
+    Ok(out)
 }
 
 /// End sessions `pids` (each a screen's, in a process group of its own):
@@ -1103,7 +1102,7 @@ fn end_strays(rt_dir: &Path, held_name: &str) -> Result<(), String> {
         return Ok(());
     }
     let mut by_name = std::collections::BTreeMap::<String, Vec<StrayCandidate>>::new();
-    for candidate in strays(rt_dir, held_name) {
+    for candidate in strays(rt_dir, held_name)? {
         by_name.entry(candidate.name.clone()).or_default().push(candidate);
     }
     let mut locks = Vec::new();
@@ -1419,9 +1418,6 @@ fn running_in(runtime_screens_dir: &Path, checked: bool) -> Result<Vec<Screen>, 
             }
             _ => continue,
         };
-        if checked && disk.screen.pid <= 0 {
-            return Err(format!("invalid session for screen {name:?}"));
-        }
         // (Forgotten only once its session has ended: a socket missing a
         // moment, or a command line that changed, isn't that.)
         match session_presence(runtime_screens_dir, disk.screen.pid, &disk.screen.name, disk.start_ticks) {
@@ -1904,7 +1900,8 @@ fn remove_legacy_settings(dir: &Path, owner: &str) -> bool {
         && std::fs::remove_file(path).is_ok()
 }
 
-fn legacy_settings(bytes: &[u8]) -> bool {
+/// A pre-rename settings file can have the same filename as a screen descriptor.
+pub fn legacy_settings(bytes: &[u8]) -> bool {
     let Ok(serde_json::Value::Object(data)) = serde_json::from_slice(bytes) else { return false };
     let descriptor = ["name", "pid", "wayland_display", "olo_socket", "tabula_socket"].into_iter().any(|key| data.contains_key(key));
     let settings = ["display", "appearance", "power", "keyboard", "workspace_count"].into_iter().any(|key| data.contains_key(key));
@@ -1938,7 +1935,16 @@ fn check_legacy_settings_owner(dir: &Path, owner: &str) -> Result<(), String> {
     {
         return Err(busy());
     }
+    for pid in owned_session_pids(unverifiable)? {
+        if claims(pid, None)? {
+            return Err(busy());
+        }
+    }
+    Ok(())
+}
 
+fn owned_session_pids(unverifiable: impl Fn() -> String) -> Result<Vec<i32>, String> {
+    let mut candidates = Vec::new();
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     for pid in session_pids().map_err(|_| unverifiable())? {
@@ -1970,17 +1976,14 @@ fn check_legacy_settings_owner(dir: &Path, owner: &str) -> Result<(), String> {
                 None => return Err(unverifiable()),
             }
         }
-        if claims(pid, None)? {
-            return Err(busy());
-        }
+        candidates.push(pid);
     }
-    Ok(())
+    Ok(candidates)
 }
 
-fn legacy_settings_claim(owner: &str, file: &Path, pid: i32, ticks: Option<u64>) -> std::io::Result<bool> {
-    use std::os::unix::ffi::OsStrExt as _;
+fn settled_session_process(pid: i32, ticks: Option<u64>) -> std::io::Result<Option<SessionProcess>> {
     if pid <= 0 {
-        return Ok(false);
+        return Err(std::io::ErrorKind::InvalidData.into());
     }
     // During exec or exit, procfs can briefly return an empty command
     // line or only part of the environment before the pidfd signals exit.
@@ -1988,28 +1991,33 @@ fn legacy_settings_claim(owner: &str, file: &Path, pid: i32, ticks: Option<u64>)
     // blocks the change after at most 63 ms of waits.
     let mut delays = [1, 2, 4, 8, 16, 32].into_iter();
     let mut pinned = None;
-    let process = loop {
+    loop {
         match read_session_process(pid, ticks) {
-            Ok(Some(process)) if process.environ_complete => break process,
-            Ok(None) => return Ok(false),
+            Ok(Some(process)) if process.environ_complete => return Ok(Some(process)),
+            Ok(None) => return Ok(None),
             Err(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
-                return if process_exited(pid) { Ok(false) } else { Err(error) };
+                return if process_exited(pid) { Ok(None) } else { Err(error) };
             }
             _ => {}
         }
         let Some(ms) = delays.next() else {
-            return if process_exited(pid) { Ok(false) } else { Err(std::io::ErrorKind::InvalidData.into()) };
+            return if process_exited(pid) { Ok(None) } else { Err(std::io::ErrorKind::InvalidData.into()) };
         };
         let delay = Duration::from_millis(ms);
         #[cfg(test)]
         let delay = if tests::overriding_process_reads() { Duration::ZERO } else { delay };
         match pinned.get_or_insert_with(|| open_pidfd(pid)) {
-            PidfdOpen::Exited => return Ok(false),
-            PidfdOpen::Opened(fd) if wait_pidfd_exit(fd, delay) => return Ok(false),
+            PidfdOpen::Exited => return Ok(None),
+            PidfdOpen::Opened(fd) if wait_pidfd_exit(fd, delay) => return Ok(None),
             PidfdOpen::Opened(_) => {}
             PidfdOpen::Unavailable => std::thread::sleep(delay),
         }
-    };
+    }
+}
+
+fn legacy_settings_claim(owner: &str, file: &Path, pid: i32, ticks: Option<u64>) -> std::io::Result<bool> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Some(process) = settled_session_process(pid, ticks)? else { return Ok(false) };
     if !is_session_of(&process.cmdline, &process.environ, owner) {
         return Ok(false);
     }
@@ -4614,6 +4622,24 @@ mod tests {
     }
 
     #[test]
+    fn stray_cleanup_refuses_an_unidentified_session_until_it_exits() {
+        use std::os::unix::process::CommandExt as _;
+        if safety_fixture(concat!(module_path!(), "::stray_cleanup_refuses_an_unidentified_session_until_it_exits")) {
+            return;
+        }
+        // During exec the session can have its command name before its
+        // environment is readable. Reproduce that view without a timing race.
+        std::fs::copy("/usr/bin/sleep", "./olo-session").unwrap();
+        let session = SafetySession(Command::new("./olo-session").arg0("olo-session").arg("30").env_clear().spawn().unwrap());
+        session.wait_ready(|| read_process_field(session.pid(), "comm").is_ok_and(|comm| comm == b"olo-session\n"));
+        let _life = lock_lifecycle_in(&dir(), "qa").unwrap();
+        assert!(end_strays(&dir(), "qa").is_err());
+        assert!(!process_exited(session.pid()));
+        drop(session);
+        end_strays(&dir(), "qa").unwrap();
+    }
+
+    #[test]
     fn safety_stray_cleanup_rejects_a_changed_process_identity() {
         if safety_fixture(concat!(module_path!(), "::safety_stray_cleanup_rejects_a_changed_process_identity")) {
             return;
@@ -4783,6 +4809,14 @@ mod tests {
         assert!(matches!(inspected, InspectScreen::Error(_)));
         assert!(listed.is_empty());
         assert!(path.is_file(), "listing removed an unverified descriptor");
+        let mut disk: ScreenOnDisk = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for damaged in [0, -1] {
+            disk.screen.pid = damaged;
+            std::fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
+            assert!(matches!(inspect_screen_in(dir.path(), "qa"), InspectScreen::Error(_)));
+            assert!(list_in(dir.path()).is_empty());
+            assert!(path.is_file(), "listing removed a damaged descriptor");
+        }
     }
 
     #[test]
@@ -4832,7 +4866,7 @@ mod tests {
         let path = dir.path().join("qa.json");
         let mut disk: ScreenOnDisk = serde_json::from_value(serde_json::json!({
             "name": "qa", "wayland_display": "test", "olo_socket": "test.sock",
-            "pid": 0, "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 1000
+            "pid": std::process::id(), "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 1000
         }))
         .unwrap();
         disk.screen.launch_token = Some([1; 16]);

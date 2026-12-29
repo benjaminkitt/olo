@@ -493,9 +493,26 @@ fn move_listed_windows(from: &Place, all: &[WindowInfo], ids: &[u64], to: &Place
 
 /// Screen `s`'s windows (`ids`; None, all it can give) to the person's
 /// display, onto its workspace `index` (from 0) of `output` (the active
-/// display when None), or wherever they come (`index` None).
+/// display when None). With only an output, use its current workspace.
 pub fn give(s: &Screen, ids: Option<Vec<u64>>, index: Option<u32>, output: Option<String>) -> Result<Outcome, String> {
     let person = Place::person()?;
+    // Check the destination before any program leaves the screen. Placement
+    // can still fail after a move if the display goes away in the meantime.
+    let index = if index.is_some() || output.is_some() {
+        let reply = person.request_until(&Request::Workspaces, Instant::now() + INVENTORY_TIMEOUT)?;
+        let Reply::Workspaces { count, current, displays } = reply else { return Err(format!("unexpected reply {reply:?}")) };
+        let current = match output.as_deref() {
+            Some(name) => displays.iter().find(|d| d.output == name).ok_or_else(|| format!("no display named {name:?}"))?.current,
+            None => current,
+        };
+        let requested = index.unwrap_or(current);
+        if requested >= count {
+            return Err(format!("workspace {} is outside the desktop's {count} workspaces", u64::from(requested) + 1));
+        }
+        Some(requested)
+    } else {
+        None
+    };
     let from = Place::screen(s);
     let deadline = Instant::now() + DISPATCH;
     let all = from.windows_until(deadline).map_err(|why| format!("{}: {why}", from.describe()))?;
@@ -916,6 +933,9 @@ mod tests {
         let (record, requests) = std::sync::mpsc::channel();
         let target = serve_requests(&person.olo_socket, move |_, line| {
             let request = serde_json::from_str(line).unwrap();
+            if request == Request::Workspaces {
+                return Some(format!("{}\n", json!({"type":"workspaces","count":2,"current":0})));
+            }
             let answer = reply(&request);
             record.send(request).unwrap();
             answer.map(|answer| format!("{answer}\n"))
@@ -1292,16 +1312,17 @@ mod tests {
             let listener = UnixListener::bind(&socket).unwrap();
             let (record, requests) = std::sync::mpsc::channel();
             let target = thread::spawn(move || {
-                let request = || {
+                let request = |expected| {
                     let (peer, _) = listener.accept().unwrap();
                     let mut line = String::new();
                     BufReader::new(&peer).read_line(&mut line).unwrap();
-                    assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ListWindows);
+                    assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), expected);
                     peer
                 };
-                writeln!(request(), "{}", json!({"type": "windows", "windows": []})).unwrap();
-                writeln!(request(), "{}", json!({"type": "windows", "windows": [window(101, pid, Some(41))]})).unwrap();
-                let mut held = request();
+                writeln!(request(Request::Workspaces), "{}", json!({"type":"workspaces","count":2,"current":0})).unwrap();
+                writeln!(request(Request::ListWindows), "{}", json!({"type": "windows", "windows": []})).unwrap();
+                writeln!(request(Request::ListWindows), "{}", json!({"type": "windows", "windows": [window(101, pid, Some(41))]})).unwrap();
+                let mut held = request(Request::ListWindows);
                 std::fs::remove_file(&socket).unwrap();
                 let replacement = serve(&socket, move |line| {
                     let req = serde_json::from_str::<Request>(line).unwrap();
@@ -1390,6 +1411,7 @@ mod tests {
             let (record, placed) = std::sync::mpsc::channel();
             let target = serve_requests(&person.olo_socket, move |connection, line| {
                 let reply = match serde_json::from_str::<Request>(line).unwrap() {
+                    Request::Workspaces => json!({"type":"workspaces","count":2,"current":0,"displays":[{"output":"output","current":1}]}),
                     Request::ListWindows => {
                         lists += 1;
                         if lists == 3 {
@@ -1421,7 +1443,7 @@ mod tests {
             let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
             let kit = serve(&path, move |_| format!("{}\n", json!({"ok": true, "pid": pid})));
 
-            let result = give(&screen, Some(vec![1, 2, 3, 4]), Some(1), Some("output".into()));
+            let result = give(&screen, Some(vec![1, 2, 3, 4]), None, Some("output".into()));
             stop_server(&from.olo_socket, source);
             stop_server(&person.olo_socket, target);
             stop_server(&path, kit);
@@ -1450,7 +1472,11 @@ mod tests {
             let person = Place::person().unwrap();
             let mut lists = 0;
             let target = serve(&person.olo_socket, move |line| {
-                assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+                let request = serde_json::from_str::<Request>(line).unwrap();
+                if request == Request::Workspaces {
+                    return format!("{}\n", json!({"type":"workspaces","count":2,"current":0}));
+                }
+                assert_eq!(request, Request::ListWindows);
                 lists += 1;
                 match lists {
                     1 => "{\"type\":\"windows\",\"windows\":[]}\n".into(),

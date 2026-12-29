@@ -1133,7 +1133,7 @@ fn real_multichunk_history_oversized_frame_error_and_index_gen() {
 
     // Initial multi-chunk snapshot MUST arrive as ONE coherent Loaded event on SnapshotDone!
     match rx.recv_timeout(Duration::from_secs(20)).expect("multi-chunk initial snapshot") {
-        HistoryEvent::Loaded { actions, texts, reset, index_reset, frames } => {
+        HistoryEvent::Loaded { actions, texts, reset, index_reset, frames, .. } => {
             assert!(reset);
             assert!(index_reset);
             assert_eq!(actions.len(), total_actions, "all 10,500 actions across >=2 chunks must commit together on SnapshotDone");

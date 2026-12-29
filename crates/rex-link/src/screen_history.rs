@@ -311,7 +311,7 @@ fn deepest_existing(target: &Path) -> (PathBuf, Option<String>) {
 /// `is_file()` — never follows symlink screen dirs or blocks on FIFOs).
 #[derive(Default)]
 struct ActionsTail {
-    dev_ino: Option<(u64, u64)>,
+    previous: Option<std::fs::Metadata>,
     offset: u64,
 }
 
@@ -326,7 +326,7 @@ fn action_wire_line(bytes: &[u8]) -> Option<String> {
 
 impl ActionsTail {
     fn unavailable(&mut self) -> (Vec<String>, bool, bool) {
-        let reset = self.dev_ino.take().is_some();
+        let reset = self.previous.take().is_some();
         self.offset = 0;
         (Vec::new(), reset, false)
     }
@@ -345,10 +345,9 @@ impl ActionsTail {
         if meta.len() > MAX_ACTION_LOG_READ_BYTES as u64 {
             return self.unavailable();
         }
-        let id = (meta.dev(), meta.ino());
-        let reset = self.dev_ino != Some(id) || meta.len() < self.offset;
+        let reset = olo_screen_codec::history_files::action_log_replaced(self.previous.as_ref(), &meta);
+        self.previous = Some(meta.clone());
         if reset {
-            self.dev_ino = Some(id);
             self.offset = 0;
         }
         let remaining = meta.len().saturating_sub(self.offset) as usize;
@@ -1116,6 +1115,28 @@ mod tests {
         write!(file, "\n{click}\n{scroll}\n").unwrap();
         assert_eq!(tail.next_batch(Some(&dir)), (Vec::new(), false, false));
         assert_eq!(tail.offset, 0);
+    }
+
+    #[test]
+    fn action_log_remote_replay_tracks_rewrites_and_complete_rows_at_eof() {
+        use std::io::Write as _;
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let path = folder.path().join("qa/actions.jsonl");
+        let mut tail = ActionsTail::default();
+        for (at, kind) in [(10, "move"), (11, "type")] {
+            let row = format!(r#"{{"at":{at},"kind":"{kind}"}}"#);
+            std::fs::write(&path, format!("{row}\n")).unwrap();
+            std::fs::File::open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();
+            assert_eq!(tail.next_batch(Some(&dir)), (vec![row], true, false));
+        }
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(br#"{"at":12,"kind":"click"}"#).unwrap();
+        assert_eq!(tail.next_batch(Some(&dir)), (Vec::new(), false, false));
+        file.write_all(b"\n").unwrap();
+        assert_eq!(tail.next_batch(Some(&dir)), (vec![r#"{"at":12,"kind":"click"}"#.to_owned()], false, false));
+        assert_eq!(tail.next_batch(Some(&dir)), (Vec::new(), false, false));
     }
 
     #[test]

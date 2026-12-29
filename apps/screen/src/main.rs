@@ -1525,8 +1525,17 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             moved
         })(),
         "give" => screen().and_then(|s| {
-            let workspace = option(rest, "--workspace").map(|n| n.parse::<u32>().ok().filter(|n| *n >= 1).ok_or("--workspace is a number from 1")).transpose()?;
-            let outcome = moving::give(&s, Some(window_ids(rest)?), workspace.map(|n| n - 1), option(rest, "--display").cloned())?;
+            let workspace = if has(rest, "--workspace") {
+                Some(option(rest, "--workspace").and_then(|n| n.parse::<u32>().ok()?.checked_sub(1)).ok_or("--workspace is a number from 1")?)
+            } else {
+                None
+            };
+            let display = if has(rest, "--display") {
+                Some(option(rest, "--display").filter(|d| !d.is_empty() && !d.starts_with("--")).ok_or("--display needs an output name")?.clone())
+            } else {
+                None
+            };
+            let outcome = moving::give(&s, Some(window_ids(rest)?), workspace, display)?;
             let v = json!({ "went": outcome.went, "stayed": outcome.stayed });
             answered(v);
             if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
@@ -4434,9 +4443,11 @@ mod tests {
 
     #[test]
     fn ownership_followup_direct_late_start_preserves_controller() {
+        use std::os::unix::ffi::OsStrExt as _;
         let scratch = crate::test_dir::new("direct-owner-start-");
         let rt_dir = scratch.path().join("olo-screens");
-        let state_root = scratch.path().join("state");
+        // XDG_STATE_HOME need not be UTF-8.
+        let state_root = scratch.path().join(std::ffi::OsStr::from_bytes(b"state-\xff")).join("olo/screens");
         std::fs::create_dir(&rt_dir).unwrap();
         std::fs::create_dir_all(state_root.join("qa")).unwrap();
         let child = OwnerFixtureChild::new(&rt_dir, "qa");
@@ -5052,6 +5063,34 @@ mod tests {
         DIRECT_PRESENCE.with(|slot| slot.take());
         assert!(gone.is_ok_and(|result| result.is_none()));
         assert!(history::read(name).is_empty());
+    }
+
+    #[test]
+    fn give_checks_the_display_and_workspace_before_attempting_a_transfer() {
+        if private_cli_test_with("tests::give_checks_the_display_and_workspace_before_attempting_a_transfer", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let name = "give-destination";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let _person = CliFixtureServer::new(olo_protocol::socket_path().unwrap(), |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::Workspaces);
+            json!({"type":"workspaces","current":0,"count":2,"displays":[{"output":"DP-1","current":1}]})
+        });
+        let (sent, received) = std::sync::mpsc::channel();
+        let _source = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            sent.send(serde_json::from_str::<Request>(line).unwrap()).unwrap();
+            json!({"type":"windows","windows":[]})
+        });
+        for flags in [&["--workspace", "3"][..], &["--display", "gone"], &["--display"], &["--workspace"]] {
+            let command = [&["give", name][..], flags].concat();
+            assert!(cli(&args(&command)).unwrap().is_err());
+            assert!(received.try_recv().is_err(), "queried windows for an invalid destination: {flags:?}");
+        }
+        assert!(cli(&args(&["give", name, "--workspace", "2", "--display", "DP-1"])).unwrap().is_err());
+        assert_eq!(received.try_recv().unwrap(), Request::ListWindows);
     }
 
     #[test]

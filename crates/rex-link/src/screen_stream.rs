@@ -1589,7 +1589,7 @@ fn stream_loop(name: &str) -> i32 {
             return 0;
         }
         Err(e) => {
-            let _ = olo_rex_link::screen_wire::write_server_msg(&mut io::stdout().lock(), &ServerMsg::ScreenGone { reason: format!("unsafe runtime directory: {e}") });
+            let _ = olo_rex_link::screen_wire::write_server_msg(&mut io::stdout().lock(), &ServerMsg::Warning { message: format!("couldn't verify screen {name}: {e}") });
             return 1;
         }
     };

@@ -2286,6 +2286,8 @@ write_fixture_owner() {
             started_by: Some(OwnerPane { host_key: None, session_id: "sess-1".into(), block_id: "block-1".into() }),
             pid: Some(stub.id() as i32),
             began: Some(12345),
+            screen_pid: Some(stub.id() as i32),
+            screen_started: Some(1_795_716_120),
             rex_socket: None,
             at: 1_795_716_000_000,
             ..Default::default()
@@ -5257,6 +5259,20 @@ write_fixture_owner() {
 
         drop(stdin);
         assert!(wait_child_timeout(&mut child, Duration::from_secs(3)).success());
+    }
+
+    #[test]
+    fn a_stream_refuses_a_damaged_session_without_reporting_an_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = dir.path().join("run");
+        for pid in [0, -1] {
+            write_screen_json(&rt, "qa", pid, &rt.join("qa.sock"), 128, 64);
+            let mut child = super::Session(spawn_stream(dir.path(), "qa"));
+            let rx = server_msg_channel(child.0.stdout.take().unwrap());
+            let status = wait_child_timeout(&mut child.0, Duration::from_secs(5));
+            assert!(!status.success());
+            assert!(matches!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Some(ServerMsg::Warning { .. })));
+        }
     }
 
     /// A release can cancel a Take Control waiting behind an agent

@@ -304,7 +304,7 @@ pub fn capture_stop_expectations_strict(
         (a, b) => a.or(b),
     };
     let expected_last_used = match observed {
-        Some(ts) => Some(ts),
+        Some(ts) => Some(ts.max(1)),
         None if verified_empty && actions.is_none_or(|n| n == 0) => Some(0),
         None => {
             return Err(olo_kit::words::tr(STOP_HISTORY_UNREADABLE).into());
@@ -314,7 +314,7 @@ pub fn capture_stop_expectations_strict(
 }
 
 fn capture_clear_last_used(checked: Option<u64>) -> Option<u64> {
-    Some(checked.unwrap_or(0))
+    Some(checked.map_or(0, |at| at.max(1)))
 }
 
 /// The field a screen's name is changed in.
@@ -506,7 +506,7 @@ pub enum ScreenPaneEvent {
 }
 
 fn replay_last_used(actions: &[history::Action]) -> Option<u64> {
-    actions.iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms))
+    actions.iter().rev().find(|a| !a.is_oversized()).map(|a| olo_screen_codec::history_files::action_last_used(a.at, a.ms))
 }
 
 fn replay_activity_event(id: &ScreenId, loaded: bool, actions: &[history::Action]) -> Option<ScreenPaneEvent> {
@@ -2516,7 +2516,7 @@ impl ScreenPane {
             Some(r) => {
                 let r = r.read(cx);
                 let unreadable = r.unavailable().is_some();
-                let lu = r.actions().iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms));
+                let lu = replay_last_used(r.actions());
                 let acts = (r.loaded() && !unreadable).then(|| r.actions().len());
                 let empty = r.loaded() && !unreadable && r.actions().is_empty();
                 (lu, acts, empty, unreadable)
@@ -3219,7 +3219,7 @@ impl ScreenPane {
         let (actions, last, started) = match &self.replay {
             Some(r) => {
                 let r = r.read(cx);
-                (r.actions().len(), r.actions().iter().rev().find(|a| !a.is_oversized()).map(|a| a.at.saturating_add(a.ms)), r.started())
+                (r.actions().len(), replay_last_used(r.actions()), r.started())
             }
             None => (0, None, None),
         };

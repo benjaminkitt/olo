@@ -2491,6 +2491,10 @@ fn run_history_session(
     }
     let mut probed_snapshot_done: Option<bool> = None;
     let mut loaded_once = false;
+    let mut log_len = 0usize;
+    let publish_retained = |actions: &[Action], total: usize, index: &Arc<FrameIndex>| {
+        on_event(HistoryEvent::loaded_from(actions.to_vec(), total.saturating_sub(actions.len()), true, false, index.clone()));
+    };
     let mut delivered_actions: Vec<Action> = Vec::new();
     let mut delivered_bytes: Vec<usize> = Vec::new();
     let mut total_action_bytes: usize = 0;
@@ -2610,7 +2614,9 @@ fn run_history_session(
         let mut buf_reader = BufReader::with_capacity(64 << 10, reader);
         let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
         let mut in_snapshot = use_snapshot_done;
-        let mut actions_sync = if loaded_once { ActionsSync::Matching { matched: 0, tail: Vec::new(), tail_bytes: Vec::new(), tail_total_bytes: 0 } } else { ActionsSync::Idle };
+        // A retained suffix cannot be matched against the start of a new snapshot.
+        let mut actions_sync =
+            if loaded_once && delivered_actions.len() == log_len { ActionsSync::Matching { matched: 0, tail: Vec::new(), tail_bytes: Vec::new(), tail_total_bytes: 0 } } else { ActionsSync::Idle };
         let mut staged_index: Option<FrameIndex> = None;
         let mut saw_initial_actions = false;
         let mut saw_initial_index = false;
@@ -2626,6 +2632,10 @@ fn run_history_session(
             }
             match read_history_msg_into_canvas(&mut buf_reader, &mut decoder, &mut canvas) {
                 Ok(Some(DecodedHistoryMsg::Actions { reset, actions: parsed, raw_bytes })) => {
+                    if reset || !saw_initial_actions {
+                        log_len = 0;
+                    }
+                    log_len = log_len.saturating_add(parsed.len());
                     saw_initial_actions = true;
                     if !use_snapshot_done && saw_initial_actions && saw_initial_index {
                         attempt = 0;
@@ -2734,7 +2744,7 @@ fn run_history_session(
                             delivered_actions.extend(parsed.iter().cloned());
                             if trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits) {
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                publish_retained(&delivered_actions, log_len, &current_index);
                             } else {
                                 emitted_this_conn = true;
                                 on_event(HistoryEvent::loaded_with_index(parsed, false, false, current_index.clone()));
@@ -2748,7 +2758,7 @@ fn run_history_session(
                         total_action_bytes = delivered_bytes.iter().sum();
                         trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits);
                         emitted_this_conn = true;
-                        on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                        publish_retained(&delivered_actions, log_len, &current_index);
                     } else if reset && matches!(actions_sync, ActionsSync::Matching { .. }) {
                         // Legacy helper without `SnapshotDone`: compare incrementally starting at 0.
                         let prefix_len = delivered_actions.len();
@@ -2763,7 +2773,7 @@ fn run_history_session(
                                 delivered_actions.extend(tail.iter().cloned());
                                 if trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits) {
                                     emitted_this_conn = true;
-                                    on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                    publish_retained(&delivered_actions, log_len, &current_index);
                                 } else {
                                     emitted_this_conn = true;
                                     on_event(HistoryEvent::loaded_with_index(tail, false, false, current_index.clone()));
@@ -2776,7 +2786,7 @@ fn run_history_session(
                             total_action_bytes = delivered_bytes.iter().sum();
                             trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits);
                             emitted_this_conn = true;
-                            on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                            publish_retained(&delivered_actions, log_len, &current_index);
                         }
                     } else if !reset && let ActionsSync::Matching { matched, .. } = actions_sync {
                         let rem = delivered_actions.len().saturating_sub(matched);
@@ -2791,7 +2801,7 @@ fn run_history_session(
                                 delivered_actions.extend(tail.iter().cloned());
                                 if trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits) {
                                     emitted_this_conn = true;
-                                    on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                    publish_retained(&delivered_actions, log_len, &current_index);
                                 } else {
                                     emitted_this_conn = true;
                                     on_event(HistoryEvent::loaded_with_index(tail, false, false, current_index.clone()));
@@ -2806,7 +2816,7 @@ fn run_history_session(
                             total_action_bytes = delivered_bytes.iter().sum();
                             trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits);
                             emitted_this_conn = true;
-                            on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                            publish_retained(&delivered_actions, log_len, &current_index);
                         }
                     } else if reset {
                         actions_sync = ActionsSync::Idle;
@@ -2815,7 +2825,7 @@ fn run_history_session(
                         total_action_bytes = delivered_bytes.iter().sum();
                         trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits);
                         emitted_this_conn = true;
-                        on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                        publish_retained(&delivered_actions, log_len, &current_index);
                     } else {
                         actions_sync = ActionsSync::Idle;
                         if !parsed.is_empty() {
@@ -2824,7 +2834,7 @@ fn run_history_session(
                             delivered_actions.extend(parsed.iter().cloned());
                             if trim_retained_actions(&mut delivered_actions, &mut delivered_bytes, &mut total_action_bytes, &limits) {
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                publish_retained(&delivered_actions, log_len, &current_index);
                             } else {
                                 emitted_this_conn = true;
                                 on_event(HistoryEvent::loaded_with_index(parsed, false, false, current_index.clone()));
@@ -2876,7 +2886,7 @@ fn run_history_session(
                                 next.last_size = last_size;
                                 current_index = Arc::new(next);
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::Loaded { actions: Vec::new(), texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
+                                on_event(HistoryEvent::Loaded { actions: Vec::new(), first_action: 0, texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
                             }
                         }
                     } else {
@@ -2888,7 +2898,7 @@ fn run_history_session(
                                 delivered_bytes.truncate(matched);
                                 total_action_bytes = delivered_bytes.iter().sum();
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::loaded_with_index(delivered_actions.clone(), true, false, current_index.clone()));
+                                publish_retained(&delivered_actions, log_len, &current_index);
                             }
                         }
                         if saw_initial_actions && saw_initial_index {
@@ -2906,7 +2916,7 @@ fn run_history_session(
                                 let mut f = ctrl.frame.lock().unwrap_or_else(|e| e.into_inner());
                                 f.ready = None;
                             }
-                            on_event(HistoryEvent::Loaded { actions: Vec::new(), texts: Vec::new(), reset: false, index_reset: true, frames: current_index.clone() });
+                            on_event(HistoryEvent::Loaded { actions: Vec::new(), first_action: 0, texts: Vec::new(), reset: false, index_reset: true, frames: current_index.clone() });
                         } else {
                             if let (Some(prev_last), Some(first_new)) = (current_index.frames.last(), new_marks.first())
                                 && first_new.at < prev_last.at
@@ -2925,11 +2935,11 @@ fn run_history_session(
                                 next.last_size = last_size;
                                 current_index = Arc::new(next);
                                 emitted_this_conn = true;
-                                on_event(HistoryEvent::Loaded { actions: Vec::new(), texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
+                                on_event(HistoryEvent::Loaded { actions: Vec::new(), first_action: 0, texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
                             }
                         }
                         if saw_initial_actions && saw_initial_index && ctrl.need_reactivation_emit.swap(false, Ordering::AcqRel) && !emitted_this_conn {
-                            on_event(HistoryEvent::Loaded { actions: Vec::new(), texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
+                            on_event(HistoryEvent::Loaded { actions: Vec::new(), first_action: 0, texts: Vec::new(), reset: false, index_reset: false, frames: current_index.clone() });
                         }
                     }
                 }
@@ -2990,7 +3000,14 @@ fn run_history_session(
                             (delivered_actions.clone(), true)
                         }
                         ActionsSync::Matching { matched, tail, tail_bytes, tail_total_bytes } => {
-                            if matched < delivered_actions.len() {
+                            if log_len > matched.saturating_add(tail.len()) {
+                                // The staged tail itself was trimmed. Keeping the old
+                                // prefix would leave a gap in the export row numbers.
+                                delivered_actions = tail;
+                                delivered_bytes = tail_bytes;
+                                total_action_bytes = tail_total_bytes;
+                                (delivered_actions.clone(), true)
+                            } else if matched < delivered_actions.len() {
                                 delivered_actions.truncate(matched);
                                 delivered_bytes.truncate(matched);
                                 total_action_bytes = delivered_bytes.iter().sum();
@@ -3010,7 +3027,8 @@ fn run_history_session(
                     let need_react = ctrl.need_reactivation_emit.swap(false, Ordering::AcqRel);
                     if actions_reset || index_reset || !emit_actions.is_empty() || (need_react && !emitted_this_conn) {
                         emitted_this_conn = true;
-                        on_event(HistoryEvent::loaded_with_index(emit_actions, actions_reset, index_reset, current_index.clone()));
+                        let first_action = log_len.saturating_sub(emit_actions.len());
+                        on_event(HistoryEvent::loaded_from(emit_actions, first_action, actions_reset, index_reset, current_index.clone()));
                     }
                 }
                 Ok(Some(DecodedHistoryMsg::Error { message })) => {
@@ -5144,6 +5162,30 @@ mod tests {
     }
 
     #[test]
+    fn exporting_filtered_history_uses_the_original_row_numbers_after_trimming() {
+        use crate::replay::Replay;
+        let _lint = olo_kit::lint::Lint::new();
+        let (opener, mut hosts) = MockOpener::with_history_hosts(1);
+        let mut host = hosts.remove(0);
+        let mut source = StreamScreenSource::new(remote_info("qa"), opener);
+        source.max_retained_actions = 4;
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("History selection", 1000.0, 800.0), move |cx| Replay::new(Arc::new(source), cx));
+        let mut lines: Vec<_> = (1..=7).map(|i| action_line(i * 100, 10, "click", &[])).collect();
+        lines.push(action_line(800, 10, "type", &["needle"]));
+        write_history_msg(&mut host, &HistoryMsg::Actions { reset: true, lines }).unwrap();
+        write_history_msg(&mut host, &HistoryMsg::SnapshotDone { actions_gen: 1, index_gen: 1 }).unwrap();
+        olo_kit::lint::until_drawn(&window, "trimmed history snapshot", |replay, _| replay.actions().last().is_some_and(|a| a.at == 800));
+        window.update(|replay, cx| replay.choose_search_for_test("needle", cx));
+        let part = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|replay: &mut Replay, _| replay.export_part()).unwrap());
+        olo_kit::lint::until_drawn(&window, "filtered history", |replay, _| replay.export_part().is_some_and(|rows| rows.len() == 1));
+        assert_eq!(part(), Some(vec![7]));
+
+        write_history_msg(&mut host, &HistoryMsg::Actions { reset: false, lines: vec![action_line(900, 10, "type", &["needle"])] }).unwrap();
+        olo_kit::lint::until_drawn(&window, "filtered history after another trim", |replay, _| replay.export_part().is_some_and(|rows| rows.len() == 2));
+        assert_eq!(part(), Some(vec![7, 8]));
+    }
+
+    #[test]
     fn review2_f16_drop_returns_immediately_and_cancels_blocked_writer() {
         struct StalledWriterOpener(Arc<AtomicBool>);
         impl StreamOpener for StalledWriterOpener {
@@ -5561,7 +5603,7 @@ mod tests {
         assert_staged(waiting, &rx);
         write_history_msg(&mut host, &HistoryMsg::SnapshotDone { actions_gen: 1, index_gen: 1 }).unwrap();
         match recv_within(&rx, "multi-chunk initial snapshot") {
-            HistoryEvent::Loaded { actions, texts, reset, index_reset, frames } => {
+            HistoryEvent::Loaded { actions, texts, reset, index_reset, frames, .. } => {
                 assert!(reset);
                 assert!(index_reset);
                 assert_eq!(actions.len(), 3);
