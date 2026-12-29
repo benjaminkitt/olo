@@ -3382,14 +3382,14 @@ impl Service {
     /// what its minder (or the child itself) has for the parent. Always
     /// written, as a new event.
     pub fn record_beside(&self, event: SubagentEvent) -> u64 {
-        self.record_beside_if(event, |_| true)
+        self.record_beside_if(event, |_| true).unwrap_or_else(|| self.cursor())
     }
 
-    fn record_beside_if(&self, event: SubagentEvent, accept: impl FnOnce(&mut State) -> bool) -> u64 {
+    pub(super) fn record_beside_if(&self, event: SubagentEvent, accept: impl FnOnce(&mut State) -> bool) -> Option<u64> {
         let seq = {
             let mut st = self.lock();
             if st.frozen || !accept(&mut st) {
-                return st.log.latest_seq();
+                return None;
             }
             let seq = st.log.push_beside(event.clone());
             let mut event = event;
@@ -3412,7 +3412,7 @@ impl Service {
         };
         self.save.notify_one();
         self.changed.notify_waiters();
-        seq
+        Some(seq)
     }
 
     /// Writes an event down and tells who waits: in that order. An event
@@ -9580,6 +9580,50 @@ mod box_tests {
         assert!(attached.ok, "{attached:?}");
         let reply = service.agent_op(&req, &caller).await;
         assert!(reply.ok && reply.data["event"] == "minding" && reply.data["id"] == "sa-w", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_catching_up_after_detach_gets_only_the_current_assignment() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let req = Request {
+            op: "watch".into(),
+            session: minder.session_id.clone(),
+            block: minder.block_id.clone(),
+            args: ["--all", "--on", "minding", "--since", "0", "--timeout", "1", "--json"].map(str::to_owned).to_vec(),
+            ..Default::default()
+        };
+        {
+            let mut st = service.lock();
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.extend(["win-lead".into(), "win-sa-w".into(), minder.window_id.clone()]);
+            sess.blocks.insert("block:blk-lead".into(), "win-lead".into());
+            sess.blocks.insert(minder.block_id.clone(), minder.window_id.clone());
+            st.sessions.insert(minder.session_id.clone(), sess);
+            st.live.insert(minder.id.clone(), Live::new());
+            st.reg.register(minder);
+        }
+        let caller = service.caller(&req, None).await;
+        let attach = ["sa-w", "--with", "minder", "--json"];
+        let added = target.ask("mind", &attach).await;
+        assert!(added.ok, "{added:?}");
+        let off = target.ask("mind", &["sa-w", "--off", "--json"]).await;
+        assert!(off.ok, "{off:?}");
+        // An older service could append a delayed start notification
+        // after the lead detached the worker. Replay that journal.
+        let mut events: Vec<SubagentEvent> = std::fs::read_to_string(&service.paths.events).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let mut late = events.iter().find(|e| e.minding.as_ref().is_some_and(|m| m["action"] == "added")).unwrap().clone();
+        late.seq = events.last().unwrap().seq + 1;
+        events.push(late);
+        service.lock().log = SubagentEventLog::restored(events, 0);
+        let removed = service.agent_op(&req, &caller).await;
+        assert!(removed.ok && removed.data["minding"]["action"] == "removed", "{removed:?}");
+        let attached = target.ask("mind", &attach).await;
+        assert!(attached.ok, "{attached:?}");
+        let current = service.agent_op(&req, &caller).await;
+        assert!(current.ok && current.data["minding"]["action"] == "added" && current.data["cursor"].as_u64() > attached.data["cursor"].as_u64(), "{current:?}");
     }
 
     #[tokio::test]

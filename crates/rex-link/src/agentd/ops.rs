@@ -986,17 +986,27 @@ impl Service {
         Ok(staged)
     }
 
+    /// A start can finish after a detach. A recovering minder can also
+    /// find an older assignment in the journal, even for the same pair
+    /// if a worker left and came back with different rules.
+    fn current_minding(st: &super::service::State, minder: &NativeSubagent, id: &str, action: &str, rules_gen: Option<u64>) -> bool {
+        if !st.reg.entries.iter().rev().any(|e| e.id == minder.id && e.exited_at.is_none()) {
+            return false;
+        }
+        let assigned = st.reg.entries.iter().rev().find(|e| e.id == id).is_some_and(|e| e.exited_at.is_none() && e.minded_by.as_deref() == Some(minder.id.as_str()));
+        match action {
+            "added" | "rules" => assigned && rules_gen.is_none_or(|g| g == st.rules_gen.get(id).copied().unwrap_or(0)),
+            "removed" => !assigned,
+            _ => false,
+        }
+    }
+
     /// Tells a shared minder on its own watch that an agent was added,
     /// removed, or had its rules changed. Recorded beside the agent's
     /// state so `last_state_of` is untouched, and invisible to every
     /// non-minder watch.
-    fn emit_minding_event(&self, minder: &NativeSubagent, agent: &NativeSubagent, action: &str, rules_path: &Path) -> u64 {
-        let (state, rules_gen) = {
-            let st = self.lock();
-            let s = if agent.exited_at.is_some() { SubagentLiveState::Exited } else { st.live.get(&agent.id).and_then(|l| l.last_state).unwrap_or(SubagentLiveState::Working) };
-            let g = st.rules_gen.get(&agent.id).copied().unwrap_or(0);
-            (s, g)
-        };
+    fn emit_minding_event(&self, minder: &NativeSubagent, agent: &NativeSubagent, action: &str, rules_path: &Path, rules_gen: u64) -> bool {
+        let state = if agent.exited_at.is_some() { SubagentLiveState::Exited } else { self.lock().live.get(&agent.id).and_then(|l| l.last_state).unwrap_or(SubagentLiveState::Working) };
         let its_name = agent.name.as_deref().unwrap_or(&agent.id);
         let what = Self::agent_what(agent);
         let summary = match action {
@@ -1016,7 +1026,7 @@ impl Service {
             "what": what,
             "cwd": agent.cwd,
         }));
-        self.record_beside(event)
+        self.record_beside_if(event, |st| Self::current_minding(st, minder, &agent.id, action, Some(rules_gen))).is_some()
     }
 
     /// True if `name` is already taken by a live or in-flight child
@@ -1203,10 +1213,8 @@ impl Service {
         }
         if let Some((minder, fresh, rules_path, _guard)) = chosen_minder
             && let Some(child) = answer.data["id"].as_str().and_then(|id| self.entry(id))
-            && child.exited_at.is_none()
-            && child.minded_by.as_deref() == Some(minder.id.as_str())
+            && self.emit_minding_event(&minder, &child, "added", &rules_path, 0)
         {
-            self.emit_minding_event(&minder, &child, "added", &rules_path);
             let minder_json = json!({
                 "id": minder.id,
                 "name": minder.name,
@@ -1619,7 +1627,7 @@ impl Service {
             // parent tab, unmind it, tell followers and the minder,
             // re-publish any standing question so an ongoing lead watch
             // wakes immediately, and schedule the minder to end if empty.
-            let remaining = {
+            let (remaining, rules_gen) = {
                 let mut st = self.lock();
                 for e in &mut st.reg.entries {
                     if e.id == it.id && e.exited_at.is_none() {
@@ -1632,14 +1640,16 @@ impl Service {
                 st.seen.remove(&(m.id.clone(), it.id.clone()));
                 st.told.remove(&(m.id.clone(), it.id.clone()));
                 st.pending_rules_rev.remove(&(m.id.clone(), it.id.clone()));
-                *st.rules_gen.entry(it.id.clone()).or_insert(0) += 1;
-                st.reg.minded_by(&m.id).len()
+                let generation = st.rules_gen.entry(it.id.clone()).or_insert(0);
+                *generation += 1;
+                let rules_gen = *generation;
+                (st.reg.minded_by(&m.id).len(), rules_gen)
             };
             self.saved();
             self.notify_child_state(&it.id);
             self.tell_entry(&it.id);
             let rules_path = self.rules_path(&it.id);
-            self.emit_minding_event(&m, &it, "removed", &rules_path);
+            self.emit_minding_event(&m, &it, "removed", &rules_path, rules_gen);
             let latest_it = self.entry(&it.id).unwrap_or(it.clone());
             // Capture cursor BEFORE republishing so `watch --since <detach_cursor>`
             // immediately observes the freshly republished standing question.
@@ -1677,7 +1687,7 @@ impl Service {
                 // Void any approval/question grant decided under the old rules
                 // and require delivery of the `minding` ("rules") revision before
                 // a fresh grant can be minted under the new `rules_gen`.
-                {
+                let rules_gen = {
                     let mut st = self.lock();
                     let still_minded = st.reg.entries.iter().rev().find(|e| e.id == it.id && e.exited_at.is_none()).is_some_and(|e| e.minded_by.as_deref() == Some(m.id.as_str()));
                     if !still_minded {
@@ -1695,10 +1705,11 @@ impl Service {
                     st.seen.remove(&(m.id.clone(), it.id.clone()));
                     st.told.remove(&(m.id.clone(), it.id.clone()));
                     st.pending_rules_rev.insert((m.id.clone(), it.id.clone()), (new_gen, rules_path.display().to_string()));
-                }
+                    new_gen
+                };
                 self.saved();
                 self.notify_child_state(&it.id);
-                self.emit_minding_event(m, &it, "rules", &rules_path);
+                self.emit_minding_event(m, &it, "rules", &rules_path, rules_gen);
                 let mut m_json = told(m);
                 m_json["rules"] = json!(rules_path.display().to_string());
                 let payload = json!({ "ok": true, "id": it.id, "name": it.name, "minder": m_json, "replaced": Value::Null, "cursor": pre });
@@ -1751,7 +1762,7 @@ impl Service {
         // worker & target minder are both still live and healthy, convert
         // `pending_minds` into the live assignment, bump `empty_gen` and
         // `rules_gen`, and derive the actual previous minder.
-        let commit: Result<Option<NativeSubagent>, (String, i32)> = {
+        let commit: Result<(Option<NativeSubagent>, u64), (String, i32)> = {
             let mut st = self.lock();
             let worker_live = st.reg.entries.iter().rev().any(|e| e.id == it.id && e.exited_at.is_none());
             let target_live = st.reg.entries.iter().rev().find(|e| e.id == target_minder.id && e.exited_at.is_none() && e.is_shared_minder()).is_some_and(|m| {
@@ -1820,10 +1831,10 @@ impl Service {
                 Self::bump_empty_gen_locked(&mut st, &target_minder.id);
                 st.seen.remove(&(target_minder.id.clone(), it.id.clone()));
                 st.told.remove(&(target_minder.id.clone(), it.id.clone()));
-                Ok(actual_old)
+                Ok((actual_old, new_gen))
             }
         };
-        let actual_old = match commit {
+        let (actual_old, rules_gen) = match commit {
             Ok(old) => old,
             Err((msg, code)) => {
                 if fresh {
@@ -1837,7 +1848,7 @@ impl Service {
         if actual_old.as_ref().is_some_and(|m| m.id == target_minder.id) {
             self.saved();
             self.notify_child_state(&it.id);
-            self.emit_minding_event(&target_minder, &it, "rules", &rules_path);
+            self.emit_minding_event(&target_minder, &it, "rules", &rules_path, rules_gen);
             let mut m_json = told(&target_minder);
             m_json["rules"] = json!(rules_path.display().to_string());
             m_json["reused"] = json!(true);
@@ -1852,7 +1863,7 @@ impl Service {
                 let (_, failed) = self.stop_tabs_inner(old, true, true, false, true).await;
                 old_close_failed = failed;
             } else if old.is_shared_minder() {
-                self.emit_minding_event(old, &it, "removed", &rules_path);
+                self.emit_minding_event(old, &it, "removed", &rules_path, rules_gen);
                 self.arm_empty_minder_if_idle(&old.id, super::service::minder_reports());
             }
         }
@@ -1860,7 +1871,7 @@ impl Service {
         self.notify_child_state(&it.id);
         self.tell_entry(&it.id);
         let updated = self.entry(&it.id).unwrap_or(it);
-        self.emit_minding_event(&target_minder, &updated, "added", &rules_path);
+        self.emit_minding_event(&target_minder, &updated, "added", &rules_path, rules_gen);
         let mut m_json = told(&target_minder);
         m_json["rules"] = json!(rules_path.display().to_string());
         m_json["reused"] = json!(!fresh);
@@ -3472,10 +3483,12 @@ impl Service {
                         // targeted watch on B never swallows an unread rules event for A.
                         let found = st.log.find_since(0, |ev| {
                             ev.event == minder::MINDING
-                                && ev.minding.as_ref().and_then(|m| m["minder_id"].as_str()) == Some(me.id.as_str())
                                 && (spec.all || explicit_ids.contains(&ev.id))
                                 && ev.seq > st.minding_seen.get(&(me.id.clone(), ev.id.clone())).copied().unwrap_or(0)
                                 && !super::service::receipt_pending_locked(&st, super::service::Moved::Minding, &me.id, &ev.id)
+                                && ev.minding.as_ref().is_some_and(|m| {
+                                    m["minder_id"].as_str() == Some(me.id.as_str()) && Self::current_minding(&st, me, &ev.id, m["action"].as_str().unwrap_or_default(), m["rules_gen"].as_u64())
+                                })
                         });
                         if let Some(ev) = found {
                             let pair = (me.id.clone(), ev.id.clone());
