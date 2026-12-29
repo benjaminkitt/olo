@@ -21,8 +21,12 @@ ROOT = Path(__file__).resolve().parents[2]
 TSESSION = ROOT / "tools/dev/tsession"
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 HANG_GUARD = 75
-scratch = Path(tempfile.mkdtemp(prefix="tsstop-", dir=os.environ["TMPDIR"]))
-name = scratch.name
+# Leave room for the desktop name and the sockets the fixture binds.
+base = Path(os.environ.get("TMPDIR") or "/var/tmp").resolve()
+if len(os.fsencode(base / "ts-12345678/unwatched/desks/check/armada/armadad.sock")) > 107:
+    base = Path("/var/tmp")
+scratch = Path(tempfile.mkdtemp(prefix="ts-", dir=base))
+name = "check"
 
 
 SHIM = """
@@ -236,6 +240,53 @@ def owner_ends():
         left = sorted(path.name for path in (desk / "desks").iterdir())
         assert not left, f"the watcher left the desktop's folder: {left}"
     print("The owner ended, and the watcher stopped the desktop and removed its folder.")
+
+
+def compositor_ends():
+    """The private bus exits with the compositor even when its owner stays."""
+    desk = scratch / "crash"
+    folder = info(desk).parent
+    folder.mkdir(mode=0o700, parents=True)
+    marker = {"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()}
+    with stand_ins() as (stand_in, started):
+        compositor, bus, owner = stand_in(marker), stand_in(marker), stand_in({})
+        record = {**marker, "WAYLAND_DISPLAY": "fixture", "pid": compositor.pid}
+        info(desk).write_text(json.dumps(record))
+        (folder / f"busd.{bus.pid}.pid").write_text(str(bus.pid))
+        (folder / "app_server.log").write_text("crash report")
+        watching = watcher(desk, record, compositor, owner, started)
+        compositor.kill()
+        assert watching.wait(timeout=HANG_GUARD) == 0
+        assert bus.poll() is not None, "the private bus outlived the compositor"
+        assert owner.poll() is None and not info(desk).exists()
+        assert (folder / "app_server.log").read_text() == "crash report"
+    print("When the compositor exited, its watcher ended the bus and kept the logs.")
+
+
+def invalid_records():
+    """A FIFO must not block an explicit stop, even with no desktop record."""
+    desk = scratch / "fifo"
+    folder = info(desk).parent
+    desk.mkdir(mode=0o700)
+    folder.parent.mkdir(mode=0o700)
+    folder.mkdir(mode=0o700)
+    os.mkfifo(info(desk), 0o600)
+    os.mkfifo(folder / "stray.pid", 0o600)
+    ts(desk, "stop", name)
+    assert not list(folder.iterdir()), "stop left the unreadable records in place"
+
+
+def long_socket():
+    desk = scratch / ("a" * 55)
+    desk.mkdir(mode=0o700)
+    # 36 non-ASCII characters take 72 bytes in a Unix socket address.
+    try:
+        ts(desk, "start", "ü" * 36, "--owner", "none")
+    except RuntimeError as error:
+        assert "107" in str(error) and not any((desk / "desks").iterdir()), error
+    else:
+        ts(desk, "stop", "ü" * 36)
+        raise AssertionError("start accepted an overlong socket path")
 
 
 def owner_gone():
@@ -510,7 +561,7 @@ def owner_refused():
     desk.mkdir(mode=0o700)
     (desk / "h").mkdir(mode=0o700)
     try:
-        for owner in (["--owner", "9999999999"], ["--owner"], ["--owner", ""], ["--owner", "9" * 5000]):
+        for owner in (["--owner", "2147483647"], ["--owner", "9999999999"], ["--owner"], ["--owner", ""], ["--owner", "9" * 5000]):
             given = shlex.join(owner)[:40]
             try:
                 ts(desk, "start", name, "1280x800", "--light", "--scale", "1", "--home", str(desk / "h"), *owner)
@@ -656,6 +707,9 @@ def main():
         slow_stop("slow")
         slow_stop("stuck")
         owner_ends()
+        compositor_ends()
+        invalid_records()
+        long_socket()
         owner_gone()
         name_reused()
         parent_swapped()
@@ -671,6 +725,7 @@ def main():
             for folder in (desk / "desks", desk / "run"):
                 assert folder.stat().st_mode & 0o7777 == 0o700, f"{folder} is no longer private"
             assert ts(desk, "list").split()[0] == name
+        assert left["MESA_SHADER_CACHE_DISABLE"] == "true"
         assert left["OLO_TEST_DESKTOP"] == right["OLO_TEST_DESKTOP"] == name
         assert left["WAYLAND_DISPLAY"] == right["WAYLAND_DISPLAY"]
         assert left["XDG_RUNTIME_DIR"] != right["XDG_RUNTIME_DIR"]

@@ -133,7 +133,12 @@ def private_bus(d, env):
     log = open(os.path.join(d, "busd.log"), "w")
     cmd = [olo_bus] if use_olo else [BUSD, "--address"]
     p = subprocess.Popen(as_owner([*cmd, f"unix:path={path}"], child_env=env), env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    open(os.path.join(d, f"busd.{p.pid}.pid"), "w").write(str(p.pid))
+    try:
+        with open(os.path.join(d, f"busd.{p.pid}.pid"), "w") as record:
+            record.write(str(p.pid))
+    except OSError:
+        end({p.pid: log.name}, env[DESKTOP_ID])
+        raise
     guard = time.monotonic() + START_HANG_GUARD
     while p.poll() is None:
         if os.path.exists(path):
@@ -146,7 +151,7 @@ def private_bus(d, env):
 
 GRAPHICS_ENV = ("OLO_HEADLESS_RENDERER", "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "LP_NUM_THREADS",
                 "VK_LOADER_DRIVERS_SELECT", "VK_DRIVER_FILES", "__EGL_VENDOR_LIBRARY_FILENAMES",
-                "VK_IMPLICIT_LAYER_PATH")
+                "VK_IMPLICIT_LAYER_PATH", "MESA_SHADER_CACHE_DISABLE")
 
 def as_owner(cmd, *, child_env=None):
     if os.getuid() == 0 and OWNER.pw_uid != 0:
@@ -311,6 +316,22 @@ def scratch_home(path):
 def start(name, args):
     refuse_anothers(name)
     owner = owner_of(args)
+    with ExitStack() as handles:
+        # Pin the process before doing any setup. A PID can be reused
+        # while we wait for the desktop to start.
+        theirs = None
+        if owner:
+            try:
+                theirs = above_stdio(os.pidfd_open(int(owner)))
+            except OSError as error:
+                sys.exit(f"tsession: cannot watch --owner {owner}: {error}")
+            handles.callback(os.close, theirs)
+            if exited(theirs):
+                sys.exit(f"tsession: --owner {owner} has already exited")
+        start_desktop(name, args, owner, theirs, handles)
+
+
+def start_desktop(name, args, owner, theirs, handles):
     # What it and everything started for it is known by, its bus too (Olo
     # Doctor lists test desktops left running, and its fix ends all of
     # one: `OLO_TEST_DESKTOP` in their environment).
@@ -331,10 +352,18 @@ def start(name, args):
             sys.exit(f"tsession: TSESSION_SESSION_EXE points to a missing file ({exe[0]}). Correct the path or unset TSESSION_SESSION_EXE.")
         package = "olo-session" if session else "app_server"
         sys.exit(f"tsession: {exe[0]} is missing. Build it with {build_command(package)}.")
+    if not os.access(exe[0], os.X_OK):
+        sys.exit(f"tsession: cannot execute {exe[0]}")
     d = sdir(name)
+    # Linux reserves one byte of sockaddr_un.sun_path for the NUL.
+    for path in (os.path.join(d, "bus"), os.path.join(d, "rex-manage.sock"),
+                 os.path.join(d, "armada", "armadad.sock"), os.path.join(RUNTIME, "olo-wayland-1.sock")):
+        if len(os.fsencode(path)) > 107:
+            sys.exit(f"tsession: socket path exceeds 107 bytes ({path}). Use a shorter TSESSION_DIR or desktop name.")
     if os.path.exists(os.path.join(d, "env.json")):
         stop(name)
     desks, made = make_folder(d)
+    handles.callback(os.close, desks)
     # (Every account's sessions share it: changed only where it isn't so already.
     # Another account's folder can't be changed by this one, and the chmod failed
     # every start of a second account's on the host.)
@@ -398,6 +427,8 @@ def start(name, args):
         layers = os.path.join(d, "software-implicit-layers")
         os.makedirs(layers, exist_ok=True)
         graphics["VK_IMPLICIT_LAYER_PATH"] = layers
+    # The session's cache can disappear while a driver is still writing.
+    graphics["MESA_SHADER_CACHE_DISABLE"] = "true"
     env.update(graphics)
     # A lock-order cycle (olo-sync, debug builds) is reported with the
     # stacks of both orders only when backtraces are captured.
@@ -422,7 +453,6 @@ def start(name, args):
     env["OLO_REX_MANAGE_SOCK"] = os.path.join(d, "rex-manage.sock")
     # A desktop started inside another one must replace the inherited ID.
     env[DESKTOP_ID] = os.urandom(16).hex()
-    env["DBUS_SESSION_BUS_ADDRESS"] = private_bus(d, env)
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("OLO_SOCKET", None)
     # (Nor an agent's own screens' folder, which an agent's runs are given:
@@ -436,7 +466,12 @@ def start(name, args):
     log = open(os.path.join(d, "app_server.log"), "w")
     if os.environ.get("OLO_UPGRADE_FROM"):
         exe = ["env", "OLO_UPGRADE_FROM=" + os.environ["OLO_UPGRADE_FROM"]] + exe
-    p = subprocess.Popen(as_owner(exe, child_env=env), env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    env["DBUS_SESSION_BUS_ADDRESS"] = private_bus(d, env)
+    try:
+        p = subprocess.Popen(as_owner(exe, child_env=env), env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError:
+        end(pid_files(d), env[DESKTOP_ID])
+        raise
     # A driver can stop during startup, before env.json or the owner
     # watcher exists. Record the detached leader with its inherited log.
     try:
@@ -488,7 +523,7 @@ def start(name, args):
             e["sockets"] = [ident(os.path.join(RUNTIME, e["WAYLAND_DISPLAY"])), ident(e["OLO_SOCKET"])]
             json.dump(e, open(os.path.join(d, "env.json"), "w"))
             if owner:
-                watched(name, owner, d, made, desks, e, p.pid)
+                watched(name, owner, theirs, d, made, desks, e, p.pid)
             print(f"{name}: {e['WAYLAND_DISPLAY']} ({size}, {theme}, {scale:g}×)")
             return
         if p.poll() is not None or time.monotonic() >= guard:
@@ -522,7 +557,7 @@ def pid_files(d):
     roots = {}
     for f in glob.glob(os.path.join(glob.escape(d), "*.pid")):
         try:
-            pid = int(open(f).read())
+            pid = int(regular(f) or "")
             roots[pid] = f.removesuffix(f".{pid}.pid") + ".log"
         except (OSError, ValueError):
             pass
@@ -778,7 +813,7 @@ def stop(name):
     refuse_anothers(name, "stopped")
     d = sdir(name)
     try:
-        e = json.load(open(os.path.join(d, "env.json")))
+        e = json.loads(regular(os.path.join(d, "env.json")) or "")
     except (OSError, ValueError):
         e = None
     roots = pid_files(d)
@@ -790,7 +825,8 @@ def stop(name):
     tree, detached = end(roots, desktop_id)
     print(f"{name}: ended {tree} by recorded tree and {detached} by desktop ID")
     for f in glob.glob(os.path.join(glob.escape(d), "*.pid")):
-        os.remove(f)
+        with suppress(FileNotFoundError):
+            os.remove(f)
     try:
         os.remove(os.path.join(d, "env.json"))
     except FileNotFoundError:
@@ -833,15 +869,19 @@ def above_stdio(fd):
     return high
 
 
-def regular(name, folder):
-    """The text of file `name` in `folder` (an fd), or None where it isn't
+def regular(name, folder=None):
+    """The text of file `name` in `folder` (an optional fd), or None where it isn't
     a regular file: a FIFO left at that name would block a read."""
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
     except OSError:
         return None
     with open(fd) as f:
-        return f.read() if stat.S_ISREG(os.fstat(fd).st_mode) else None
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        # Only a PID or a session record belongs here.
+        text = f.read(1024 * 1024 + 1)
+        return text if len(text) <= 1024 * 1024 else None
 
 
 @contextmanager
@@ -895,7 +935,7 @@ def make_folder(d):
     sys.exit(f"tsession: {parent} kept being removed (hang guard expired)")
 
 
-def watched(name, owner, d, made, desks, e, pid):
+def watched(name, owner, theirs, d, made, desks, e, pid):
     """Start the watcher of `start --owner` and wait until it holds what it
     needs: the desktop's folder, its device and inode, and record, on its
     stdin; an fd of the desktops' folder; pidfds of the compositor
@@ -911,12 +951,6 @@ def watched(name, owner, d, made, desks, e, pid):
         with ExitStack() as fds:
             session = above_stdio(os.pidfd_open(pid))
             fds.callback(os.close, session)
-            try:
-                theirs = above_stdio(os.pidfd_open(int(owner)))
-                fds.callback(os.close, theirs)
-            except ProcessLookupError:
-                # (Gone already: the watcher stops the desktop at once.)
-                theirs = None
             # (Written whole before the watcher starts, so nothing here
             # waits on it to read.)
             given = os.memfd_create("tsession-watch")
@@ -1020,7 +1054,7 @@ def end_recorded(name, d, made, e, desks, keep_logs=False):
 
 def watch(name):
     """`start --owner`'s watcher: waits for the desktop or its owner to
-    end, and if the owner goes first, ends the desktop (`end_recorded`).
+    end, then stops the other processes that belong to the desktop.
     `start` gives it the folder and record on stdin, with fds of the
     desktops' folder, the compositor and the owner, and returns once it
     says "watching"."""
@@ -1029,13 +1063,14 @@ def watch(name):
     print("watching", flush=True)
     # (`start` has stopped reading: what it says from here goes to its log.)
     os.dup2(2, 1)
-    if theirs is not None:
-        p = select.poll()
-        p.register(theirs, select.POLLIN)
-        p.register(session, select.POLLIN)
-        if theirs not in {fd for fd, _ in p.poll()}:
-            return
-    end_recorded(name, given["folder"], given["made"], given["record"], given["desks"])
+    p = select.poll()
+    p.register(theirs, select.POLLIN)
+    p.register(session, select.POLLIN)
+    ended = {fd for fd, _ in p.poll()}
+    # A compositor crash must not orphan the bus. Keep the logs for
+    # its owner, retiring only the record of this particular desktop.
+    end_recorded(name, given["folder"], given["made"], given["record"], given["desks"],
+                 keep_logs=theirs not in ended)
 
 def client_env(name):
     e = load_env(name)

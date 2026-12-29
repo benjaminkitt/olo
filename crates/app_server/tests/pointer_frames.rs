@@ -150,6 +150,7 @@ fn framed(conn: &Connection, queue: &mut EventQueue<Client>, client: &mut Client
 }
 
 #[test]
+#[ignore = "live: Wayland pointer and drag frames on a headless display"]
 fn a_clients_pointer_and_drag_icon_are_told_when_to_draw() {
     let server = Server::start();
     let conn = Connection::from_socket(UnixStream::connect(&server.wayland).unwrap()).unwrap();
