@@ -7,6 +7,9 @@
 
 #[path = "../../../tools/dev/test_child.rs"]
 mod test_child;
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 #[path = "../../../tools/dev/test_live.rs"]
 mod test_live;
 
@@ -39,7 +42,7 @@ fn the_password_box_and_the_keyboard_go_to_the_main_display() {
         return;
     }
     let deadline = Instant::now() + HANG;
-    let dir = tempfile::Builder::new().prefix("gr").tempdir().unwrap();
+    let dir = test_dir::with_limit("gr-", 107 - "/run/olo-menus-4294967295.sock".len());
     let (runtime, home) = (dir.path().join("run"), dir.path().join("home"));
     // The second display is main: not the one plugged in first.
     let desktop = Desktop::start(&app_server, &runtime, &home, SECOND.0, deadline);

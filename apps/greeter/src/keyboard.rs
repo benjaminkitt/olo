@@ -368,7 +368,7 @@ mod tests {
             sync::mpsc,
         };
 
-        let home = tempfile::tempdir().unwrap();
+        let home = crate::test_dir::with_limit("greeter-keys-", 107 - "/app_server.sock".len());
         let ran = lint::own_program_with("keyboard::tests::app_server_says_which_layout_is_in_use", |command| {
             command.env(SOCKET_ENV, home.path().join("app_server.sock")).env("HOME", home.path());
         });

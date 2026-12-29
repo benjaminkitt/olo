@@ -9303,6 +9303,7 @@ dependencies = [
  "olo-system",
  "olo-theme",
  "olo-xdg",
+ "tempfile",
  "tracing",
  "zeroize",
 ]

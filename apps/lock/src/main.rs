@@ -566,9 +566,7 @@ impl Lock {
             return;
         }
         self.unlocking = true;
-        if let Some(reader) = &self.reader {
-            reader.stop.stop();
-        }
+        self.stop_fingerprint();
         // Who unlocked, as it happened: a password typed on the device's
         // display is the device's; one typed at the computer, a finger or
         // a face, the person's. (When the thread below decided it from who
@@ -1199,6 +1197,10 @@ fn main() {
     }
 }
 
+#[cfg(all(test, debug_assertions))]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
@@ -1267,7 +1269,8 @@ fn only_a_wrong_password_is_called_one() {
 /// the test's own (Remote Desktop used here: its kept folder is there),
 /// and a private PAM stack that asks for the password and knows
 /// [`RIGHT`](remote_tests::RIGHT). The service is the files it reads.
-#[cfg(test)]
+/// Only debug builds use the test's PAM rules and fingerprint bus.
+#[cfg(all(test, debug_assertions))]
 mod remote_tests {
     use super::*;
     use std::{path::PathBuf, sync::mpsc, thread::JoinHandle};
@@ -1285,21 +1288,11 @@ mod remote_tests {
         answers: mpsc::Receiver<bool>,
         /// Each time the lock reached for fprintd's bus, and for the face
         /// service's (the test's stand-ins, `readers`).
-        fprint: mpsc::Receiver<()>,
-        face: mpsc::Receiver<()>,
+        fprint: mpsc::Receiver<std::os::unix::net::UnixStream>,
+        face: mpsc::Receiver<std::os::unix::net::UnixStream>,
         /// The threads the lock leaves the program to wait for.
         worker: mpsc::Receiver<JoinHandle<()>>,
         ended: mpsc::Receiver<()>,
-    }
-
-    /// The test's folder, removed once its program has ended, passed or
-    /// not.
-    struct Gone(PathBuf);
-
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
     }
 
     /// Runs `test` (`remote_tests::NAME`) in a program of its own, the
@@ -1308,11 +1301,12 @@ mod remote_tests {
     /// fprintd's bus and the face service's are the test's own, and no
     /// password is checked (a private PAM service keeps the reader off).
     fn in_own_program(test: &str, real: bool, readers: bool) -> Option<Rig> {
-        let dir = PathBuf::from(format!("/var/tmp/olo-lock-{}-{}", test.rsplit("::").next().unwrap(), std::process::id()));
-        let mut gone = None;
+        let mut home = None;
         let ran = olo_kit::lint::own_program_with(test, |child| {
-            gone = Some(Gone(dir.clone()));
-            let _ = std::fs::remove_dir_all(&dir);
+            // PAM rules, the bus addresses and check.sh all name this folder.
+            let folder = test_dir::with_limit("lock-", 107 - "/fprint".len());
+            let safe = folder.path().as_os_str().as_encoded_bytes().iter().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(b));
+            let dir = home.insert(if safe { folder } else { test_dir::create("/var/tmp".as_ref(), "lock-", 6) }).path();
             std::fs::create_dir_all(dir.join("state/olo/remote-desktop")).unwrap();
             std::fs::create_dir_all(dir.join("pam")).unwrap();
             let check = dir.join("check.sh");
@@ -1326,8 +1320,11 @@ mod remote_tests {
             let stack = format!("auth [success=done default=ignore] pam_exec.so expose_authtok quiet {}\nauth required pam_deny.so\naccount required pam_permit.so\n", check.display());
             std::fs::write(dir.join("pam/lock"), stack).unwrap();
             child
-                .env("XDG_RUNTIME_DIR", &dir)
+                .env("HOME", dir)
+                .env("XDG_RUNTIME_DIR", dir)
                 .env("XDG_STATE_HOME", dir.join("state"))
+                .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+                .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
                 .env("OLO_LANGUAGE", "en")
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("OLO_SOCKET")
@@ -1345,22 +1342,19 @@ mod remote_tests {
             }
         });
         if ran.is_some() {
-            drop(gone);
             return None;
         }
         let (told, answers) = mpsc::channel();
         let (worker, waited) = mpsc::channel();
-        // The stand-ins hear each connection and hang up: the lock's
-        // thread hears that nobody is there.
+        // Each test can hang up or hold a reader's bus connection open.
         let stand_in = |name: &str| {
             let (heard, hears) = mpsc::channel();
             if readers {
                 let run = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
                 let listener = std::os::unix::net::UnixListener::bind(run.join(name)).unwrap();
                 std::thread::spawn(move || {
-                    for stream in listener.incoming() {
-                        drop(stream);
-                        if heard.send(()).is_err() {
+                    for stream in listener.incoming().flatten() {
+                        if heard.send(stream).is_err() {
                             return;
                         }
                     }
@@ -1778,6 +1772,19 @@ mod remote_tests {
         assert!(rig.typed(PANEL, RIGHT));
         rig.unlocked();
         assert_eq!(rd::seen_at(&rd::seen_path()), None, "the person's return marked");
+    }
+
+    #[test]
+    fn unlocking_does_not_wait_for_the_fingerprint_bus() {
+        let Some(rig) = in_own_program("remote_tests::unlocking_does_not_wait_for_the_fingerprint_bus", true, true) else { return };
+        rig.covers(&[PANEL], true);
+        let listen = rig.with(|lock| lock.listen);
+        let enrolled = rig.fprint.recv_timeout(HANG_GUARD).expect("the reader wasn't asked to listen");
+        olo_kit::proxy().send(Msg::Finger { listen, event: fingerprint::Event::Match });
+        let stop = rig.fprint.recv_timeout(HANG_GUARD).expect("the reader wasn't asked to stop");
+        let ended = rig.ended.recv_timeout(Duration::from_secs(5));
+        drop((stop, enrolled));
+        ended.expect("unlock waited for the fingerprint bus");
     }
 
     // While a device is connected to this session (its display among

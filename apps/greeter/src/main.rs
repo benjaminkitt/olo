@@ -26,6 +26,9 @@
 //! the next login stays as it was.
 
 mod keyboard;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 use std::{
     cell::RefCell,
@@ -569,12 +572,7 @@ impl Greeter {
                 let remembered = if self.remote.is_some() { self.last.session.clone() } else { session.clone() };
                 let keyboard = self.keyboard.choice().cloned().or_else(|| self.last.keyboard.take());
                 self.last = Last { user: self.user().map(|u| u.name.clone()), session: remembered, keyboard };
-                if let Ok(text) = serde_json::to_string(&self.last) {
-                    if let Some(dir) = self.last_path.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let _ = std::fs::write(&self.last_path, text);
-                }
+                olo_kit::store::save_private(self.last_path.clone(), &self.last);
                 match session {
                     Some(id) => self.ask(&Request::Start { session: id, login: Some(self.begun) }),
                     None => self.no_session(olo_kit::tr!("There's no session to start").to_owned()),
@@ -1446,7 +1444,7 @@ fn takes(window: &WindowHandle<Screen>, what: &str) {
 fn a_password_typed_during_the_check_is_for_the_next_login_alone() {
     use olo_kit::lint;
 
-    let home = tempfile::tempdir().unwrap();
+    let home = test_dir::new("greeter-password-");
     let ran = lint::own_program_with("a_password_typed_during_the_check_is_for_the_next_login_alone", |command| {
         command.env("HOME", home.path()).env("XDG_STATE_HOME", home.path().join("state")).env("OLO_LANGUAGE", "en").env_remove(olo_protocol::SOCKET_ENV);
     });
@@ -1916,13 +1914,14 @@ fn a_refusal_and_a_disconnect_say_why_until_the_panel_is_typed_in() {
 /// next login at the computer as it was (`greeter.json`).
 #[test]
 fn a_remote_sign_in_keeps_the_remembered_session() {
-    let dir = PathBuf::from(format!("/var/tmp/olo-greeter-remembered-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let last_path = dir.join("greeter.json");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(&last_path, r#"{"user":"sam","session":"gnome"}"#).unwrap();
+    let dir = test_dir::new("greeter-choice-");
+    let last_path = dir.path().join("greeter.json");
+    let old = r#"{"user":"alex","session":"gnome"}"#;
+    std::fs::write(&last_path, old).unwrap();
+    let reader = std::fs::File::open(&last_path).unwrap();
     let last: Last = serde_json::from_str(&std::fs::read_to_string(&last_path).unwrap()).unwrap();
     let (ours, daemon) = UnixStream::pair().unwrap();
+    daemon.set_read_timeout(Some(std::time::Duration::from_secs(15))).unwrap();
     let session = |id: &str| Session { id: id.into(), name: id.into(), command: vec![id.into()], desktop_names: vec![] };
     let users = vec![User { name: "sam".into(), full_name: "Sam".into(), picture: None }];
     let mut greeter = Greeter { to_daemon: Some(ours), users, chosen: Some(0), checking: true, ..Greeter::new(last, last_path.clone(), [0; 3]) };
@@ -1932,13 +1931,15 @@ fn a_remote_sign_in_keeps_the_remembered_session() {
     let mut line = String::new();
     BufReader::new(&daemon).read_line(&mut line).unwrap();
     assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::Start { session: "olo".into(), login: Some(greeter.begun) });
+    olo_kit::store::flush();
+    assert_eq!(std::io::read_to_string(reader).unwrap(), old, "saving the new choice changed the file a reader already had open");
     let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&last_path).unwrap()).unwrap();
+    assert_eq!(kept["user"], "sam");
     assert_eq!(kept["session"], "gnome", "the remote sign-in replaced the session remembered");
     // The device gone, the whole list again: the remembered one chosen.
     greeter.heard(Msg::Heard(Event::Remote { device: None }));
     greeter.heard(Msg::Heard(Event::Sessions { sessions: vec![session("olo"), session("gnome")] }));
     assert_eq!(greeter.session, 1);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The last login's layout comes back between a password and the next: under
@@ -1964,7 +1965,7 @@ fn a_password_is_typed_on_one_layout() {
         atomic::{AtomicBool, Ordering},
     };
 
-    let home = tempfile::tempdir().unwrap();
+    let home = test_dir::with_limit("greeter-layout-", 107 - "/app_server.sock".len());
     let ran = lint::own_program_with("a_password_is_typed_on_one_layout", |command| {
         command.env(SOCKET_ENV, home.path().join("app_server.sock")).env("HOME", home.path()).env("XDG_STATE_HOME", home.path().join("state"));
     });
