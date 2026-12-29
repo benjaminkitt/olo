@@ -1159,7 +1159,21 @@ step "3b. the helper Rex carries"
 # didn't build carries an empty one, and Activity then shows nothing of the
 # desktop's agents at all. It must be there for this machine, and answer
 # for agents — `agent --protocol` and `agent` (BUG-29).)
-IN="tools/dev/rex-carried-check target/release" in_image >> "$LOG" 2>&1 || fail "Rex carries no helper that answers for agents (see $LOG)"
+# The VM's build directory goes away before step 10. Keep this build's
+# helpers in the shared work folder beside the image inputs.
+HOST_INPUTS="$IMAGE_DIR/host-upgrade"
+check_helper="tools/dev/rex-carried-check target/release"
+host_mount=()
+if [ "$DRY" = 0 ] && [ "${OLO_NO_HOST_UPGRADE:-}" != 1 ]; then
+    mkdir -m 0700 "$HOST_INPUTS"
+    check_helper+=" --stage-host /release-host"
+    host_mount=(-v "$HOST_INPUTS:/release-host")
+fi
+IN="$check_helper" in_image "${host_mount[@]}" >> "$LOG" 2>&1 || fail "Rex carries no helper that answers for agents (see $LOG)"
+if [ -d "$HOST_INPUTS/target" ]; then
+    ln -s "$ROOT" "$HOST_INPUTS/src"
+    ln -s "$DIST" "$HOST_INPUTS/target/dist"
+fi
 say "$(grep -E '^PASS: ' "$LOG" | tail -1)"
 lap "helper"
 
@@ -1397,12 +1411,15 @@ lap "readme changelog"
 step "10. this host"
 if [ "${OLO_NO_HOST_UPGRADE:-}" = 1 ]; then
     say "left as it is (OLO_NO_HOST_UPGRADE)"
-elif out=$(OLO_RELEASE_WORK="$WORK" "$REPO/tools/dev/host-upgrade" 2>&1); then
+elif out=$(OLO_RELEASE_WORK="$HOST_INPUTS" "$REPO/tools/dev/host-upgrade" 2>&1); then
     echo "$out" >> "$LOG"
     say "$(echo "$out" | tail -1)"
 else
     echo "$out" >> "$LOG"
-    say "this host wasn't upgraded: $(echo "$out" | tail -1) (tools/dev/host-upgrade again)"
+    say "this host wasn't upgraded: $(echo "$out" | tail -1)"
+    if retry=$(mktemp -d "$WORK/retry.XXXXXXXX") && mv -- "$HOST_INPUTS" "$retry/inputs"; then
+        say "to retry this build: tools/dev/host-upgrade --work $(printf '%q' "$retry/inputs")"
+    fi
 fi
 URL=$(gh release view "$TAG" --json url -q .url)
 lap "this host"
