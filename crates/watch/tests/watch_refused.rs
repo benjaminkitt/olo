@@ -28,6 +28,22 @@ fn a_refusal_is_not_kept() {
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &was) }, 0);
     assert!(refused.is_none(), "with no file to be opened, no watch");
 
+    // With room for the descriptors but no thread, each failed start
+    // must give back the inotify instance and both ends of the pipe.
+    // Root is exempt from the thread limit.
+    if unsafe { libc::geteuid() } != 0 {
+        let descriptors = || std::fs::read_dir("/proc/self/fd").unwrap().count();
+        let before = descriptors();
+        // SAFETY: these calls read or write this test process's own limits.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NPROC, &mut was) }, 0);
+        let held = libc::rlimit { rlim_cur: 0, ..was };
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &held) }, 0);
+        let refused = watch([file.clone()], |_| {});
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NPROC, &was) }, 0);
+        assert!(refused.is_none(), "the watch thread started despite the thread limit");
+        assert_eq!(descriptors(), before, "a refused watch thread leaked descriptors");
+    }
+
     // Room again: the next watch follows its file.
     let (tx, rx) = mpsc::channel();
     let _w = watch([file.clone()], move |p| tx.send(p.to_vec()).unwrap()).expect("tried again, and given");

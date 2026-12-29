@@ -110,20 +110,30 @@ impl Netlink {
     /// interrupts the wait is not an error: the wait goes on. (Given as
     /// one, it ended the watcher for good.)
     pub fn recv(&self, wait: bool) -> io::Result<Vec<Received>> {
-        let mut buf = vec![0u8; 1 << 16];
-        loop {
-            // SAFETY: reading into our buffer, its length given.
-            let n = unsafe { libc::recv(self.raw(), buf.as_mut_ptr().cast(), buf.len(), if wait { 0 } else { libc::MSG_DONTWAIT }) };
+        // Linux returns the full packet length with MSG_TRUNC. Peek
+        // first so even a large batch of addresses stays on the socket
+        // until we can read it all. Each socket has a single reader.
+        let flags = libc::MSG_TRUNC | if wait { 0 } else { libc::MSG_DONTWAIT };
+        let read = |buf: &mut [u8], extra| loop {
+            // SAFETY: recv writes at most buf.len() bytes, including
+            // zero on the peek. Its return value can be larger.
+            let n = unsafe { libc::recv(self.raw(), buf.as_mut_ptr().cast(), buf.len(), flags | extra) };
             if n >= 0 {
-                return Ok(split(&buf[..n as usize]));
+                return Ok(Some(n as usize));
             }
             let e = io::Error::last_os_error();
             match e.kind() {
                 io::ErrorKind::Interrupted => {}
-                io::ErrorKind::WouldBlock => return Ok(Vec::new()),
+                io::ErrorKind::WouldBlock => return Ok(None),
                 _ => return Err(e),
             }
-        }
+        };
+        let Some(len) = read(&mut [], libc::MSG_PEEK)? else { return Ok(Vec::new()) };
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(len).map_err(|_| io::Error::from_raw_os_error(libc::ENOMEM))?;
+        buf.resize(len, 0);
+        let Some(n) = read(&mut buf, 0)? else { return Ok(Vec::new()) };
+        buf.get(..n).map(split).ok_or_else(|| io::Error::from_raw_os_error(libc::ENOBUFS))
     }
 
     /// Ask (`kind` with `body`, a dump if `dump`) and gather the answer
@@ -352,9 +362,10 @@ pub(crate) mod tests {
         put_attr(&mut m, IFA_ADDRESS, &[192, 168, 1, 20]);
         put_attr(&mut m, IFA_LOCAL, &[192, 168, 1, 20]);
         assert_eq!(address(&m), Some((3, "192.168.1.20".parse().unwrap())));
-        // Two of them in a datagram, as the kernel sends them.
+        // Enough addresses to cross 64 KiB in one datagram. Losing
+        // its tail would skip the last address change.
         let mut d = Vec::new();
-        for seq in [7u32, 8] {
+        for seq in 1..=1800u32 {
             d.extend_from_slice(&((16 + m.len()) as u32).to_ne_bytes());
             d.extend_from_slice(&RTM_DELADDR.to_ne_bytes());
             d.extend_from_slice(&0u16.to_ne_bytes());
@@ -362,10 +373,14 @@ pub(crate) mod tests {
             d.extend_from_slice(&0u32.to_ne_bytes());
             d.extend_from_slice(&m);
         }
-        let got = split(&d);
-        assert_eq!(got.len(), 2);
-        assert_eq!((got[1].0, got[1].1), (RTM_DELADDR, 8));
-        assert_eq!(address(&got[0].2), address(&m));
+        let (sender, receiver) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        let events = Netlink { fd: receiver.into(), seq: Default::default() };
+        sender.send(&d).unwrap();
+        let got = events.recv(false).unwrap();
+        assert_eq!(got.len(), 1800);
+        let (kind, seq, body, _) = got.last().unwrap();
+        assert_eq!((*kind, *seq, address(body)), (RTM_DELADDR, 1800, address(&m)));
+        assert!(events.recv(false).unwrap().is_empty());
     }
 
     /// The kernel's own answers, here: there's a loopback link, and a
