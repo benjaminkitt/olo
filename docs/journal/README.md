@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Each folder keeps its tab in reach
+
+*04:29*
+
+Tracker opened Gardens, Parks and Trails in one request with Group Windows off. Gardens came to the front and kept the keyboard.
+
+![Each folder keeps its tab in reach](2026-12-29/042939-each-folder-keeps-its-tab-in-reach.png)
+
 ### Save keeps the buttons in reach on long paths
 
 *03:58*
