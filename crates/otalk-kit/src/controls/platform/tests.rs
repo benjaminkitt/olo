@@ -164,6 +164,22 @@ fn the_host_must_match_and_no_parent_can_capture_an_action() {
     assert!(slot(&view(vec![terminal()]), Foundation::None).is_none());
     assert!(slot(&view(vec![terminal(), terminal()]), Foundation::Rex).is_none());
     assert!(slot(&view(vec![node("Button", vec![terminal()])]), Foundation::Rex).is_none());
+    let mut display = node("RemoteDisplay", vec![]);
+    display.callbacks.insert("change".into(), 1);
+    display.props.insert("resolution".into(), "1600x900".into());
+    display.props.insert("fit".into(), true.into());
+    let mount = |nodes| slot(&view(nodes), Foundation::RemoteDisplay).is_some();
+    assert!(mount(vec![node("Panel", vec![display.clone()])]));
+    assert!(slot(&view(vec![display.clone()]), Foundation::None).is_none());
+    assert!(!mount(vec![display.clone(), display.clone()]));
+    assert!(!mount(vec![node("TerminalLayout", vec![display.clone()])]));
+    for prop in ["hidden", "away", "disabled", "drag"] {
+        let mut parent = node("Panel", vec![display.clone()]);
+        parent.props.insert(prop.into(), if prop == "drag" { "item".into() } else { true.into() });
+        assert!(!mount(vec![parent]));
+    }
+    display.props.insert("resolution".into(), "8192x8192".into());
+    assert!(!mount(vec![display]));
     let screen = || node("CapturePreview", vec![]);
     let actions = || node("CaptureActions", vec![]);
     assert!(slot(&view(vec![screen(), actions(), actions()]), Foundation::Capture).is_none());

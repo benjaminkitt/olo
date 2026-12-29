@@ -1,0 +1,14 @@
+{
+  "display.name": "Remotedesktop",
+  "resolution.name": "Auflösung",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "resolution-label.content.case.0": "Nächste Verbindung",
+  "resolution-label.content.case.1": "Auflösung",
+  "scale.name": "Skalierung",
+  "scale.options.0": "Einpassen",
+  "scale.options.1": "Originalgröße",
+  "size-label.content.case.0": "Künftig",
+  "size-label.content.case.1": "Größe"
+}

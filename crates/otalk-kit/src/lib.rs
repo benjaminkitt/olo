@@ -191,6 +191,7 @@ pub enum Foundation {
     Files,
     Storage,
     Activity,
+    RemoteDisplay,
     Rex,
     Capture,
     Calculator,
@@ -756,7 +757,7 @@ impl Hub {
                 };
                 pin.map_or_else(|| spec.min_size(346., 220.), |p| p.options())
             }
-            Foundation::Activity | Foundation::Storage => spec.min_size(346., 220.),
+            Foundation::Activity | Foundation::Storage | Foundation::RemoteDisplay => spec.min_size(346., 220.),
             _ => spec.min_size(320., 176.),
         };
         let to = self.proxy.clone();

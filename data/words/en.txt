@@ -13952,3 +13952,27 @@ Save a Copy…
 The program panel has no state to share.
 Wait for the last change to finish, then try again.
 This reply is too large. Shorten it and try again.
+Computer:
+Host name or IP address
+Use the account and Remote Desktop password on the other computer.
+Verify the certificate
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+Connect Once
+Ctrl+Alt+Delete
+Enter a computer name or IP address. Use a port from 1 to 65535.
+Enter a user name or a domain and user name separated by a backslash.
+Enter the Remote Desktop password.
+Sign-in failed. Check the user name, domain and password.
+The remote computer took too long to connect.
+The remote computer closed the RDP connection.
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+Remote Desktop requires TLS and Network Level Authentication.
+Couldn’t connect to the remote computer.
+The remote computer’s certificate is invalid.
+Check the computer name and port, then try again.
+The remote computer denied access to this account.
+Change your password on the remote computer before signing in.
+The remote computer has locked this account.
+The remote computer couldn’t verify this account.
+The connection failed during sign-in.
+The remote computer took too long to sign you in.

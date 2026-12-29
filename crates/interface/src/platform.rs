@@ -92,7 +92,8 @@ pub(crate) fn natural_swiping() -> bool {
     NATURAL_SWIPING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-pub(crate) const WHEEL_NOTCH: f32 = 48.;
+/// Distance in points for one wheel notch at the default speed.
+pub const WHEEL_NOTCH: f32 = 48.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum WheelPass {

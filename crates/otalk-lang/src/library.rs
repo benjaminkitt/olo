@@ -16,6 +16,7 @@ const ELEMENTS: &str = include_str!("elements.txt");
 pub const MAX_CONTEXT_ITEMS: usize = 32;
 pub const MAX_CONTEXT_LABEL_BYTES: usize = 160;
 pub const MAX_DRAG_BYTES: usize = 1024;
+pub const REMOTE_RESOLUTIONS: [&str; 3] = ["1280x800", "1600x900", "1920x1080"];
 
 /// The compiler checks literals. The kit checks values computed by a view.
 pub fn valid_context_label(label: &str) -> bool {

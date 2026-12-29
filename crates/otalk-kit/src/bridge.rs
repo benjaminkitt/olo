@@ -421,6 +421,7 @@ impl Window {
             self.pending = Some(Arc::new(saved));
         }
         self.controls.inputs.close_months(cx);
+        self.controls.platform.remove_display(cx);
         self.controls = Controls::default();
         self.gestures = gestures::Gestures::default();
         self.picture = None;
@@ -959,6 +960,7 @@ impl Window {
         // The worker may already have changed. Retire the old controls
         // before they can dispatch an action to the new worker.
         self.controls.inputs.close_months(cx);
+        self.controls.platform.remove_display(cx);
         self.picture = None;
         self.capture = None;
         self.error = None;
@@ -1055,8 +1057,8 @@ impl Window {
             }
         }
         let foundation = if self.options.private || self.options.preview || self.sensitive { Foundation::None } else { self.options.foundation };
-        self.controls.platform.sync(foundation, &picture.view, saved.as_deref().map(|s| &s.native), cx);
-        let game = picture.view.walk().any(|n| n.kind == "Playfield" && !n.flag("away"));
+        self.controls.platform.sync(foundation, &picture.view, saved.as_deref().map(|s| &s.native), changed, cx);
+        let game = self.options.foundation != Foundation::RemoteDisplay && picture.view.walk().any(|n| n.kind == "Playfield" && !n.flag("away"));
         // The frame can take focus before the first VM turn finishes.
         // Key releases travel through the focused view's ancestors.
         if game && !self.game && !self.options.embedded && !self.keyboard.contains_focused(cx) && !self.controls.inputs.editing(cx) {
@@ -1402,7 +1404,7 @@ impl Window {
         if !self.access.shown() && !self.cleaning() {
             let undo = self.history_event("undo").is_some();
             let redo = self.history_event("redo").is_some();
-            menus.push(self.controls.inputs.menu_with_history(cx, undo, redo));
+            menus.push(self.controls.platform.edit_menu(cx).unwrap_or_else(|| self.controls.inputs.menu_with_history(cx, undo, redo)));
         }
         if !self.access.shown()
             && let Some(picture) = &self.picture
@@ -1626,6 +1628,10 @@ impl View for Window {
                 return sample;
             }
             sample
+        } else if self.options.foundation == Foundation::RemoteDisplay {
+            // The native form and desktop own the keyboard. A live layer
+            // cannot capture a press or its release through window events.
+            root.child(self.menu_row(cx))
         } else {
             let mut root = if matches!(self.options.foundation, Foundation::Calculator | Foundation::Capture) {
                 menu::offer(self, cx, |w, cx| w.menus(cx));

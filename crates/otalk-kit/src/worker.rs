@@ -30,11 +30,11 @@ use crate::{
     files::{Cancellation, Choices},
 };
 
-// Preview actions belong to the sample. A sample cannot name the
-// parent window, take the keyboard, or claim Return as a default action.
-fn prepare_sample(nodes: &mut [otalk_runtime::Node]) {
+// A preview beside a terminal or a layer around Remote Desktop cannot
+// take the keyboard or claim Return while someone is signing in.
+fn keep_native_focus(nodes: &mut [otalk_runtime::Node], preview: bool) {
     for n in nodes {
-        if n.props.get("secret") == Some(&Value::Bool(true)) {
+        if preview && n.props.get("secret") == Some(&Value::Bool(true)) {
             // The trusted preview has a terminal beside it. Never let a
             // sample ask for a password or show its starting value there.
             n.kind = "Text".into();
@@ -48,7 +48,7 @@ fn prepare_sample(nodes: &mut [otalk_runtime::Node]) {
         if n.kind == "Button" && n.props.get("kind").and_then(Value::as_str) == Some("main") {
             n.props.remove("kind");
         }
-        prepare_sample(&mut n.children);
+        keep_native_focus(&mut n.children, preview);
     }
 }
 
@@ -368,8 +368,8 @@ impl Request {
                 vm.catalog.refresh(|language| Catalog::load(profile, app, &vm.revision, language));
             }
             vm.catalog.translate(&mut view, vm.vm.program());
-            if self.options.embedded {
-                prepare_sample(&mut view.nodes);
+            if self.options.embedded || self.options.foundation == crate::Foundation::RemoteDisplay {
+                keep_native_focus(&mut view.nodes, self.options.embedded);
             }
             gestures::prepare(&mut view.nodes, true);
             if opening {
@@ -1053,7 +1053,7 @@ mod tests {
             ],
             ..Default::default()
         }];
-        prepare_sample(&mut nodes);
+        keep_native_focus(&mut nodes, true);
         let controls = &nodes[0].children;
         assert!(!controls[0].props.contains_key("focus"));
         assert!(!controls[1].props.contains_key("kind"));

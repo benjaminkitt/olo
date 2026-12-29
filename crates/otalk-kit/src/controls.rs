@@ -333,6 +333,7 @@ impl Controls {
             | Control::UsageMap
             | Control::FolderView
             | Control::ActivityBrowser
+            | Control::RemoteDisplay
             | Control::TerminalLayout
             | Control::CapturePreview
             | Control::CaptureDestination

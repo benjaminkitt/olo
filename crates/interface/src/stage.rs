@@ -110,6 +110,8 @@ pub(crate) enum WheelKind {
     /// Something that takes the wheel itself (its looper hears it), or
     /// that nothing under it is to get the wheel through.
     Taker,
+    /// A listener that needs the original turn, before easing.
+    Direct,
 }
 
 /// Where the pointer's moves mean something with no button held, in
@@ -385,7 +387,7 @@ enum Wheel {
 
 #[derive(Default)]
 struct Showing {
-    row_wheel: bool,
+    takes_turns: bool,
     carry: Option<(u64, f32)>,
     commit: Option<Commit>,
     scrollers: FxHashMap<u64, Scroller>,
@@ -865,8 +867,8 @@ impl Stage {
         self.link.send(WindowEvent::Input(input, number, command, keycode));
     }
 
-    /// Offer a full turn to the row scroller under the pointer. Other
-    /// targets wait for the platform's ordinary input and eased steps.
+    /// Offer a full turn to a row scroller or direct listener under the
+    /// pointer. Other targets wait for ordinary input and eased steps.
     fn scroll(&self, event: &ScrollWheelEvent, pass: WheelPass) -> Wheel {
         let mut showing = self.showing.borrow_mut();
         let showing = &mut *showing;
@@ -897,6 +899,12 @@ impl Stage {
                     continue;
                 }
                 let WheelKind::Scroller(index) = region.kind else {
+                    if region.kind == WheelKind::Direct && pass != WheelPass::Input {
+                        if pass != WheelPass::Probe {
+                            self.send_input(PlatformInput::ScrollWheel(event.clone()), crate::platform::right_control_now(), None);
+                        }
+                        return Wheel::Here;
+                    }
                     whose = Wheel::Taker;
                     break;
                 };
@@ -1016,10 +1024,10 @@ impl Stage {
             // commit (where it is is the display thread's), told its
             // ends, and put where the looper moved it if it did.
             let mut told = false;
-            let mut row_wheel = false;
+            let mut takes_turns = commit.wheel.iter().any(|region| region.kind == WheelKind::Direct);
             let carry = showing.carry.take();
             for (index, layer) in commit.layers.iter().enumerate().skip(1) {
-                row_wheel |= layer.rows.is_some();
+                takes_turns |= layer.rows.is_some();
                 if carry.is_some_and(|(id, _)| id == layer.id)
                     && !layer.set
                     && let Some(previous) = showing.commit.as_ref().filter(|old| old.scale == commit.scale)
@@ -1054,12 +1062,12 @@ impl Stage {
                 scroller.offset = point(scroller.offset.x.clamp(-layer.max.width, px(0.)), scroller.offset.y.clamp(-layer.max.height, px(0.)));
                 told |= scroller.offset != before;
             }
-            if showing.row_wheel != row_wheel {
-                showing.row_wheel = row_wheel;
+            if showing.takes_turns != takes_turns {
+                showing.takes_turns = takes_turns;
                 showing.carry = None;
                 self.with_window(|window| {
                     let weak = Rc::downgrade(self);
-                    window.on_wheel_turn(if row_wheel { Some(Box::new(move |event, pass| weak.upgrade().is_some_and(|s| s.scroll(event, pass) == Wheel::Here))) } else { None });
+                    window.on_wheel_turn(if takes_turns { Some(Box::new(move |event, pass| weak.upgrade().is_some_and(|s| s.scroll(event, pass) == Wheel::Here))) } else { None });
                 });
             }
             if showing.scrollers.len() + 1 > commit.layers.len() {

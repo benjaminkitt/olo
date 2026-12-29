@@ -60,6 +60,9 @@ impl Checker<'_> {
             };
             match (el.args[i].name.as_ref(), &v.k) {
                 ("icon", _) => self.icon_name(&v),
+                ("resolution", K::Text(size)) if el.control == Control::RemoteDisplay && !library::REMOTE_RESOLUTIONS.contains(&size.as_ref()) => {
+                    self.say(v.at, "Choose 1280x800, 1600x900 or 1920x1080 for `RemoteDisplay`.");
+                }
                 ("label", K::Text(label)) if el.control == Control::Labeled && label.trim().is_empty() => {
                     self.say(v.at, "Give `Labeled` a visible label.");
                 }

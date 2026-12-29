@@ -1227,7 +1227,8 @@ impl WindowCore {
             if !inter.scroll_wheel.is_empty() || inter.occlude {
                 let rect = node.bounds.scale(scale).intersect(&clip);
                 if !rect.is_empty() {
-                    out.wheel.push(WheelRegion { layer, rect, kind: WheelKind::Taker });
+                    let kind = if inter.direct_wheel { WheelKind::Direct } else { WheelKind::Taker };
+                    out.wheel.push(WheelRegion { layer, rect, kind });
                 }
             }
             out.watchers.extend(inter.watches.iter().map(|(watched, ways)| (*watched, *ways, id)));

@@ -42978,3 +42978,75 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 Ответ слишком длинный. Сократите его и повторите попытку.
+
+Computer:
+Компьютер:
+
+Host name or IP address
+Имя хоста или IP-адрес
+
+Use the account and Remote Desktop password on the other computer.
+Используйте учётную запись и пароль удалённого рабочего стола другого компьютера.
+
+Verify the certificate
+Проверить сертификат
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+Перед входом сравните этот отпечаток SHA-256 с отпечатком на удалённом компьютере.
+
+Connect Once
+Подключиться один раз
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+Введите имя компьютера или IP-адрес. Укажите порт от 1 до 65535.
+
+Enter a user name or a domain and user name separated by a backslash.
+Введите имя пользователя или укажите домен и имя пользователя через обратную косую черту.
+
+Enter the Remote Desktop password.
+Введите пароль удалённого рабочего стола.
+
+Sign-in failed. Check the user name, domain and password.
+Не удалось войти. Проверьте имя пользователя, домен и пароль.
+
+The remote computer took too long to connect.
+Истекло время ожидания подключения к удалённому компьютеру.
+
+The remote computer closed the RDP connection.
+Удалённый компьютер закрыл RDP-соединение.
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+Сертификат удалённого компьютера изменился. Проверьте его отпечаток перед следующей попыткой.
+
+Remote Desktop requires TLS and Network Level Authentication.
+Для удалённого рабочего стола нужны TLS и проверка подлинности на уровне сети.
+
+Couldn’t connect to the remote computer.
+Не удалось подключиться к удалённому компьютеру.
+
+The remote computer’s certificate is invalid.
+Сертификат удалённого компьютера недействителен.
+
+Check the computer name and port, then try again.
+Проверьте имя компьютера и порт, затем повторите попытку.
+
+The remote computer denied access to this account.
+Удалённый компьютер отказал этой учётной записи в доступе.
+
+Change your password on the remote computer before signing in.
+Перед входом смените пароль на удалённом компьютере.
+
+The remote computer has locked this account.
+Удалённый компьютер заблокировал эту учётную запись.
+
+The remote computer couldn’t verify this account.
+Удалённый компьютер не смог проверить эту учётную запись.
+
+The connection failed during sign-in.
+При входе произошёл сбой подключения.
+
+The remote computer took too long to sign you in.
+Истекло время ожидания входа на удалённый компьютер.

@@ -16,8 +16,8 @@ import time
 helper = Path(__file__).with_name("otalk")
 otalk = runpy.run_path(str(helper if helper.is_file() else Path.cwd() / "tools/dev/otalk"))
 DEMOS = ("mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
-         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex")
-GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot", "rex")
+         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex", "rdp")
+GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot", "rex", "rdp")
 APPS = ("hours", "billing", "notebook", "planner", "availability", "starter", "roster", *DEMOS)
 THEMES = ("light", "dark", "night")
 SCALES = (1, 1.25, 1.5, 1.75, 2)
@@ -55,6 +55,9 @@ FIELD_COUNTS = {
     "fieldbook-over": 1000, "fieldbook-blur": 1000, "fieldbook-original": 4, "fieldbook-corrected": 4,
 }
 RECIPES = ("Lemon couscous", "Chickpea salad", "Mint yogurt dip", "Spiced pita chips", "Garlic hummus", "Honey yogurt")
+RDP_FIELDS = {"Computer": "studio.example.invalid:3390", "Username": "alex"}
+RDP_SAMPLE = "sample-only"
+RDP_RESOLUTIONS = ("1280 × 800", "1600 × 900", "1920 × 1080")
 
 
 # The same date and shifts in every language make selection and focus
@@ -166,7 +169,8 @@ def options():
     parser.add_argument("--size", type=dimensions, default="840x560", help="content size in points for the picture")
     parser.add_argument("--screen", type=dimensions, default="2560x1600", help="desktop size in pixels")
     parser.add_argument("--tiles", action="store_true", help="also review the six ui-lint tiling layouts")
-    parser.add_argument("--small", action="store_true", help="also review 330x207 and 408x204 points")
+    parser.add_argument("--small", action="store_true",
+                        help="also review 330x207 and 408x204 points, or 360x220 and 408x220 for apps with a larger minimum")
     parser.add_argument("--all-sizes", action="store_true", help="save a picture at every size, including tiles")
     args = parser.parse_args()
     available = GERMAN if args.language == "de" else APPS
@@ -207,6 +211,7 @@ def captions(app, language):
         "fieldbook": ("Decrease {}", "Increase {}", "Calendar for {}"),
         "upkeep": ("Decrease {}", "Increase {}", "Calendar for {}", *SHORT_MONTHS, "{0} {1} {2}"),
         "calculator": ("Undo", "Redo", "Copy", "Paste"),
+        "rdp": (*RDP_FIELDS, "Password", "Connect"),
         "screenshot": ("Record…", "New Screenshot", "Save", "Copy to Clipboard", "Cancelled",
                        "Copied to the clipboard", "Saved and copied to the clipboard"),
     }
@@ -1357,6 +1362,31 @@ def check_controls(app, nodes, content, text, *, opening=False):
     elif app == "rex":
         if not any(n["role"] == "Terminal" and visible(n, content) for n in nodes):
             yield "The workspace has no visible terminal."
+    elif app in ("rdp", "rdp-empty"):
+        empty = opening or app == "rdp-empty"
+        yield from require("TextInput", *RDP_FIELDS, "Password")
+        if empty:
+            for field in (*RDP_FIELDS, "Password"):
+                if (control(nodes, "TextInput", text(field)) or {}).get("value"):
+                    yield f"Remote Desktop opened with “{text(field)}” already filled in."
+            if not any(n["role"] == "Button" and n.get("name") == text("Connect")
+                       and not n["enabled"] and visible(n, content) for n in nodes):
+                yield "Connect should be visible and disabled until the form is complete."
+        else:
+            for field, draft in RDP_FIELDS.items():
+                yield from value(text(field), draft, "TextInput")
+            if not shown("TextInput", text("Password"), "•" * 10) or RDP_SAMPLE in json.dumps(nodes):
+                yield "The agent tree should show only the fixed password mask."
+            yield from require("Button", "Connect")
+        yield from require("ComboBox", "Resolution")
+        yield from value(text("Resolution"), text(RDP_RESOLUTIONS[0 if empty else -1]), "ComboBox")
+        mode = text("Fit to window" if empty else "Actual pixels")
+        if control(nodes, "ComboBox", text("Scale")):
+            yield from value(text("Scale"), mode, "ComboBox")
+        else:
+            yield from require("Segment", "Fit to window", "Actual pixels")
+            if not pressed(control(nodes, "Segment", mode)):
+                yield f"Remote Desktop should have “{mode}” selected."
     elif app == "upkeep" or app.startswith("upkeep-"):
         yield from upkeep_errors(app, nodes, content, text)
     elif app.startswith("calculator"):
@@ -1561,6 +1591,39 @@ class Layouts(otalk["Session"]):
         return self.wait_for(f"{name} to show “{expected}”", lambda w, tree: any(
             n["role"] == role and n.get("name") == name and n.get("value") == expected
             and visible(n, w["content"]) for n in tree))
+
+    def rdp(self, mode):
+        self.settled("840x560", mode, self.scale)
+        for field, draft in RDP_FIELDS.items():
+            self.activate(field, "TextInput")
+            self.ipc("insert_text", text=draft)
+            self.reading(field, draft, "TextInput")
+
+        self.activate("Resolution", "ComboBox")
+        choices = list(map(self.text, RDP_RESOLUTIONS))
+        # The popup may open under the pointer with a row already highlighted.
+        for _ in range(len(choices) + 1):
+            trees = self.menu(tree_after_input=True).get("trees", [])
+            items = [n for tree in trees for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+            if [n.get("name") for n in items] != choices:
+                raise RuntimeError("The resolution menu should offer all three desktop sizes.")
+            if items[-1].get("selected"):
+                self.kit("key", 57)  # Space chooses the highlighted size.
+                break
+            self.kit("key", 103)  # Up wraps to the last choice.
+        else:
+            raise RuntimeError(f"Cannot choose {choices[-1]} in the resolution menu.")
+        _, nodes = self.reading("Resolution", choices[-1], "ComboBox")
+        if control(nodes, "Button", self.text("Connect")):
+            raise RuntimeError("Connect became available without a password.")
+
+        # Use a sample of a different length from the kit's fixed mask.
+        # Leave the draft in the form without submitting it.
+        self.activate("Password", "TextInput")
+        self.ipc("insert_text", text=RDP_SAMPLE)
+        self.wait_for("Connect to become available", lambda w, n: control(n, "Button", self.text("Connect")))
+        self.activate("Actual pixels", "Segment")
+        self.wait_for("Actual pixels", lambda w, n: pressed(control(n, "Segment", self.text("Actual pixels"))))
 
     def pantry(self, mode, capture):
         # Buy the berries before adding a serving. The list should reopen
@@ -2427,7 +2490,7 @@ class Layouts(otalk["Session"]):
         name = f"{mode}-{scale:g}-{layout}"
         if app in ("diskusage-inside", "diskusage-picker"):
             name = app.removeprefix("diskusage-") + "-" + name
-        if app.startswith(("calculator-", "fieldbook-", "pantry-", "roster-", "screenshot-", "tracker-", "upkeep-")):
+        if app.startswith(("calculator-", "fieldbook-", "pantry-", "rdp-", "roster-", "screenshot-", "tracker-", "upkeep-")):
             name = app.split("-", 1)[1] + "-" + name
         if app == "activity-range":
             name = "range-" + name
@@ -2531,6 +2594,8 @@ class Layouts(otalk["Session"]):
                 return any(n["role"] == "CheckBox" for n in nodes)
             if app == "rex":
                 return any(n["role"] == "Terminal" for n in nodes)
+            if app == "rdp":
+                return control(nodes, "TextInput", self.text("Computer"))
             if app in DEMOS:
                 role, name = {"mixer": ("CheckBox", "Mute"), "departures": ("Button", "Last"),
                               "quiz": ("Button", "Reveal"), "convert": ("Button", "Swap"),
@@ -2555,7 +2620,7 @@ class Layouts(otalk["Session"]):
         layouts = ["360x560", "480x560", "720x560", "840x560"]
         if args.small:
             layouts.extend(("330x207", "408x204"))
-        if app in ("activity", "diskusage", "rex"):
+        if app in ("activity", "diskusage", "rex", "rdp"):
             layouts = ["360x220" if layout == "330x207" else "408x220" if layout == "408x204" else layout for layout in layouts]
         layouts = list(dict.fromkeys((*layouts, native, requested)))
         if args.tiles:
@@ -2586,6 +2651,10 @@ class Layouts(otalk["Session"]):
             return
         if app == "pantry":
             self.pantry(modes[-1], capture_cases)
+        elif app == "rdp":
+            if args.matrix or args.small:
+                capture_cases("rdp-empty", ["360x220" if args.small else native])
+            self.rdp(modes[-1])
         elif app == "fieldbook":
             self.fieldbook(capture_cases, modes[0])
         else:

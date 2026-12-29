@@ -5964,6 +5964,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ironrdp-session"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f63131fd90da2a70817c23cd50609d7fc876cd3e11d06c4afbf98fb4b6d85bb"
+dependencies = [
+ "ironrdp-bulk",
+ "ironrdp-core",
+ "ironrdp-displaycontrol",
+ "ironrdp-dvc",
+ "ironrdp-egfx",
+ "ironrdp-error",
+ "ironrdp-graphics",
+ "ironrdp-pdu",
+ "ironrdp-rdpei",
+ "ironrdp-rdpsec",
+ "ironrdp-svc",
+ "tracing",
+]
+
+[[package]]
 name = "ironrdp-str"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9944,6 +9964,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-rdp-client"
+version = "0.1.0"
+dependencies = [
+ "ironrdp-connector",
+ "ironrdp-core",
+ "ironrdp-graphics",
+ "ironrdp-pdu",
+ "ironrdp-session",
+ "ironrdp-tokio",
+ "rustls",
+ "sha2 0.11.1",
+ "tokio",
+ "tokio-rustls",
+ "x509-cert",
+ "zeroize",
+]
+
+[[package]]
 name = "olo-release"
 version = "0.1.0"
 dependencies = [
@@ -9988,6 +10026,7 @@ dependencies = [
  "olo-kit-base",
  "olo-net",
  "olo-protocol",
+ "olo-rdp-client",
  "olo-system",
  "olo-video",
  "olo-watch",
@@ -10003,6 +10042,17 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "zeroize",
+]
+
+[[package]]
+name = "olo-remote-display"
+version = "0.1.0"
+dependencies = [
+ "fast_image_resize",
+ "olo-kit",
+ "olo-rdp-client",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -11218,6 +11268,7 @@ dependencies = [
  "olo-disk-usage",
  "olo-kit",
  "olo-protocol",
+ "olo-remote-display",
  "olo-rex",
  "olo-rex-client",
  "olo-rex-link",

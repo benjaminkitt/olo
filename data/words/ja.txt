@@ -41862,3 +41862,75 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 回答が長すぎます。短くしてからもう一度お試しください。
+
+Computer:
+コンピューター:
+
+Host name or IP address
+ホスト名または IP アドレス
+
+Use the account and Remote Desktop password on the other computer.
+リモートコンピューターのアカウントとリモートデスクトップのパスワードを使ってください。
+
+Verify the certificate
+証明書を確認
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+サインインする前に、この SHA-256 フィンガープリントをリモートコンピューターのものと照合してください。
+
+Connect Once
+今回のみ接続
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+コンピューター名または IP アドレスを入力してください。ポートは 1 から 65535 までの番号を指定してください。
+
+Enter a user name or a domain and user name separated by a backslash.
+ユーザー名を入力してください。ドメインも指定する場合は、ドメインとユーザー名をバックスラッシュで区切ってください。
+
+Enter the Remote Desktop password.
+リモートデスクトップのパスワードを入力してください。
+
+Sign-in failed. Check the user name, domain and password.
+サインインできませんでした。ユーザー名、ドメイン、パスワードを確認してください。
+
+The remote computer took too long to connect.
+リモートコンピューターへの接続がタイムアウトしました。
+
+The remote computer closed the RDP connection.
+リモートコンピューターが RDP 接続を閉じました。
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+リモートコンピューターの証明書が変わりました。もう一度試す前にフィンガープリントを確認してください。
+
+Remote Desktop requires TLS and Network Level Authentication.
+リモートデスクトップには TLS とネットワークレベル認証が必要です。
+
+Couldn’t connect to the remote computer.
+リモートコンピューターに接続できませんでした。
+
+The remote computer’s certificate is invalid.
+リモートコンピューターの証明書は無効です。
+
+Check the computer name and port, then try again.
+コンピューター名とポートを確認して、もう一度お試しください。
+
+The remote computer denied access to this account.
+リモートコンピューターがこのアカウントからのアクセスを拒否しました。
+
+Change your password on the remote computer before signing in.
+サインインする前に、リモートコンピューターでパスワードを変更してください。
+
+The remote computer has locked this account.
+リモートコンピューターがこのアカウントをロックしました。
+
+The remote computer couldn’t verify this account.
+リモートコンピューターでこのアカウントを確認できませんでした。
+
+The connection failed during sign-in.
+サインイン中に接続エラーが発生しました。
+
+The remote computer took too long to sign you in.
+リモートコンピューターへのサインインがタイムアウトしました。

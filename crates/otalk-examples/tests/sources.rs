@@ -103,14 +103,40 @@ fn standalone_demos_run_without_dependencies_or_requests() -> Result<()> {
     Ok(())
 }
 
+fn node(app: &mut otalk_runtime::Runtime, id: &str) -> Result<otalk_runtime::Node> {
+    app.render(760., 540.)?.walk().find(|n| n.key == id).cloned().with_context(|| format!("Missing {id}"))
+}
+
+#[test]
+fn remote_desktop_restores_the_display_options_without_reconnecting() -> Result<()> {
+    use otalk_runtime::Runtime;
+
+    let program = Arc::new(demo("rdp")?.effective(&[])?.compile(&[])?);
+    let mut app = Runtime::new(program.clone())?;
+    app.open()?;
+    for (id, value) in [("display", "connected".into()), ("scale", 1.into()), ("resolution", 2.into())] {
+        let change = node(&mut app, id)?.callbacks["change"];
+        app.invoke(change, &[value])?;
+    }
+    assert_eq!(node(&mut app, "resolution-label")?.text(), "Next connection");
+    let display = node(&mut app, "display")?;
+    assert_eq!(display.props["fit"], false);
+    assert_eq!(display.text(), "connected");
+
+    let mut restored = Runtime::new(program)?;
+    restored.restore_window(&app.window_state())?;
+    let display = node(&mut restored, "display")?;
+    assert_eq!(display.text(), "idle");
+    assert_eq!(display.props["resolution"], "1920x1080");
+    assert_eq!(display.props["fit"], false);
+    Ok(())
+}
+
 #[test]
 fn rex_editor_uses_legible_numbers_and_swaps_both_indexed_colors() -> Result<()> {
-    use otalk_runtime::{Node, Runtime};
+    use otalk_runtime::Runtime;
     use serde_json::{Value, json};
 
-    fn node(app: &mut Runtime, id: &str) -> Result<Node> {
-        app.render(760., 540.)?.walk().find(|n| n.key == id).cloned().with_context(|| format!("Missing {id}"))
-    }
     fn send(app: &mut Runtime, id: &str, action: &str, args: &[Value]) -> Result<()> {
         let callback = node(app, id)?.callbacks[action];
         app.invoke(callback, args)?;

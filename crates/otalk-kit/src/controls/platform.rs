@@ -31,23 +31,27 @@ enum Session {
     Terminal(olo_rex::TerminalSurface),
     Files(Child<olo_tracker::FolderPane>),
     Activity(Child<olo_activity::Activity>),
+    RemoteDisplay(Child<olo_remote_display::RemoteDisplay>),
     Disk(Child<olo_disk_usage::UsagePane>),
     Capture(olo_screenshot::CaptureParts),
 }
 
 pub(super) fn component(n: &Node) -> bool {
-    matches!(n.kind.as_str(), "FolderView" | "ActivityBrowser" | "TerminalLayout" | "VolumePicker" | "UsageMap" | "CapturePreview" | "CaptureDestination" | "CaptureActions")
+    matches!(n.kind.as_str(), "FolderView" | "ActivityBrowser" | "RemoteDisplay" | "TerminalLayout" | "VolumePicker" | "UsageMap" | "CapturePreview" | "CaptureDestination" | "CaptureActions")
 }
 
 // A native child belongs to a single visible slot. An enclosing script
 // control must never intercept clicks meant for a file or process view.
-fn safe(n: &Node, blocked: bool, seen: &mut HashSet<String>) -> bool {
-    let blocked = blocked || n.flag("away") || n.flag("disabled");
+fn safe(n: &Node, host: Foundation, blocked: bool, seen: &mut HashSet<String>) -> bool {
+    let blocked = blocked || n.flag("away") || n.flag("disabled") || host == Foundation::RemoteDisplay && (n.flag("hidden") || n.props.contains_key("drag"));
     if component(n) {
+        if host == Foundation::RemoteDisplay && (n.kind != "RemoteDisplay" || !n.children.is_empty() || !n.callbacks.contains_key("change")) {
+            return false;
+        }
         return !blocked && n.callbacks.keys().all(|name| name == "change") && seen.insert(n.kind.clone());
     }
     let blocked = blocked || !n.callbacks.is_empty() || !matches!(n.kind.as_str(), "Panel" | "Split" | "Pane" | "Section" | "ItemList" | "Form" | "Labeled" | "FieldRow" | "Column" | "Row");
-    n.children.iter().all(|c| safe(c, blocked, seen))
+    n.children.iter().all(|c| safe(c, host, blocked, seen))
 }
 
 pub(crate) fn slot(view: &View, host: Foundation) -> Option<&Node> {
@@ -55,7 +59,7 @@ pub(crate) fn slot(view: &View, host: Foundation) -> Option<&Node> {
         return None;
     }
     let mut seen = HashSet::new();
-    if !view.nodes.iter().all(|n| safe(n, false, &mut seen)) {
+    if !view.nodes.iter().all(|n| safe(n, host, false, &mut seen)) {
         return None;
     }
     let mut nodes = view.walk().filter(|n| {
@@ -63,6 +67,9 @@ pub(crate) fn slot(view: &View, host: Foundation) -> Option<&Node> {
             && match host {
                 Foundation::Files => n.kind == "FolderView",
                 Foundation::Activity => n.kind == "ActivityBrowser",
+                Foundation::RemoteDisplay => {
+                    n.kind == "RemoteDisplay" && otalk_lang::library::REMOTE_RESOLUTIONS.contains(&n.string("resolution")) && n.props.get("fit").is_some_and(Value::is_boolean)
+                }
                 Foundation::Rex => n.kind == "TerminalLayout",
                 Foundation::Storage => matches!(n.kind.as_str(), "VolumePicker" | "UsageMap"),
                 Foundation::Capture => n.kind == "CapturePreview",
@@ -198,11 +205,22 @@ impl Platform {
         w.native_event(event, Arc::downgrade(binding), cx);
     }
 
-    pub(crate) fn sync(&mut self, host: Foundation, view: &View, saved: Option<&Value>, cx: &mut Cx<Window>) {
+    pub(crate) fn sync(&mut self, host: Foundation, view: &View, saved: Option<&Value>, changed: bool, cx: &mut Cx<Window>) {
         // Reattaching a preview after a live edit must not ask again.
         let request_capture = self.take_capture_request();
         self.layout_error = None;
         let Some(n) = slot(view, host) else {
+            self.remove_display(cx);
+            if host == Foundation::RemoteDisplay {
+                self.layout_error = Some(
+                    if view.walk().any(|n| n.kind == "RemoteDisplay" && !otalk_lang::library::REMOTE_RESOLUTIONS.contains(&n.string("resolution"))) {
+                        "Choose 1280x800, 1600x900 or 1920x1080 for Remote Desktop."
+                    } else {
+                        "Put one RemoteDisplay in a visible panel without click or drag handlers."
+                    }
+                    .into(),
+                );
+            }
             self.terminal_editor = false;
             self.binding = None;
             self.menu_choice = None;
@@ -222,7 +240,8 @@ impl Platform {
                 }
             }
         }
-        if self.session.is_none() {
+        let mounting = self.session.is_none();
+        if mounting {
             let id = Arc::new(());
             self.binding = Some(id.clone());
             self.session = Some(match host {
@@ -259,6 +278,18 @@ impl Platform {
                     let pane = cx.new_view(move |cx| if sample { olo_activity::Activity::example(cx) } else { olo_activity::Activity::embedded(cx) });
                     cx.subscribe(&pane, move |w, e: &String, cx| Self::forward(w, &id, e, cx));
                     Session::Activity(pane)
+                }
+                Foundation::RemoteDisplay => {
+                    let pane = cx.new_view(olo_remote_display::RemoteDisplay::new);
+                    cx.subscribe(&pane, move |w, phase: &String, cx| {
+                        if matches!(phase.as_str(), "idle" | "connecting" | "certificate" | "authenticating" | "connected" | "failed") {
+                            Self::forward(w, &id, phase, cx);
+                        }
+                    });
+                    if let Some(state) = saved.and_then(|s| s.get("display")) {
+                        pane.update(cx, |p, cx| p.restore(state, cx));
+                    }
+                    Session::RemoteDisplay(pane)
                 }
                 Foundation::Capture => {
                     let parts = if request_capture { olo_screenshot::CaptureParts::new(cx) } else { olo_screenshot::CaptureParts::restored(cx) };
@@ -307,6 +338,13 @@ impl Platform {
                 let sections = n.props.get("sections").and_then(Value::as_array).into_iter().flatten().take(32).filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
                 c.update(cx, |p, cx| p.configure(n.string("section"), &sections, cx));
             }
+            Session::RemoteDisplay(c) => c.update(cx, |p, cx| {
+                p.configure(n.string("resolution"), n.flag("fit"), cx);
+                // A new VM may have restored a phase from before the upgrade.
+                if mounting || changed {
+                    cx.emit(p.phase().to_owned());
+                }
+            }),
             Session::Disk(c) => {
                 c.update(cx, |p, cx| p.configure(n.flag("collector"), cx));
                 let action = n.string("action");
@@ -343,6 +381,7 @@ impl Platform {
         match self.session.as_ref() {
             Some(Session::Terminal(c)) => serde_json::json!({"workspace":c.snapshot(cx)}),
             Some(Session::Files(pane)) => serde_json::json!({"folder":pane.read(cx).opaque_state()}),
+            Some(Session::RemoteDisplay(pane)) => serde_json::json!({"display":pane.read(cx).snapshot(cx)}),
             Some(Session::Disk(pane)) => serde_json::json!({"disk":pane.read(cx).otalk_save()}),
             _ => Value::Null,
         }
@@ -402,6 +441,7 @@ impl Platform {
             (Some(Session::Terminal(p)), "TerminalLayout") => p.element(),
             (Some(Session::Files(p)), "FolderView") => p.element(),
             (Some(Session::Activity(p)), "ActivityBrowser") => p.element(),
+            (Some(Session::RemoteDisplay(p)), "RemoteDisplay") => p.element(),
             (Some(Session::Disk(p)), "VolumePicker" | "UsageMap") => p.element(),
             (Some(Session::Capture(p)), "CapturePreview") => p.preview(),
             (Some(Session::Capture(p)), "CaptureDestination") => return p.folder(),
@@ -422,9 +462,14 @@ impl Platform {
         }
     }
 
+    pub(crate) fn edit_menu(&self, cx: &WindowCx) -> Option<Menu> {
+        let Session::RemoteDisplay(pane) = self.session.as_ref()? else { return None };
+        pane.read(cx).edit_menu(cx)
+    }
+
     pub(crate) fn accepts_key(&self, key: &olo_kit::Keystroke) -> bool {
         match self.session {
-            Some(Session::Files(_) | Session::Capture(_) | Session::Terminal(_)) => false,
+            Some(Session::Files(_) | Session::Capture(_) | Session::Terminal(_) | Session::RemoteDisplay(_)) => false,
             Some(Session::Activity(_)) => key.modifiers.alt && matches!(key.key.as_str(), "left" | "right"),
             Some(Session::Disk(_)) => matches!(key.key.as_str(), "escape" | "backspace") || key.modifiers.control && key.key == "up",
             _ => true,
@@ -438,6 +483,7 @@ impl Platform {
             Some(Session::Activity(p)) => p.update(cx, |p, cx| p.otalk_command(cmd, cx)),
             Some(Session::Disk(p)) => p.update(cx, |p, cx| p.otalk_command(cmd, cx)),
             Some(Session::Capture(p)) => p.session.update(cx, |p, cx| p.otalk_command(cmd, cx)),
+            Some(Session::RemoteDisplay(p)) => p.update(cx, |p, cx| p.command(cmd, cx)),
             None => false,
         }
     }
@@ -466,6 +512,9 @@ impl Platform {
 
     pub(crate) fn active(&mut self, active: bool, cx: &mut WindowCx) {
         self.finish_menu(active, cx);
+        if !active && let Some(Session::RemoteDisplay(p)) = &self.session {
+            p.update(cx, olo_remote_display::RemoteDisplay::release_input);
+        }
         if let Some(Session::Terminal(p)) = &self.session {
             p.active(active, cx);
         }
@@ -473,7 +522,17 @@ impl Platform {
             p.update(cx, |p, cx| p.window_activated(active, cx))
         }
     }
-    pub(crate) fn close(&self, cx: &mut WindowCx) {
+    pub(crate) fn remove_display(&mut self, cx: &mut WindowCx) {
+        if let Some(Session::RemoteDisplay(p)) = &self.session {
+            p.update(cx, olo_remote_display::RemoteDisplay::release_input);
+            self.binding = None;
+            self.session = None;
+            olo_kit::menu::chord_context(cx, Some(0), 0.);
+        }
+    }
+
+    pub(crate) fn close(&mut self, cx: &mut WindowCx) {
+        self.remove_display(cx);
         if let Some(Session::Terminal(p)) = &self.session {
             p.close(cx);
         }

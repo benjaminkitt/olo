@@ -169,6 +169,18 @@ fn a_nested_scroller_or_wheel_listener_gets_the_turn_once() {
     wheel(&stage, 48.);
     assert_eq!(offset(&stage, &outer), 0.);
     assert_eq!(stage.sent.get(), 1);
+
+    // A remote display needs the entire notch even when no local view
+    // will redraw. Probing a previous animation must not send it again.
+    outer.wheel_row_pitch(0);
+    let mut next = content(&outer);
+    next.wheel.push(WheelRegion { layer: 1, rect, kind: WheelKind::Direct });
+    stage.commit(next);
+    let turn = ScrollWheelEvent { position: point(px(40.), px(40.)), delta: ScrollDelta::Pixels(point(px(0.), px(-48.))), ..Default::default() };
+    assert!(stage.scroll(&turn, WheelPass::Turn) == Wheel::Here);
+    assert!(stage.scroll(&turn, WheelPass::Probe) == Wheel::Here);
+    assert_eq!(stage.sent.get(), 2);
+    assert_eq!(offset(&stage, &outer), 0.);
 }
 
 #[test]

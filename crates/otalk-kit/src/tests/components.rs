@@ -31,6 +31,84 @@ fn resize(window: &WindowHandle<Window>, width: f32) {
 }
 
 #[test]
+fn a_remote_display_only_reports_its_phase_to_the_installed_app() {
+    let _lint = Lint::new();
+    let source = r#"app Client {
+        state phase = "unmounted"
+        state received = 0
+        state shown = true
+        on key(k) { received += 1 }
+        on key_up(k) { received += 1 }
+        view { Panel {
+            Text("{phase}/{received}", name: "Events")
+            Field("", name: "Notes", focus: true, change: t => received += 1)
+            Button("Toggle", id: "toggle", press: () => { shown = !shown; phase = "unmounted" })
+            RemoteDisplay("1280x800", true, away: !shown, change: p => phase = p)
+        } }
+    }"#;
+    let program = Arc::new(compile(Inputs { app: source, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show())));
+    for (foundation, private, preview) in
+        [(Foundation::None, false, false), (Foundation::RemoteDisplay, true, false), (Foundation::RemoteDisplay, false, true), (Foundation::RemoteDisplay, false, false)]
+    {
+        let app = program.clone();
+        let mut desktop = Desktop::new("olo.otalk-display", "Client", move || Ok(otalk_runtime::Runtime::new(app.clone())?)).size(800., 560.).private(private);
+        desktop.options.foundation = foundation;
+        if preview {
+            desktop = desktop.preview();
+        }
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let w = &hub.windows[&1];
+        wait(w);
+        if private || preview || foundation == Foundation::None {
+            assert!(on(w, |w, cx| w.controls.platform.state(cx).is_null()));
+            w.close();
+            continue;
+        }
+        let idle = || lint::until_drawn(w, "the native connection form", |w, _| w.picture.as_ref().is_some_and(|p| p.state["phase"] == "idle"));
+        idle();
+        for (field, text) in [("Computer", "desk.example"), ("Username", "reader"), ("Password", "test-only-passphrase")] {
+            if field != "Computer" {
+                type_key(w, "tab");
+            }
+            assert!(node(w, "TextInput", field).focused);
+            on(w, move |_, cx| cx.headless_text_input(TextInputEvent::Insert(text.into())));
+            assert_eq!(read(w, field), if field == "Password" { olo_kit::agent::MASKED } else { text });
+        }
+        press(w, "select-all");
+        on(w, |w, cx| {
+            let edit = w.menus(cx).into_iter().find(|menu| menu.title == "Edit").unwrap();
+            let entries = edit.entries("");
+            let enabled = |cmd| entries.entries.iter().any(|item| item.command == cmd && item.enabled);
+            assert!(enabled("paste"));
+            assert!(!enabled("cut") && !enabled("copy"));
+            assert!(!w.command("copy", cx));
+        });
+        type_key(w, "right");
+        assert_eq!(read(w, "Events"), "idle/0");
+        let saved = on(w, |w, cx| w.save_state(cx)).unwrap();
+        assert!(!saved.contains("test-only-passphrase"));
+        let mut saved: Value = serde_json::from_str(&saved).unwrap();
+        let native = saved["native"].take();
+        assert_eq!(native["display"]["computer"], "desk.example");
+        assert_eq!(native["display"]["username"], "reader");
+        assert!(!saved.to_string().contains("desk.example") && !saved.to_string().contains("reader"));
+        press(w, "otalk:toggle");
+        wait(w);
+        assert!(!lint::nodes(w).iter().any(|n| n.name.as_deref() == Some("Computer")));
+        type_key(w, "left");
+        assert_eq!(read(w, "Events"), "unmounted/0");
+        press(w, "otalk:toggle");
+        idle();
+        assert_eq!(read(w, "Events"), "idle/0");
+        for field in ["Computer", "Username", "Password"] {
+            assert!(node(w, "TextInput", field).value.is_none());
+        }
+        w.close();
+    }
+}
+
+#[test]
 fn choices_keep_the_selection_across_presentations_and_reject_a_reordered_popup() {
     let _lint = Lint::new();
     let hub = sample(

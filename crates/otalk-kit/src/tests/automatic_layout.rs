@@ -2280,6 +2280,7 @@ const COMPONENTS: &str = r#"app Components {
             ColorPicker(ink, name: "Ink", change: color => ink = color)
             ThemeTool("load", data: "current", name: "Load", change: s => label=s)
             ActivityBrowser("Overview", ["Overview", "CPU"], change: s => label=s)
+            RemoteDisplay("1280x800", true, change: s => label=s)
             TerminalTool("devices")
             TerminalTool("quick-apply", data: to_text(label), name: "Apply")
             TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", change: s => label=s) {

@@ -48,6 +48,7 @@ icons!(
     "power",
     "process",
     "query",
+    "remote-desktop",
     "rex",
     "ruler",
     "save-document",

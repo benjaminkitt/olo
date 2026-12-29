@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-28
 
+### Use Remote Desktop in OTalk
+
+*16:38*
+
+The OTalk client shows Activity from a local RDP test server. Choose Fit to window to see the whole screen or Actual pixels to pan across it. Before sending your password, Remote Desktop asks you to check the server’s certificate fingerprint.
+
+![Use Remote Desktop in OTalk](2026-12-28/163846-use-remote-desktop-in-otalk.png)
+
 ### Appearance fits a scheduled Night Mode
 
 *11:43*

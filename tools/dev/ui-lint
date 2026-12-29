@@ -144,6 +144,7 @@ def apps(home):
             for app in ("convert", "departures", "mixer", "quiz", "diskusage", "tracker", "activity", "calculator", "screenshot",
                         "pantry", "fieldbook", "sam", "clatter", "upkeep")]
     out += [
+        ("otalk's Remote Desktop", ["otalk", "--profile", os.path.join(home, ".otalk-rdp"), "demo", "rdp"], {}, False),
         ("otalk's Rex", ["otalk", "--profile", os.path.join(home, ".otalk-rex"), "demo", "rex"],
          {"OLO_REX_DEMO": "1", "REX_SERVER_SOCKET": "unix://" + os.path.join(home, ".otalk-rex-demo.sock")}, False),
         ("otalk's Planner", ["otalk", "provider-demo", "planner"], {}, False),

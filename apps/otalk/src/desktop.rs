@@ -25,6 +25,7 @@ fn foundation(id: &str, base: &otalk_package::Package) -> Result<Foundation> {
     let kind = match id {
         "tracker" => Foundation::Files,
         "activity" => Foundation::Activity,
+        "rdp" => Foundation::RemoteDisplay,
         "rex" => Foundation::Rex,
         "diskusage" => Foundation::Storage,
         "screenshot" => Foundation::Capture,
@@ -237,7 +238,7 @@ mod tests {
 
     #[test]
     fn the_id_alone_cannot_mount_a_desktop_component() -> Result<()> {
-        for id in ["calculator", "activity", "diskusage", "screenshot", "tracker", "rex"] {
+        for id in ["calculator", "activity", "diskusage", "screenshot", "tracker", "rex", "rdp"] {
             let mut base = otalk_examples::demo(id)?;
             assert!(foundation(id, &base)? != Foundation::None);
             base.files.get_mut("app.otalk").unwrap().push(b' ');

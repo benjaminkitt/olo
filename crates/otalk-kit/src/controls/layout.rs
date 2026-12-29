@@ -531,6 +531,7 @@ fn fills(n: &Node) -> bool {
             | "UsageMap"
             | "FolderView"
             | "ActivityBrowser"
+            | "RemoteDisplay"
             | "TerminalLayout"
             | "CapturePreview"
             | "Editor"

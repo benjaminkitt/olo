@@ -548,12 +548,27 @@ an explanation in place of a native view.
 | Tracker | `FolderView` reports view changes. | `initial-navigator` sets Navigator visibility when a window opens. |
 | DiskUsage | `VolumePicker` and `UsageMap` share one scan. Show one at a time. | `initial-collector` sets the Collector’s initial visibility. |
 | Activity | `ActivityBrowser` reports the selected section. | `page-order` lists the sections to put first. |
+| Remote Desktop (`rdp`) | `RemoteDisplay` reports the connection phase. | `display-options` changes the toolbar. |
 | Screenshot | Keep `CapturePreview`, `CaptureDestination` and `CaptureActions` together. | `delay-preset` adds a button for a delay of 0 to 60 seconds. |
 | Rex | `TerminalLayout` binds the navigator, panes, status, menus, keys, commands and settings to one workspace. | `workspace-navigator` sets the list order and preview sizes. |
 
 DeskCalc (`calculator`) uses a `Keypad`. Keep the base intact to preserve its
 window settings and shortcuts. In version 2, extend `result-commands` to
 add a context menu command. Run `otalk guide` for layer examples.
+
+In Remote Desktop, keep one `RemoteDisplay` below the toolbar. It fills
+the rest of the panel. Choose `"1280x800"`, `"1600x900"` or `"1920x1080"`
+for the next connection. Set `fit` to `true` to fit the current desktop
+to the window. Removing or hiding the view disconnects it. A restored
+window opens the connection form.
+
+The native view handles sign-in, certificate approval, drawing and input.
+OTalk cannot read the address, username, password, keystrokes or pixels.
+The host ignores scripted focus requests, default buttons and window
+key handlers. The `change` handler receives the phase when the view
+opens, when a live edit takes effect and when the phase changes. Its
+values are `"idle"`, `"connecting"`, `"certificate"`, `"authenticating"`,
+`"connected"` and `"failed"`.
 
 In Rex, leave the terminal mounted when a tool opens. Keep the same
 `TerminalLayout` id and change the panels around it. Place the tab strip,

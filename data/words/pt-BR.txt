@@ -42238,3 +42238,75 @@ Aguarde a aplicação da última alteração e tente novamente.
 
 This reply is too large. Shorten it and try again.
 Esta resposta é muito longa. Encurte o texto e tente novamente.
+
+Computer:
+Computador:
+
+Host name or IP address
+Nome do host ou endereço IP
+
+Use the account and Remote Desktop password on the other computer.
+Use a conta e a senha da Área de Trabalho Remota do outro computador.
+
+Verify the certificate
+Verificar o certificado
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+Antes de entrar, compare esta impressão digital SHA-256 com a do computador remoto.
+
+Connect Once
+Conectar uma vez
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+Digite o nome de um computador ou um endereço IP. Use uma porta de 1 a 65535.
+
+Enter a user name or a domain and user name separated by a backslash.
+Digite o nome de usuário ou o domínio e o nome de usuário separados por uma barra invertida.
+
+Enter the Remote Desktop password.
+Digite a senha da Área de Trabalho Remota.
+
+Sign-in failed. Check the user name, domain and password.
+Não foi possível entrar. Verifique o nome de usuário, o domínio e a senha.
+
+The remote computer took too long to connect.
+O computador remoto demorou demais para se conectar.
+
+The remote computer closed the RDP connection.
+O computador remoto encerrou a conexão RDP.
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+O certificado do computador remoto mudou. Confira a impressão digital antes de tentar de novo.
+
+Remote Desktop requires TLS and Network Level Authentication.
+A Área de Trabalho Remota requer TLS e autenticação no nível da rede.
+
+Couldn’t connect to the remote computer.
+Não foi possível conectar ao computador remoto.
+
+The remote computer’s certificate is invalid.
+O certificado do computador remoto é inválido.
+
+Check the computer name and port, then try again.
+Verifique o nome do computador e a porta e tente novamente.
+
+The remote computer denied access to this account.
+O computador remoto negou o acesso a esta conta.
+
+Change your password on the remote computer before signing in.
+Altere sua senha no computador remoto antes de entrar.
+
+The remote computer has locked this account.
+O computador remoto bloqueou esta conta.
+
+The remote computer couldn’t verify this account.
+O computador remoto não conseguiu verificar esta conta.
+
+The connection failed during sign-in.
+A conexão falhou durante o login.
+
+The remote computer took too long to sign you in.
+O login no computador remoto demorou demais.

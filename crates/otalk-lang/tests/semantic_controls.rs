@@ -103,6 +103,7 @@ fn a_label_names_direct_fields_and_editors_only() {
         (r#"Panel(density: .tiny) { Text("Page") }"#, "Density has no case"),
         (r#"Split(balance: .compact) { Text("Page") }"#, "PaneBalance has no case"),
         (r#"Text("Page", style: .regular)"#, "TextStyle has no case"),
+        (r#"RemoteDisplay("3840x2160", true, change: phase => {})"#, "1280x800"),
     ] {
         let source = format!("app Forms {{ view {{ {body} }} }}");
         let error = compile(Inputs { app: &source, ..Default::default() }).unwrap_err().show();

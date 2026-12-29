@@ -277,6 +277,7 @@ pub struct Interactivity {
     pub(crate) mouse_up_out: SmallVec<[(Option<MouseButton>, Listener<MouseUpEvent>); 1]>,
     pub(crate) mouse_move: SmallVec<[Listener<MouseMoveEvent>; 1]>,
     pub(crate) scroll_wheel: SmallVec<[Listener<ScrollWheelEvent>; 1]>,
+    pub(crate) direct_wheel: bool,
     /// Two fingers pinching over it.
     pub(crate) pinch: SmallVec<[Listener<crate::PinchEvent>; 1]>,
     /// Files dropped on it, dragged from somewhere else.
@@ -783,6 +784,14 @@ pub trait InteractiveElement: Sized {
     fn on_scroll_wheel(mut self, listener: impl Fn(&ScrollWheelEvent, &mut WindowCx) + 'static) -> Self {
         self.interactivity().scroll_wheel.push(Rc::new(listener));
         self
+    }
+
+    /// Receive each wheel turn before the local scroll animation splits it
+    /// across frames. Use this to forward scrolling to a remote display.
+    /// Touchpad motion and glide still arrive as ordinary scroll events.
+    fn on_wheel_turn(mut self, listener: impl Fn(&ScrollWheelEvent, &mut WindowCx) + 'static) -> Self {
+        self.interactivity().direct_wheel = true;
+        self.on_scroll_wheel(listener)
     }
 
     /// Two fingers pinching over it (a touchpad's, a touch screen's):

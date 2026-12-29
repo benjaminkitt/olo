@@ -1929,6 +1929,40 @@ review. A setup-page event must never start a tool. Use the private
 stand-ins for local programs. The `quick` case checks that a resident
 client quits after its drafts reach disk and reconnects to the same shell.
 
+The [Remote Desktop app](../data/otalk/apps/rdp/app.otalk) runs with
+`otalk --profile PATH demo rdp`. Use a fresh profile. The OTalk toolbar
+sets the resolution for the next connection and the scale of the current
+one. Its `RemoteDisplay` receives only connection phases. The installed
+base must match the embedded app before the host mounts the native view.
+Private windows and previews leave it out.
+
+To embed a remote screen in another kit window, create an
+`olo_remote_display::RemoteSurface` child, feed it top-down BGRA frames
+with `set_frame`, and subscribe to `olo_rdp_client::Input`. The surface
+maps window coordinates to remote pixels and releases held keys and
+buttons when it loses focus. Its `on_wheel_turn` listener gets the
+original wheel movement before local easing. Otherwise an idle desktop
+can wait for a whole notch while the kit waits for the next frame.
+Forward window deactivation to
+`release_input` too. Use `olo_remote_display::RemoteDisplay` for the
+whole connection form, certificate review and session. Dropping it
+cancels the worker, including a pending sign-in. A restored window has
+the computer and user name but needs a new password and approval.
+
+Run `jato dev test -p olo-remote-desktop otalk_checks_the_certificate`
+to exchange real RDP input and bitmaps over loopback. Run
+`/usr/bin/python3 tools/dev/otalk-layouts rdp --small --tiles --matrix`
+with the [dev programs](#finding-the-dev-programs-for-tsession) to check
+the form on a private desktop. That check never submits the password.
+
+The OTalk worker re-execs the host. In dev builds its read-only code and
+assets can exceed 512 MiB before it reads any app source. Linux counts
+those mappings against `RLIMIT_AS`. For debug builds only, the worker
+allows the larger of 512 MiB or the executable’s non-writable load
+segments plus 128 MiB. Release builds keep the 512 MiB limit. A tighter
+inherited limit always wins. Test the worker with `demo rdp --no-open`
+on the actual host binary and with `jato dev test -p otalk-sandbox --test boundary`.
+
 Run `/usr/bin/python3 tools/dev/otalk experimental --build --reload`
 to test the preference on a new desktop with a registered Hours app.
 This run checks both switch positions, the O menu and the handling

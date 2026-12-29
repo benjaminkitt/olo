@@ -42233,3 +42233,75 @@ Wacht tot de laatste wijziging is verwerkt en probeer het opnieuw.
 
 This reply is too large. Shorten it and try again.
 Dit antwoord is te lang. Kort het in en probeer het opnieuw.
+
+Computer:
+Computer:
+
+Host name or IP address
+Hostnaam of IP-adres
+
+Use the account and Remote Desktop password on the other computer.
+Gebruik het account en het wachtwoord voor Extern bureaublad van de andere computer.
+
+Verify the certificate
+Certificaat controleren
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+Vergelijk deze SHA-256-vingerafdruk met die op de externe computer voordat u zich aanmeldt.
+
+Connect Once
+Eenmalig verbinden
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+Voer een computernaam of IP-adres in. Gebruik een poort van 1 tot en met 65535.
+
+Enter a user name or a domain and user name separated by a backslash.
+Voer uw gebruikersnaam in, eventueel voorafgegaan door het domein en een backslash.
+
+Enter the Remote Desktop password.
+Voer het wachtwoord voor Extern bureaublad in.
+
+Sign-in failed. Check the user name, domain and password.
+Aanmelden is mislukt. Controleer de gebruikersnaam, het domein en het wachtwoord.
+
+The remote computer took too long to connect.
+Het duurde te lang om verbinding te maken met de externe computer.
+
+The remote computer closed the RDP connection.
+De externe computer heeft de RDP-verbinding gesloten.
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+Het certificaat van de externe computer is gewijzigd. Controleer de vingerafdruk voordat u het opnieuw probeert.
+
+Remote Desktop requires TLS and Network Level Authentication.
+Extern bureaublad vereist TLS en verificatie op netwerkniveau.
+
+Couldn’t connect to the remote computer.
+Kan geen verbinding maken met de externe computer.
+
+The remote computer’s certificate is invalid.
+Het certificaat van de externe computer is ongeldig.
+
+Check the computer name and port, then try again.
+Controleer de computernaam en de poort en probeer het opnieuw.
+
+The remote computer denied access to this account.
+De externe computer heeft dit account de toegang geweigerd.
+
+Change your password on the remote computer before signing in.
+Wijzig uw wachtwoord op de externe computer voordat u zich aanmeldt.
+
+The remote computer has locked this account.
+De externe computer heeft dit account vergrendeld.
+
+The remote computer couldn’t verify this account.
+De externe computer kon dit account niet verifiëren.
+
+The connection failed during sign-in.
+De verbinding is tijdens het aanmelden mislukt.
+
+The remote computer took too long to sign you in.
+Het aanmelden bij de externe computer duurde te lang.

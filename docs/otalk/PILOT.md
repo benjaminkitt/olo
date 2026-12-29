@@ -134,11 +134,11 @@ silently remove it from a running program.
 
 From the extracted pilot folder, start each of these examples with a
 fresh profile. Each demo has its own data and starts without access to
-other apps. The five desktop utilities leave the existing apps, default
+other apps. The desktop utilities leave the existing apps, default
 handlers and shortcuts in place.
 
 ```sh
-for app in mixer departures quiz convert pantry fieldbook upkeep clatter calculator diskusage tracker activity screenshot
+for app in mixer departures quiz convert pantry fieldbook upkeep clatter calculator diskusage tracker activity screenshot rdp
 do
     bin/otalk --profile "$HOME/.local/share/olo/otalk-demo-$app" demo "$app" --no-open
 done
@@ -204,6 +204,17 @@ reopens the calculator. If you already have a demo profile, skip
   Copy the preview, save it as PNG, JPEG, BMP, TIFF or WebP, or choose
   **Record…**. Keep the matching `olo-screenshot` and `olo-activity`
   beside `otalk` for recording and Activity’s full access option.
+* **Remote Desktop** connects to an RDP server that supports Network
+  Level Authentication. Enter a computer name or IP address, a user
+  name such as `DOMAIN\alex`, and the remote account’s password.
+  The default port is 3389. For another port, use `desk.example:3390`
+  or `[2001:db8::1]:3390`. On an Olo host, use the password and
+  certificate fingerprint in **Preferences ▸ Remote Desktop**.
+  Check all the fingerprint groups before choosing **Connect Once**.
+  Each connection needs a fresh confirmation. The app never saves the
+  password. Choose **Actual pixels** to pan with the scroll bars, or
+  **Fit to window** to see the whole screen. The wheel scrolls on the
+  remote computer. **Disconnect** returns you to the sign-in form.
 
 The native parts of these windows handle the files, process IDs and
 pictures. The script sees changes such as the current view mode or

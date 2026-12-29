@@ -41862,3 +41862,75 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 回答太長。請縮短內容後再試一次。
+
+Computer:
+電腦：
+
+Host name or IP address
+主機名稱或 IP 位址
+
+Use the account and Remote Desktop password on the other computer.
+請使用另一台電腦上的帳號和遠端桌面密碼。
+
+Verify the certificate
+驗證憑證
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+登入前，請將此 SHA-256 指紋與遠端電腦上的指紋比對。
+
+Connect Once
+僅連線一次
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+請輸入電腦名稱或 IP 位址。連接埠號碼範圍為 1 到 65535。
+
+Enter a user name or a domain and user name separated by a backslash.
+請輸入使用者名稱。若要指定網域，請用反斜線分隔網域名稱和使用者名稱。
+
+Enter the Remote Desktop password.
+請輸入遠端桌面密碼。
+
+Sign-in failed. Check the user name, domain and password.
+登入失敗。請檢查使用者名稱、網域和密碼。
+
+The remote computer took too long to connect.
+連線到遠端電腦逾時。
+
+The remote computer closed the RDP connection.
+遠端電腦已關閉 RDP 連線。
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+遠端電腦的憑證已變更。請先核對憑證指紋，再試一次。
+
+Remote Desktop requires TLS and Network Level Authentication.
+遠端桌面需要 TLS 和網路層級驗證。
+
+Couldn’t connect to the remote computer.
+無法連線到遠端電腦。
+
+The remote computer’s certificate is invalid.
+遠端電腦的憑證無效。
+
+Check the computer name and port, then try again.
+請檢查電腦名稱和連接埠，然後再試一次。
+
+The remote computer denied access to this account.
+遠端電腦拒絕了此帳號的存取要求。
+
+Change your password on the remote computer before signing in.
+請先在遠端電腦上變更密碼，再登入。
+
+The remote computer has locked this account.
+遠端電腦已鎖定此帳號。
+
+The remote computer couldn’t verify this account.
+遠端電腦無法驗證此帳號。
+
+The connection failed during sign-in.
+登入時連線失敗。
+
+The remote computer took too long to sign you in.
+登入遠端電腦逾時。

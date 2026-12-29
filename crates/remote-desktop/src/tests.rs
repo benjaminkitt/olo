@@ -1,11 +1,13 @@
 //! The service end to end in a world of its own (`service::World`):
 //! loopback addresses stand in for the networks, a certificate and a
 //! password made here for the keyring's, a stand-in for app_server's
-//! socket, and a Wayland display that isn't there. A real RDP client
-//! (IronRDP's) connects, as a device would. Before sign-in, stand-ins for
-//! `olo-login` and the login screen's app_server too. Nothing of the
-//! person's session is read or reached.
+//! socket, and a Wayland display that isn't there. IronRDP's client
+//! connects as a device would. The OTalk client tests supply their own
+//! bitmap display. Before sign-in, stand-ins for `olo-login` and the
+//! login screen's app_server too. Nothing of the person's session is
+//! read or reached.
 
+mod otalk;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 

@@ -41862,3 +41862,75 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 回答过长。请缩短内容后重试。
+
+Computer:
+电脑：
+
+Host name or IP address
+主机名或 IP 地址
+
+Use the account and Remote Desktop password on the other computer.
+请使用另一台电脑上的账户和远程桌面密码。
+
+Verify the certificate
+验证证书
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+登录前，请将此 SHA-256 指纹与远程电脑上的指纹比对。
+
+Connect Once
+仅连接一次
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+请输入电脑名称或 IP 地址。端口号范围为 1 到 65535。
+
+Enter a user name or a domain and user name separated by a backslash.
+请输入用户名。如需指定域，请用反斜杠分隔域和用户名。
+
+Enter the Remote Desktop password.
+请输入远程桌面密码。
+
+Sign-in failed. Check the user name, domain and password.
+登录失败。请检查用户名、域和密码。
+
+The remote computer took too long to connect.
+连接远程电脑超时。
+
+The remote computer closed the RDP connection.
+远程电脑已关闭 RDP 连接。
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+远程电脑的证书已更改。请先核对证书指纹，然后重试。
+
+Remote Desktop requires TLS and Network Level Authentication.
+远程桌面需要 TLS 和网络级别身份验证。
+
+Couldn’t connect to the remote computer.
+无法连接到远程电脑。
+
+The remote computer’s certificate is invalid.
+远程电脑的证书无效。
+
+Check the computer name and port, then try again.
+请检查电脑名称和端口，然后重试。
+
+The remote computer denied access to this account.
+远程电脑拒绝了此账户的访问请求。
+
+Change your password on the remote computer before signing in.
+请先在远程电脑上更改密码，然后登录。
+
+The remote computer has locked this account.
+远程电脑已锁定此账户。
+
+The remote computer couldn’t verify this account.
+远程电脑无法验证此账户。
+
+The connection failed during sign-in.
+登录时连接失败。
+
+The remote computer took too long to sign you in.
+登录远程电脑超时。

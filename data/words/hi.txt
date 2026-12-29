@@ -42234,3 +42234,75 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 यह जवाब बहुत लंबा है। इसे छोटा करके फिर कोशिश करें।
+
+Computer:
+कंप्यूटर:
+
+Host name or IP address
+होस्टनेम या IP पता
+
+Use the account and Remote Desktop password on the other computer.
+दूसरे कंप्यूटर का खाता और रिमोट डेस्कटॉप पासवर्ड इस्तेमाल करें।
+
+Verify the certificate
+प्रमाणपत्र जाँचें
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+लॉगिन करने से पहले इस SHA-256 फ़िंगरप्रिंट का मिलान रिमोट कंप्यूटर के फ़िंगरप्रिंट से करें।
+
+Connect Once
+एक बार जुड़ें
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+कंप्यूटर का नाम या IP पता लिखें। 1 से 65535 तक का पोर्ट चुनें।
+
+Enter a user name or a domain and user name separated by a backslash.
+उपयोगकर्ता नाम लिखें। डोमेन भी लिखना हो तो पहले डोमेन, फिर बैकस्लैश और फिर उपयोगकर्ता नाम लिखें।
+
+Enter the Remote Desktop password.
+रिमोट डेस्कटॉप पासवर्ड लिखें।
+
+Sign-in failed. Check the user name, domain and password.
+लॉगिन नहीं हो सका। उपयोगकर्ता नाम, डोमेन और पासवर्ड जाँचें।
+
+The remote computer took too long to connect.
+रिमोट कंप्यूटर से जुड़ने में बहुत समय लगा।
+
+The remote computer closed the RDP connection.
+रिमोट कंप्यूटर ने RDP कनेक्शन बंद कर दिया।
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+रिमोट कंप्यूटर का प्रमाणपत्र बदल गया है। फिर कोशिश करने से पहले उसका फ़िंगरप्रिंट जाँचें।
+
+Remote Desktop requires TLS and Network Level Authentication.
+रिमोट डेस्कटॉप के लिए TLS और नेटवर्क स्तर पर प्रमाणीकरण ज़रूरी हैं।
+
+Couldn’t connect to the remote computer.
+रिमोट कंप्यूटर से कनेक्शन नहीं हो सका।
+
+The remote computer’s certificate is invalid.
+रिमोट कंप्यूटर का प्रमाणपत्र अमान्य है।
+
+Check the computer name and port, then try again.
+कंप्यूटर का नाम और पोर्ट जाँचकर फिर कोशिश करें।
+
+The remote computer denied access to this account.
+रिमोट कंप्यूटर ने इस खाते को लॉगिन की अनुमति नहीं दी।
+
+Change your password on the remote computer before signing in.
+लॉगिन करने से पहले रिमोट कंप्यूटर पर अपना पासवर्ड बदलें।
+
+The remote computer has locked this account.
+रिमोट कंप्यूटर ने यह खाता लॉक कर दिया है।
+
+The remote computer couldn’t verify this account.
+रिमोट कंप्यूटर इस खाते की पुष्टि नहीं कर सका।
+
+The connection failed during sign-in.
+लॉगिन के दौरान कनेक्शन विफल हो गया।
+
+The remote computer took too long to sign you in.
+रिमोट कंप्यूटर पर लॉगिन करने में बहुत समय लगा।

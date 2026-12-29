@@ -41862,3 +41862,75 @@ Wait for the last change to finish, then try again.
 
 This reply is too large. Shorten it and try again.
 답변이 너무 깁니다. 내용을 줄인 후 다시 시도하세요.
+
+Computer:
+컴퓨터:
+
+Host name or IP address
+호스트 이름 또는 IP 주소
+
+Use the account and Remote Desktop password on the other computer.
+다른 컴퓨터의 계정과 원격 데스크톱 암호를 사용하세요.
+
+Verify the certificate
+인증서 확인
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+로그인하기 전에 이 SHA-256 지문을 원격 컴퓨터의 지문과 비교하세요.
+
+Connect Once
+한 번만 연결
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+컴퓨터 이름이나 IP 주소를 입력하세요. 포트 번호는 1에서 65535 사이로 지정하세요.
+
+Enter a user name or a domain and user name separated by a backslash.
+사용자 이름을 입력하세요. 도메인도 입력하려면 도메인과 사용자 이름 사이에 역슬래시를 넣으세요.
+
+Enter the Remote Desktop password.
+원격 데스크톱 암호를 입력하세요.
+
+Sign-in failed. Check the user name, domain and password.
+로그인하지 못했습니다. 사용자 이름, 도메인, 암호를 확인하세요.
+
+The remote computer took too long to connect.
+원격 컴퓨터에 연결하는 데 시간이 너무 오래 걸렸습니다.
+
+The remote computer closed the RDP connection.
+원격 컴퓨터에서 RDP 연결을 종료했습니다.
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+원격 컴퓨터의 인증서가 변경되었습니다. 다시 시도하기 전에 지문을 확인하세요.
+
+Remote Desktop requires TLS and Network Level Authentication.
+원격 데스크톱에는 TLS와 네트워크 수준 인증이 필요합니다.
+
+Couldn’t connect to the remote computer.
+원격 컴퓨터에 연결할 수 없습니다.
+
+The remote computer’s certificate is invalid.
+원격 컴퓨터의 인증서가 유효하지 않습니다.
+
+Check the computer name and port, then try again.
+컴퓨터 이름과 포트를 확인한 후 다시 시도하세요.
+
+The remote computer denied access to this account.
+원격 컴퓨터에서 이 계정의 접근을 거부했습니다.
+
+Change your password on the remote computer before signing in.
+로그인하기 전에 원격 컴퓨터에서 암호를 변경하세요.
+
+The remote computer has locked this account.
+원격 컴퓨터에서 이 계정을 잠갔습니다.
+
+The remote computer couldn’t verify this account.
+원격 컴퓨터에서 이 계정을 확인할 수 없습니다.
+
+The connection failed during sign-in.
+로그인 중에 연결에 실패했습니다.
+
+The remote computer took too long to sign you in.
+원격 컴퓨터에 로그인하는 데 시간이 너무 오래 걸렸습니다.

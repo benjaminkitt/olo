@@ -146,3 +146,4 @@ ThemeTool(operation: Text, data: Text, change: (Text) -> Nothing) | requires ope
 ReportBook() { } | Define one to four protected report pages in a terminal workspace.
 ReportPage(title: Text) { } | requires title | Put a group of report values on a tab. The first available tab opens first.
 ReportValue(label: Text, source: Text) | requires label source | Label a native report value. The app never receives its contents.
+RemoteDisplay(resolution: Text, fit: Bool, change: (Text) -> Nothing) | requires resolution fit change | Show the native connection form and remote desktop in the installed rdp app. Use 1280x800, 1600x900 or 1920x1080. Set fit to true to fit the desktop to the window. The callback receives only the connection phase.

@@ -130,7 +130,7 @@ fn disabled_fields_cannot_claim_a_window_shortcut() {
 #[test]
 fn a_foundation_never_falls_through_to_scripted_history() {
     let _lint = Lint::new();
-    for host in [Foundation::Files, Foundation::Storage, Foundation::Activity, Foundation::Capture, Foundation::Calculator] {
+    for host in [Foundation::Files, Foundation::Storage, Foundation::Activity, Foundation::RemoteDisplay, Foundation::Capture, Foundation::Calculator] {
         let mut desktop = Desktop::new("olo.otalk-history", "Score", || {
             let program = compile(Inputs { app: SCORE, ..Default::default() }).map_err(|e| anyhow::anyhow!(e.show()))?;
             Ok(otalk_runtime::Runtime::new(Arc::new(program))?)
