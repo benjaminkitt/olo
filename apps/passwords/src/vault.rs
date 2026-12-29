@@ -50,6 +50,7 @@ pub(crate) mod draft;
 pub(crate) mod migrate;
 pub(crate) mod receipt;
 mod sealed;
+mod rex;
 
 const MAGIC: &[u8; 4] = b"TABV";
 const FORMAT: u8 = 1;
@@ -306,6 +307,8 @@ pub struct Vault {
     pub data: Data,
     /// The last write failed: `data` has what isn't in the file.
     unwritten: Cell<bool>,
+    // A lock or restart retires pending requests. Keep only proof digests.
+    selections: rex::Selections,
     /// The ids 1Password has given vaults and items made here, since this
     /// was opened: the new one by the one it had.
     pub renamed: HashMap<String, String>,
@@ -545,7 +548,7 @@ impl Vault {
     }
 
     fn over(protected: Option<sealed::Store>, key: Zeroizing<[u8; 32]>, file: PathBuf, data: Data) -> Vault {
-        Vault { protected, sync_lost: false, key, file, data, unwritten: Cell::new(false), renamed: HashMap::new() }
+        Vault { protected, sync_lost: false, key, file, data, unwritten: Cell::new(false), selections: Default::default(), renamed: HashMap::new() }
     }
 
     /// Open a version 1 copy. Only the legacy tests omit the key file.

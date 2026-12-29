@@ -36,6 +36,7 @@ mod questions;
 mod receiver;
 mod recovery;
 mod reload;
+mod rex;
 #[cfg(test)]
 mod secret_test;
 mod sshkey;
@@ -1701,7 +1702,8 @@ impl Passwords {
         }
         let waits = !matches!(
             incoming.request,
-            Request::BackgroundSecrets { .. }
+            Request::Vault { .. }
+                | Request::BackgroundSecrets { .. }
                 | Request::BackgroundReference { .. }
                 | Request::OtpScan { .. }
                 | Request::Logins { .. }
@@ -1740,6 +1742,7 @@ impl Passwords {
         let automatic = decision == Some(true);
         // The items the request may concern, by their websites.
         let fits: Box<dyn Fn(&onepassword::Website) -> bool> = match &incoming.request {
+            Request::Vault { .. } => return self.vault_request(incoming),
             Request::Unlock => return incoming.reply(Response::Unlocked),
             // An Olo program's own secrets: the items with that title.
             Request::KeepSecret { title, .. } | Request::Secrets { title } | Request::BackgroundSecrets { title } => {

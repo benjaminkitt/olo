@@ -126,6 +126,11 @@ pub enum Job {
         steps: Vec<crate::undo::Step>,
         tag: Option<Tag>,
     },
+    /// Only a click on the current Passwords confirmation sends this job.
+    ApproveVault {
+        incoming: Box<Incoming>,
+        remember: bool,
+    },
     /// Answer another app (Chrome's extension): `candidates` are the logins
     /// saved for its page (for a passkey to sign with: the one chosen);
     /// `vault` is where a new one goes.
@@ -568,7 +573,7 @@ fn refuse(job: Job, e: &Error, pending: usize, reply: &impl Fn(Reply), answer: &
         Job::Put { item, editor, .. } => reply(not_saved(editor, &item.title, e)),
         Job::Get { item, .. } => reply(Reply::Missing { item, error: describe(e) }),
         Job::GetMany(items) => items.into_iter().for_each(|(_, item)| reply(Reply::Missing { item, error: describe(e) })),
-        Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. } => answer(incoming, error(e)),
+        Job::ApproveVault { incoming, .. } | Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. } => answer(incoming, error(e)),
         Job::Sync { .. } | Job::Approve { .. } | Job::Planned(_) | Job::SyncDone(_) => reply(Reply::Sync(SyncState::Failed { message: describe(e), pending })),
         _ => reply(Reply::Error(describe(e))),
     }
@@ -765,7 +770,11 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
         // remote changes with those edits after a Close.
         // A queued request, export or sync plan cannot cross a lock.
         match &job {
-            Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. } if !fresh() || incoming.gone() => continue,
+            Job::ApproveVault { incoming, .. } | Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. }
+                if !fresh() || incoming.gone() =>
+            {
+                continue;
+            }
             Job::Open(_) | Job::Cleanup | Job::SaveFile { .. } | Job::Allow { .. } | Job::Sync { .. } | Job::Approve { .. } if !fresh() => continue,
             _ => {}
         }
@@ -811,6 +820,9 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
         };
         let answer = |incoming: Box<Incoming>, response| {
             if fresh() && !incoming.gone() {
+                if matches!(response, Response::Vault { .. }) && (!incoming.vault_peer() || !fresh()) {
+                    return incoming.reply(Response::Declined);
+                }
                 incoming.reply(response);
             }
         };
@@ -922,6 +934,12 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 reopen = None;
                 session.close(forget);
                 vault = None;
+                let marker = olo_keychain::rex::lock_path();
+                if let Some(dir) = marker.parent()
+                    && let Ok(file) = tempfile::NamedTempFile::new_in(dir)
+                {
+                    let _ = file.persist(marker);
+                }
                 continue;
             }
             Job::Reset => {
@@ -1287,7 +1305,18 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     tracing::warn!("could not tell widgets that Passwords unlocked: {e}");
                 }
             }
+            Job::ApproveVault { incoming, remember } => {
+                let response = match &incoming.request {
+                    Request::Vault { query } if incoming.vault_peer() => v.rex_reply(query, Some(remember)),
+                    _ => Response::Declined,
+                };
+                answer(incoming, response);
+            }
             Job::Keychain { incoming, candidates, vault } => {
+                if matches!(incoming.request, Request::Vault { .. }) && !incoming.vault_peer() {
+                    answer(incoming, Response::Declined);
+                    continue;
+                }
                 let response = keychain(v, &incoming.request, &candidates, &vault, &reply);
                 // A login or passkey saved: searched and offered from now.
                 if matches!(response, Response::Saved { .. } | Response::PasskeyCreated { .. }) {
@@ -1786,6 +1815,7 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
         // (Its own jobs: `OtpRead`, `OtpSave`.)
         Request::OtpScan { .. } => Response::Error { message: "unexpected".into() },
         // What's shared with agent screens (the app checked who asks).
+        Request::Vault { query } => c.rex_reply(query, None),
         Request::Shares => shares(c),
         Request::SetShares { everywhere, screen } => {
             let shares = &mut c.data.shares;

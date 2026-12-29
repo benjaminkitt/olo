@@ -27,9 +27,14 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
+pub mod rex;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
+    Vault {
+        query: rex::Query,
+    },
     /// The saved logins for the page at `url`.
     Logins { url: String },
     /// One login's username and password, to fill into the page at `url`.
@@ -426,7 +431,9 @@ impl Request {
     /// How long a reply can take.
     pub fn timeout(&self) -> Duration {
         match self {
-            Request::Logins { .. }
+            Request::Vault { query: rex::Query::Link { .. } } => Duration::from_secs(300),
+            Request::Vault { .. }
+            | Request::Logins { .. }
             | Request::Code { .. }
             | Request::Cards { .. }
             | Request::Search { .. }
@@ -516,6 +523,9 @@ pub struct Passkey {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
+    Vault {
+        reply: rex::Reply,
+    },
     Logins {
         logins: Vec<Login>,
     },
@@ -722,6 +732,12 @@ fn connect(request: &Request) -> Result<UnixStream, CallError> {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => CallError::NotRunning,
         _ => CallError::Io(e),
     })?;
+    if matches!(request, Request::Vault { .. }) {
+        let peer = trusted(&s).map_err(|_| CallError::NotRunning)?;
+        if !rex::sibling(peer.2.as_deref(), &["olo-passwords"]) {
+            return Err(CallError::NotRunning);
+        }
+    }
     s.set_read_timeout(Some(request.timeout())).map_err(CallError::Io)?;
     s.set_write_timeout(Some(Duration::from_secs(5))).map_err(CallError::Io)?;
     let mut line = serde_json::to_string(request).map_err(|e| CallError::Protocol(e.to_string()))?;
@@ -805,7 +821,7 @@ pub fn call_keeping(request: &Request, keep: impl FnOnce(UnixStream)) -> Result<
 /// A request waiting for its answer; answer it once, from any thread.
 pub struct Incoming {
     pub request: Request,
-    /// The asking program's file name (always `olo-…`).
+    /// The asking program’s file name. The development OTalk binary is `otalk`.
     pub from: String,
     /// Its process.
     pub pid: i32,
@@ -818,6 +834,16 @@ pub struct Incoming {
 }
 
 impl Incoming {
+    /// Check the same peer before the picker opens and after any wait for
+    /// a decision. Keep procfs and peer checks on the socket or store worker.
+    pub fn vault_peer(&self) -> bool {
+        if self.forwarded.is_some() || self.exe.is_none() || self.gone() || shared::this_screen().is_some() {
+            return false;
+        }
+        let Ok((_, pid, exe)) = trusted(&self.stream) else { return false };
+        pid == self.pid && exe == self.exe && rex::sibling(exe.as_deref(), &["otalk", "olo-otalk"]) && !shared::on_a_screen(pid)
+    }
+
     /// A local request on behalf of a socket client. The client's
     /// lifetime extends through the last write to that socket.
     pub fn forwarded(mut self, caller: Arc<UnixStream>) -> Self {
@@ -904,7 +930,14 @@ pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Res
                 let parsed = serde_json::from_str::<Request>(&line);
                 line.zeroize();
                 match parsed {
-                    Ok(request) => deliver(Incoming { request, from, pid, exe, stream: Arc::new(stream), forwarded: None }),
+                    Ok(request) if from == "otalk" && !matches!(request, Request::Vault { .. }) => (),
+                    Ok(request) => {
+                        let incoming = Incoming { request, from, pid, exe, stream: Arc::new(stream), forwarded: None };
+                        if matches!(incoming.request, Request::Vault { .. }) && !incoming.vault_peer() {
+                            return incoming.reply(Response::Declined);
+                        }
+                        deliver(incoming);
+                    }
                     Err(e) => Incoming { request: Request::Unlock, from, pid, exe, stream: Arc::new(stream), forwarded: None }.reply(Response::Error { message: e.to_string() }),
                 }
             });
@@ -961,7 +994,9 @@ fn trusted(stream: &UnixStream) -> Result<(String, i32, Option<PathBuf>), String
         Some(rest) => format!("olo-{rest}"),
         None => name.to_owned(),
     };
-    if !name.starts_with("olo-") {
+    // A development build of the installed olo-otalk binary is called
+    // otalk. The server limits this exception to the native vault protocol.
+    if !name.starts_with("olo-") && !(name == "otalk" && pidfd.is_some() && rex::sibling(Some(&exe), &["otalk"])) {
         return Err(format!("{} isn’t an Olo program", exe.display()));
     }
     Ok((name, cred.pid, pidfd.is_some().then_some(exe)))
