@@ -23169,12 +23169,14 @@ Screens' Export Video uses too).
   service it uses the shorter `PutAway` interval. The notifications
   client checks for `x-olo-capture-hold` before announcing a new
   capture, including after an upgrade.
-  Tried headless by `tools/dev/shot-note-check` (its own
-  desktop, the notifications service on that desktop's own bus, its
-  programs' state, caches and data in a home of its own, in a folder
-  of its own it alone removes): a shot told of in the lower right,
-  Screenshot's, its picture the file, each action with its receipt;
-  twelve more shots in a row, each taken while the banner before it
+  `tools/dev/shot-note-check` runs on a private desktop with its own
+  bus, Notifications service and home. Add `--fast-poll` to look for
+  the banner every 5 ms during its first resize. Before a click or a
+  drag, the check looks for the target in the display buffer and
+  checks its position again. It compares saved files in sRGB, even
+  with Night Light on. The first banner appears in the lower right
+  and carries a receipt for each action. The check then takes
+  twelve more shots in a row, each while the banner before it
   was up, none with a banner in its picture, each told of; with
   another app's notification up, the next picture that one's alone;
   `--no-notification` telling nothing; the banner's picture (found by
