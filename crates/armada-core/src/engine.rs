@@ -3705,6 +3705,11 @@ impl ArmadaEngine {
                         if !same_pty() {
                             continue;
                         }
+                        // A scan of Armada's own picker can finish after Codex has
+                        // already redrawn its prompt. Only classify a settled frame.
+                        if stored.manifest.cli == CliKind::Codex && eng.with_run(&key, |m| m.codex_wait.setting_effort || pre_seq < m.codex_wait.after_effort) {
+                            continue;
+                        }
                         if eng.ownership.programs.get().is_some() {
                             eng.account_screen(&stored, &sess, &bottom);
                         }
@@ -4839,7 +4844,13 @@ impl ArmadaEngine {
                             let mut record = reader.lock().unwrap_or_else(|e| e.into_inner());
                             record.codex_input((eng.with_run(&key, |m| m.typings), sess.human_input()));
                             match record.codex_end(&prev_state, &next_state, &bottom, stored.last_message.as_deref(), eng.clock_at(), TURN_WORDS_WAIT) {
-                                Decision::Wait => next_state = AgentState::Working,
+                                Decision::Wait => {
+                                    #[cfg(test)]
+                                    if olo_agent_screen::at_prompt(olo_agent_screen::Agent::Codex, &bottom) {
+                                        eng.clock_wait_set("codex_turn_words");
+                                    }
+                                    next_state = AgentState::Working;
+                                }
                                 Decision::End(words) => {
                                     let from_record = words.as_ref().is_some_and(|detail| detail.from_record);
                                     read.answer = Some((reader.clone(), from_record));
@@ -29168,10 +29179,15 @@ exec cat > "$PWD/keys""#;
             self.drawn(command);
         }
 
-        fn boundary(&self) {
-            self.draw(include_str!("../../agent-screen/tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt"));
+        fn draw_prompt(&self) {
+            let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-screen/tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt");
+            self.draw(&std::fs::read_to_string(fixture).unwrap());
             until("the chat field", 30, &|| olo_agent_screen::at_prompt(olo_agent_screen::Agent::Antigravity, &self.screen()));
             assert!(self.prompt().is_none());
+        }
+
+        fn boundary(&self) {
+            self.draw_prompt();
             self.pass();
             assert!(matches!(self.stored().state, AgentState::Idle));
         }
@@ -32005,6 +32021,37 @@ while True:
 
         drop(eng);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn antigravity_mail_between_two_surveys_rearms_skip_before_the_next_look() {
+        let (eng, dir) = test_engine();
+        let ag = AgyScreen::start(&eng, &dir);
+        ag.boundary();
+        let survey = || {
+            ag.draw("● Done.\nHow's the CLI experience so far? Help us improve:\n[1] Good  [2] Fine  [3] Bad  [0] Skip\n? for shortcuts");
+            until("Antigravity drew the survey", WATCH_HANG_GUARD_SECS, &|| olo_agent_screen::parse_survey(olo_agent_screen::Agent::Antigravity, &ag.screen()).is_some());
+        };
+        survey();
+        ag.pass();
+        assert_eq!(ag.recorded_keys(), "0");
+
+        // The sender sees a prompt. By the time the watcher looks again,
+        // Antigravity has already finished the next turn.
+        ag.draw_prompt();
+        let sent = eng.deliver_begin(&ag.stored(), "Check the second file.", &from_lead(), false, &Default::default(), &|_| Vec::new()).unwrap();
+        assert!(matches!(sent, Delivering::Typed { .. }));
+        let submitted = ag.recorded_keys();
+        assert!(submitted.contains("Check the second file.") && submitted.ends_with('\r'), "{submitted:?}");
+        survey();
+        for _ in 0..AGY_SURVEY_ESC_AFTER {
+            ag.pass();
+        }
+        let keys = ag.recorded_keys();
+        ag.stop();
+        drop(ag);
+        ended(eng);
+        assert_eq!(keys, format!("{submitted}0"));
     }
 
     #[test]

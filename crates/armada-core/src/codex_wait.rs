@@ -26,6 +26,8 @@ pub(super) struct WaitPicker {
     sent: Option<Sent>,
     pub(super) default_keys: Option<bool>,
     pub(super) setting_effort: bool,
+    /// The first terminal redraw the watcher may use after changing effort.
+    pub(super) after_effort: u64,
     pub(super) wait_for_prompt: bool,
     pub(super) footer: Option<Box<(String, String)>>,
     rate_limit_left: bool,

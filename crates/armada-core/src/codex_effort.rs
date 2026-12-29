@@ -59,6 +59,7 @@ impl ArmadaEngine {
         {
             observed = change(&session, saved.manifest.model.as_deref(), effort, &mut wait_for_prompt);
             self.with_run(&id, |run| {
+                run.codex_wait.after_effort = session.seq();
                 run.codex_wait.setting_effort = false;
                 run.codex_wait.wait_for_prompt = wait_for_prompt;
                 if let Some((model, level)) = &observed {

@@ -2082,6 +2082,11 @@ impl ArmadaEngine {
                 if free {
                     m.typings += 1;
                     m.typed = Some(typed.clone());
+                    // The sender saw an empty prompt. Antigravity can finish
+                    // this turn and show another survey before the next scan.
+                    if stored.manifest.cli == CliKind::Antigravity {
+                        m.survey = super::AgySurvey::None;
+                    }
                 }
                 free
             })

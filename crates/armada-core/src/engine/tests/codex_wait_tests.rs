@@ -543,20 +543,22 @@ fn codex_changes_effort_only_at_an_empty_prompt_and_keeps_it_for_restart() {
         assert_eq!(rig.agent_view().effort, Some(effort));
         result
     };
-    // The host's scrollback changes while Ultra's picker waits for Codex to draw
-    // its next screen. It is the same screen, so the picker goes on.
-    let models = rig.dir.join("work/models");
-    let menu = std::fs::read(&models).unwrap();
-    std::fs::remove_file(&models).unwrap();
-    let path = std::ffi::CString::new(models.as_os_str().as_encoded_bytes()).unwrap();
+    // Hold the model list on screen through a watcher scan and a scrollback change.
+    let efforts = rig.dir.join("work/efforts");
+    let menu = std::fs::read(&efforts).unwrap();
+    std::fs::remove_file(&efforts).unwrap();
+    let path = std::ffi::CString::new(efforts.as_os_str().as_encoded_bytes()).unwrap();
     // SAFETY: path is a live, NUL-terminated string.
     assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
     let eng = rig.eng.clone();
     let changed = std::thread::spawn(move || {
         // (Opens once Codex reads the screen to draw.)
-        let mut pipe = std::fs::OpenOptions::new().write(true).open(&models).unwrap();
+        let mut pipe = std::fs::OpenOptions::new().write(true).open(&efforts).unwrap();
+        watch_starts(&eng, 2);
+        let asked = eng.db.get_agent("site", "builder").unwrap().state.on_box();
         let reply = ask(&eng, &person("dana"), Request::DaemonScrollback { lines: 25_000, lower: false });
         pipe.write_all(&menu).unwrap();
+        assert!(!asked, "Armada asked someone to answer its own effort picker");
         reply.ok
     });
     for level in [Effort::Persistent, Effort::Ultra, Effort::Max] {
