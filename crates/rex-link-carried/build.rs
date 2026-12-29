@@ -33,6 +33,8 @@ fn main() {
     for changed in [
         "crates/rex-link/src",
         "crates/rex-link/Cargo.toml",
+        "crates/secret-vault/src",
+        "crates/secret-vault/Cargo.toml",
         "crates/pqc/src",
         "crates/pqc/Cargo.toml",
         "crates/net/src",

@@ -1836,6 +1836,7 @@ dependencies = [
  "chacha20",
  "cipher",
  "poly1305",
+ "zeroize",
 ]
 
 [[package]]
@@ -10301,6 +10302,7 @@ dependencies = [
  "olo-rex-term",
  "olo-rex-vt",
  "olo-screen-pane",
+ "olo-secret-vault",
  "olo-sync",
  "olo-system",
  "olo-theme",
@@ -10373,6 +10375,8 @@ name = "olo-rex-link"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "hkdf",
+ "hmac 0.13.0",
  "libc",
  "memchr",
  "olo-agent-context",
@@ -10383,6 +10387,7 @@ dependencies = [
  "olo-rex-client",
  "olo-rex-sync",
  "olo-screen-codec",
+ "olo-secret-vault",
  "quinn",
  "regex",
  "russh",
@@ -10390,12 +10395,14 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tar",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tungstenite",
  "uuid",
+ "zeroize",
  "zstd 0.14.3",
 ]
 
@@ -10605,6 +10612,23 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "olo-secret-vault"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "ciborium",
+ "getrandom 0.3.4",
+ "indexmap 2.14.2",
+ "rustix 1.1.5",
+ "serde",
+ "serde_bytes",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

@@ -16,7 +16,8 @@ olo-system.workspace = true
 olo-agent-screen.workspace = true
 # (The children of a tab, `olo agent`: what this app and the host's agents
 # service agree on, `olo_rex_link::agents`.)
-olo-rex-link.workspace = true
+olo-rex-link = { workspace = true, features = ["vault"] }
+olo-secret-vault.workspace = true
 olo-rex-link-carried.workspace = true
 olo-rex-term.workspace = true
 olo-rex-manage.workspace = true
