@@ -1964,12 +1964,15 @@ impl MenuPopup {
 
     fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
         match e.keystroke.key.as_str() {
-            "down" => {
-                self.selected = self.step(1);
-                self.reveal();
-            }
-            "up" => {
-                self.selected = self.step(-1);
+            key @ ("down" | "up" | "home" | "end") => {
+                self.typing = TypeSelect::default();
+                if matches!(key, "home" | "end") {
+                    self.selected = None;
+                }
+                self.selected = self.step(if matches!(key, "down" | "home") { 1 } else { -1 });
+                if self.sub.as_ref().is_some_and(|(i, _)| Some(*i) != self.selected) {
+                    self.close_sub(cx);
+                }
                 self.reveal();
             }
             "right" => {
@@ -4517,10 +4520,17 @@ mod tests {
 
             // What can't be chosen is never gone to: an item that's off, a
             // heading, a note.
-            assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close")));
+            assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close").separator().item("Quit", "quit").note("Pending")));
             press(&window, &["p"]);
             assert_eq!(lit(&window), None, "went to Paste, Places or Pending");
-            in_menu(&window, |menu, cx| menu.close(cx));
+            press(&window, &["end"]);
+            assert_eq!(lit(&window).as_deref(), Some("Quit"));
+            press(&window, &["home"]);
+            assert_eq!(lit(&window).as_deref(), Some("Close"));
+            assert!(chose().is_empty());
+            press(&window, &["enter"]);
+            assert_eq!(chose(), ["close"]);
+            assert!(gone(&window));
 
             // A space inside a name being typed is part of the name.
             assert!(open(Menu::new("New").item("New Project…", "project").item("New Terminal", "terminal")));

@@ -3700,7 +3700,9 @@ the same edges.
 Resting the pointer on an arrow scrolls the menu at 480 pt/s, with a
 tick every 8 ms while there's more to show. The item under the pointer
 lights as the rows pass. The wheel scrolls the menu and ↑↓ bring the
-chosen item into view. A pop-up field opens its menu with the chosen
+chosen item into view. Home and End highlight the first and last
+available commands, skipping headings, notes and disabled items.
+Return confirms the choice. A pop-up field opens its menu with the chosen
 item over the field. Agents can read every item, including those off
 screen, and the arrows (Scroll Up, Scroll Down).
 
