@@ -2632,6 +2632,33 @@ Backspace
 Backup
 備份
 
+Saved “{}”, sealed.
+已加密儲存「{}」。
+
+Export Settings
+匯出設定
+
+Import Settings
+匯入設定
+
+{} KB
+{} KB
+
+, on another computer
+（在另一部電腦上）
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+匯入期間，登入鑰匙圈中的項目發生變更，因此 Olo 略過了備份中的「{}」。
+
+Import it to restore {}.
+匯入此備份即可還原{}。
+
+{n} passwords and sign-ins
+other: {n} 項密碼與登入資訊
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+other: 儲存設定後又建立了 {n} 個檔案。先前的備份無法還原這些檔案原來的內容。
+
 Backup didn’t finish
 備份未完成
 
@@ -8152,8 +8179,8 @@ Imported items stay in your password store.
 Imported the key.
 已匯入金鑰。
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-已匯入{}{}{}。已開啟的應用程式會在下次啟動時套用部分設定。{}
+Imported {}. Apps that are open take some settings when they next start.{}
+已匯入{}。已開啟的應用程式會在下次啟動時套用部分設定。{}
 
 Imported “{}” into the Vault.
 已將「{}」匯入保險庫。

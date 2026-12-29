@@ -2646,6 +2646,35 @@ Retour arrière
 Backup
 Sauvegarde
 
+Saved “{}”, sealed.
+« {} » a été enregistré et chiffré.
+
+Export Settings
+Exporter les réglages
+
+Import Settings
+Importer les réglages
+
+{} KB
+{} Ko
+
+, on another computer
+, sur un autre ordinateur
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Olo a ignoré la copie de {} dans la sauvegarde, car l’entrée du trousseau de connexion a changé pendant l’importation.
+
+Import it to restore {}.
+Importez cette sauvegarde pour restaurer {}.
+
+{n} passwords and sign-ins
+one: {n} mot de passe ou identifiant
+other: {n} mots de passe et identifiants
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: {n} fichier a été créé après la sauvegarde des réglages. La sauvegarde ne peut pas restaurer son contenu précédent.
+other: {n} fichiers ont été créés après la sauvegarde des réglages. La sauvegarde ne peut pas restaurer leur contenu précédent.
+
 Backup didn’t finish
 Sauvegarde non terminée
 
@@ -8200,8 +8229,8 @@ Les éléments importés restent dans votre gestionnaire de mots de passe.
 Imported the key.
 Clé importée.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-Importé {}{}{}. Les apps ouvertes prennent certains réglages à leur prochain démarrage.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+Importé {}. Les apps ouvertes prennent certains réglages à leur prochain démarrage.{}
 
 Imported “{}” into the Vault.
 « {} » importé dans le coffre.

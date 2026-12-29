@@ -875,6 +875,15 @@ Backlight
 Backs up this computer’s disk when one is due.
 Backspace
 Backup
+Saved “{}”, sealed.
+Export Settings
+Import Settings
+{} KB
+, on another computer
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Import it to restore {}.
+{n} passwords and sign-ins
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 Backup didn’t finish
 Backup stopped
 Backups
@@ -2715,7 +2724,7 @@ Import into the Vault
 Import {n} Items
 Imported items stay in your password store.
 Imported the key.
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
+Imported {}. Apps that are open take some settings when they next start.{}
 Imported “{}” into the Vault.
 Imported “{}” into the Vault: every agent of this project can use it.
 Imported “{}” into the Vault: only this project’s lead can use it until this host is set up again.

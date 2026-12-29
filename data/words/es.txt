@@ -2646,6 +2646,35 @@ Retroceso
 Backup
 Copia de seguridad
 
+Saved “{}”, sealed.
+«{}» se guardó con cifrado.
+
+Export Settings
+Exportar ajustes
+
+Import Settings
+Importar ajustes
+
+{} KB
+{} kB
+
+, on another computer
+, en otro equipo
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Olo omitió {} de la copia de seguridad porque la entrada del llavero de inicio de sesión cambió durante la importación.
+
+Import it to restore {}.
+Importe esa copia para restaurar {}.
+
+{n} passwords and sign-ins
+one: {n} contraseña o inicio de sesión
+other: {n} contraseñas e inicios de sesión
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: Se creó {n} archivo después de guardar los ajustes. La copia anterior no puede restaurar su contenido previo.
+other: Se crearon {n} archivos después de guardar los ajustes. La copia anterior no puede restaurar su contenido previo.
+
 Backup didn’t finish
 La copia no terminó
 
@@ -8200,8 +8229,8 @@ Los elementos importados permanecen en tu almacén de contraseñas.
 Imported the key.
 Se importó la clave.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-Importado {}{}{}. Las apps abiertas toman algunos ajustes cuando vuelven a arrancar.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+Importado {}. Las apps abiertas toman algunos ajustes cuando vuelven a arrancar.{}
 
 Imported “{}” into the Vault.
 «{}» importado a la bóveda.

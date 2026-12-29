@@ -2674,6 +2674,39 @@ Backspace
 Backup
 Резервное копирование
 
+Saved “{}”, sealed.
+Файл «{}» сохранён в зашифрованном виде.
+
+Export Settings
+Экспорт настроек
+
+Import Settings
+Импорт настроек
+
+{} KB
+{} КБ
+
+, on another computer
+, на другом компьютере
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Olo пропустил данные для {} из резервной копии, так как запись в связке ключей входа изменилась во время импорта.
+
+Import it to restore {}.
+Импортируйте эту резервную копию, чтобы восстановить {}.
+
+{n} passwords and sign-ins
+one: {n} пароль или данные для входа
+few: {n} пароля или набора данных для входа
+many: {n} паролей или наборов данных для входа
+other: {n} пароля или набора данных для входа
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: После сохранения настроек появился {n} файл. Из предыдущей резервной копии нельзя восстановить его прежнее содержимое.
+few: После сохранения настроек появились {n} файла. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
+many: После сохранения настроек появилось {n} файлов. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
+other: После сохранения настроек появилось {n} файла. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
+
 Backup didn’t finish
 Копирование не завершено
 
@@ -8296,8 +8329,8 @@ Imported items stay in your password store.
 Imported the key.
 Ключ импортирован.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-Импортировано: {}{}{}. Некоторые настройки открытых приложений вступят в силу при следующем запуске.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+Импортировано: {}. Некоторые настройки открытых приложений вступят в силу при следующем запуске.{}
 
 Imported “{}” into the Vault.
 «{}» импортирован в Сейф.

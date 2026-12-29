@@ -2646,6 +2646,35 @@ Backspace
 Backup
 बैकअप
 
+Saved “{}”, sealed.
+“{}” को एन्क्रिप्ट करके सहेजा गया।
+
+Export Settings
+सेटिंग निर्यात करें
+
+Import Settings
+सेटिंग आयात करें
+
+{} KB
+{} KB
+
+, on another computer
+, दूसरे कंप्यूटर पर
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+आयात के दौरान लॉगिन कीरिंग की प्रविष्टि बदल गई, इसलिए Olo ने बैकअप में मौजूद {} की प्रति छोड़ दी।
+
+Import it to restore {}.
+{} को वापस पाने के लिए यह बैकअप आयात करें।
+
+{n} passwords and sign-ins
+one: {n} पासवर्ड या साइन-इन
+other: {n} पासवर्ड और साइन-इन
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: सेटिंग सहेजने के बाद {n} फ़ाइल बनी। पहले के बैकअप से उस फ़ाइल की पिछली सामग्री वापस नहीं मिल सकती।
+other: सेटिंग सहेजने के बाद {n} फ़ाइलें बनीं। पहले के बैकअप से उन फ़ाइलों की पिछली सामग्री वापस नहीं मिल सकती।
+
 Backup didn’t finish
 बैकअप पूरा नहीं हुआ
 
@@ -8200,8 +8229,8 @@ Imported items stay in your password store.
 Imported the key.
 कुंजी आयात की गई।
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-{}{}{} आयात हुआ। खुले ऐप की कुछ सेटिंग अगली शुरुआत पर लागू होंगी।{}
+Imported {}. Apps that are open take some settings when they next start.{}
+{} आयात हुआ। खुले ऐप की कुछ सेटिंग अगली शुरुआत पर लागू होंगी।{}
 
 Imported “{}” into the Vault.
 “{}” तिजोरी में आयात किया गया।

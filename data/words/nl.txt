@@ -2646,6 +2646,35 @@ Backspace
 Backup
 Back-up
 
+Saved “{}”, sealed.
+‘{}’ is versleuteld opgeslagen.
+
+Export Settings
+Instellingen exporteren
+
+Import Settings
+Instellingen importeren
+
+{} KB
+{} kB
+
+, on another computer
+, op een andere computer
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Olo heeft {} uit de reservekopie overgeslagen omdat de vermelding in de aanmeldsleutelbos tijdens het importeren veranderde.
+
+Import it to restore {}.
+Importeer deze reservekopie om {} te herstellen.
+
+{n} passwords and sign-ins
+one: {n} wachtwoord of aanmelding
+other: {n} wachtwoorden en aanmeldingen
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: Na het opslaan van de instellingen is {n} bestand aangemaakt. De eerdere reservekopie kan de vorige inhoud ervan niet herstellen.
+other: Na het opslaan van de instellingen zijn {n} bestanden aangemaakt. De eerdere reservekopie kan de vorige inhoud ervan niet herstellen.
+
 Backup didn’t finish
 Back-up onvolledig
 
@@ -8200,8 +8229,8 @@ Geïmporteerde items blijven in je wachtwoordopslag.
 Imported the key.
 Sleutel geïmporteerd.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-Geïmporteerd: {}{}{}. Sommige instellingen worden pas bij de volgende start van geopende apps toegepast.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+Geïmporteerd: {}. Sommige instellingen worden pas bij de volgende start van geopende apps toegepast.{}
 
 Imported “{}” into the Vault.
 ‘{}’ in de kluis geïmporteerd.

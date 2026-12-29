@@ -2632,6 +2632,33 @@ Backspace
 Backup
 バックアップ
 
+Saved “{}”, sealed.
+「{}」を暗号化して保存しました。
+
+Export Settings
+設定を書き出す
+
+Import Settings
+設定を読み込む
+
+{} KB
+{} KB
+
+, on another computer
+（別のコンピューター）
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+読み込み中にログインキーリングの項目が変更されたため、Olo はバックアップ内の {} をスキップしました。
+
+Import it to restore {}.
+このバックアップを読み込むと、{}を復元できます。
+
+{n} passwords and sign-ins
+other: パスワードとログイン情報 {n} 件
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+other: 設定のバックアップ後に {n} 個のファイルが作成されました。以前のバックアップからは、これらのファイルの元の内容を復元できません。
+
 Backup didn’t finish
 バックアップ未完了
 
@@ -8152,8 +8179,8 @@ Imported items stay in your password store.
 Imported the key.
 鍵をインポートしました。
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-{}{}{}をインポートしました。開いているアプリでは、一部の設定は次回の起動時に反映されます。{}
+Imported {}. Apps that are open take some settings when they next start.{}
+{}をインポートしました。開いているアプリでは、一部の設定は次回の起動時に反映されます。{}
 
 Imported “{}” into the Vault.
 「{}」を保管庫に読み込みました。

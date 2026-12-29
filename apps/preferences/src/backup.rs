@@ -2138,6 +2138,8 @@ pub struct Left {
     /// how many of those weren't here before.
     pub written: usize,
     pub new_here: usize,
+    /// Files another program created after Backup saved the undo copy.
+    replaced_without_copy: usize,
     /// A separate commands.json made from the settings. Whether the file
     /// was new here, or None if we didn't write one.
     commands_created: Option<bool>,
@@ -2192,6 +2194,13 @@ impl Left {
                 (m, _) => now.push(olo_kit::tr!("{} of them were new here.", m)),
             }
         }
+        if self.replaced_without_copy > 0 {
+            now.push(olo_kit::words::count(
+                self.replaced_without_copy as u64,
+                "A file appeared after Backup saved your settings. The earlier backup can’t restore its previous contents.",
+                "{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.",
+            ));
+        }
         if let Some(new) = self.commands_created {
             now.push(tr("Olo saved the command shortcuts from the backup’s settings in “commands.json”.").into());
             if new {
@@ -2211,6 +2220,11 @@ impl Left {
             // backup puts back.)
             let pausing = if self.undo_pool { self.pool.as_ref().and_then(PoolLeft::pausing) } else { None };
             todo.push(match (self.undo_pool, self.undo_files) {
+                (pool, files) if self.replaced_without_copy > 0 && files > 0 => {
+                    let count = olo_kit::words::count(files as u64, "1 file", "{n} files");
+                    let saved = if pool { olo_kit::tr!("{} and {}", tr("Token Manager"), count) } else { count };
+                    olo_kit::tr!("Import it to restore {}.", saved)
+                }
                 (true, 0) if pausing.is_some() => tr("Import it to put back Token Manager’s files and key.").into(),
                 (true, 0) => tr("Import it to put Token Manager back as it was.").into(),
                 (false, 1) => tr("Import it to put back the file that was replaced.").into(),
@@ -3046,6 +3060,9 @@ pub fn import_selected(
                 undo.enroll_retention();
             }
             let (pool_back, undo_runs, again) = remedies(roots, here.files, marks, pool.as_ref(), undo.as_ref(), pool_key);
+            // Count uncopied replacements before discounting a derived
+            // commands.json or an undo that can no longer run.
+            let replaced_without_copy = if undo.is_some() { written - new_here - kept } else { 0 };
             let undo_files = if undo_runs { kept } else { 0 };
             let failed = failed.text(before.as_deref(), undo_runs);
             // Undo can restore an earlier commands.json even when the archive
@@ -3059,6 +3076,7 @@ pub fn import_selected(
                 pool,
                 written,
                 new_here,
+                replaced_without_copy,
                 commands_created,
                 settings_written,
                 undo: before.clone(),
@@ -3258,11 +3276,7 @@ pub fn import_selected(
         match change.install(keyring) {
             Ok(_) => stored += 1,
             Err(InstallError::Refused(e)) => notes.push(olo_kit::tr!("{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.", part_name(what), e)),
-            Err(InstallError::Moved) => notes.push(olo_kit::tr!(
-                "{}: the login keyring didn't take it ({}). Import the backup again once it does.",
-                part_name(what),
-                olo_kit::words::tr("this computer's key couldn't be saved first")
-            )),
+            Err(InstallError::Moved) => notes.push(olo_kit::tr!("Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.", part_name(what))),
             // The import has finished, so the whole undo backup is never
             // named here: it can put an old Token Manager vault back beside
             // the key this import brought. Items that share a name
@@ -3950,11 +3964,24 @@ fn remedies(roots: &[(&'static str, PathBuf)], files: &dyn Files, marks: [bool; 
     (pool_back, undo_runs, again)
 }
 
+/// Translate the label without changing the name used by the archive,
+/// a saved selection, an agent or `--only`.
+fn part_label(part: &str) -> String {
+    use olo_kit::words::{lookup, tr};
+    let name = part_name(part);
+    match name {
+        "Todo reminders" => lookup("To-Do Reminders").unwrap_or(name).to_owned(),
+        WIFI_PART => lookup(WIFI_SECRET).unwrap_or(name).to_owned(),
+        POWER_PART => olo_kit::tr!("{} ({})", tr("Power"), tr("Preferences")),
+        _ => lookup(name).unwrap_or(name).to_owned(),
+    }
+}
+
 /// A, B and C (unquoted).
 fn list_plain(names: &[String]) -> String {
     match names.split_last() {
         Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        Some((last, rest)) => olo_kit::tr!("{} and {}", rest.join(", "), last),
         None => String::new(),
     }
 }
@@ -4998,7 +5025,11 @@ impl State {
                 let _ = load.send(Remembered::read(&roots[1].1));
                 proxy.send(Msg::Redraw);
             }
-            let _ = tx.send(parts_here(&roots, &Root));
+            #[cfg(not(test))]
+            let system = &Root;
+            #[cfg(test)]
+            let system = &tests::NoSystem;
+            let _ = tx.send(parts_here(&roots, system));
             proxy.send(Msg::Redraw);
         });
         if spawned.is_ok() {
@@ -5159,7 +5190,7 @@ impl State {
                 self.read_parts(None);
                 self.exported = Some(match r {
                     Ok(m) => {
-                        let mut text = if m.sealed.is_some() { format!("Saved “{}”, sealed.", name_of(&dest)) } else { olo_kit::tr!("Saved “{}”.", name_of(&dest)) };
+                        let mut text = if m.sealed.is_some() { olo_kit::tr!("Saved “{}”, sealed.", name_of(&dest)) } else { olo_kit::tr!("Saved “{}”.", name_of(&dest)) };
                         if let Some((first, rest)) = m.skipped.split_first() {
                             text.push(' ');
                             text.push_str(first);
@@ -5219,13 +5250,17 @@ impl State {
                             Some(p) => format!(" {}", olo_kit::tr!("Your settings as they were are in “{}”.", name_of(p))),
                             None => String::new(),
                         };
-                        let secrets = if i.secrets > 0 { format!(" and {} {}", i.secrets, if i.secrets == 1 { "password or sign-in" } else { "passwords and sign-ins" }) } else { String::new() };
-                        // (Which parts, when some were left out.)
-                        let parts: Vec<String> = i.manifest.parts().into_iter().map(|p| p.0).collect();
-                        let chosen: Vec<String> = parts.iter().filter(|p| self.import_choice.has(p)).cloned().collect();
-                        let of = if chosen.len() < parts.len() { format!(" of {}", list_plain(&chosen)) } else { String::new() };
-                        let files = if i.files == 1 { "1 file".to_string() } else { format!("{} files", i.files) };
-                        self.imported = Some((true, olo_kit::tr!("Imported {}{}{}. Apps that are open take some settings when they next start.{}", files, of, secrets, undo)));
+                        let mut what = olo_kit::words::count(i.files as u64, "1 file", "{n} files");
+                        if i.secrets > 0 {
+                            let secrets = olo_kit::words::count(i.secrets as u64, "1 password or sign-in", "{n} passwords and sign-ins");
+                            what = olo_kit::tr!("{} and {}", what, secrets);
+                        }
+                        let parts = i.manifest.parts();
+                        let chosen: Vec<_> = parts.iter().filter(|(p, ..)| self.import_choice.has(p)).map(|(p, ..)| part_label(p)).collect();
+                        if chosen.len() < parts.len() {
+                            what = olo_kit::tr!("{} from {}", what, list_plain(&chosen));
+                        }
+                        self.imported = Some((true, olo_kit::tr!("Imported {}. Apps that are open take some settings when they next start.{}", what, undo)));
                     }
                     // (Still chosen: a wrong password can be typed again.)
                     Err(why) => self.imported = Some((false, olo_kit::tr!("Not imported: {}", why))),
@@ -5277,7 +5312,7 @@ fn ask(ui: &Ui, export: bool) -> impl Fn(&ClickEvent, &mut WindowCx) + 'static {
             if export { ("Export Settings", FilePanel::save(home, suggested_name()).types(&[EXTENSION])) } else { ("Import Settings", FilePanel::open(home).types(&[EXTENSION, OLD_EXTENSION])) };
         // The file panel answers on its own looper.
         let view = cx.doer();
-        file_panel::show(title, panel, move |a| {
+        file_panel::show(olo_kit::words::tr(title), panel, move |a| {
             let PanelResult::Chosen(path) = a.result else { return };
             view.run(move |v, cx| {
                 if let Some(st) = state_of(v) {
@@ -5326,11 +5361,11 @@ fn progress(done: u64, total: u64, cancel: &Arc<AtomicBool>, cancellable: bool) 
 /// A part of a backup in a list: its check box, and what it holds on the
 /// right (small, dim).
 fn part_row(id: String, part: String, detail: (String, String), on: bool, enabled: bool, toggle: impl Fn(&bool, &mut WindowCx) + 'static) -> olo_kit::Element {
-    let column = |text: String, width| div().w(px(width)).flex_shrink_0().child(StringView::new(text).small(true).dim(true).cut(true));
+    let column = |text: String, width| div().w(px(width)).flex_shrink_0().child(StringView::new(text).small(true).height(PART_ROW).beside(style::PLAIN_SIZE).dim(true).cut(true));
     // What a person reads, which a backup may keep under an older name (a
     // part made as "Token Pool" is Token Manager's). The row's id keeps the
     // backup's own name, so an agent's script finds the same row as before.
-    let label = part_name(&part).to_owned();
+    let label = part_label(&part);
     // An item of a list to agents (and so, being what's in it on this
     // computer, not one of the panel's settings to the palette's index).
     let name = label.clone();
@@ -5428,7 +5463,15 @@ const CONTENTS: f32 = 144.0;
 const PROTECTION: f32 = 108.0;
 
 fn part_detail(files: usize, bytes: u64, none: &'static str) -> (String, String) {
-    if files == 0 { (String::new(), olo_kit::words::tr(none).to_owned()) } else { (format!("{}, {}", olo_kit::words::count(files as u64, "1 file", "{n} files"), size_text(bytes)), String::new()) }
+    if files == 0 {
+        return (String::new(), olo_kit::words::tr(none).to_owned());
+    }
+    let size = match bytes {
+        b if b < 1000 => olo_kit::files::byte_count(b),
+        b if b < 1_000_000 => olo_kit::tr!("{} KB", olo_kit_base::numbers::fixed(b as f64 / 1e3, 1)),
+        b => olo_kit::tr!("{} MB", olo_kit_base::numbers::fixed(b as f64 / 1e6, 1)),
+    };
+    (format!("{}, {size}", olo_kit::words::count(files as u64, "1 file", "{n} files")), String::new())
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
@@ -5509,10 +5552,11 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             });
             ui.add_mark(CheckBox::new("Include passwords and sign-ins", sealed).enabled(idle).on_toggle(toggle));
             ui.note("Olo seals them with the password below.");
-            ui.enabled_if(idle && sealed, |ui| {
-                ui.add(TextControl::new(ui.cx, &st.password).label("Password:").divider(divider));
-                ui.add(TextControl::new(ui.cx, &st.again).label("Again:").divider(divider));
-            });
+            let enabled = ui.enabled() && idle && sealed;
+            for (field, label) in [(&st.password, "Password:"), (&st.again, "Again:")] {
+                field.update(ui.cx, |f, cx| f.set_enabled(enabled, cx));
+                ui.add(TextControl::new(ui.cx, field).label(label).divider(divider));
+            }
             // How it's going, or went, beside the button (the box keeps its
             // height).
             let status = match &st.phase {
@@ -5535,7 +5579,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             let text = |t: String, color| div().pl(px(m::TEXT_INSET)).pr(px(m::SPACING)).py(px(m::STACK / 2.0)).child(StringView::new(t).wrap(true).color(color)).into_element();
             if let Some(selected) = &st.chosen {
                 let (src, manifest) = (&selected.path, &selected.manifest);
-                let from = if manifest.from_elsewhere(&Origin::here()) { ", on another computer" } else { "" };
+                let from = if manifest.from_elsewhere(&Origin::here()) { olo_kit::words::tr(", on another computer") } else { "" };
                 ui.add(StringView::new(olo_kit::tr!("“{}”, made {}{}. What's checked comes back:", name_of(src), manifest.created_text(), from)).wrap(true));
                 let parts: Vec<String> = manifest.parts().into_iter().map(|p| p.0).collect();
                 // (Greyed with nothing in it to choose, as Export's is.)
@@ -5636,7 +5680,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 );
             }
             let locked = st.chosen.as_ref().is_some_and(|s| s.manifest.needs_passphrase());
-            ui.enabled_if(idle && locked, |ui| ui.add(TextControl::new(ui.cx, &st.unlock).label("Password:").divider(divider)));
+            let enabled = ui.enabled() && idle && locked;
+            st.unlock.update(ui.cx, |f, cx| f.set_enabled(enabled, cx));
+            ui.add(TextControl::new(ui.cx, &st.unlock).label("Password:").divider(divider));
             let some = st.chosen.as_ref().is_some_and(|s| s.manifest.parts().iter().any(|(part, ..)| st.import_choice.has(part)));
             let can = idle && some && (!locked || !st.unlock.read(ui.cx).text().is_empty());
             let status = match &st.phase {
@@ -7584,7 +7630,7 @@ mod tests {
     }
 
     /// No GPU tuning kept.
-    struct NoSystem;
+    pub(super) struct NoSystem;
 
     impl System for NoSystem {
         fn now(&self) -> jiff::Zoned {
@@ -10241,6 +10287,8 @@ mod tests {
         again.files = &raced;
         let l = left(import(&roots, &sealed, Some("pw"), &again, &|_, _| {}, &no), "raced");
         assert_eq!((l.written, l.new_here, l.undo_files), (2, 0, 1));
+        let text = l.paragraphs(&|p| p.display().to_string()).join("\n");
+        assert!(text.contains("appeared after Backup saved") && text.contains("can’t restore its previous contents"), "{text}");
 
         // The other way round: a file the undo backup holds, taken away by
         // another program just before Backup writes it. Importing the undo
@@ -10260,6 +10308,7 @@ mod tests {
         let l = left(import(&roots, &sealed, Some("pw"), &again, &|_, _| {}, &no), "taken");
         let text = l.paragraphs(&|p| p.display().to_string()).join("\n");
         assert_eq!((l.written, l.new_here, l.undo_files), (2, 0, 2), "{text}");
+        assert!(!text.contains("appeared after Backup saved"), "{text}");
         assert!(text.contains("Token Manager and the 2 files that were replaced") && !text.contains("new here"), "{text}");
         import(&roots, l.undo.as_ref().unwrap(), None, &on(&keys, &here("/home/x", "other")), &|_, _| {}, &no).unwrap();
         assert_eq!(std::fs::read(&clock).unwrap(), b"{\"here\":1}");
@@ -10642,6 +10691,31 @@ mod tests {
         // No NetworkManager there: said so.
         let i = import(&other, &file, Some("pw"), &on(&k2, &here("/home/b", "thinkpad")), &|_, _| {}, &no).unwrap();
         assert!(i.notes.iter().any(|n| n.contains("no NetworkManager")), "{:?}", i.notes);
+    }
+
+    #[test]
+    fn a_keyring_change_during_import_keeps_the_newer_local_entry_and_explains_why() {
+        crate::test_language::in_language("de", || {
+            let (base, source) = dirs("changed-login");
+            let (_target, roots) = dirs("changed-login-target");
+            let no = AtomicBool::new(false);
+            let keys = Memory::default();
+            let file = base.path().join("incoming.olo-backup");
+            let mut me = on(&keys, &here("/home/alice", "here"));
+            keys.put(secrets::GITHUB, b"incoming");
+            write_atomic(&source[0].1.join("terminal.json"), b"terminal", 0o600).unwrap();
+            export(&source, &file, &words("pw"), &me, &|_, _| {}, &no).unwrap();
+            keys.put(secrets::GITHUB, b"earlier");
+            let update = Faulty::new(Vec::new()).meanwhile(|path, _| {
+                if path.is_some_and(|p| p.ends_with("terminal.json")) {
+                    keys.put(secrets::GITHUB, b"newer");
+                }
+            });
+            me.files = &update;
+            let result = import(&roots, &file, Some("pw"), &me, &|_, _| {}, &no).unwrap();
+            assert_eq!(keys.get(secrets::GITHUB).unwrap(), b"newer");
+            assert!(result.notes.iter().any(|n| n.contains("GitHub") && n.contains("geändert") && !n.contains("couldn")), "{:?}", result.notes);
+        });
     }
 
     #[test]
@@ -11116,6 +11190,70 @@ mod tests {
         }
     }
 
+    #[test]
+    fn backup_passwords_and_reports_follow_the_selected_operation() {
+        use olo_kit::{WindowOptions, lint};
+        let mut profile = None;
+        if lint::own_program_with("backup::tests::backup_passwords_and_reports_follow_the_selected_operation", |cmd| {
+            let root = profile.insert(test_dir::new("backup-panel-")).path();
+            cmd.env_clear()
+                .current_dir(root)
+                .env("HOME", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env("TMPDIR", root)
+                .env("OLO_SOCKET", root.join("no-display"))
+                .env("OLO_LANGUAGE", "de")
+                .env("OLO_DATA", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
+                .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+                .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent");
+        }).is_some() {
+            return;
+        }
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Backup", 548.0, 462.0).fits_content(), |cx| PanelView::new(crate::panel::Panel::Backup, Default::default(), cx));
+        let read = || lint::drawn(&window, |cx| {
+            let nodes = olo_kit::agent::tree(cx).nodes;
+            let fields: Vec<_> = nodes.iter().filter(|n| matches!(n.role.as_str(), "TextInput" | "PasswordInput")).map(|n| n.enabled).collect();
+            let labels = nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>().join("\n");
+            (fields, labels)
+        });
+        let manifest = Manifest {
+            format: FORMAT.into(),
+            version: VERSION,
+            created: "2026-12-17T14:30:12Z".into(),
+            files: ["config/places.json", "state/todo-reminders.json"].map(|s| FileEntry { path: s.into(), size: 18 }).into(),
+            from: None,
+            sealed: Some(Sealing { with: "passphrase".into(), salt: String::new(), m_kib: 0, passes: 0 }),
+            secrets: vec!["GitHub".into()],
+            omitted_login: false,
+            skipped: Vec::new(),
+        };
+        let enabled = read().0;
+        let sent = manifest.clone();
+        window.update(move |v, cx| {
+            let st = state_of(v).unwrap();
+            st.take(Report::Exported("Sam.olo-backup".into(), Ok(sent.clone())));
+            st.parts_rx = None;
+            st.parts = Some(sent.parts());
+            st.sealed = false;
+            cx.notify();
+        });
+        let (off, saved) = read();
+        window.update(move |v, cx| {
+            let st = state_of(v).unwrap();
+            st.tab = 1;
+            st.import_choice = Choice::selected(["Places".to_owned(), "GitHub".to_owned()]);
+            st.take(Report::Imported(Ok(Box::new(Imported { manifest, files: 1, secrets: 1, before: None, settings: None, commands: false, notes: Vec::new() }))));
+            cx.notify();
+        });
+        let (locked, imported) = read();
+        window.close();
+        assert_eq!((enabled, off, locked), (vec![true, true], vec![false, false], vec![false]), "{saved}\n{imported}");
+        assert!(saved.contains("verschlüsselt") && saved.contains("18 Byte") && saved.contains("Erinnerungen"), "{saved}");
+        assert!(imported.contains("1 Datei") && imported.contains("Orte") && imported.contains("Anmeldung") && !imported.contains("password"), "{imported}");
+    }
+
     #[ignore = "live: headless Save panel"]
     #[test]
     fn export_keeps_the_parts_chosen_before_the_save_panel_opens() {
@@ -11394,6 +11532,7 @@ mod tests {
                         pool: None,
                         written: 1,
                         new_here: 0,
+                        replaced_without_copy: 0,
                         commands_created: None,
                         settings_written: false,
                         undo,

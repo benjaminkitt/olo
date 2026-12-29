@@ -2153,7 +2153,7 @@ Ask an agent for a standup, a burn-down or anything else it can keep up to date,
 Bitten Sie einen Agenten um ein Standup, ein Burn-down oder alles andere, was er aktuell halten kann, dann pinnt er es hier an (oa pin set). Was Sie auf einem Pin drücken, wird dem Agenten gesagt, der ihn gemacht hat.
 
 Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
-Bitte einen Agenten, eine Seite oder App zu öffnen. Hier siehst du seinen Bildschirm und kannst die Steuerung übernehmen. Ein unten gestarteter Bildschirm gehört zu deinem Konto und ist vom Projekt getrennt.
+Bitten Sie einen Agenten, eine Seite oder App zu öffnen. Hier sehen Sie seinen Bildschirm und können die Steuerung übernehmen. Ein unten gestarteter Bildschirm gehört zu Ihrem Konto und ist vom Projekt getrennt.
 
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Fragen Sie hier alles zur Vorhersage: Der Assistent kennt sie ganz, Stunde für Stunde.
@@ -2645,6 +2645,35 @@ Rückschritt
 
 Backup
 Backup
+
+Saved “{}”, sealed.
+„{}“ wurde verschlüsselt gespeichert.
+
+Export Settings
+Einstellungen exportieren
+
+Import Settings
+Einstellungen importieren
+
+{} KB
+{} KB
+
+, on another computer
+, auf einem anderen Computer
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+Olo hat {} aus der Sicherung übersprungen, weil der Eintrag im Anmeldeschlüsselbund während des Imports geändert wurde.
+
+Import it to restore {}.
+Importieren Sie diese Sicherung, um {} wiederherzustellen.
+
+{n} passwords and sign-ins
+one: {n} Passwort oder Anmeldung
+other: {n} Passwörter und Anmeldungen
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: {n} Datei kam erst nach dem Sichern Ihrer Einstellungen hinzu. Die Sicherung kann den früheren Inhalt dieser Datei nicht wiederherstellen.
+other: {n} Dateien kamen erst nach dem Sichern Ihrer Einstellungen hinzu. Die Sicherung kann den früheren Inhalt dieser Dateien nicht wiederherstellen.
 
 Backup didn’t finish
 Sicherung unvollständig
@@ -3495,7 +3524,7 @@ Choose a backup to see how it was last checked.
 Wählen Sie eine Sicherung, um zu sehen, wie sie zuletzt geprüft wurde.
 
 Choose a backup to see what it holds before importing it.
-Wählen Sie ein Backup, um vor dem Import zu sehen, was es enthält.
+Wählen Sie eine Sicherung, um ihren Inhalt vor dem Import zu prüfen.
 
 Choose a chat from the list to start messaging.
 Wählen Sie einen Chat aus der Liste, um zu schreiben.
@@ -8200,8 +8229,8 @@ Importierte Objekte bleiben in Ihrem Passwortspeicher.
 Imported the key.
 Der Schlüssel wurde importiert.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-{}{}{} importiert. Offene Apps übernehmen manche Einstellungen erst beim nächsten Start.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+{} importiert. Offene Apps übernehmen manche Einstellungen erst beim nächsten Start.{}
 
 Imported “{}” into the Vault.
 „{}“ in den Tresor importiert.
@@ -11716,7 +11745,7 @@ Moved to {}
 Nach {} verschoben
 
 Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-Nach {} verschoben, dessen Token Manager diese Anmeldung jetzt hält. Um das Konto auch auf {} zu nutzen, wähle „Erneut anmelden“.
+Nach {} verschoben, dessen Token Manager diese Anmeldung jetzt hält. Um das Konto auch auf {} zu nutzen, wählen Sie „Erneut anmelden“.
 
 Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
 Nach {} umgezogen, dessen Token Manager diese Anmeldung jetzt hält. Um das Konto auch auf {} zu nutzen, melden Sie sich dort erneut bei {} an und wählen Sie dann „Erneut anmelden“.
@@ -12940,7 +12969,7 @@ Nothing Is Pinned
 Nichts angepinnt
 
 Nothing typed: {}’s terminal was still connecting. Type it again.
-Keine Eingabe. Das Terminal von {} stellte noch die Verbindung her. Gib den Text erneut ein.
+Keine Eingabe. Das Terminal von {} stellte noch die Verbindung her. Geben Sie den Text erneut ein.
 
 Nothing Written
 Nichts ausgegeben
@@ -13885,7 +13914,7 @@ Open
 Öffnen
 
 Open About Olo’s Software Update to update this computer to Olo {} before updating hosts.
-Öffne Softwareupdate in Über Olo, um diesen Computer auf Olo {} zu aktualisieren, bevor Hosts aktualisiert werden.
+Öffnen Sie „Softwareupdate“ in „Über Olo“, um diesen Computer auf Olo {} zu aktualisieren, bevor Hosts aktualisiert werden.
 
 Open Bluetooth…
 Bluetooth öffnen …
@@ -18328,7 +18357,7 @@ one: {n} Bildschirm stoppen
 other: {n} Bildschirme stoppen
 
 Stop {} before updating Agent Screens.
-Beende {}, bevor Agenten-Bildschirme aktualisiert werden.
+Beenden Sie {}, bevor Agenten-Bildschirme aktualisiert werden.
 
 Stop {} of {} Screens
 {} von {} Bildschirmen stoppen
@@ -18340,7 +18369,7 @@ Stop {} to choose its conversation.
 Halten Sie {} an, um seine Unterhaltung zu wählen.
 
 Stop {} to update Agent Screens without interrupting running sessions.
-Beende {}, um Agenten-Bildschirme ohne Unterbrechung laufender Sitzungen zu aktualisieren.
+Beenden Sie {}, um Agenten-Bildschirme ohne Unterbrechung laufender Sitzungen zu aktualisieren.
 
 Stop “{}” updating itself?
 Soll sich „{}“ nicht mehr selbst aktualisieren?
@@ -18608,7 +18637,7 @@ Sync {} Accounts
 {} Konten synchronisieren
 
 Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
-Mit {} synchronisiert, dessen Token Manager diese Anmeldung jetzt hält. Um das Konto auch hier zu nutzen, wähle „Erneut anmelden“.
+Mit {} synchronisiert, dessen Token Manager diese Anmeldung jetzt hält. Um das Konto auch hier zu nutzen, wählen Sie „Erneut anmelden“.
 
 Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
 Mit {} synchronisiert, dessen Token Manager diese Anmeldung jetzt hält. Um das Konto auch hier zu nutzen, melden Sie sich auf diesem Computer erneut bei {} an und wählen Sie dann „Erneut anmelden“.
@@ -20608,7 +20637,7 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 Um sie zu verwenden, schalten Sie Olos Tipphilfe unter Einstellungen ▸ Olo Rex Client ein.
 
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
-Öffne „Agenten-Bildschirme“ in Olo Agent Armada, um einen Projektagenten zu sehen.
+Öffnen Sie „Agenten-Bildschirme“ in Olo Agent Armada, um einen Projektagenten zu sehen.
 
 To {}
 Auf {}
@@ -20677,7 +20706,7 @@ Token Manager can’t read its record of your clients’ settings
 Token Manager kann seine Aufzeichnung der Client-Einstellungen nicht lesen
 
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-Token Manager konnte bei laufenden Anfragen nicht übergeben werden und läuft weiter. Klicke auf Aktualisieren, sobald diese abgeschlossen sind.
+Token Manager konnte bei laufenden Anfragen nicht übergeben werden und läuft weiter. Klicken Sie auf „Aktualisieren“, sobald diese abgeschlossen sind.
 
 Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
 Token Manager konnte {} nicht speichern ({}). Der nächste Versuch erfolgt in 30 Sekunden.
@@ -20701,19 +20730,19 @@ Token Manager is on.
 Token Manager ist an.
 
 Token Manager is running on “{}”, with 1 account. Click to open it.
-Token Manager läuft auf „{}“ mit 1 Konto. Klicke, um ihn zu öffnen.
+Token Manager läuft auf „{}“ mit 1 Konto. Klicken Sie hier, um ihn zu öffnen.
 
 Token Manager is running on “{}”, with {} accounts. Click to open it.
-Token Manager läuft auf „{}“ mit {} Konten. Klicke, um ihn zu öffnen.
+Token Manager läuft auf „{}“ mit {} Konten. Klicken Sie hier, um ihn zu öffnen.
 
 Token Manager is running on “{}”. Click to open it.
-Token Manager läuft auf „{}“. Klicke, um ihn zu öffnen.
+Token Manager läuft auf „{}“. Klicken Sie hier, um ihn zu öffnen.
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager läuft nicht: Seine Kontingente erscheinen, sobald er läuft.
 
 Token Manager isn’t on “{}”. Click to set it up.
-Token Manager ist nicht auf „{}“. Klicke, um ihn einzurichten.
+Token Manager ist nicht auf „{}“. Klicken Sie hier, um ihn einzurichten.
 
 Token Manager isn’t running on this computer
 Token Manager läuft nicht auf diesem Computer
@@ -20731,10 +20760,10 @@ Token Manager on “{}” couldn’t be asked: {}
 Token Manager auf „{}“ konnte nicht abgefragt werden: {}
 
 Token Manager on “{}” is stopped. Click to open it.
-Token Manager auf „{}“ ist angehalten. Klicke, um ihn zu öffnen.
+Token Manager auf „{}“ ist angehalten. Klicken Sie hier, um ihn zu öffnen.
 
 Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-Token Manager auf „{}“ ist ausgeschaltet: Die Agenten dort nutzen ihre eigenen Anmeldungen. Klicke, um ihn zu öffnen.
+Token Manager auf „{}“ ist ausgeschaltet: Die Agenten dort nutzen ihre eigenen Anmeldungen. Klicken Sie hier, um ihn zu öffnen.
 
 Token Manager · {} · {}
 Token Manager · {} · {}
@@ -22123,7 +22152,7 @@ Waiting for running screens to stop: {}. Agent Screens updates by itself when th
 Wartet darauf, dass laufende Bildschirme beendet werden: {}. Danach werden die Agenten-Bildschirme automatisch aktualisiert. „Jetzt aktualisieren“ lädt sie neu.
 
 Waiting for running screens to stop: {}. Stop them to update without interrupting running sessions.
-Wartet auf das Beenden laufender Bildschirme: {}. Beende sie, um ohne Unterbrechung laufender Sitzungen zu aktualisieren.
+Wartet auf das Beenden laufender Bildschirme: {}. Beenden Sie sie, um ohne Unterbrechung laufender Sitzungen zu aktualisieren.
 
 Waiting for the administrator’s password…
 Warten auf das Administratorpasswort …
@@ -22231,7 +22260,7 @@ Watch for stuck processes, leaks and memory hogs
 Auf hängende Prozesse, Lecks und Speicherfresser achten
 
 Watch this project’s agents here. Name a screen below to start your own.
-Hier siehst du die Agenten dieses Projekts. Gib unten einen Namen ein, um einen eigenen Bildschirm zu starten.
+Hier sehen Sie die Agenten dieses Projekts. Geben Sie unten einen Namen ein, um einen eigenen Bildschirm zu starten.
 
 Watchdog
 Watchdog
@@ -22850,7 +22879,7 @@ Yesterday {}
 Gestern {}
 
 You
-Du
+Sie
 
 You asked for changes
 Sie haben Änderungen erbeten
@@ -24162,10 +24191,10 @@ op allowed without asking
 op ohne Nachfrage erlaubt
 
 op can change your passwords.
-op darf deine Passwörter ändern.
+op darf Ihre Passwörter ändern.
 
 op can use your passwords.
-op darf deine Passwörter verwenden.
+op darf Ihre Passwörter verwenden.
 
 op changed Passwords without asking
 op hat Passwords ohne Nachfrage geändert
@@ -25875,7 +25904,7 @@ Aufwand {}
 {} ist beim Start fehlgeschlagen (Exit {}).
 
 {} failed: {}. Press Update to try again.
-{} fehlgeschlagen: {}. Klicke auf Aktualisieren, um es erneut zu versuchen.
+{} fehlgeschlagen: {}. Klicken Sie auf „Aktualisieren“, um es erneut zu versuchen.
 
 {} files at once is more than Olo Agent Armada pastes ({} at most).
 {} Dateien auf einmal sind mehr, als Olo Agent Armada einfügt (höchstens {}).
@@ -27347,7 +27376,7 @@ one: „{}“ und {n} weiteres Programm laufen noch in diesem Fenster. Trotzdem 
 other: „{}“ und {n} weitere Programme laufen noch in diesem Fenster. Trotzdem schließen?
 
 “{}” can sign in with your SSH keys.
-„{}“ darf sich mit deinen SSH-Schlüsseln anmelden.
+„{}“ darf sich mit Ihren SSH-Schlüsseln anmelden.
 
 “{}” can use the requested item.
 „{}“ darf den angeforderten Eintrag verwenden.
@@ -28686,10 +28715,10 @@ Setup kept your login screen because it can only restore GDM or SDDM.
 Setup behält Ihren Anmeldebildschirm bei, da es nur GDM oder SDDM wiederherstellen kann.
 
 Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
-Zum Schutz laufender Bildschirme ({}) pausiert die Einrichtung. Sieh auch in der App „Agenten-Bildschirme“ nach. Versuche es erneut, wenn die Bildschirme beendet sind.
+Zum Schutz laufender Bildschirme ({}) pausiert die Einrichtung. Sehen Sie auch in der App „Agenten-Bildschirme“ nach. Versuchen Sie es erneut, wenn die Bildschirme beendet sind.
 
 Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
-Zum Schutz laufender Bildschirme auf diesem Host ({}) pausiert die Einrichtung. Versuche es erneut, wenn die Bildschirme beendet sind.
+Zum Schutz laufender Bildschirme auf diesem Host ({}) pausiert die Einrichtung. Versuchen Sie es erneut, wenn die Bildschirme beendet sind.
 
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo konnte den Hook plymouth nicht hinzufügen. Fügen Sie plymouth in der aktiven HOOKS-Liste von mkinitcpio nach systemd oder udev ein und versuchen Sie es erneut.
@@ -32341,7 +32370,7 @@ Couldn’t rename this window.
 Das Fenster konnte nicht umbenannt werden.
 
 Add a Google, Fastmail or IMAP account to read its mail here.
-Füge ein Google-, Fastmail- oder IMAP-Konto hinzu, um hier seine E-Mails zu lesen.
+Fügen Sie ein Google-, Fastmail- oder IMAP-Konto hinzu, um hier seine E-Mails zu lesen.
 
 TLS
 TLS
@@ -32359,34 +32388,34 @@ Keine, nur dieser Computer
 {} hat Benutzername und Passwort nicht angenommen.
 
 The user name or password has a line break or another control character in it. Type it again.
-Benutzername oder Passwort enthält einen Zeilenumbruch oder ein anderes Steuerzeichen. Gib es erneut ein.
+Benutzername oder Passwort enthält einen Zeilenumbruch oder ein anderes Steuerzeichen. Wiederholen Sie die Eingabe.
 
 {} isn’t on this computer. Olo uses no security only for a server on this computer.
 {} ist nicht auf diesem Computer. Olo verzichtet nur bei einem Server auf diesem Computer auf Sicherheit.
 
 Type the address, then click Continue.
-Gib die Adresse ein und klicke dann auf Weiter.
+Geben Sie die Adresse ein und klicken Sie dann auf „Weiter“.
 
 Olo asks the address’s domain for its mail settings, never the whole address. Nothing is sent to the servers until you add the account.
-Olo fragt die Domain der Adresse nach ihren Mail-Einstellungen, nie die ganze Adresse. Bis du das Konto hinzufügst, wird nichts an die Server gesendet.
+Olo fragt die Domain der Adresse nach ihren Mail-Einstellungen, nie die ganze Adresse. Bis Sie das Konto hinzufügen, wird nichts an die Server gesendet.
 
 These servers are at {}, not at your address’s domain.
-Diese Server liegen bei {}, nicht bei der Domain deiner Adresse.
+Diese Server liegen bei {}, nicht bei der Domain Ihrer Adresse.
 
 Add the account only if this is your mail provider. Nothing has been sent to them yet.
-Füge das Konto nur hinzu, wenn das dein Mail-Anbieter ist. Bisher wurde nichts an sie gesendet.
+Fügen Sie das Konto nur hinzu, wenn dies Ihr Mail-Anbieter ist. Bisher wurde nichts an sie gesendet.
 
 {} isn’t on this computer.
 {} ist nicht auf diesem Computer.
 
 Choose TLS for a server elsewhere. “None” is only for one on this computer.
-Wähle TLS für einen Server anderswo. „Keine“ ist nur für einen auf diesem Computer.
+Wählen Sie TLS für einen Server auf einem anderen Computer. „Keine“ ist nur für einen auf diesem Computer.
 
 Choose TLS or STARTTLS for a server elsewhere. “None” is only for one on this computer.
-Wähle TLS oder STARTTLS für einen Server anderswo. „Keine“ ist nur für einen auf diesem Computer.
+Wählen Sie TLS oder STARTTLS für einen Server auf einem anderen Computer. „Keine“ ist nur für einen auf diesem Computer.
 
 Type the password again.
-Gib das Passwort erneut ein.
+Geben Sie das Passwort erneut ein.
 
 The address, a server or a user name changed, so Olo doesn’t send the saved password there.
 Adresse, Server oder Benutzername haben sich geändert, daher sendet Olo das gespeicherte Passwort nicht dorthin.
@@ -32395,16 +32424,16 @@ Adresse, Server oder Benutzername haben sich geändert, daher sendet Olo das ges
 {} ist schon eingerichtet.
 
 Edit that account on the IMAP tab, or type another address.
-Bearbeite das Konto im Tab IMAP oder gib eine andere Adresse ein.
+Bearbeiten Sie das Konto im Tab IMAP oder geben Sie eine andere Adresse ein.
 
 Olo couldn’t remove the account. {}
 Olo konnte das Konto nicht entfernen. {}
 
 The account was changed elsewhere while you edited it.
-Das Konto wurde woanders geändert, während du es bearbeitet hast.
+Das Konto wurde woanders geändert, während Sie es bearbeitet haben.
 
 Close this window and edit the account again.
-Schließe dieses Fenster und bearbeite das Konto erneut.
+Schließen Sie dieses Fenster und bearbeiten Sie das Konto erneut.
 
 The account was changed elsewhere, so Olo didn’t remove it.
 Das Konto wurde woanders geändert, deshalb hat Olo es nicht entfernt.
@@ -32704,7 +32733,7 @@ Choose a username to fill.
 Wählen Sie einen Benutzernamen zum Einfügen.
 
 Choose a window or screen to share with this site.
-Wähle ein Fenster oder einen Bildschirm für diese Website aus.
+Wählen Sie ein Fenster oder einen Bildschirm für diese Website aus.
 
 Choose how to use a passkey.
 Wählen Sie, wie Sie einen Passkey verwenden möchten.
@@ -33322,7 +33351,7 @@ Share files with {}
 Dateien mit {} teilen
 
 Share your location until you stop or leave this page?
-Standort teilen, bis du die Freigabe beendest oder diese Seite verlässt?
+Standort teilen, bis Sie die Freigabe beenden oder diese Seite verlassen?
 
 Shared bitmap
 Geteilte Bitmap
@@ -33924,13 +33953,13 @@ No account ready
 Kein Konto bereit
 
 No account screens on this computer.
-Auf diesem Computer hat dein Konto keine Bildschirme.
+Auf diesem Computer hat Ihr Konto keine Bildschirme.
 
 No account screens on {}.
-Auf {} hat dein Konto keine Bildschirme.
+Auf {} hat Ihr Konto keine Bildschirme.
 
 No account screens yet.
-Dein Konto hat noch keine Bildschirme.
+Ihr Konto hat noch keine Bildschirme.
 
 Couldn’t save sign-in
 Nicht gespeichert
@@ -34235,7 +34264,7 @@ Active Only
 Nur aktive
 
 Add a host to see its projects in Helm.
-Füge einen Host hinzu, um hier seine Projekte zu sehen.
+Fügen Sie einen Host hinzu, um hier seine Projekte zu sehen.
 
 Age
 Alter
@@ -34406,7 +34435,7 @@ Update required
 Update erforderlich
 
 Update this host to see its projects in Helm.
-Aktualisiere diesen Host, um seine Projekte in Helm zu sehen.
+Aktualisieren Sie diesen Host, um seine Projekte in Helm zu sehen.
 
 Update: {}
 Update: {}
@@ -34634,7 +34663,7 @@ Run {}
 Lauf {}
 
 Run {} or use the button below.
-Führe {} aus oder nutze die Schaltfläche unten.
+Führen Sie {} aus oder verwenden Sie die Schaltfläche unten.
 
 Runs
 Läufe
@@ -35582,7 +35611,7 @@ No {} accounts
 Keine Konten für {}
 
 Add an account to choose what Olo can use.
-Füge ein Konto hinzu und wähle, was Olo nutzen darf.
+Fügen Sie ein Konto hinzu und wählen Sie, was Olo nutzen darf.
 
 Olo uses a separate Google Cloud project for each account.
 Olo verwendet für jedes Konto ein eigenes Google Cloud-Projekt.
@@ -35645,10 +35674,10 @@ An agent sets up one Google Cloud project per account.
 Ein Agent richtet für jedes Konto ein Google Cloud-Projekt ein.
 
 Use an app password with mail and calendar access.
-Verwende ein App-Passwort mit Zugriff auf Mail und Kalender.
+Verwenden Sie ein App-Passwort mit Zugriff auf Mail und Kalender.
 
 Edits sync back to your CalDAV server.
-Änderungen werden mit deinem CalDAV-Server synchronisiert.
+Änderungen werden mit Ihrem CalDAV-Server synchronisiert.
 
 Mail sends through SMTP and receives through IMAP.
 Mail sendet über SMTP und empfängt über IMAP.
@@ -35657,13 +35686,13 @@ Terminal shows pull requests from public repositories only.
 Terminal zeigt nur Pull Requests aus öffentlichen Repositorys.
 
 Connect to see pull requests and checks for private repositories.
-Verbinde dein Konto, um Pull Requests und Prüfungen privater Repositorys zu sehen.
+Verbinden Sie Ihr Konto, um Pull Requests und Prüfungen privater Repositorys zu sehen.
 
 Olo stores the sign-in in your keyring.
-Olo speichert die Anmeldung in deinem Schlüsselbund.
+Olo speichert die Anmeldung in Ihrem Schlüsselbund.
 
 Get an API ID and hash from API development tools at my.telegram.org.
-API-ID und Hash findest du unter „API development tools“ auf my.telegram.org.
+API-ID und Hash finden Sie unter „API development tools“ auf my.telegram.org.
 
 Olo notifications
 Olo-Benachrichtigungen
@@ -35681,16 +35710,16 @@ Olo checks only the domain for server settings.
 Olo fragt nur die Domain nach den Servereinstellungen.
 
 Olo contacts the mail servers when you choose Add Account.
-Erst wenn du „Konto hinzufügen“ wählst, verbindet sich Olo mit den Mailservern.
+Erst wenn Sie „Konto hinzufügen“ wählen, verbindet sich Olo mit den Mailservern.
 
 Use an app password if required. Olo saves it in the login keyring.
-Verwende bei Bedarf ein App-Passwort. Olo speichert es im Anmeldeschlüsselbund.
+Verwenden Sie bei Bedarf ein App-Passwort. Olo speichert es im Anmeldeschlüsselbund.
 
 Review both servers before Olo connects.
-Prüfe beide Server, bevor Olo die Verbindung herstellt.
+Prüfen Sie beide Server, bevor Olo die Verbindung herstellt.
 
 Choose what to save in the backup.
-Wähle aus, was du sichern möchtest.
+Wählen Sie aus, was Sie sichern möchten.
 
 Select all
 Alle auswählen
@@ -35720,10 +35749,10 @@ Choose a backup
 Sicherung wählen
 
 You can review its contents before importing.
-Vor dem Import kannst du den Inhalt prüfen.
+Vor dem Import können Sie den Inhalt prüfen.
 
 Olo saves your current data before replacing the items you choose.
-Olo sichert deine Daten, bevor es die gewählten Einträge ersetzt.
+Olo sichert Ihre Daten, bevor es die ausgewählten Einträge ersetzt.
 
 Index
 Index
@@ -37757,7 +37786,7 @@ Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits c
 Backup hat für die Antigravity-Konten und die Einstellung „Nutzungsguthaben nie verwenden“ von Token Manager einen Wert gelesen, der weder von diesem Computer noch aus der Sicherung stammt, und sie belassen, wie sie sind.
 
 Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
-Backup hat für den Schlüssel von Token Manager im Anmelde-Schlüsselbund einen Wert gelesen, der weder von diesem Computer noch aus der Sicherung stammt, und ihn belassen, wie ihn ist.
+Backup hat für den Schlüssel von Token Manager im Anmelde-Schlüsselbund einen Wert gelesen, der weder von diesem Computer noch aus der Sicherung stammt, und ihn belassen, wie er ist.
 
 Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
 Backup hat für die Konten, die Antigravity-Konten und die Einstellung „Nutzungsguthaben nie verwenden“ von Token Manager einen Wert gelesen, der weder von diesem Computer noch aus der Sicherung stammt, und sie belassen, wie sie sind.

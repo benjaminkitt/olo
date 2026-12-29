@@ -2646,6 +2646,35 @@ Backspace
 Backup
 Backup
 
+Saved “{}”, sealed.
+“{}” foi salvo com criptografia.
+
+Export Settings
+Exportar ajustes
+
+Import Settings
+Importar ajustes
+
+{} KB
+{} KB
+
+, on another computer
+, em outro computador
+
+Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.
+O Olo ignorou a cópia de {} no backup porque a entrada no chaveiro de login mudou durante a importação.
+
+Import it to restore {}.
+Importe esse backup para restaurar {}.
+
+{n} passwords and sign-ins
+one: {n} senha ou login
+other: {n} senhas e logins
+
+{n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
+one: {n} arquivo foi criado depois que os ajustes foram salvos. O backup anterior não pode restaurar o conteúdo original desse arquivo.
+other: {n} arquivos foram criados depois que os ajustes foram salvos. O backup anterior não pode restaurar o conteúdo original desses arquivos.
+
 Backup didn’t finish
 Backup incompleto
 
@@ -8200,8 +8229,8 @@ Os itens importados permanecem no seu gerenciador de senhas.
 Imported the key.
 A chave foi importada.
 
-Imported {}{}{}. Apps that are open take some settings when they next start.{}
-Importado {}{}{}. Alguns ajustes só entram em vigor quando os apps abertos forem reiniciados.{}
+Imported {}. Apps that are open take some settings when they next start.{}
+Importado {}. Alguns ajustes só entram em vigor quando os apps abertos forem reiniciados.{}
 
 Imported “{}” into the Vault.
 “{}” importado para o Cofre.
