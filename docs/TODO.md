@@ -19921,7 +19921,6 @@ spaces when another filter changes. Four tests, each failing on main
   clock format. A German panel can show AM and PM with a 12-hour
   clock. Check navigation when a Save As name starts with `/`.
 - P3 (pre-existing, `apps/armada/src/host_setup.rs:4435`): Live test `a_host_with_another_build_of_the_daemon_is_updated_and_keeps_its_agents` downloads `brush` from GitHub inside the test container under a 180 s remote timeout and can flake when GitHub is slow.
-- **P3 · `alert_title` missing 3 pt `MESSAGE_RISE` (`crates/kit/src/widgets/alert.rs:123`, `:425`, `:593`):** `alert()` raises its message 3 pt (`MESSAGE_RISE`) so the first line's capitals start level with the top of the icon's art, whereas `alert_title` is a plain 16 pt row whose capitals start ~3 pt below the icon top (flagged as `near-level` by `tsession review` on titled alerts in `host_wizard`, `approve`, `choose`, `access`, `shortcuts`, `manual`, `sync`, `keyring`). Fix centrally in `crates/kit/src/widgets/alert.rs` as its own visual item with before/after shots.
 - **P3 · `host_setup.rs:4435` live test downloads from GitHub with a 180 s limit:** Replace network dependency or isolate from standard live suites and keep hang guards within policy.
 - **P3 · Two pre-existing clippy warnings in `crates/armada-core` (`account_mode.rs:405`, `engine.rs:19376`):** Clean up so `jato dev clippy -p olo-armada-core` is warning-free.
 - **P3 · Palette tab-menu Close ▸ Others and Close ▸ All (`apps/palette/src/window_menu.rs:633`, `group_targets`):** Still sends `Request::Close` per window instead of `Client::close_all`; consider switching to `close_all` once Stage 1b lands.
@@ -19934,14 +19933,11 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (test hygiene, pre-existing, review) · Polling-loop test waits in `apps/armada/src/`:** `host_setup.rs:7456` (`try_wait` loop), `host_setup.rs:8574` (250 ms sleep loop), and `main.rs:11302` (2 ms sleep loop) poll with sleeps instead of waiting on events/channels; replace with event-driven waits.
 - **P3 (pre-existing, code review &) · Additional Armada test-harness hygiene (`apps/armada/src/`):** (a) `host_setup.rs:7457-7467` waits for exit before draining pipes (fix alongside replacing the poll); (b) `term_sync/window_tests.rs:40-58,103-105,376-380,400-406,429,439` detaches `PtyHost` listener thread with no drop cleanup, `answered_all` falls through silently on timeout, and two negative assertions rely on 500 ms silence; (c) `main.rs:12198-12205` scale loop continues past `WAIT` expiry without confirming scale change; (d) `pins/blocks.rs:1257-1271` `follows_the_clock` relies on 10 real seconds / 50 ms polling instead of a controlled clock.
 - **P3 (pre-existing bugs reported by contributor in PR #148, verify and queue):** (b) Find options are forgotten when StyledEdit quits; (c) Spelling falls back to US English without saying so.
-- **P3 (pre-existing, code review) · `crates/interface/src/platform/linux/wayland/window.rs:703,828,888,582-655` leaks Wayland role/surface when `BladeRenderer::new` fails:** On renderer error, `WaylandWindow` is never returned so `WaylandWindow::drop` never destroys the already-announced `xdg_toplevel`/`wl_surface`; add an unwind guard to destroy them on error.
 - **P3 (pre-existing, code review) · `crates/kit/src/lint.rs` `follow` / `own_program` leaves detached blocking reader threads if a descendant holds a pipe open indefinitely:** Use bounded non-blocking pipe reads (as in `crates/kit/tests/roster.rs:97-202`) so reader threads exit cleanly when `follow` gives up.
-- **P3 (pre-existing, review) · `crates/kit/src/app.rs:942-962` `fit_content` windows with a `div().flex_1()` spacer measure 32 pt (`2 * WINDOW_INSET`) too tall:** A padded `size_full()` column containing a `flex_1` spacer adds `2 * WINDOW_INSET` extra height in fitted windows. Audit fitted windows across apps and fix the `Frame` measurement.
 - **P3 (pre-existing, review) · Pre-existing rustfmt drift in `crates/kit/src/lint.rs:431` (`click_tab` closure):** Clean up formatting separately.
 - **P3 (pre-existing, review) · 53 pre-existing clippy warnings in `crates/kit` lib tests and Armada `tsession review` near-level findings:** Clean up old kit test clippy warnings and audit Armada near-level findings (`"With open requests"` / `"Projects (3)"`, `"Cedar Market"` / `"lead"` at 1.25×/1.75×, `"Manage Hosts…"` / `"Billing on This Computer"`, tile head `"Starting"` / `"Open"`, `"Agent (1)"` / `"lead"` in folded window).
 - **P3 (pre-existing, code review & design review, base `7ec5119ff`) · `apps/armada/src/main.rs:1945,5315,5443,6361` `say()` status messages hidden below 270 pt and in horizontal-third tiling (`1280×800`), plus late folder-change failure (`ProjectMoved`) shown on wrong project:** Below 270 pt and in standard horizontal-third layout (`273 pt`), there is no status strip so every `say()` refusal/error goes unseen (needs design); and a late `ProjectMoved` error displays after switching projects without naming the project. Also audit Armada's `Agent` menu when the selected agent changes underneath an open menu inside one project.
 - **P3 (pre-existing, code review, base `7ec5119ff`) · Polling test helpers in `apps/armada/src/projects.rs:200,249,407` and `crates/kit/src/lint.rs:218-227`:** Existing helpers poll with sleeps or treat 100 ms silence as no request; migrate to event-driven waits.
-- **P3 (pre-existing, reported in PR #150) · Preferences settings index:** Preferences' settings index does not index table column titles (so Palette search cannot find e.g. `"Always float"` / `"Always private"`). (`olo-palette` `events_as_results` non-US `LC_TIME` landed in `5e9e35887`.)
 - **P3 (pre-existing hygiene, live QA) · `olo-screen delete` leaves 3 zero-byte lock files per screen name in the runtime `olo-screens` folder:** Clean up the per-screen lock files on `delete` so unique screen names don't accumulate stale lock files.
 - **P3 (pre-existing layout, design review, base `main`) · `apps/armada/src/helm_table.rs:528,590` Latest activity cell's first line starts 3 pt right of heading and second line:** At 2× `"pinned"` starts at `x 1744` while `"Latest activity"` and `"Reading every landing"` start at `x 1738` (1×: `872` vs `869`). Align both lines of Latest activity with the column heading like Project and Lead.
 - **P3 (pre-existing layout, review) · Folded Armada agent page `"Agent"` field (`x 22`) and agent name (`x 26`) sit 4 pt apart on the left:** Near-miss alignment on `main` in every folded layout (also noted beside Helm `"With open requests"` / `"Projects (3)"` 6 px offset).
@@ -19955,21 +19951,13 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (design/UX) · Tracker's column preview pane is blank when several files are selected:** Consider showing a multi-selection summary (item count, combined size) when more than one item is selected.
 - **P3 (feature follow-up, from Ben) · Clickable URLs in Armada Agent Pins (`apps/armada/src/pins.rs`):** Agent Pins currently paints `"text"`, `"list"`, `"table"`, `"steps"`, `"callout"`, and `"facts"` via non-clickable `StringView` labels (unlike Activity preview's `TextView::links(true)`). Make URLs in Agent Pins clickable (opening in Browser / default browser) and/or add a dedicated link block once confirmed with Ben.
 - Additional detail (code review): `fs::write` on `.part` (`pictures.rs:184-185`) and `.saving` (`pictures.rs:475-477`) also follows a pre-existing symlink; use exclusively created (`O_CREAT | O_EXCL` / `create_new(true)`) per-writer temp files distinct from the destination.
-- P3 (code review nonblocking note on P6 FIX 5): in `docs/HACKING.md` E5 paragraph, qualify "its Save All row says it can't tell" so it specifies an in-place row that finds an existing entry with no known identity (a missing name can get a new file, and a row that must go beside the original still does so).
 - `apps/viewer/src/main.rs:1702-1715, 1760-1761, 2502-2509`: `New Signature` and `Adjust Size` retain a window ref without `load_id`; switching documents before accepting applies the first PDF's signature to the second PDF or the old size to the next picture.
 - `apps/viewer/src/main.rs:647-652, 699-725, 2227`: `Stat` checks only the path; a fast A -> B -> A `LookAt` switch lets the first A's delayed stat replace the second A's preview or replace it with a failed view. Tag with `load_id`.
 - [P3] Backup: straight apostrophes in user-facing error sentences in `apps/preferences/src/backup.rs` (`“{}” couldn't be written: {}`, `this computer's key couldn't be saved first`, `“{}” couldn't be read: {}`) (from design review).
-- [P3] Armada tests: `apps/armadad/tests/holds.rs` has 28 remaining short unnamed `until(5|10|20|30,...)` guards that can flake under heavy load (raise to a named 75 s hang guard); also pre-existing clippy warnings at `crates/armada-core/src/account_mode.rs:405` and `crates/armada-core/src/engine.rs:19381` (from review).
-- **P3 (test diagnostic, code review, `apps/armadad/tests/holds.rs:229-234`) · `a_holder_killed_gives_its_place_back_at_once` holder `sleep 60` vs 75 s wait:** If an acquisition push goes missing while release pushes work, `sleep 60` finishes inside the 75 s wait and satisfies `SlotsChanged`, failing at `"b waiting"` rather than the missing push; use a holder that outlives the guard so the diagnostic points straight at the missing push.
-- **P3 (test clock dependency, code review, `apps/preferences/src/backup.rs:4238-4239,4264,8663,8721-8725`) · `export_keeps_the_parts_chosen_before_the_save_panel_opens` captures `suggested_name()` once before all three panels:** If local midnight passes before a later Save panel opens, the panel uses the new date and the test times out waiting at the old filename; scan the isolated home for the single new archive instead.
 - **P3 (pre-existing rustfmt drift, review, `apps/armada`) · `olo-armada` has 624 rustfmt hunks across 60 files at base `6dd66d6d0`:** Clean up formatting in a dedicated formatting pass so `cargo fmt -p olo-armada -- --check` passes cleanly.
 - **P3 (pre-existing test-isolation audit, review) · Remaining `$USER` handle reads outside `apps/armada` (`apps/armadad/src/{cli.rs,job_cmd.rs,server.rs}`, `apps/rex/src/account.rs`, `crates/rex-link/src/agentd/client.rs`):** Audit whether any unit/integration tests in those crates depend on `$USER` not colliding with test fixture names (as `USER=sam`/`USER=kim` did in `apps/armada`).
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
-- **P3 (pre-existing, code review, `crates/agent-context/tests/live.rs:334`) · Antigravity `settings.json` interpolates `work.display()` without JSON escaping:** A quote or backslash in the scratch path breaks JSON serialization; serialize with `serde_json`.
-- **P3 (pre-existing, code review, `crates/agent-context/tests/live.rs:238-240`) · Live Claude test omits explicit memory-off env/settings and permission-mode flag (`CLAUDE.md:523-532`):** Pass explicit `--settings '{"autoMemoryEnabled":false}'` and permission-mode flags when invoking `claude` in `live_claude`.
-- **P3 (Save All UX, live QA FINDING 095, `olo-styled-edit`) · Save All dialog still shows an already-known externally-changed file as a normal in-place save:** After a first Save All reports `"Notes.md" changed outside this window`, invoking Quit or Close All again still lists the row as a plain in-place save (`Notes.md NoXattr`) and fails again instead of noting the conflict on the row (nothing is overwritten; Save As / Revert work).
-- **P3 (cosmetic tooltip overlay, live QA FINDING 097, `olo-kit` / `olo-armada`) · Opening a popup menu via shortcut (`⌘P`) leaves an active tooltip visible over the menu:** In Armada, resting the pointer on the location field and pressing `⌘P` opens the project menu underneath the location field's tooltip, hiding Helm and Billing until pointer move; dismissing tooltips when a menu popup opens fixes it across kit apps.
 - **P3 (keyboard scroll, live QA FINDING 099, `apps/armada/src/pins.rs`) · Tabbing through Agent Pins moves focus to controls below the fold without scrolling them into view:** Tabbing past Docs Handoff focuses Burn Down's Sprint pop-up while only 7 pt is visible, and subsequent Tab stops move off-screen with no visible focus ring; scroll focused pin controls into view on keyboard navigation.
 - **P3 (German localization column width, live QA FINDING 100, `apps/armada`) · German Armada Status list truncates `"Entscheidungen"` to `"Entscheidu…"` in the Section column:** At 1060 pt window width the Item column has ~230 pt spare while Section clips `"Entscheidungen"`; size the Section column to fit the translated section labels.
 - **P3 (test-only `OLO_LANGUAGE=de`, code review, `crates/kit/src/menu.rs:3171-3176`, `crates/kit/src/chord.rs:242,255`) · Headless menu/chord unit tests compare English `"Unavailable"` / `"Options"` instead of translated labels under `OLO_LANGUAGE=de`:** Because `Menu::new` and `open_with` translate literal labels when `Lint::new()` loads `OLO_LANGUAGE=de`, compare `crate::words::of(...)` or use fixture-only labels.
@@ -19978,11 +19966,8 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (German localization, live QA, `apps/kache`) · German Kache `"Builds nach Stunde"` graph X-axis ticks show English `"4 AM / 10 AM / 4 PM / 10 PM"` instead of 24-hour/localized German hour labels.**
 - **P3 (test hygiene, `apps/armada/src/board.rs:1233`) · Existing Status board test sleeps 300 ms to assert nothing was dismissed early:** Replace clock-based negative assertion with event/message ordering.
 - **P3 (UX design item, design review, `apps/browser`) · Reload during a stalled initial load could restart the requested address directly:** Today Stop then Reload retries a stalled initial load; consider letting Reload during an initial load restart the requested address in one key as other browsers do (separate behavioral design change).
-- **P3 (`crates/app_server/src/shell/tiling.rs:2719-2723`) · Show Desktop minimizes visible windows one by one from the front:** With two ordinary windows and the front one focused, the second window receives a transient keyboard enter before it too is hidden; batch via `minimize_mapped` like Hide App.
 - **P3 (optional Browser C++ adapter refinement, review, `tools/browser/adapter/{Adapter.cpp,Commands.inc,Related.inc}`) · Replay unbound top-level commit on related-view adoption:** Next time `tools/browser/build-engine` rebuilds the pinned engine set, retain an unbound child's top-level commit in `Page` and emit `view_top_level_navigation_commit` on adoption so even an adopted child still loading subresources knows its committed address before `ViewLoadFinish`.
-- **P3 (test hygiene, `crates/images/src/lib.rs:1189-1190,1227`) · Images test reuses a PID-named directory with recursive removal and `/tmp` fallback:** Use a fresh private test directory under `TMPDIR` with scoped cleanup so PID reuse cannot touch unrelated files.
 - **P3 (pre-existing, code review, `apps/armada/src/pin_files.rs:225-244`) · Pin-file save drops a failed worker thread spawn after marking the pane busy:** Unlike `activity_tab.rs:1579-1581`, `pin_files.rs` discards the `thread::Builder::spawn` error after setting `self.pins_pane.files.saving = Some(...)`, leaving pin saves disabled forever if thread creation fails.
-- **P3 (flaky startup timeout under load, `apps/armadad/tests/whose_asks.rs:88-104`) · `no_program_started_as_the_daemon_hands_itself_over_holds_its_sockets_or_terminals` timed out after 30 s waiting for `DaemonStatus` under heavy load (`the daemon was still running as the test failed`):** Increase or adapt readiness wait under heavy parallel test runs and dump `daemon.log` on timeout for diagnosis.
 - **P3 (deferred from Armada saved pictures FIX 1, code review, `apps/armada/src/picture_window.rs:339-344,372-378`, `crates/kit/src/menu.rs`) · Right-clicking a saved picture whose file was externally deleted shows stale `"Show in Folder"` in the already-open popup:** Because `olo-kit`'s `menu::context_menu` takes a static `Menu` snapshot and right-click must not block on filesystem I/O, an external deletion only flips the button to `"Save"` once the async check finishes; if `olo-kit` gains live item updates for an open popup (or designer prefers a different interaction), update the open popup when `Checked` returns.
 
 - **1Password support across all Olo features
@@ -20027,18 +20012,6 @@ spaces when another filter changes. Four tests, each failing on main
   layer. The tree clips scrolled rows. Check how to expose coverage
   by another window or Deskbar in a tree snapshot before a press.
   The current layer list gives a namespace and PID without geometry.
-- **Kit `TextControl`: labelled fields with unnamed children are
-  unnamed to agents, and password fields report plain `TextInput` (P2,
-  pre-existing, kit-wide, live QA on `a31d5d22c`).**
-  `TextControl::into_element` (`crates/kit/src/widgets/text_control.rs`
-  around line 83) paints its label without passing it to
-  `TextField::name`, so any labelled `TextControl` whose child
-  `TextField` sets no explicit name (such as Backup's three fields at
-  `apps/preferences/src/backup.rs:3033-3055`, unlike controls that set
-  `.name(...)` directly) is unnamed to agents, and
-  `crates/kit/src/widgets/text_field.rs:1183` always records role
-  `TextInput` instead of `PasswordInput` (which `agent.rs`
-  `field_labels` already matches).
 - **Armada: Manage Hosts… and Set Up New Host… open duplicate dialogs
   instead of focusing the existing one (P2, pre-existing, live QA on
   `00e498da3`).** Calling Manage Hosts… (`host.manage`,
@@ -20049,21 +20022,6 @@ spaces when another filter changes. Four tests, each failing on main
   `host_wizard.rs:190-194`, or directly from Manage Hosts in
   `host_dialog.rs:637-648`) keeps no handle and opens duplicate wizards
   on the same frame.
-- **Kit sidebar: keyboard focus is omitted from `agent::Node` (P2, live
-  QA on `922220398`).** `crates/kit/src/widgets/sidebar.rs:629-638` sets
-  `selected: Some(selected)` on sidebar rows without setting `focused`
-  (`chosen == Some(i) && focused`), so agents cannot tell when a kit
-  sidebar holds keyboard focus.
-- **Kit sidebar: long heading value disappears completely instead of
-  middle-cutting (P2, pre-existing, caught during Armada A4 design).**
-  `crates/kit/src/widgets/sidebar.rs:559` drops a long host value
-  entirely when space is tight instead of middle-truncating it.
-- **Kit `ScrollView`: Tabbing to a control below the fold does not
-  scroll it into view (P2, pre-existing, caught during Antigravity plan
-  step design).** `crates/interface/src/dispatch.rs:935` (`focus_next`)
-  moves keyboard focus to controls outside a `ScrollView`'s visible
-  region without scrolling them into view. Scheduled with the
-  Antigravity plan-step build.
 - **Release: stage and publish byte-identical verified release
   artifacts (P2).** `tools/publish-release.sh:1222-1223,1393-1398`
   builds its own artifacts and goes straight to publication on a real
@@ -20074,14 +20032,6 @@ spaces when another filter changes. Four tests, each failing on main
   approval (P2).** `apps/passwords/src/store.rs:1333` lists every SSH
   key for a host before the person approves the host. Return no keys
   until the host is approved and test the unapproved case.
-- **Sidebar page rows outside Armada should expose role `Tab` (P2).**
-  Once the kit sidebar's page-row `Tab` flag lands for Armada, enable
-  it on Preferences panels with sidebars (Terminal, Rex, and the
-  rest), Rex host sections in Preferences, and Armada's Advanced
-  window. Keep object and source lists (To-Do lists, Mail mailboxes,
-  Armada agents) as `ListItem` or `Row`. Run `tools/dev/ui-lint`
-  across all layouts and update tests that count those rows as
-  `ListItem`.
 - **Armada pin preview rendering for folded pins with many pictures
   (P2).** Rendering an agent's pin preview (`oa pin look`) in
   `apps/armada/src/pin_draw.rs` left all 12 picture boxes empty on a
@@ -20506,10 +20456,6 @@ spaces when another filter changes. Four tests, each failing on main
   percent and "1.2k" forms and an English tip
   (`apps/kache/src/glance.rs`). Doctor's French and Russian sentences
   put "Mo" and "МБ" beside "MB".
-- **A label one device pixel left at 1.25× (P3).** The layout review
-  of the kit's `counts` example flags one label near an edge at
-  1.25×, and the segmented example shows the same at 1.75×. Both
-  were there before the count disc (`cd5837a49`).
 - **Armada's Agent menu is as wide as its status line (P3).** The
   first line of the Agent menu (model, effort, session, context, CPU)
   sets the menu's width: 630 pt in German on the Windows profile, and
@@ -20520,16 +20466,6 @@ spaces when another filter changes. Four tests, each failing on main
   written still use a straight apostrophe. The next sentence can
   use a curly one in the same alert. Update the keys together with
   their callers in StyledEdit and Viewer and all thirteen catalogs.
-- **A Japanese sentence can end after its first English word (P3).**
-  The kit cuts at spaces. In a quarter tile an error starting with
-  “Token Manager” became “Token…” with room for thirty characters
-  more. Check mixed Chinese, Japanese and Latin text, punctuation
-  and grouped numbers. In German a closing “ can also be read as
-  an opening quote and hide the rest of an upload error.
-- **An alert can open away from its document (P3).** An app's alert
-  can open in the middle of the display or over the open document
-  depending on when the file panel gives up the keyboard. Check
-  both orders in `place_alert`.
 - **Armada's attachment row (P3).** A file's size reads "(4 bytes)"
   in every language (`apps/armada/src/attachments.rs`, with the words
   from `crates/armada-proto/src/files.rs`), and at 1.5× a name is
@@ -21836,9 +21772,9 @@ spaces when another filter changes. Four tests, each failing on main
   the skill gives it a sentence and seven commands), then tried all of
   it as an agent. Works: a slot held round a command, a lock shared by
   two jobs, a job's log and summary, cancel. Does not:
-  - [ ] `oa job wait` always exits 0: for a job that failed, one that
-    was cancelled, and a wait that timed out (which says nothing of
-    the timeout). The skill says it returns the job's exit code.
+  - [x] `oa job wait` returns the job's exit status, 124 on timeout
+    and 125 on cancellation. The private daemon test passed all
+    three and reported the result of a second job after a timeout.
   - [ ] Nobody is told when a job ends: an event is written that only
     `oa watch` shows; the skill says it is "delivered to the tree's
     inbox". The asker is told, by ARMADA-HOST-1 D's road, and `oa
@@ -28287,15 +28223,6 @@ spaces when another filter changes. Four tests, each failing on main
   `.py(1.0)` (0 off-centre findings at 2×); pane header pills given
   `.height(header_h)` and `LinkButton::beside(style::PLAIN_SIZE)` (0
   near-level findings at 1.5×/1.75×).
-- **Rex's Server window: its words never reach the catalogs**: its
-  buttons and headings went through helpers that handed the kit a
-  `String` (shown as it is, in English in every language; fixed
-  2026-11-24, they take literals now), so `words gather` never found
-  them: Open Passwords, Members, Limits, Log, Start…, Stop…, Update…,
-  Put Back…, Apply All…, Allow…, Not in use, "Olo Passwords has no SSH
-  keys to offer", Person:, and the rest a look at it in German shows.
-  Catalogue and translate them; look for the same helper in Rex's other
-  windows.
 
 - **From an agent's day on a Rex host** (2026-11-24: a lead agent's
   session on a host, passed on at Ben's asking, what it tripped on
@@ -28558,61 +28485,12 @@ spaces when another filter changes. Four tests, each failing on main
   a Windows one's Ctrl+← and →), with a test of the bytes each sends
   and one through a real shell on the rig.
 
-- **The alert's own look, as every review of one finds it** (the kit's
-  `widgets::alert` and app_server's frame for it; Opus's and Astra's
-  looks at Deskbar's agent-screen alert and Passwords' `op` approvals,
-  2026-11-24, and Opus's at Preferences' Services: each said some of
-  it). One change for every alert:
-  - *No zoom box, nor a close box that means nothing*: "An alert can't
-    be zoomed, so the zoom box is a dead control. The close box is
-    ambiguous: does it mean Deny? … BeOS alerts are modal and have no
-    zoom box" (Opus): a tab with the title only, or none.
-  - *The default button's ring seen in dark*: "a near-black line on a
-    near-black window. All three buttons look identical, so you can't
-    tell which one Return presses … draw the default ring in the control
-    frame colour used for the button bevel highlight, or in the
-    focus/selection blue … at least the same contrast against the
-    window that the light ring has."
-  - *The button row on the text's grid*: the first button "about 4 pt
-    right of the left edge of the title and body text … Align Deny's
-    left edge exactly with the text's left edge. Keep [the others] as a
-    right-aligned pair with an 8 pt gap, and let the free space fall
-    between Deny and that pair. This is the standard way to show
-    'cancel' as separate. Make the bottom margin equal the right margin
-    and the top margin, 16 pt each, measured from the default ring"
-    (Opus; Astra the same of the left edge). And Deskbar's: "Make all
-    three as wide as the widest label" where they're few.
-  - *The side strip in dark*: "nearly the same tone as the alert body
-    … lift the strip one step, to the panel or raised-surface colour,
-    so the difference from the body matches the light theme's."
-  - *A paragraph in the secondary colour* (what an alert says under its
-    question, "Asked by …"): the alert takes paragraphs, all one ink.
-  And in Passwords, after `op`'s change: "Briefly highlight the
-  inserted row while keeping the selection … on [the person's]"
-  (Astra), its name in the status line a link that selects it (Opus).
+- **Alert design suggestions from the 2026-11-24 reviews.**
+  Consider a title-only tab and a secondary colour for explanatory
+  paragraphs. Passwords could link the name in the status line to
+  the inserted row. Keep the current selection. The button grid,
+  default ring, stripe and zoom control are covered below.
 
-- **Preferences ▸ Windows in a vertical third** (seen 2026-11-24 while
-  picturing the notes above, in English and German at 1× and 2×; there
-  before): its two columns stay side by side in 427 points, so the
-  right one is cut at the window's edge ("Space Around Arranged
-  Windo…", "No space around an auto-tile…", "Show the places a window
-  ca…"), the left one's pop-ups shrink to "…", "Stan…", "F…", "Left…",
-  "Number of main windows" runs into its pop-up, and in German "Apps
-  mit eigener Arbeitsfläche" crosses its box's edge. It should give way
-  as CLAUDE.md's tiling rule asks: one column under the other where
-  both don't fit, a heading wrapping or cut inside its box. The live
-  lint doesn't see it (`--tiles` skips Preferences' panels: "none, as
-  its windows float"), yet the window's menu offers Tile ▸ for it, so a
-  person can put it there: either its windows don't tile (no Tile ▸,
-  and app_server keeps a floating window's least size), or they adapt
-  and the lint tiles them. The looks (2026-11-24) saw more there: in
-  English "Apps With Their Own Workspace" runs past its frame into the
-  right column and almost touches the "Show the places…" check box; in
-  German „Apps, die immer schweben" ends exactly on its frame line; the
-  number of main windows' pop-up shrinks to a sliver, its arrow drawn
-  over the label's colon ("windows▾:"); Astra: "Put the count control
-  below its label at this width so the number and arrow stay visible
-  together", and let the box headings wrap with room for the frame.
 
 - **From the looks at the paragraph rules, there before them**
   (2026-11-24, Opus's and Astra's, on Preferences' Windows and Default
@@ -36586,6 +36464,49 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**StyledEdit and kit popups (`d4069dedc`).**~~ Save All names the
+  file another program changed before asking whether to replace it.
+  An unread file, a missing file and a copy beside the original each
+  keep their own rules. All 75 Save All cases passed. A real conflict
+  showed the warning at five scales in each look. Cancel preserved the
+  new file. Opening a menu also clears visible and pending tips.
+- ~~**Form sizes, labels and alerts (`5190cb5fa`, `72f0c4a42`).**~~
+  A flexible spacer no longer adds the form's padding a second time.
+  Label edges and alert capitals aligned at five scales. An alert over
+  a closing file panel stayed with its document in both orders of
+  keyboard events. Shortened labels kept Japanese and Chinese text
+  and German quotations. Earlier fixes `2feac8006` and `c9ca6d536`
+  aligned alert buttons, made the dark ring and stripe visible and
+  removed Zoom on fixed windows.
+- ~~**Keyboard and agent access (`9ff10a9fd`, `274589cd2`).**~~
+  Tab and Shift-Tab scrolled through nested views. Sidebar pages
+  report their position and focus. A long host name keeps both ends.
+  Unnamed fields inherit the label, and password fields offer no
+  value even during Show. Palette found Always float and Open on
+  in an empty App Rules table. Those are the two settings columns
+  Olo ships. Show Desktop kept the keyboard out of background windows
+  on hide and restore.
+- ~~**Preferences and Rex (`94e00785a`, `99ebb907f`).**~~ Watchdog
+  lists ignored processes with their Remove button. A settings link
+  cannot redirect the save into its lock or migration stamp. All 90
+  panel checks passed. Windows uses separate pages now. A direct
+  left-third shortcut on a 1280 by 800 desktop kept all 626 points
+  of content width. Server and Add Host showed valid account entries
+  and kept an existing default. The catalog check passed in all 13
+  languages, including Server actions and Archive Screen.
+- ~~**Test isolation and work under load (`65b748888`, `98e13e720`,
+  `94e00785a`).**~~ Image and To-Do fixtures use private folders.
+  Backup found the archive written by each Save panel without
+  guessing the date. The agent fixtures handled quotes in a folder
+  name and disabled Claude memory and permission prompts. Fourteen
+  slot and job checks and the daemon handover passed. That includes
+  the job exit codes from `7c4937ca0`. The Rex limits test was
+  already fixed in `6f5723b0a`. Six Secrets checks ran on private
+  buses, including German notices that omit internal errors.
+- ~~**Wayland cleanup (`5383ec96c`).**~~ Checked the renderer failure
+  path in `WaylandWindow::new`. `Unmade` destroys the roles and
+  surface when construction returns an error.
 
 - ~~**Agent Screens control (`bfb41b026`, `0555f6e9d`, `8add0fe7c`).**~~
   A slow reader receives complete replies. A disconnect releases
