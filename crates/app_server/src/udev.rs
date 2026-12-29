@@ -146,6 +146,8 @@ pub struct UdevData {
     touch_filter: Option<String>,
     /// The touchpad's reports' latencies (Activity's Touchpad card).
     touch: crate::touch_health::Track,
+    /// Which palm model applies to the current set of pointing devices.
+    palm_kind: Option<olo_palm::Kind>,
     /// Bumped by each change to the filter, so only the newest restart runs.
     filter_restart: u64,
     /// Where libinput's way to the devices says which pads it opened
@@ -287,6 +289,7 @@ impl UdevData {
         if !threaded && let Some(thread) = self.input_thread.take() {
             self.thread_keyboards.clear();
             self.thread_pointers.clear();
+            self.palm_kind = None;
             if thread.send(crate::input_thread::Command::Quit) {
                 self.input_thread_stopping = true;
                 info!("libinput back to the loop, once the input thread has let go of the devices");
@@ -299,6 +302,7 @@ impl UdevData {
                 self.loop_handle.remove(token);
                 self.keyboards.clear();
                 self.pointers.clear();
+                self.palm_kind = None;
             }
             let touchpad = self.input_settings.as_ref().map(|s| s.touchpad.clone()).unwrap_or_default();
             self.touch_filter = crate::touch_filter::install(&touchpad);
@@ -324,6 +328,7 @@ impl UdevData {
             // They went with the old context, and come back as added.
             self.keyboards.clear();
             self.pointers.clear();
+            self.palm_kind = None;
         }
         let context = Libinput::new_with_udev(crate::contacts::Interface::new(self.session.clone(), self.pads_opened.clone()));
         let touchpad = self.input_settings.as_ref().map(|s| s.touchpad.clone()).unwrap_or_default();
@@ -392,6 +397,14 @@ fn watch_pad(state: &mut AnvilState<UdevData>, pad: crate::contacts::Pad) {
     }
 }
 
+/// Preferences needs the full device details. Reuse that snapshot for
+/// Activity's frame reports so they never open sysfs or udev files.
+fn input_devices_changed(data: &mut AnvilState<UdevData>) {
+    let devices = data.backend_data.input_devices();
+    data.backend_data.palm_kind = crate::touch_filter::kind_among(&devices);
+    data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices });
+}
+
 /// An event from libinput: keep track of the devices, then handle it.
 fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<LibinputInputBackend>) {
     let dh = data.backend_data.dh.clone();
@@ -403,7 +416,7 @@ fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<Libinpu
             data.backend_data.keyboards.push(device.clone());
             // (Preferences ▸ Keyboard follows the keyboards too.)
             if !device.has_capability(DeviceCapability::Pointer) {
-                data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+                input_devices_changed(data);
             }
         }
         if device.has_capability(DeviceCapability::Pointer) {
@@ -411,18 +424,18 @@ fn on_input_event(data: &mut AnvilState<UdevData>, mut event: InputEvent<Libinpu
                 configure_pointer(device, settings);
             }
             data.backend_data.pointers.push(device.clone());
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
     } else if let InputEvent::DeviceRemoved { ref device } = event {
         let keyboards = data.backend_data.keyboards.len();
         data.backend_data.keyboards.retain(|item| item != device);
         if data.backend_data.keyboards.len() != keyboards && !device.has_capability(DeviceCapability::Pointer) {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
         let pointers = data.backend_data.pointers.len();
         data.backend_data.pointers.retain(|item| item != device);
         if data.backend_data.pointers.len() != pointers {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
     }
     note_touch(&mut data.backend_data.touch, &event);
@@ -441,6 +454,7 @@ fn on_thread_input(data: &mut AnvilState<UdevData>, items: Vec<crate::input_thre
             Item::Restarted => {
                 data.backend_data.thread_keyboards.clear();
                 data.backend_data.thread_pointers.clear();
+                data.backend_data.palm_kind = None;
                 data.touch_input_restarted();
                 continue;
             }
@@ -468,7 +482,7 @@ fn on_thread_input(data: &mut AnvilState<UdevData>, items: Vec<crate::input_thre
         }
         // (Preferences ▸ Keyboard and ▸ Touchpad & Mouse follow them.)
         if data.backend_data.thread_keyboards.len() + data.backend_data.thread_pointers.len() != devices {
-            data.ipc.broadcast(olo_protocol::Event::InputDevicesChanged { devices: data.backend_data.input_devices() });
+            input_devices_changed(data);
         }
         note_thread_touch(&mut data.backend_data.touch, &event);
         data.process_input_event(&dh, event);
@@ -871,6 +885,10 @@ impl Backend for UdevData {
             return self.thread_pointers.iter().map(|d| device_info(d)).collect();
         }
         self.pointers.iter().map(|d| device_info(&crate::input_thread::DevInfo::of(d, 0))).collect()
+    }
+
+    fn palm_kind(&self) -> Option<olo_palm::Kind> {
+        self.palm_kind
     }
 
     fn render_node(&self) -> Option<std::path::PathBuf> {
@@ -1656,6 +1674,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
                 libinput: None,
                 touch_filter: None,
                 touch: Default::default(),
+                palm_kind: None,
                 filter_restart: 0,
                 pads_opened,
                 pad_watches: HashMap::new(),

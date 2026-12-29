@@ -46,6 +46,8 @@ pub(crate) struct TestBackend {
     pub(crate) allow_resolution_change: bool,
     /// The session has the computer's seat (`Backend::has_the_seat`).
     pub(crate) has_the_seat: bool,
+    /// A seat running the touch filter, with a pad present or unplugged.
+    pub(crate) filtered_pad: Option<olo_palm::Kind>,
     pub(crate) on_mode_commit: Option<ModeCommit>,
     /// Every switch of the displays on (true) or off for idleness.
     pub(crate) displays: Vec<bool>,
@@ -59,6 +61,13 @@ impl Backend for TestBackend {
     const HAS_GESTURES: bool = true;
     fn has_the_seat(&self) -> bool {
         self.has_the_seat
+    }
+    fn palm_kind(&self) -> Option<olo_palm::Kind> {
+        self.filtered_pad
+    }
+    fn touch_health(&self) -> olo_protocol::TouchHealth {
+        let enabled = self.filtered_pad.is_some();
+        olo_protocol::TouchHealth { filter: enabled, model: enabled, ..Default::default() }
     }
     /// (A laptop's panels.)
     fn output_local(&self, _: &Output) -> bool {

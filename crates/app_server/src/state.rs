@@ -2766,6 +2766,11 @@ pub trait Backend {
     fn input_devices(&self) -> Vec<olo_protocol::touchpad::InputDeviceInfo> {
         Vec::new()
     }
+    /// The last input device snapshot's touchpad kind. Activity's frame
+    /// counters don't need the hardware settings shown in Preferences.
+    fn palm_kind(&self) -> Option<olo_palm::Kind> {
+        None
+    }
     /// The keyboards plugged in, by name (with letter keys: not the power
     /// button's or the lid's pseudo-keyboards), and whether each has
     /// Apple's top row (apple_keys.rs).

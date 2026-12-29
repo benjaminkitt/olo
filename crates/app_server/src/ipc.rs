@@ -1818,9 +1818,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::Frames => {
                 let mut touch = self.backend_data.touch_health();
                 crate::touch_health::scheduling(&mut touch);
-                let kind = crate::touch_filter::kind_among(&self.backend_data.input_devices());
                 if touch.model {
-                    let model = kind.and_then(|k| crate::touch_filter::model_in_use(&self.settings.touchpad.filter, k));
+                    let model = self.backend_data.palm_kind().and_then(|k| crate::touch_filter::model_in_use(&self.settings.touchpad.filter, k));
                     touch.model = model.is_some();
                     if let Some(m) = model {
                         (touch.trained, touch.contacts, touch.palms_caught, touch.fingers_lost) = (m.trained, m.contacts, m.palms_caught, m.fingers_lost);
@@ -2044,6 +2043,43 @@ mod tests {
     use super::*;
     use olo_protocol::WindowInfo;
     use std::io::{BufRead, BufReader};
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn frames_report_the_connected_pads_model_without_a_device_query() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_palm::Kind;
+        isolated("ipc::tests::frames_report_the_connected_pads_model_without_a_device_query", || {
+            let mut rig = Rig::start();
+            let (conn, _peer) = Conn::test_pair();
+            let frames = |rig: &mut Rig| {
+                let Some(Reply::Frames { touch, .. }) = rig.state.handle_ipc(Request::Frames, &conn) else { panic!("no frame counters") };
+                touch
+            };
+            let mut model = Kind::MacBookSpi.base_model();
+            model.trained = 123;
+            model.contacts = 500;
+            model.palms_caught = 0.95;
+            model.fingers_lost = 0.02;
+            Kind::MacBookSpi.save_model(&mut rig.state.settings.touchpad.filter, Some(model));
+            rig.state.backend_data.filtered_pad = Some(Kind::MacBookSpi);
+            let h = frames(&mut rig);
+            assert!(h.filter && h.model);
+            assert_eq!((h.trained, h.contacts, h.palms_caught, h.fingers_lost), (123, 500, 0.95, 0.02));
+            // SAFETY: gettid has no preconditions.
+            let tid = unsafe { libc::gettid() } as u32;
+            assert_eq!(h.nice, olo_system::priority::nice_of(tid).unwrap());
+            rig.state.backend_data.filtered_pad = Some(Kind::ThinkPad);
+            let h = frames(&mut rig);
+            let base = Kind::ThinkPad.base_model();
+            assert!(h.model);
+            assert_eq!((h.trained, h.contacts), (base.trained, base.contacts));
+            rig.state.settings.touchpad.filter.use_palm_model = false;
+            assert!(!frames(&mut rig).model);
+            rig.state.backend_data.filtered_pad = None;
+            assert!(!frames(&mut rig).filter);
+        });
+    }
 
     #[cfg(feature = "udev")]
     #[test]

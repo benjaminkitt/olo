@@ -56,7 +56,7 @@ impl Track {
 pub fn scheduling(h: &mut TouchHealth) {
     // SAFETY: gettid has no preconditions.
     let tid = unsafe { libc::gettid() } as u32;
-    h.nice = olo_system::priority::nice_of(tid).unwrap_or(0);
+    h.nice = rustix::process::getpriority_process(None).unwrap_or(0);
     h.realtime = olo_system::priority::is_realtime(tid);
     h.util_min = olo_system::priority::util_min_of(tid).unwrap_or(0);
 }
