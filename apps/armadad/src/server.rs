@@ -53,20 +53,20 @@ fn reload_pipe() -> Result<std::fs::File, String> {
 
 /// Default state directory for `olo-armadad` under `$HOME/.local/state/olo-armada`.
 pub fn default_state_dir() -> PathBuf {
-    if let Ok(d) = std::env::var("OLO_ARMADA_STATE_DIR")
+    if let Some(d) = std::env::var_os("OLO_ARMADA_STATE_DIR")
         && !d.is_empty()
     {
         return PathBuf::from(d);
     }
     // (No HOME: a path nothing is at. The daemon refuses to start without one, saying so,
     // and a client finds no daemon there.)
-    let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/')).unwrap_or_else(|| "/nonexistent".into());
-    PathBuf::from(home).join(".local/state/olo-armada")
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).unwrap_or_else(|| "/nonexistent".into());
+    home.join(".local/state/olo-armada")
 }
 
 /// Default Unix socket path (`$OLO_ARMADA_SOCK` or `$STATE_DIR/armadad.sock`).
 pub fn default_socket_path() -> PathBuf {
-    if let Ok(s) = std::env::var(ENV_SOCK)
+    if let Some(s) = std::env::var_os(ENV_SOCK)
         && !s.is_empty()
     {
         return PathBuf::from(s);

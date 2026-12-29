@@ -185,6 +185,15 @@ impl ArmadaEngine {
         if !row.copies.is_empty() && row.copies.iter().all(|c| c.folder == location.folder) {
             return Ok(());
         }
+        // A daemon started with a relative --state-dir already saved this
+        // revision. Its source may have changed or disappeared since then.
+        if let [copy] = row.copies.as_slice()
+            && Path::new(&copy.folder).is_relative()
+            && check(&row, &object(&self.state_dir, &row)).is_ok()
+        {
+            row.copies = vec![location];
+            return self.db.save_integration(&row.id, &row.projects, "skill", &row.name, Some(&row)).map_err(db);
+        }
         let roots = if tree.is_empty() { vec![self.home_dir.clone()] } else { self.project_folders(tree)? };
         let paths: Vec<_> = row
             .copies

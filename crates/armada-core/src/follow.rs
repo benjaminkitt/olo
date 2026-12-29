@@ -1737,9 +1737,9 @@ impl ArmadaEngine {
         {
             return Err(("import_failed".into(), format!("`{handle}` is a {} agent: a {} conversation isn't its", ag.manifest.cli.as_str(), cli.as_str())));
         }
-        let env = existing.as_ref().map(|a| a.manifest.env.clone()).unwrap_or_default();
-        let mut target = Store::of(&self.home_dir, &target_cwd, &env, &self.reads_dir());
-        self.scope_store(&mut target, cli);
+        let mut target_manifest = existing.as_ref().map(|a| a.manifest.clone()).unwrap_or_else(|| AgentManifest::minimal(tree_id, handle, cli, &target_cwd));
+        target_manifest.cwd.clone_from(&target_cwd);
+        let target = self.store_of(&target_manifest);
         // Claimed until the record names it: no other agent takes it while it is copied.
         let _claim = {
             let mut starts = self.lock_conversation_starts();
@@ -1786,9 +1786,9 @@ impl ArmadaEngine {
             })
         } else {
             // (Made whole, and only where none of its name was made while this was copied.)
-            let (mut manifest, mut lineage) = (AgentManifest::minimal(tree_id, handle, cli, &target_cwd), SessionLineage::default());
-            chosen(&mut manifest, &mut lineage);
-            self.db.insert_agent_as(&manifest, lineage)
+            let mut lineage = SessionLineage::default();
+            chosen(&mut target_manifest, &mut lineage);
+            self.db.insert_agent_as(&target_manifest, lineage)
         };
         let now = now.map_err(|e| match e {
             DbError::Exists(_) => ("exists".to_owned(), format!("`{handle}` was made while the conversation was being copied, so nothing was imported into it")),

@@ -1872,7 +1872,7 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
                 .find_map(|r| find_file_containing(r, conversation_id, "jsonl"))
                 .ok_or_else(|| format!("source Pi session `{conversation_id}` not found under {}", source_home.display()))?;
             let fname = src_file.file_name().ok_or("invalid Pi session filename")?;
-            let dst_file = target.home.join(".pi/agent/sessions").join(fname);
+            let dst_file = target.pi_sessions().join(fname);
             if same_file(&src_file, &dst_file) {
                 return if moved { Err(same_file_moved(&src_file)) } else { Ok(imported(dst_file, true)) };
             }
@@ -3285,7 +3285,7 @@ pub fn antigravity_account_servers(home: &std::path::Path) -> Vec<String> {
 /// as Pi 1.10.0 finds it: its last `--agent-dir`, else `PI_CODING_AGENT_DIR` as its run is
 /// given it (its manifest's, else the daemon's own, `inherited`, and neither where the
 /// manifest strips it). `~` is the home, and a relative one is in the agent's folder.
-fn pi_folder(manifest: &AgentManifest, home: &Path, inherited: Option<String>) -> Option<PathBuf> {
+pub(crate) fn pi_folder(manifest: &AgentManifest, home: &Path, inherited: Option<String>) -> Option<PathBuf> {
     const NAME: &str = "PI_CODING_AGENT_DIR";
     let flags: Vec<&String> = manifest.flags.iter().take_while(|a| *a != "--").collect();
     let flag = flags.windows(2).rfind(|pair| pair[0] == "--agent-dir").map(|pair| pair[1].clone());

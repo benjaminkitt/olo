@@ -2146,6 +2146,10 @@ impl ArmadaEngine {
         pool: crate::pool::PoolAt,
         screen_prefix: PathBuf,
     ) -> Result<Arc<Self>, crate::db::DbError> {
+        // Agents change working folders before they use the daemon's paths.
+        let state_dir = std::path::absolute(state_dir)?;
+        let agents = std::path::absolute(agents)?;
+        let runtime = std::path::absolute(runtime)?;
         std::fs::create_dir_all(&state_dir)?;
         let skills_written = crate::account_own_daemon(&home_dir, &state_dir);
         let db = Arc::new(Db::open(state_dir.join("armada.db"))?);
@@ -10460,8 +10464,6 @@ impl ArmadaEngine {
             Some(start) => self.endpoints.open_numbered(&me, tree_id, handle, &stored.agent_id, true, Some(start.number())),
             None => self.endpoints.open(&me, tree_id, handle, &stored.agent_id, true),
         }.map_err(|e| ("start_failed".to_owned(), e))?;
-        env.insert(ENV_SOCK.into(), ep.daemon_socket().to_string_lossy().into_owned());
-        env.insert("SSH_AUTH_SOCK".into(), ep.keys_socket().to_string_lossy().into_owned());
         // (Olo's skills where its harness will read them, before it starts.)
         if !managed && stored.manifest.cli != CliKind::Command {
             self.skills_for_start(&stored, &env);
@@ -10541,9 +10543,6 @@ impl ArmadaEngine {
         env.insert(ENV_AGENT.into(), handle.to_owned());
         let session_token = resume_id.clone().or_else(|| fresh_session_id.clone()).unwrap_or_else(new_id);
         env.insert(ENV_SESSION.into(), session_token.clone());
-        env.insert("HOME".into(), self.home_dir.to_string_lossy().to_string());
-        // (Its runtime folder is its own: its screens are kept there.)
-        env.insert("XDG_RUNTIME_DIR".into(), ep.run.to_string_lossy().into_owned());
         if let Some(ref scr) = stored.manifest.screen_id {
             env.insert("OLO_ARMADA_SCREEN".into(), scr.clone());
         }
@@ -10625,6 +10624,12 @@ impl ArmadaEngine {
             job: None,
             gate: None,
         };
+
+        // Unix paths can contain bytes that a manifest's UTF-8 strings can't represent.
+        cfg.env.insert("HOME".into(), self.home_dir.as_os_str().to_owned());
+        cfg.env.insert("XDG_RUNTIME_DIR".into(), ep.run.as_os_str().to_owned());
+        cfg.env.insert(ENV_SOCK.into(), socket.into_os_string());
+        cfg.env.insert("SSH_AUTH_SOCK".into(), ep.keys_socket().into_os_string());
 
         self.with_run(&(tree_id.to_owned(), handle.to_owned()), |marks| marks.launching = Some(ep.spawn));
         let pty_tx = self.pty_forwarder(handle);
@@ -13043,7 +13048,7 @@ impl ArmadaEngine {
 
     /// Where `manifest`'s harness keeps its conversations, and where the daemon reads copies.
     fn store_of(&self, manifest: &AgentManifest) -> Store {
-        let mut store = Store::of(&self.home_dir, &manifest.cwd, &manifest.env, &self.reads_dir());
+        let mut store = Store::for_agent(&self.home_dir, manifest, &self.reads_dir());
         self.scope_store(&mut store, manifest.cli);
         store
     }
