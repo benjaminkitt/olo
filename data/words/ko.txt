@@ -8434,6 +8434,12 @@ In the Scratchpad
 In the Tray
 트레이에
 
+The archive is damaged or isn’t in the expected format. {}
+압축 파일이 손상되었거나 예상한 형식과 다릅니다. {}
+
+Olo can’t read this archive.
+Olo에서 이 압축 파일을 읽을 수 없습니다.
+
 In the archive
 압축 파일 안
 

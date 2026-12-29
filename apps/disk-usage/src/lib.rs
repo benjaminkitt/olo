@@ -487,6 +487,11 @@ impl DiskUsage {
     }
 
     fn read_volumes(&self, cx: &mut Cx<Self>) {
+        #[cfg(test)]
+        if cx.window_state::<tests::NoMounts>().0 {
+            cx.send(Msg::Volumes(Vec::new()));
+            return;
+        }
         cx.work(volumes::volumes, Msg::Volumes);
     }
 
@@ -663,8 +668,8 @@ impl DiskUsage {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
-        let what = if paths.len() == 1 { format!("“{}”", paths[0].2) } else { format!("{} items", paths.len()) };
-        let doing = if trash { olo_kit::tr!("Moving {} to the Trash…", what) } else { format!("Deleting {what}…") };
+        let what = if paths.len() == 1 { olo_kit::tr!("“{}”", paths[0].2) } else { plural(paths.len() as u64, "1 item", "{n} items") };
+        let doing = if trash { olo_kit::tr!("Moving {} to the Trash…", what) } else { olo_kit::tr!("Deleting {}", what) };
         self.busy = Some((doing, stop.clone()));
         let to = cx.messenger();
         let replay = self.removing_as.is_some();
@@ -720,7 +725,7 @@ impl DiskUsage {
         match step.change {
             Step::Trashed(items) => {
                 let stop = Arc::new(AtomicBool::new(false));
-                let what = if items.len() == 1 { format!("“{}”", items[0].name()) } else { format!("{} items", items.len()) };
+                let what = if items.len() == 1 { olo_kit::tr!("“{}”", items[0].name()) } else { plural(items.len() as u64, "1 item", "{n} items") };
                 self.busy = Some((olo_kit::tr!("Putting {} back…", what), stop.clone()));
                 let to = cx.messenger();
                 std::thread::spawn(move || {
@@ -2174,6 +2179,50 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    pub(super) struct NoMounts(pub bool);
+
+    #[test]
+    fn deleting_two_files_shows_the_count_in_the_windows_language() {
+        use olo_kit::lint;
+
+        let home = crate::test_dir::new("usage-progress-");
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path()).env("OLO_LANGUAGE", "de");
+            child.env("OLO_DATA", olo_xdg::data_dirs().iter().find(|d| d.join("words/de.txt").is_file()).expect("the German catalog"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let files = ["one", "two"].map(|name| home.path().join(name));
+        for path in &files {
+            std::fs::write(path, b"draft").unwrap();
+        }
+        let root = home.path().to_owned();
+        let window = olo_kit::open_window(WindowOptions::new("DiskUsage", 800., 600.), move |cx| {
+            cx.window_state::<NoMounts>().0 = true;
+            DiskUsage::new(Some((root, None)), cx)
+        });
+        lint::until_drawn(&window, "the disposable files", |v, _| v.scan.as_ref().is_some_and(|scan| !scan.running()));
+        let (send, receive) = std::sync::mpsc::channel();
+        let entries = files.clone();
+        window.update(move |v, cx| {
+            let ids = {
+                let tree = v.scan.as_ref().unwrap().tree.read().unwrap();
+                entries.iter().map(|path| tree.find(path).unwrap()).collect()
+            };
+            v.message(Msg::Delete(v.epoch, ids), cx);
+            send.send(v.busy.as_ref().map(|(status, _)| status.clone())).unwrap();
+        });
+        let status = receive.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::until_drawn(&window, "deletion to finish", |v, _| v.busy.is_none());
+        window.close();
+        assert!(files.iter().all(|path| !path.exists()));
+        assert_eq!(status.as_deref(), Some("2 Objekte löschen"));
+    }
 
     #[test]
     fn the_short_collector_keeps_a_two_digit_count_and_its_menu_arrow() {

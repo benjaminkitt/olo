@@ -8485,6 +8485,12 @@ Im Notizblock
 In the Tray
 Im Infobereich
 
+The archive is damaged or isn’t in the expected format. {}
+Das Archiv ist beschädigt oder hat ein anderes Format als erwartet. {}
+
+Olo can’t read this archive.
+Olo kann dieses Archiv nicht lesen.
+
 In the archive
 Im Archiv
 

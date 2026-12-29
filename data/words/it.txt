@@ -8485,6 +8485,12 @@ Nel blocco appunti
 In the Tray
 Nell’area di notifica
 
+The archive is damaged or isn’t in the expected format. {}
+L’archivio è danneggiato o non è nel formato previsto. {}
+
+Olo can’t read this archive.
+Olo non può leggere questo archivio.
+
 In the archive
 Nell’archivio
 

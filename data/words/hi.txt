@@ -8485,6 +8485,12 @@ In the Scratchpad
 In the Tray
 ट्रे में
 
+The archive is damaged or isn’t in the expected format. {}
+संग्रह क्षतिग्रस्त है या उसका फ़ॉर्मैट अपेक्षित फ़ॉर्मैट से अलग है। {}
+
+Olo can’t read this archive.
+Olo यह संग्रह नहीं पढ़ सकता।
+
 In the archive
 संग्रह में
 

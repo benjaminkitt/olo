@@ -8587,6 +8587,12 @@ In the Scratchpad
 In the Tray
 В трее
 
+The archive is damaged or isn’t in the expected format. {}
+Архив повреждён или его формат отличается от ожидаемого. {}
+
+Olo can’t read this archive.
+Olo не может прочитать этот архив.
+
 In the archive
 В архиве
 

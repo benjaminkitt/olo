@@ -8485,6 +8485,12 @@ In het kladblok
 In the Tray
 In het systeemvak
 
+The archive is damaged or isn’t in the expected format. {}
+Het archief is beschadigd of heeft een andere indeling dan verwacht. {}
+
+Olo can’t read this archive.
+Olo kan dit archief niet lezen.
+
 In the archive
 In het archief
 

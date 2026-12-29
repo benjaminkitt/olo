@@ -8485,6 +8485,12 @@ No bloco de notas
 In the Tray
 Na bandeja
 
+The archive is damaged or isn’t in the expected format. {}
+O arquivo compactado está danificado ou não está no formato esperado. {}
+
+Olo can’t read this archive.
+O Olo não consegue ler este arquivo compactado.
+
 In the archive
 No arquivo compactado
 

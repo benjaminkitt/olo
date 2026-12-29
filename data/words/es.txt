@@ -8485,6 +8485,12 @@ En el borrador
 In the Tray
 En la bandeja
 
+The archive is damaged or isn’t in the expected format. {}
+El archivo está dañado o no tiene el formato esperado. {}
+
+Olo can’t read this archive.
+Olo no puede leer este archivo.
+
 In the archive
 En el archivo
 

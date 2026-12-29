@@ -8434,6 +8434,12 @@ In the Scratchpad
 In the Tray
 在系統匣中
 
+The archive is damaged or isn’t in the expected format. {}
+壓縮檔已損壞或格式與預期不符。{}
+
+Olo can’t read this archive.
+Olo 無法讀取此壓縮檔。
+
 In the archive
 在壓縮檔中
 

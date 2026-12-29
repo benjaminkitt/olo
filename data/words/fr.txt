@@ -8485,6 +8485,12 @@ Dans le bloc-notes
 In the Tray
 Dans la zone d’état
 
+The archive is damaged or isn’t in the expected format. {}
+L’archive est endommagée ou son format n’est pas celui attendu. {}
+
+Olo can’t read this archive.
+Olo ne peut pas lire cette archive.
+
 In the archive
 Dans l’archive
 
