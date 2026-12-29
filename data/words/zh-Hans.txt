@@ -14416,6 +14416,72 @@ Passwords 已断开连接。Olo 将重新请求你的批准。
 Passwords on this screen has no SSH keys shared with it.
 此屏幕上的 Passwords 没有与其共享的 SSH 密钥。
 
+Synced {}
+{}已同步
+
+some items left out
+已跳过部分项目
+
+Redoing…
+正在重做…
+
+Deleted “{}”.
+已删除“{}”。
+
+Passwords was reset
+已重置 Passwords
+
+Opening {}
+正在打开 {}
+
+Keyring
+密钥环
+
+Unlock Keyring
+解锁密钥环
+
+Authentication required
+需要身份验证
+
+Unlock programs’ secrets
+解锁程序的机密信息
+
+Unlock at login
+登录时解锁
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+您的登录密码已更改。请输入原来的密码，解锁程序保存的机密信息。
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+请输入登录密码，解锁已保存的登录信息、密钥和 Wi-Fi 密码。
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+请输入一次登录密码。以后登录时，Olo 会解锁已保存的登录信息、密钥和 Wi-Fi 密码。
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+请输入登录密码，从 GNOME 密钥环迁移已保存的登录信息、密钥和 Wi-Fi 密码。以后登录时，Olo 会将它们解锁。
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+某个程序需要使用“{}”中的机密信息。请输入密码解锁密钥环。
+
+Only {} can sign in while a device is connected.
+有设备连接时，仅允许 {} 登录。
+
+Only an Olo session can start while a device is connected.
+有设备连接时，只能启动 Olo 会话。
+
+No one has signed in yet.
+尚无人登录。
+
+There’s no session named “{}”.
+没有名为“{}”的会话。
+
+There’s no account for “{}”.
+没有“{}”的账户。
+
+{} ended ({})
+{} 已结束（{}）
+
 Passwords unlocked without asking
 Passwords 已未经询问解锁
 

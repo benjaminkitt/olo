@@ -14493,6 +14493,72 @@ Passwords perdió la conexión. Olo volverá a pedirte aprobación.
 Passwords on this screen has no SSH keys shared with it.
 Passwords en esta pantalla no tiene claves SSH compartidas con ella.
 
+Synced {}
+Sincronizado {}
+
+some items left out
+se omitieron algunos elementos
+
+Redoing…
+Rehaciendo…
+
+Deleted “{}”.
+Se eliminó «{}».
+
+Passwords was reset
+Se restableció Passwords
+
+Opening {}
+Abriendo {}
+
+Keyring
+Depósito de claves
+
+Unlock Keyring
+Desbloquear el depósito de claves
+
+Authentication required
+Se necesita autenticación
+
+Unlock programs’ secrets
+Desbloquear secretos de programas
+
+Unlock at login
+Desbloquear al iniciar sesión
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Tu contraseña de inicio de sesión cambió. Escribe la contraseña anterior para desbloquear los secretos que guardan los programas.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Escribe tu contraseña de inicio de sesión para desbloquear los datos de acceso, las claves y las contraseñas de Wi-Fi guardados.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Escribe tu contraseña de inicio de sesión una vez. Cuando inicies sesión, Olo desbloqueará los datos de acceso, las claves y las contraseñas de Wi-Fi guardados.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Escribe tu contraseña de inicio de sesión para trasladar los datos de acceso, las claves y las contraseñas de Wi-Fi guardados en GNOME Keyring. Olo los desbloqueará cuando inicies sesión.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Un programa necesita los secretos de «{}». Escribe tu contraseña para desbloquear el depósito de claves.
+
+Only {} can sign in while a device is connected.
+Mientras haya un dispositivo conectado, solo {} puede iniciar sesión.
+
+Only an Olo session can start while a device is connected.
+Mientras haya un dispositivo conectado, solo puedes iniciar una sesión de Olo.
+
+No one has signed in yet.
+Nadie ha iniciado sesión todavía.
+
+There’s no session named “{}”.
+No hay ninguna sesión llamada «{}».
+
+There’s no account for “{}”.
+No hay ninguna cuenta para «{}».
+
+{} ended ({})
+{} terminó ({})
+
 Passwords unlocked without asking
 Passwords desbloqueado sin preguntar
 

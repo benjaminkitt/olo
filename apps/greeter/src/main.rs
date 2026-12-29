@@ -134,6 +134,30 @@ fn last_path() -> PathBuf {
     olo_xdg::state_dir().join("greeter.json")
 }
 
+/// The daemon can be an earlier version until the next boot. Translate
+/// its own refusals and leave unfamiliar replies and PAM's words intact.
+fn refusal(why: String) -> String {
+    if let Some(user) = why.strip_prefix("Only ").and_then(|s| s.strip_suffix(" can sign in while a device is connected.")) {
+        return olo_kit::tr!("Only {} can sign in while a device is connected.", user);
+    }
+    if let Some(session) = why.strip_prefix("there's no session called ") {
+        return olo_kit::tr!("There’s no session named “{}”.", session);
+    }
+    if let Some(user) = why.strip_suffix(" has no account") {
+        return olo_kit::tr!("There’s no account for “{}”.", user);
+    }
+    if let Some((program, status)) = why.strip_suffix(')').and_then(|s| s.split_once(" ended ("))
+        && matches!(program, "olo-login" | "olo-session")
+    {
+        return olo_kit::tr!("{} ended ({})", program, status);
+    }
+    match why.as_str() {
+        "Only Olo's session can start while a device is connected." => olo_kit::tr!("Only an Olo session can start while a device is connected.").into(),
+        "nobody is logged in yet" => olo_kit::tr!("No one has signed in yet.").into(),
+        _ => why,
+    }
+}
+
 /// The field is to take nothing while the keyboard's layout changes: a
 /// password is typed on one.
 struct Hold {
@@ -548,7 +572,12 @@ impl Greeter {
                     // (A lockout's notices are the reason by now. Any other
                     // notice is a banner, which doesn't say why.)
                     let said = self.said.take().filter(|(_, error)| *error);
-                    format!("{}\n{}", olo_kit::tr!("Can’t sign in"), said.map_or(reason, |(said, _)| said))
+                    let detail = match said {
+                        Some((said, _)) => said,
+                        None if reason == "the login was given up" => olo_kit::tr!("Cancelled").into(),
+                        None => reason.strip_prefix("the login couldn't start: ").unwrap_or(&reason).to_owned(),
+                    };
+                    format!("{}\n{detail}", olo_kit::tr!("Can’t sign in"))
                 };
                 self.begin_again(failure, wrong);
                 self.only_wrong = only_wrong;
@@ -583,11 +612,11 @@ impl Greeter {
             // (The person is signed in but the daemon refused the session.
             // That login can't be used again, and the field takes nothing
             // until another begins.)
-            Msg::Heard(Event::Error { reason, .. }) if self.entering => self.no_session(reason),
+            Msg::Heard(Event::Error { reason, .. }) if self.entering => self.no_session(refusal(reason)),
             // (The session the last greeter asked for didn't start. The
             // daemon tells this one, which it started in its place.)
-            Msg::Heard(Event::Error { cause: Some(cause), .. }) => self.failure = Some((format!("{}\n{cause}", olo_kit::tr!("The session couldn’t start")), false)),
-            Msg::Heard(Event::Error { reason, .. }) => self.failure = Some((reason, false)),
+            Msg::Heard(Event::Error { cause: Some(cause), .. }) => self.failure = Some((format!("{}\n{}", olo_kit::tr!("The session couldn’t start"), refusal(cause)), false)),
+            Msg::Heard(Event::Error { reason, .. }) => self.failure = Some((refusal(reason), false)),
             Msg::Heard(Event::Remote { device }) => {
                 // (What was typed is no business of whoever is there now, nor
                 // is what the last one was asked. Their login begins with the
@@ -1034,7 +1063,7 @@ impl View for Screen {
             move |g, bounds| {
                 let p = theme::palette();
                 style::fill_rect(g, bounds, style::c([r, gr, b, 255]));
-                let ink = style::c(p.desktop_text);
+                let ink = style::c(olo_theme::readable(p.desktop_text, [r, gr, b, 255], 4.5));
                 let x = bounds.center().x;
                 let y = bounds.top() + bounds.size.height * 0.22;
                 style::label(g, x, y, style::Align::Center, time.clone(), 72.0, style::ui_font(FontWeight::BOLD), ink);
@@ -1100,7 +1129,7 @@ impl Screen {
             if !several && let Some(u) = &user {
                 style::label(g, text_x, well.top() + px(16.0), style::Align::Left, u.full_name.clone(), 16.0, style::ui_font(FontWeight::BOLD), ink);
                 if u.full_name != u.name {
-                    style::label(g, text_x, well.top() + px(38.0), style::Align::Left, u.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p));
+                    style::label(g, text_x, well.top() + px(38.0), style::Align::Left, u.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::secondary_text(&p));
                 }
             }
         })
@@ -1161,7 +1190,7 @@ impl Screen {
         // (A password entered during the check goes on being checked.)
         let checking = self.shown.asking && self.sent() || self.shown.again == Again::Wait && self.kept(field, cx);
         let (note, question, error) = if checking { (olo_kit::tr!("Checking…").to_owned(), String::new(), false) } else { (self.shown.note.clone(), self.shown.question.clone(), self.shown.error) };
-        let color = if error { style::c(p.failure) } else { style::disabled_text(&p) };
+        let color = if error { style::c(olo_theme::readable(p.failure, p.panel_background, 4.5)) } else { style::secondary_text(&p) };
         let first = inset + PICTURE + inset + m::CONTROL_HEIGHT + inset + 4.0;
         // (Two texts have a row and a gap more than one. The question has its
         // room first, since nobody can go on without it.)
@@ -1211,9 +1240,9 @@ impl Screen {
         }
         let choosers = line_up(choosers, 0.0);
         let width = choosers.iter().map(MenuField::natural_width).fold(0.0, f32::max).min(PANEL.0);
-        let mut choosers: Vec<Element> = choosers.into_iter().map(|c| c.on_desktop().width(width).into_element()).collect();
+        let mut choosers: Vec<Element> = choosers.into_iter().map(|c| c.on_desktop_color(self.desktop).width(width).into_element()).collect();
         if let [only] = layouts.as_slice() {
-            choosers.push(keyboard_name(only.clone()));
+            choosers.push(keyboard_name(only.clone(), self.desktop));
         }
         // (The panel stands where it did with the session alone under it: a
         // keyboard's row comes after a refused password, and nothing over
@@ -1229,10 +1258,11 @@ impl Screen {
 }
 
 /// The one keyboard layout there is, said: there is nothing to choose.
-fn keyboard_name(name: SharedString) -> Element {
+fn keyboard_name(name: SharedString, [r, g, b]: [u8; 3]) -> Element {
     let said = olo_kit::tr!("Keyboard: {}", name);
+    let ground = [r, g, b, 255];
     canvas(move |g, b| {
-        let ink = style::c(theme::palette().desktop_text);
+        let ink = style::c(olo_theme::readable(theme::palette().desktop_text, ground, 4.5));
         let at = style::label_fit(g, b.center().x, b.center().y, style::Align::Center, said.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, b.size.width);
         g.agent(olo_kit::agent::Node::label(said.clone(), at));
     })
@@ -1695,7 +1725,13 @@ fn only_a_wrong_password_is_called_one() {
 fn a_session_that_didnt_start_is_said_till_the_person_types() {
     test_language::in_language("de", || {
         let (reason, cause) = ("the session couldn't start: olo-session: not there", "olo-session: not there");
-        for (cause, says) in [(Some(cause.to_owned()), format!("Sitzung konnte nicht gestartet werden\n{cause}")), (None, reason.to_owned())] {
+        for (reason, cause, says) in [
+            (reason, Some(cause.to_owned()), format!("Sitzung konnte nicht gestartet werden\n{cause}")),
+            (reason, None, reason.to_owned()),
+            ("Save has no account", Some("Save has no account".into()), "Sitzung konnte nicht gestartet werden\nFür „Save“ gibt es kein Konto.".into()),
+            ("Only Save can sign in while a device is connected.", None, "Solange ein Gerät verbunden ist, kann sich nur Save anmelden.".into()),
+            ("there's no session called Save", None, "Es gibt keine Sitzung mit dem Namen „Save“.".into()),
+        ] {
             let (mut greeter, daemon) = at_the_login_screen();
             greeter.heard(Msg::Heard(Event::Error { login: None, reason: reason.into(), cause }));
             greeter.heard(prompt(PromptKind::Info, "Willkommen bei Olo"));

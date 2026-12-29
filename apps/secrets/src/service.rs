@@ -846,19 +846,20 @@ impl PromptObj {
                     ids.dedup();
                     ids.into_iter().filter_map(|id| store.collection(id).map(|c| c.label.clone())).collect()
                 };
+                use olo_kit_base::en;
                 let props = olo_system::keyring_prompt::Props {
-                    title: "Unlock Keyring".into(),
-                    message: "Authentication required".into(),
-                    description: format!("A program wants the secrets in “{}”, which is locked. Type your password to unlock it.", names.join("”, “")),
-                    continue_label: "Unlock".into(),
-                    cancel_label: "Cancel".into(),
+                    title: en!("Unlock Keyring").into(),
+                    message: en!("Authentication required").into(),
+                    description: en!("A program needs the secrets in “{}”. Type your password to unlock the keyring.", names.join("”, “")),
+                    continue_label: en!("Unlock").into(),
+                    cancel_label: en!("Cancel").into(),
                     ..Default::default()
                 };
                 let user = state.user.clone();
                 // (Tests check against a password of their own, never the
                 // account's.)
                 let test = std::env::var("OLO_SECRETS_TEST_PASSWORD").ok();
-                let wrong = "The password was wrong";
+                let wrong = en!("Incorrect password");
                 let right = |p: &str| match &test {
                     Some(t) if p == t => Ok(()),
                     Some(_) => Err(wrong.to_owned()),

@@ -1619,8 +1619,8 @@ impl Passwords {
     }
 
     /// Says `text` in the status line for a few seconds.
-    fn flash(&mut self, text: impl Into<String>) {
-        self.status.say(text.into(), STATUS_FOR);
+    fn flash(&mut self, text: impl Into<SharedString>) {
+        self.status.say(text, STATUS_FOR);
     }
 
     fn save_settings(&self) {
@@ -2623,7 +2623,7 @@ impl Passwords {
     pub fn open_website(&mut self) {
         let Some(url) = self.selected.as_ref().and_then(|s| self.overview(s)).and_then(|o| o.websites.first()).map(|w| w.url.clone()) else { return };
         open_url(&url);
-        self.flash(format!("Opening {}", host(&url).unwrap_or(url)));
+        self.flash(olo_kit::tr!("Opening {}", host(&url).unwrap_or(url)));
         self.changed();
     }
 
@@ -2750,7 +2750,7 @@ impl Passwords {
 
     /// Says what was done, unless the status line has just said that it took
     /// the item a draft was open on.
-    fn done(&mut self, text: impl Into<String>) {
+    fn done(&mut self, text: impl Into<SharedString>) {
         let took = self.editor.as_ref().and_then(|e| e.gone.as_ref()).is_some_and(|g| self.status.says(&deleted_elsewhere(&g.title)));
         if !took {
             self.flash(text);
@@ -3221,7 +3221,7 @@ impl Passwords {
                     if e.title.trim().is_empty() && !name.is_empty() {
                         e.change(|e| e.title = name);
                     }
-                    self.flash(olo_kit::words::tr("Imported the key."));
+                    self.flash("Imported the key.");
                     Ok(key)
                 }
                 Err(sshkey::Refused::Passphrase { wrong }) => {
@@ -3880,7 +3880,7 @@ impl Passwords {
                     self.show_saved(id, added);
                 }
                 if !told {
-                    self.flash(format!("Saved “{title}”."));
+                    self.flash(olo_kit::tr!("Saved “{}”.", title));
                 }
                 self.settle_import();
                 if next {
@@ -3974,7 +3974,7 @@ impl Passwords {
                 }
                 let row = self.visible().iter().position(|i| i.id == item);
                 if let Some(i) = self.items.iter().find(|i| i.id == item) {
-                    self.flash(format!("Deleted “{}”.", i.title));
+                    self.flash(olo_kit::tr!("Deleted “{}”.", i.title));
                 }
                 self.items.retain(|i| i.id != item);
                 self.details.remove(&item);

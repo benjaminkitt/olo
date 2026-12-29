@@ -14493,6 +14493,72 @@ Passwords a perdu la connexion. Olo vous demandera de nouveau votre accord.
 Passwords on this screen has no SSH keys shared with it.
 Passwords sur cet écran n’a aucune clé SSH partagée avec lui.
 
+Synced {}
+Synchronisé {}
+
+some items left out
+certains éléments ont été ignorés
+
+Redoing…
+Rétablissement…
+
+Deleted “{}”.
+« {} » supprimé.
+
+Passwords was reset
+Passwords a été réinitialisé
+
+Opening {}
+Ouverture de {}
+
+Keyring
+Trousseau
+
+Unlock Keyring
+Déverrouiller le trousseau
+
+Authentication required
+Authentification requise
+
+Unlock programs’ secrets
+Déverrouiller les secrets des programmes
+
+Unlock at login
+Déverrouiller à la connexion
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Votre mot de passe de connexion a changé. Saisissez l’ancien pour déverrouiller les secrets des programmes.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Saisissez votre mot de passe de connexion pour déverrouiller les identifiants, les clés et les mots de passe Wi-Fi enregistrés.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Saisissez une fois votre mot de passe de connexion. À chaque connexion, Olo déverrouillera les identifiants, les clés et les mots de passe Wi-Fi enregistrés.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Saisissez votre mot de passe de connexion pour transférer les identifiants, les clés et les mots de passe Wi-Fi enregistrés dans le trousseau GNOME. Olo les déverrouillera à chaque connexion.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Un programme a besoin des secrets de « {} ». Saisissez votre mot de passe pour déverrouiller le trousseau.
+
+Only {} can sign in while a device is connected.
+Tant qu’un appareil est connecté, seul le compte {} peut se connecter.
+
+Only an Olo session can start while a device is connected.
+Tant qu’un appareil est connecté, seule une session Olo peut démarrer.
+
+No one has signed in yet.
+Personne ne s’est encore connecté.
+
+There’s no session named “{}”.
+Aucune session ne s’appelle « {} ».
+
+There’s no account for “{}”.
+Il n’y a pas de compte pour « {} ».
+
+{} ended ({})
+{} s’est arrêté ({})
+
 Passwords unlocked without asking
 Passwords déverrouillé sans demander
 

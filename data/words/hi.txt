@@ -14493,6 +14493,72 @@ Passwords का कनेक्शन टूट गया। Olo अब फि�
 Passwords on this screen has no SSH keys shared with it.
 इस स्क्रीन के Passwords में इसके साथ साझा की गई कोई SSH कुंजी नहीं है।
 
+Synced {}
+{} सिंक किया गया
+
+some items left out
+कुछ आइटम छोड़ दिए गए
+
+Redoing…
+बदलाव फिर से किया जा रहा है…
+
+Deleted “{}”.
+“{}” मिटा दिया गया।
+
+Passwords was reset
+Passwords रीसेट हो गया
+
+Opening {}
+{} खुल रहा है
+
+Keyring
+कीरिंग
+
+Unlock Keyring
+कीरिंग का लॉक खोलें
+
+Authentication required
+प्रमाणीकरण ज़रूरी है
+
+Unlock programs’ secrets
+प्रोग्राम की गोपनीय जानकारी का लॉक खोलें
+
+Unlock at login
+लॉगिन करते समय लॉक खोलें
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+आपका लॉगिन पासवर्ड बदल गया है। प्रोग्राम की गोपनीय जानकारी का लॉक खोलने के लिए अपना पिछला पासवर्ड लिखें।
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+सहेजे गए लॉगिन, कुंजियों और वाई-फ़ाई पासवर्ड का लॉक खोलने के लिए अपना लॉगिन पासवर्ड लिखें।
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+अपना लॉगिन पासवर्ड एक बार लिखें। इसके बाद हर बार लॉगिन करने पर Olo सहेजे गए लॉगिन, कुंजियों और वाई-फ़ाई पासवर्ड का लॉक खोल देगा।
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+GNOME Keyring से सहेजे गए लॉगिन, कुंजियाँ और वाई-फ़ाई पासवर्ड लाने के लिए अपना लॉगिन पासवर्ड लिखें। लॉगिन करने पर Olo इनका लॉक खोल देगा।
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+एक प्रोग्राम को “{}” में रखी गोपनीय जानकारी चाहिए। कीरिंग का लॉक खोलने के लिए अपना पासवर्ड लिखें।
+
+Only {} can sign in while a device is connected.
+डिवाइस कनेक्ट होने पर सिर्फ़ {} लॉगिन कर सकते हैं।
+
+Only an Olo session can start while a device is connected.
+डिवाइस कनेक्ट होने पर सिर्फ़ Olo का सत्र शुरू हो सकता है।
+
+No one has signed in yet.
+अभी तक किसी ने लॉगिन नहीं किया है।
+
+There’s no session named “{}”.
+“{}” नाम का कोई सत्र नहीं है।
+
+There’s no account for “{}”.
+“{}” के लिए कोई खाता नहीं है।
+
+{} ended ({})
+{} बंद हो गया ({})
+
 Passwords unlocked without asking
 Passwords बिना पूछे अनलॉक हुआ
 

@@ -42,6 +42,7 @@ fn folder(prefix: &str, limit: usize) -> tempfile::TempDir {
 struct Notifications {
     bodies: Mutex<mpsc::Sender<String>>,
     early_unlock: Option<std::path::PathBuf>,
+    owner: Mutex<Option<String>>,
 }
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
@@ -57,8 +58,10 @@ impl Notifications {
         _actions: Vec<String>,
         _hints: HashMap<String, OwnedValue>,
         _timeout: i32,
+        #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
     ) -> u32 {
+        *self.owner.lock().unwrap() = Some(header.sender().unwrap().to_string());
         if let Some(key) = &self.early_unlock {
             std::fs::write(key, [7u8; 32]).unwrap();
             Self::action_invoked(&emitter, 1, "unlock").await.unwrap();
@@ -72,8 +75,10 @@ impl Notifications {
     #[zbus(signal)]
     async fn action_invoked(emitter: &zbus::object_server::SignalEmitter<'_>, id: u32, key: &str) -> zbus::Result<()>;
 
-    fn close_notification(&self, id: u32) {
-        let _ = self.bodies.lock().unwrap().send(format!("closed {id}"));
+    fn close_notification(&self, id: u32, #[zbus(header)] header: zbus::message::Header<'_>) {
+        let owner = self.owner.lock().unwrap().take();
+        let action = if owner.as_deref() == Some(header.sender().unwrap().as_str()) { "closed" } else { "not the owner of" };
+        let _ = self.bodies.lock().unwrap().send(format!("{action} {id}"));
     }
 }
 
@@ -103,8 +108,13 @@ fn a_prompt_that_can_t_be_shown_is_said_in_plain_words() {
     std::thread::spawn(move || zbus::block_on(bus.run()));
     let connect = || Builder::address(address.as_str()).unwrap().method_timeout(HANG_GUARD);
     let (tx, bodies) = mpsc::channel();
-    let _notifications =
-        connect().name("org.freedesktop.Notifications").unwrap().serve_at("/org/freedesktop/Notifications", Notifications { bodies: Mutex::new(tx), early_unlock: None }).unwrap().build().unwrap();
+    let _notifications = connect()
+        .name("org.freedesktop.Notifications")
+        .unwrap()
+        .serve_at("/org/freedesktop/Notifications", Notifications { bodies: Mutex::new(tx), early_unlock: None, owner: Mutex::default() })
+        .unwrap()
+        .build()
+        .unwrap();
     let conn: Connection = connect().build().unwrap();
 
     // A new session keyring: no key of this account's is found or left.
@@ -149,9 +159,8 @@ fn a_prompt_that_can_t_be_shown_is_said_in_plain_words() {
     assert_eq!(status(&run), "the secrets stay locked: the login password wasn't given");
 }
 
-#[test]
-fn unlock_clicked_before_notify_returns_retries_the_locked_store() {
-    let dir = folder("early-unlock-", 90);
+fn locked_store(early_unlock: bool, remove_program: bool, check: impl FnOnce(&Path, &Running, mpsc::Receiver<String>)) {
+    let dir = folder("locked-", 90);
     let run = dir.path().join("run");
     std::fs::create_dir(&run).unwrap();
     let address = format!("unix:path={}", dir.path().join("bus").display());
@@ -164,13 +173,17 @@ fn unlock_clicked_before_notify_returns_retries_the_locked_store() {
         .unwrap()
         .name("org.freedesktop.Notifications")
         .unwrap()
-        .serve_at("/org/freedesktop/Notifications", Notifications { bodies: Mutex::new(tx), early_unlock: Some(key.clone()) })
+        .serve_at("/org/freedesktop/Notifications", Notifications { bodies: Mutex::new(tx), early_unlock: early_unlock.then(|| key.clone()), owner: Mutex::default() })
         .unwrap()
         .build()
         .unwrap();
-    // The key file is complete only when the notification is shown.
-    let _secrets = Running(
-        Command::new(env!("CARGO_BIN_EXE_olo-secrets"))
+    let private = dir.path().join("olo-secrets");
+    let program = Path::new(env!("CARGO_BIN_EXE_olo-secrets"));
+    if remove_program {
+        std::fs::copy(program, &private).unwrap();
+    }
+    let secrets = Running(
+        Command::new(if remove_program { &private } else { program })
             .env_clear()
             .env("HOME", dir.path())
             .env("XDG_RUNTIME_DIR", &run)
@@ -183,7 +196,32 @@ fn unlock_clicked_before_notify_returns_retries_the_locked_store() {
             .spawn()
             .unwrap(),
     );
-    notes.recv_timeout(Duration::from_secs(10)).expect("no locked notice");
-    assert_eq!(notes.recv_timeout(Duration::from_secs(5)).as_deref(), Ok("closed 1"), "Unlock was lost");
-    assert!(dir.path().join("secrets.store").is_file());
+    if remove_program {
+        std::fs::remove_file(private).unwrap();
+    }
+    check(dir.path(), &secrets, notes);
+}
+
+#[test]
+fn unlock_clicked_before_notify_returns_retries_the_locked_store() {
+    locked_store(true, false, |dir, _, notes| {
+        // The key file is complete only when the notification is shown.
+        notes.recv_timeout(Duration::from_secs(10)).expect("no locked notice");
+        assert_eq!(notes.recv_timeout(Duration::from_secs(5)).as_deref(), Ok("closed 1"), "Unlock was lost");
+        assert!(dir.join("secrets.store").is_file());
+    });
+}
+
+#[test]
+fn the_locked_notice_is_withdrawn_by_its_sender_before_an_upgrade() {
+    for missing in [false, true] {
+        locked_store(false, missing, |_, secrets, notes| {
+            let next = || notes.recv_timeout(HANG_GUARD).expect("no notification");
+            let locked = next();
+            // SAFETY: the test's child is still held and cannot have been reaped.
+            assert_eq!(unsafe { libc::kill(secrets.0.id() as i32, libc::SIGURG) }, 0);
+            assert_eq!(next(), "closed 1", "the old Unlock button survived the upgrade");
+            assert_eq!(next(), locked, "the locked store lost its Unlock button (missing program = {missing})");
+        });
+    }
 }

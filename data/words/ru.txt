@@ -14647,6 +14647,72 @@ Passwords потерял соединение. Olo снова будет зап�
 Passwords on this screen has no SSH keys shared with it.
 У Passwords на этом экране нет общих с ним ключей SSH.
 
+Synced {}
+Синхронизировано {}
+
+some items left out
+некоторые элементы пропущены
+
+Redoing…
+Повтор действия…
+
+Deleted “{}”.
+«{}» удалён.
+
+Passwords was reset
+Программа Passwords сброшена
+
+Opening {}
+Открывается {}
+
+Keyring
+Связка ключей
+
+Unlock Keyring
+Разблокировать связку ключей
+
+Authentication required
+Требуется аутентификация
+
+Unlock programs’ secrets
+Разблокировать секреты программ
+
+Unlock at login
+Разблокировать при входе
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Пароль для входа изменился. Введите прежний пароль, чтобы разблокировать сохранённые программами секреты.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Введите пароль для входа, чтобы разблокировать сохранённые данные для входа, ключи и пароли Wi-Fi.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Один раз введите пароль для входа. Теперь при каждом входе Olo будет разблокировать сохранённые данные для входа, ключи и пароли Wi-Fi.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Введите пароль для входа, чтобы перенести сохранённые данные для входа, ключи и пароли Wi-Fi из связки ключей GNOME. Olo будет разблокировать их при входе.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Программе нужны секреты из «{}». Введите пароль, чтобы разблокировать связку ключей.
+
+Only {} can sign in while a device is connected.
+Пока подключено устройство, войти может только {}.
+
+Only an Olo session can start while a device is connected.
+Пока подключено устройство, можно запустить только сеанс Olo.
+
+No one has signed in yet.
+Ещё никто не вошёл в систему.
+
+There’s no session named “{}”.
+Сеанса с именем «{}» нет.
+
+There’s no account for “{}”.
+Нет учётной записи для «{}».
+
+{} ended ({})
+{} завершил работу ({})
+
 Passwords unlocked without asking
 Passwords разблокирован без запроса
 

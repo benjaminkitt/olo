@@ -180,6 +180,31 @@ fn stored(a: &Passwords, id: &str) -> (String, String) {
     (item.field("password").unwrap().value.clone(), item.notes.clone())
 }
 
+#[test]
+fn saving_and_sync_results_use_the_language_of_the_window() {
+    const NAME: &str = "draft_test::saving_and_sync_results_use_the_language_of_the_window";
+    let Some(main) = start_own(NAME, [1000, 700]) else { return };
+    let id = new_login(&main, "bank", "first");
+    let held = Held::new();
+    olo_kit::words::set("de");
+    {
+        let mut a = app();
+        edit(&mut a, &id, |e| e.notes = "kept".into());
+        a.save_editor();
+    }
+    assert_eq!(status(&app()), "Wird gesichert …");
+    held.go_on(&main, "it saved", |a| a.editor.is_none());
+    assert_eq!(status(&app()), "„bank“ gesichert.");
+    let problems = vec![sync::Problem::error("work", None, "offline")];
+    {
+        let mut a = app();
+        a.apply_reply(Reply::Sync(SyncState::Done { at: chrono::Utc::now(), received: 0, sent: 0, problems, pending: 2 }));
+        a.changed();
+    }
+    let result = said(&main, "Synchronisiert · gerade eben · 2 zu senden · 1 Problem");
+    assert_eq!(result.len(), 1, "the status bar didn't say when it synced and what failed");
+}
+
 /// (Fault: Save wrote the item as it was when its editor opened over what a
 /// browser, `op` or a sync had saved in it since, and so did Undo after it:
 /// a password changed on a site was lost.)

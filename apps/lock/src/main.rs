@@ -1033,7 +1033,7 @@ impl View for Screen {
                 // clearly locked but still the person's.
                 let dimmed = olo_theme::mix([r, g, b, 255], [p.scrim[0], p.scrim[1], p.scrim[2], 255], 0.55);
                 style::fill_rect(g2, bounds, style::c(dimmed));
-                let ink = style::c(p.desktop_text);
+                let ink = style::c(olo_theme::readable(p.desktop_text, dimmed, 4.5));
                 let x = bounds.center().x;
                 let y = bounds.top() + bounds.size.height * 0.22;
                 style::label(g2, x, y, style::Align::Center, time.clone(), 72.0, style::ui_font(FontWeight::BOLD), ink);
@@ -1102,7 +1102,7 @@ impl Screen {
             style::label(g, text_x, icon.top() + px(16.0), style::Align::Left, name.clone(), 16.0, style::ui_font(FontWeight::BOLD), ink);
             let mut y = icon.top() + px(38.0);
             if name != user {
-                style::label(g, text_x, y, style::Align::Left, user.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(&p));
+                style::label(g, text_x, y, style::Align::Left, user.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::secondary_text(&p));
                 y += px(18.0);
             }
             style::label(g, text_x, y, style::Align::Left, olo_kit::tr!("This computer is locked."), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
@@ -1113,7 +1113,7 @@ impl Screen {
         let field = div().absolute().left(px(inset)).right(px(inset)).top(px(inset + 64.0 + inset)).h(px(m::CONTROL_HEIGHT)).child(TextControl::new(cx, &self.field));
         // Grow down from the field, leaving a margin at the screen edge.
         let p = theme::palette();
-        let color = if error { style::c(p.failure) } else { style::disabled_text(&p) };
+        let color = if error { style::c(olo_theme::readable(p.failure, p.panel_background, 4.5)) } else { style::secondary_text(&p) };
         let remote = self.shown.line.clone();
         let below = if remote.is_some() { olo_kit::REMOTE_LINE_GAP + olo_kit::REMOTE_LINE_HEIGHT } else { 0.0 };
         let room = (f32::from(cx.viewport_size().height) - PANEL.1) / 2.0 - BELOW_CENTRE - inset - below;

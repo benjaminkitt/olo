@@ -4803,6 +4803,28 @@ Passwords keeps your items on this computer, encrypted, and can keep them in ste
 Passwords keeps your items on this computer, encrypted, and can keep them in step with your 1Password accounts both ways. To sync, turn on Settings ▸ Developer ▸ Integrate with other apps in 1Password, then name the accounts.
 Passwords lost its connection. Olo will ask for approval again.
 Passwords on this screen has no SSH keys shared with it.
+Synced {}
+some items left out
+Redoing…
+Deleted “{}”.
+Passwords was reset
+Opening {}
+Keyring
+Unlock Keyring
+Authentication required
+Unlock programs’ secrets
+Unlock at login
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Only {} can sign in while a device is connected.
+Only an Olo session can start while a device is connected.
+No one has signed in yet.
+There’s no session named “{}”.
+There’s no account for “{}”.
+{} ended ({})
 Passwords unlocked without asking
 Passwords: Clipboard
 Passwords: Command line

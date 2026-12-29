@@ -5499,9 +5499,10 @@ it.
   This leaves 6 pt clear when the menu opens. See Camera's Timer
   and the Speed field in the Controls example. `parted([1])` draws a line
   before that choice, for groups that need no heading.
-  `on_desktop()` is for a field that stands on the desktop and not on a
-  panel, as the login screen's do: its label takes the ink of the words
-  there. `opens_below()` hangs
+  Use `on_desktop()` for a field whose label sits on the desktop.
+  On a solid background, pass its colour to
+  `on_desktop_color([r, g, b])` as Greeter does. The field checks
+  the label’s contrast against that colour. `opens_below()` hangs
   the menu under the field instead, as a menu button's hangs, at least
   as wide as the field, its current choice checked and lit
   (`menu::popup_hung`): for a field in a head row or a tool bar, and

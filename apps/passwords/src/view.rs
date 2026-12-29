@@ -740,7 +740,7 @@ impl MainView {
         // right (a click shows a problem in full, or the changes waiting).
         let left: SharedString = match a.status.text() {
             Some(s) => s.clone(),
-            None if a.loading => "Opening…".into(),
+            None if a.loading => words::tr("Opening…").into(),
             None => {
                 let n = a.visible().len() as u64;
                 let mut said = if a.search.trim().is_empty() { words::count(n, "1 item", "{n} items") } else { words::count(n, "1 item found", "{n} items found") };
@@ -763,14 +763,16 @@ impl MainView {
             }
             (_, Some(SyncState::Done { at, problems, pending, .. })) => {
                 let failed = problems.iter().filter(|p| !p.note).count();
-                let mut text = format!("Synced {}", sync_ago(*at));
+                let mut text = olo_kit::tr!("Synced {}", sync_ago(*at));
                 if *pending > 0 {
                     text += &format!(" · {}", olo_kit::tr!("{} to send", pending));
                 }
                 if failed > 0 {
-                    text += &if failed == 1 { " · 1 problem".to_string() } else { format!(" · {failed} problems") };
+                    text += " · ";
+                    text += &words::count(failed as u64, "1 problem", "{n} problems");
                 } else if !problems.is_empty() {
-                    text += " · some items left out";
+                    text += " · ";
+                    text += words::tr("some items left out");
                 }
                 let more = (!problems.is_empty()).then(|| More::Problems(problems.clone()));
                 Some((text, failed > 0, more))

@@ -14493,6 +14493,72 @@ Passwords heeft de verbinding verloren. Olo vraagt weer om toestemming.
 Passwords on this screen has no SSH keys shared with it.
 Passwords op dit scherm heeft geen SSH-sleutels die ermee gedeeld zijn.
 
+Synced {}
+Gesynchroniseerd · {}
+
+some items left out
+enkele onderdelen overgeslagen
+
+Redoing…
+Opnieuw uitvoeren…
+
+Deleted “{}”.
+‘{}’ verwijderd.
+
+Passwords was reset
+Passwords is opnieuw ingesteld
+
+Opening {}
+{} openen
+
+Keyring
+Sleutelbos
+
+Unlock Keyring
+Sleutelbos ontgrendelen
+
+Authentication required
+Verificatie vereist
+
+Unlock programs’ secrets
+Programmageheimen ontgrendelen
+
+Unlock at login
+Bij aanmelden ontgrendelen
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Uw aanmeldwachtwoord is gewijzigd. Voer uw vorige wachtwoord in om de geheimen van programma’s te ontgrendelen.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Voer uw aanmeldwachtwoord in om opgeslagen aanmeldgegevens, sleutels en wifiwachtwoorden te ontgrendelen.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Voer eenmalig uw aanmeldwachtwoord in. Voortaan ontgrendelt Olo bij het aanmelden uw opgeslagen aanmeldgegevens, sleutels en wifiwachtwoorden.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Voer uw aanmeldwachtwoord in om opgeslagen aanmeldgegevens, sleutels en wifiwachtwoorden uit de GNOME-sleutelbos over te zetten. Olo ontgrendelt ze bij het aanmelden.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Een programma heeft de geheimen in ‘{}’ nodig. Voer uw wachtwoord in om de sleutelbos te ontgrendelen.
+
+Only {} can sign in while a device is connected.
+Zolang er een apparaat is verbonden, kan alleen {} zich aanmelden.
+
+Only an Olo session can start while a device is connected.
+Zolang er een apparaat is verbonden, kunt u alleen een Olo-sessie starten.
+
+No one has signed in yet.
+Er is nog niemand aangemeld.
+
+There’s no session named “{}”.
+Er is geen sessie met de naam ‘{}’.
+
+There’s no account for “{}”.
+Er is geen account voor ‘{}’.
+
+{} ended ({})
+{} is gestopt ({})
+
 Passwords unlocked without asking
 Passwords ontgrendeld zonder te vragen
 

@@ -14416,6 +14416,72 @@ Passwords 연결이 끊어졌습니다. 이제 Olo가 다시 승인을 요청합
 Passwords on this screen has no SSH keys shared with it.
 이 화면의 Passwords에는 공유된 SSH 키가 없습니다.
 
+Synced {}
+{} 동기화됨
+
+some items left out
+일부 항목 제외됨
+
+Redoing…
+다시 실행 중…
+
+Deleted “{}”.
+‘{}’을(를) 삭제했습니다.
+
+Passwords was reset
+Passwords를 초기화했습니다
+
+Opening {}
+{} 여는 중
+
+Keyring
+키 모음
+
+Unlock Keyring
+키 모음 잠금 해제
+
+Authentication required
+인증 필요
+
+Unlock programs’ secrets
+프로그램의 비밀 정보 잠금 해제
+
+Unlock at login
+로그인할 때 잠금 해제
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+로그인 암호가 변경되었습니다. 프로그램에서 저장한 비밀 정보의 잠금을 해제하려면 이전 암호를 입력하세요.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+저장된 로그인 정보, 키, Wi-Fi 암호의 잠금을 해제하려면 로그인 암호를 입력하세요.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+로그인 암호를 한 번 입력하세요. 앞으로는 로그인할 때 Olo가 저장된 로그인 정보, 키, Wi-Fi 암호의 잠금을 해제합니다.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+GNOME 키 모음에서 저장된 로그인 정보, 키, Wi-Fi 암호를 가져오려면 로그인 암호를 입력하세요. 로그인할 때 Olo가 잠금을 해제합니다.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+프로그램에 ‘{}’에 저장된 비밀 정보가 필요합니다. 키 모음의 잠금을 해제하려면 암호를 입력하세요.
+
+Only {} can sign in while a device is connected.
+기기가 연결된 동안에는 {} 계정으로만 로그인할 수 있습니다.
+
+Only an Olo session can start while a device is connected.
+기기가 연결된 동안에는 Olo 세션만 시작할 수 있습니다.
+
+No one has signed in yet.
+아직 로그인한 사용자가 없습니다.
+
+There’s no session named “{}”.
+‘{}’ 세션이 없습니다.
+
+There’s no account for “{}”.
+‘{}’에 해당하는 계정이 없습니다.
+
+{} ended ({})
+{} 종료됨({})
+
 Passwords unlocked without asking
 묻지 않고 Passwords 잠금을 해제했습니다
 

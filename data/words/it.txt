@@ -14493,6 +14493,72 @@ Passwords ha perso la connessione. Olo ti chiederà di nuovo l’autorizzazione.
 Passwords on this screen has no SSH keys shared with it.
 Passwords su questo schermo non ha chiavi SSH condivise con esso.
 
+Synced {}
+Sincronizzato {}
+
+some items left out
+alcuni elementi esclusi
+
+Redoing…
+Ripristino…
+
+Deleted “{}”.
+“{}” eliminato.
+
+Passwords was reset
+Passwords è stato reimpostato
+
+Opening {}
+Apertura di {}
+
+Keyring
+Portachiavi
+
+Unlock Keyring
+Sblocca portachiavi
+
+Authentication required
+Autenticazione richiesta
+
+Unlock programs’ secrets
+Sblocca i segreti dei programmi
+
+Unlock at login
+Sblocca all’accesso
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+La password di accesso è cambiata. Inserisci quella precedente per sbloccare i segreti dei programmi.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Inserisci la password di accesso per sbloccare le credenziali, le chiavi e le password Wi-Fi salvate.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Inserisci la password di accesso una volta. A ogni accesso Olo sbloccherà le credenziali, le chiavi e le password Wi-Fi salvate.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Inserisci la password di accesso per trasferire le credenziali, le chiavi e le password Wi-Fi salvate nel portachiavi di GNOME. Olo le sbloccherà a ogni accesso.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Un programma richiede i segreti di “{}”. Inserisci la password per sbloccare il portachiavi.
+
+Only {} can sign in while a device is connected.
+Finché un dispositivo è connesso, solo {} può accedere.
+
+Only an Olo session can start while a device is connected.
+Finché un dispositivo è connesso, puoi avviare solo una sessione Olo.
+
+No one has signed in yet.
+Nessuno ha ancora effettuato l’accesso.
+
+There’s no session named “{}”.
+Non esiste una sessione chiamata “{}”.
+
+There’s no account for “{}”.
+Non esiste un account per “{}”.
+
+{} ended ({})
+{} si è chiuso ({})
+
 Passwords unlocked without asking
 Passwords sbloccato senza chiedere
 

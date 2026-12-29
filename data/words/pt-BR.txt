@@ -14493,6 +14493,72 @@ O Passwords perdeu a conexão. Olo voltará a pedir sua aprovação.
 Passwords on this screen has no SSH keys shared with it.
 O Passwords nesta tela não tem chaves SSH compartilhadas com ela.
 
+Synced {}
+Sincronizado {}
+
+some items left out
+alguns itens foram ignorados
+
+Redoing…
+Refazendo…
+
+Deleted “{}”.
+“{}” foi excluído.
+
+Passwords was reset
+O Passwords foi redefinido
+
+Opening {}
+Abrindo {}
+
+Keyring
+Chaveiro
+
+Unlock Keyring
+Desbloquear chaveiro
+
+Authentication required
+Autenticação necessária
+
+Unlock programs’ secrets
+Desbloquear segredos dos programas
+
+Unlock at login
+Desbloquear ao entrar
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+Sua senha de acesso mudou. Digite a senha anterior para desbloquear os segredos dos programas.
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+Digite sua senha de acesso para desbloquear os dados de login, as chaves e as senhas de Wi-Fi salvos.
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+Digite sua senha de acesso uma vez. A partir de agora, o Olo desbloqueará os dados de login, as chaves e as senhas de Wi-Fi salvos quando você entrar.
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+Digite sua senha de acesso para transferir os dados de login, as chaves e as senhas de Wi-Fi salvos no chaveiro do GNOME. O Olo vai desbloqueá-los quando você entrar.
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+Um programa precisa dos segredos em “{}”. Digite sua senha para desbloquear o chaveiro.
+
+Only {} can sign in while a device is connected.
+Enquanto houver um dispositivo conectado, só {} poderá entrar.
+
+Only an Olo session can start while a device is connected.
+Enquanto houver um dispositivo conectado, só será possível iniciar uma sessão do Olo.
+
+No one has signed in yet.
+Ninguém entrou ainda.
+
+There’s no session named “{}”.
+Não há nenhuma sessão chamada “{}”.
+
+There’s no account for “{}”.
+Não há conta para “{}”.
+
+{} ended ({})
+{} foi encerrado ({})
+
 Passwords unlocked without asking
 Passwords desbloqueado sem perguntar
 

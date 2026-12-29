@@ -14416,6 +14416,72 @@ Passwordsの接続が切れました。今後は Olo が再び承認を求めま
 Passwords on this screen has no SSH keys shared with it.
 この画面のPasswordsには、共有されたSSH鍵がありません。
 
+Synced {}
+{}に同期
+
+some items left out
+一部の項目を除外
+
+Redoing…
+やり直し中…
+
+Deleted “{}”.
+「{}」を削除しました。
+
+Passwords was reset
+Passwords をリセットしました
+
+Opening {}
+{} を開いています
+
+Keyring
+キーリング
+
+Unlock Keyring
+キーリングのロックを解除
+
+Authentication required
+認証が必要です
+
+Unlock programs’ secrets
+プログラムの秘密情報のロックを解除
+
+Unlock at login
+ログイン時にロックを解除
+
+Your login password changed. Type your previous password to unlock the secrets programs keep.
+ログインパスワードが変わりました。以前のパスワードを入力して、プログラムが保存した秘密情報のロックを解除してください。
+
+Type your login password to unlock saved sign-ins, keys and Wi-Fi passwords.
+保存したログイン情報、鍵、Wi-Fi パスワードのロックを解除するには、ログインパスワードを入力してください。
+
+Type your login password once. Olo will unlock saved sign-ins, keys and Wi-Fi passwords when you log in.
+ログインパスワードを一度入力してください。今後はログイン時に Olo が保存済みのログイン情報、鍵、Wi-Fi パスワードのロックを解除します。
+
+Type your login password to move saved sign-ins, keys and Wi-Fi passwords from GNOME Keyring. Olo will unlock them when you log in.
+GNOME キーリングから保存済みのログイン情報、鍵、Wi-Fi パスワードを移すには、ログインパスワードを入力してください。今後はログイン時に Olo がロックを解除します。
+
+A program needs the secrets in “{}”. Type your password to unlock the keyring.
+プログラムが「{}」の秘密情報を必要としています。パスワードを入力してキーリングのロックを解除してください。
+
+Only {} can sign in while a device is connected.
+デバイスの接続中は {} のみサインインできます。
+
+Only an Olo session can start while a device is connected.
+デバイスの接続中は Olo セッションのみ開始できます。
+
+No one has signed in yet.
+まだ誰もサインインしていません。
+
+There’s no session named “{}”.
+「{}」というセッションはありません。
+
+There’s no account for “{}”.
+「{}」のアカウントはありません。
+
+{} ended ({})
+{} が終了しました（{}）
+
 Passwords unlocked without asking
 確認なしでPasswordsのロックを解除しました
 
