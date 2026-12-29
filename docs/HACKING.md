@@ -36526,6 +36526,14 @@ button" a `Button`, states as the node's flags, a field's text and a
 slider's number as its value, containers and a button's own label
 left out, and places from the window's geometry, as GTK gives them;
 each question has 1.5 s, so a hung program can't hold `tree` up.
+For GTK windows that draw shadows, `WindowInfo::surface_frame` gives
+the bounds of the whole Wayland surface. When AT-SPI reports that size,
+place the tree at the surface origin. Keep click and visibility checks
+inside the visible window. In a Qt tree a menu can be a child of the
+window. Match its position and size to a single popup before using
+that popup’s bounds for its items. When the popup has the keyboard,
+the window list marks the owning window as focused.
+
 olo-session sets `QT_ACCESSIBILITY=1`, as GTK is always there.
 Tried with GNOME Calculator (GTK 4): its buttons clicked by name, its
 display set by typing, `wait --text` on the answer. To try one
@@ -63837,8 +63845,9 @@ in it is a fixture, a demo or a painted stand-in):
   delivery is unknown. When the CLI loses the daemon's whole reply,
   `confirmed` is `null`. Older daemons, helpers and compositors refuse
   guarded fills.
-  `olo-screen type NAME --stdin` types
-  plain text through the ordinary keyboard route.
+  `olo-screen type NAME --stdin` uses the ordinary keyboard route.
+  It drops one trailing newline. To press Return at the end, send
+  a second newline or follow it with `olo-screen key NAME Return`.
 
   A dialog drawn inside the same window can take focus after the field
   check. The compositor checks the Wayland surface. The fill's action

@@ -2118,6 +2118,10 @@ pub struct WindowInfo {
     /// Where what the app draws is (inside the tab and border), likewise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<Frame>,
+    /// The application's whole Wayland surface when it extends beyond
+    /// the window geometry. GTK 3 includes its shadow in AT-SPI positions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_frame: Option<Frame>,
     /// The smallest its frame can be (its app's least size, with the tab
     /// and border): a group is no smaller than its biggest member's.
     /// Likewise only while it is on screen.

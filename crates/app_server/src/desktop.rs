@@ -2390,7 +2390,12 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     fn collect_window_infos(&self, maps: &mut [pager::Map]) -> Vec<WindowInfo> {
-        let focused = self.seat.get_keyboard().and_then(|k| k.current_focus()).and_then(|f| f.wl_surface().map(|s| s.into_owned()));
+        // A menu takes the keyboard while its window stays active. A
+        // layer's menu has no window to mark in this list.
+        let focused = self.seat.get_keyboard().and_then(|k| k.current_focus()).and_then(|focus| match focus {
+            KeyboardFocusTarget::Popup(popup) => find_popup_root_surface(&popup).ok(),
+            other => other.wl_surface().map(|s| s.into_owned()),
+        });
         let mains = self.main_windows();
         let pinned = self.pinned_mains();
         let locked_slots = self.locked_slots();
@@ -2460,6 +2465,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     behind: self.behind_in_group(&w),
                     frame: None,
                     content: None,
+                    surface_frame: None,
                     least: None,
                     tab_frame: None,
                     popups: Vec::new(),
@@ -2511,18 +2517,23 @@ impl<B: Backend + 'static> AnvilState<B> {
                 };
             // As screenshots find it: where the element draws from, then
             // past the tab and border.
-            info.content = Some(if w.decorated() {
-                frame(smithay::utils::Rectangle::new(at - geo.loc + crate::shell::deco::content_offset(), w.content_size()))
-            } else {
-                frame(smithay::utils::Rectangle::new(at, geo.size))
-            });
+            let content = if w.decorated() { Rectangle::new(at - geo.loc + crate::shell::deco::content_offset(), w.content_size()) } else { Rectangle::new(at, geo.size) };
+            info.content = Some(frame(content));
             if w.decorated() {
                 let (title, content) = (w.window_label(), w.content_size());
                 let tab = w.decoration().tab_layout(&title, content).rect();
                 info.tab_frame = Some(frame(smithay::utils::Rectangle::new(at - geo.loc + tab.loc, tab.size)));
             }
-            // Popups are placed from the client's geometry.
             if let Some(surface) = w.wl_surface() {
+                // The surface size accounts for the viewport, scale and transform.
+                // A shadow can extend farther below the window than above it.
+                if let Some(size) = smithay::backend::renderer::utils::with_renderer_surface_state(&surface, |s| s.surface_size()).flatten() {
+                    let root = Rectangle::new(at - geo.loc + w.client_render_offset(), size);
+                    if root != content && root.contains_rect(content) {
+                        info.surface_frame = Some(frame(root));
+                    }
+                }
+                // Popups are placed from the client's geometry.
                 let origin = at + w.content_offset();
                 info.popups = smithay::desktop::PopupManager::popups_for_surface(&surface)
                     .map(|(popup, offset)| {

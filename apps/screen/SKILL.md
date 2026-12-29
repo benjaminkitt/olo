@@ -199,8 +199,10 @@ windows SCREEN` and focus the field. Run `oa screen fill SCREEN ITEM_ID
 The compositor checks the window before each character. A dialog drawn
 inside the same window can take focus after the field check. History
 keeps the fill's time, actor, kind and outcome. Screen recordings can
-still show what the screen drew. Use `olo-screen type --stdin` for plain
-text.
+still show what the screen drew. For plain text, `olo-screen type NAME
+--stdin` drops one final newline. To press Return at the end, send two
+final newlines or run `olo-screen key NAME Return` afterwards. Newlines
+inside the input and in a text argument each press Return.
 
 **In Olo's Chrome** (the usual way, for a sign-in page): right-click the
 username or password field (`olo-screen click agent --name Email

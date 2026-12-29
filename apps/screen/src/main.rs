@@ -136,7 +136,9 @@ usage: olo-screen                         open Agent Screens (watch, take contro
                                              mouse-wheel notches (positive: down/right), one at a time
        olo-screen key NAME CHORD…         e.g. Cmd+S, Ctrl+Shift+T, Enter, Esc, Tab, Down
        olo-screen type NAME TEXT          type text (what a US keyboard types)
-       olo-screen type NAME --stdin       type plain text from standard input
+       olo-screen type NAME --stdin       type plain text, dropping one final newline
+                                           To press Return, add a second newline or run
+                                           olo-screen key NAME Return afterwards.
                                            For a Vault secret use oa screen fill --window ID with a FIND.
 
 While the person controls a screen (Agent Screens' Take Control), every
@@ -2882,6 +2884,43 @@ struct Popup {
     frame: Frame,
 }
 
+/// Qt can put an open menu in the window's AT-SPI tree, between ordinary
+/// controls. Keep the menu's descendants together in their own viewport.
+fn embedded_menus(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], menus: &[Option<commands::WindowTree>]) -> Vec<Vec<commands::UiNode>> {
+    let mut owners = std::collections::HashMap::new();
+    let fits = |p: &Frame, n: &commands::UiNode| {
+        !n.offscreen
+            && n.parent.is_some()
+            && matches!(n.role.as_str(), "Menu" | "PopupMenu")
+            && (p.x as f32 - n.x).abs() <= 1.
+            && (p.y as f32 - n.y).abs() <= 1.
+            && (p.width as f32 - n.width).abs() <= 1.
+            && (p.height as f32 - n.height).abs() <= 1.
+    };
+    for (i, p) in popups.iter().enumerate().filter(|(i, _)| menus[*i].is_none()) {
+        let mut possible = nodes.iter().filter(|n| fits(p, n));
+        let Some(root) = possible.next() else { continue };
+        // Neither the menu nor the popup may have a second match.
+        if possible.next().is_none() && !popups.iter().enumerate().any(|(j, other)| i != j && menus[j].is_none() && fits(other, root)) {
+            owners.insert(root.id, i);
+        }
+    }
+    if owners.is_empty() {
+        return Vec::new();
+    }
+    let mut groups = vec![Vec::new(); popups.len()];
+    for node in std::mem::take(nodes) {
+        // A submenu has its own position, even inside another popup.
+        let Some(&i) = owners.get(&node.id).or_else(|| node.parent.and_then(|id| owners.get(&id))) else {
+            nodes.push(node);
+            continue;
+        };
+        owners.insert(node.id, i);
+        groups[i].push(node);
+    }
+    groups
+}
+
 /// A window's open menus and dropdowns, put under it. A program gives a
 /// popup's tree as a window's of its own (a menu's with no title, a
 /// submenu's titled by its item), and app_server lists a popup with its
@@ -2894,6 +2933,9 @@ struct Popup {
 /// couldn't be clicked by name, as the skill says they can.) The popups
 /// taken, in order.
 fn with_popups(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], rest: &mut Vec<commands::WindowTree>, windows: &[String]) -> Vec<Popup> {
+    if popups.is_empty() {
+        return Vec::new();
+    }
     let root = nodes.first().map(|n| n.id);
     // Reserve all exact matches first. Rounding a menu by one point
     // must not give it the tree of the next menu.
@@ -2920,13 +2962,22 @@ fn with_popups(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], rest: &mut V
             menus[i] = Some(rest.remove(index));
         }
     }
+    let mut next_id = nodes.iter().map(|n| n.id).max().map_or(0, |m| m + 1);
+    let mut embedded = embedded_menus(nodes, popups, &menus);
     let mut shown = Vec::new();
-    for (p, menu) in popups.iter().zip(menus) {
-        let Some(menu) = menu else { continue };
-        let after = nodes.iter().map(|n| n.id).max().map_or(0, |m| m + 1);
+    for (i, (p, menu)) in popups.iter().zip(menus).enumerate() {
+        let Some(menu) = menu else {
+            if let Some(group) = embedded.get_mut(i).filter(|g| !g.is_empty()) {
+                shown.push(Popup { first: nodes.len(), frame: *p });
+                nodes.append(group);
+            }
+            continue;
+        };
+        let after = next_id;
         shown.push(Popup { first: nodes.len(), frame: *p });
         for mut n in menu.nodes {
             n.id += after;
+            next_id = next_id.max(n.id + 1);
             n.x += p.x as f32;
             n.y += p.y as f32;
             match n.parent {
@@ -2959,7 +3010,12 @@ fn trees(s: &screens::Screen, only: Option<u64>) -> Result<Vec<ScreenTree>, Stri
     // Windows only: Deskbar and other layer surfaces have no window here.
     let mut answers: Vec<(u32, Vec<commands::WindowTree>)> =
         asked.into_iter().map(|(pid, t)| (pid, t.join().ok().flatten().unwrap_or_default().into_iter().filter(|t| t.layer.is_none()).collect())).collect();
-    let taken = take_trees(&all, &mut answers, only)?;
+    place_trees(&all, &mut answers, only)
+}
+
+/// Combine the window server's listing with each application's reply.
+fn place_trees(all: &[WindowInfo], answers: &mut [(u32, Vec<commands::WindowTree>)], only: Option<u64>) -> Result<Vec<ScreenTree>, String> {
+    let taken = take_trees(all, answers, only)?;
     // (A popup's tree is never one titled as a window of its app's that
     // took no tree: only those, not every window's on the screen; a
     // submenu "Tools" was dropped for another program's window "Tools":
@@ -2972,12 +3028,13 @@ fn trees(s: &screens::Screen, only: Option<u64>) -> Result<Vec<ScreenTree>, Stri
     for (w, content, tree) in taken.into_iter().filter(|(w, ..)| only.is_none_or(|id| w.id == id)) {
         let titles = unresolved(w.pid);
         let Some((_, mine)) = answers.iter_mut().find(|(p, _)| Some(*p as i32) == w.pid) else { continue };
+        let origin = tree_frame(w, &tree).unwrap_or(content);
         let mut nodes: Vec<commands::UiNode> = tree
             .nodes
             .into_iter()
             .map(|mut n| {
-                n.x += content.x as f32;
-                n.y += content.y as f32;
+                n.x += origin.x as f32;
+                n.y += origin.y as f32;
                 n
             })
             .collect();
@@ -3043,6 +3100,18 @@ enum TreeMatch {
     None,
 }
 
+/// GTK 3 can include its shadow in window-relative coordinates. Use the
+/// surface origin only when the accessible frame has that exact size.
+fn tree_frame(w: &WindowInfo, tree: &commands::WindowTree) -> Option<Frame> {
+    let surface = w.surface_frame?;
+    (tree.surface.is_none()
+        && (tree.title.is_empty() || tree.title == w.title || w.title.is_empty())
+        && tree.nodes.first().is_some_and(|n| matches!(n.role.as_str(), "Window" | "Dialog"))
+        && tree.width as i32 == surface.width
+        && tree.height as i32 == surface.height)
+        .then_some(surface)
+}
+
 /// How many ways a tree is found ([`tree_by`]), strongest first.
 const WAYS: usize = 5;
 
@@ -3061,9 +3130,9 @@ fn tree_by(w: &WindowInfo, content: Frame, mine: &[commands::WindowTree], siblin
     if way == 0 {
         return mine.iter().position(|t| t.surface.is_some() && t.surface == w.surface).map_or(TreeMatch::None, TreeMatch::Exact);
     }
-    let sized = |t: &commands::WindowTree| t.width as i32 == content.width && t.height as i32 == content.height;
+    let fits = |t: &commands::WindowTree, o: &WindowInfo, c: Frame| (t.width as i32 == c.width && t.height as i32 == c.height) || tree_frame(o, t).is_some();
+    let sized = |t: &commands::WindowTree| fits(t, w, content);
     let may_be = |t: &commands::WindowTree| t.surface.is_none() || w.surface.is_none() || t.surface == w.surface;
-    let same_size = |o: &WindowInfo| o.content.is_some_and(|c| c.width == content.width && c.height == content.height);
     let others = |like: &dyn Fn(&WindowInfo) -> bool| siblings.iter().any(|o| o.id != w.id && like(o));
     let matches = |t: &commands::WindowTree| match way {
         1 => t.title == w.title && sized(t),
@@ -3074,6 +3143,7 @@ fn tree_by(w: &WindowInfo, content: Frame, mine: &[commands::WindowTree], siblin
     let found: Vec<usize> = mine.iter().enumerate().filter(|(_, t)| may_be(t) && matches(t)).map(|(i, _)| i).collect();
     let Some(&at) = found.first() else { return TreeMatch::None };
     let t = &mine[at];
+    let same_size = |o: &WindowInfo| o.content.is_some_and(|c| fits(t, o, c));
     let like_another = match way {
         1 => others(&|o| o.title == w.title && same_size(o)),
         2 => others(&|o| o.title == w.title),
@@ -3891,6 +3961,83 @@ mod tests {
         assert_eq!(found[0].view, popups[0]);
         let o = outline(std::slice::from_ref(&t), &Filter { visible_only: true, ..Default::default() });
         assert!(o.contains("Menu at 400,300 100x20") && o.contains("MenuItem \"Copy\" at 404,304"), "{o}");
+    }
+
+    #[test]
+    fn a_shadowed_window_places_named_controls_inside_the_visible_frame() {
+        let content = Frame { x: 70, y: 90, width: 800, height: 647 };
+        let surface = Frame { x: 44, y: 67, width: 852, height: 699 };
+        let window: WindowInfo = serde_json::from_value(json!({
+            "id": 9, "title": "Workshop", "app_id": "test.workshop", "pid": 72, "workspace": 0,
+            "minimized": false, "focused": true, "content": content, "surface_frame": surface
+        }))
+        .unwrap();
+        let query = find::Query { role: Some("Cell".into()), name: Some("Notebook".into()), ..Default::default() };
+        for title in ["Workshop", ""] {
+            let tree = commands::WindowTree {
+                title: title.into(),
+                width: 852,
+                height: 699,
+                nodes: vec![
+                    commands::UiNode { id: 1, role: "Window".into(), width: 852., height: 699., ..Default::default() },
+                    commands::UiNode { id: 2, parent: Some(1), role: "Cell".into(), name: Some("Notebook".into()), x: 36., y: 63., width: 120., height: 22., ..Default::default() },
+                ],
+                ..Default::default()
+            };
+            let placed = place_trees(std::slice::from_ref(&window), &mut [(72, vec![tree])], Some(9)).unwrap();
+            let found = find::matches(&placed, &query);
+            assert_eq!(found.len(), 1, "title {title:?}");
+            assert_eq!(found[0].center, (140., 141.), "title {title:?}");
+            assert_eq!(found[0].view, content);
+        }
+    }
+
+    #[test]
+    fn a_menu_inside_the_accessibility_tree_can_extend_below_its_window() {
+        let content = Frame { x: 208, y: 126, width: 900, height: 480 };
+        let popup = Frame { x: 214, y: 148, width: 277, height: 487 };
+        let window: WindowInfo = serde_json::from_value(json!({
+            "id": 3, "title": "Notes", "app_id": "test.notes", "pid": 72, "workspace": 0,
+            "minimized": false, "focused": false, "content": content, "popups": [popup]
+        }))
+        .unwrap();
+        let node = |id, parent, role: &str, name: &str, x, y, width, height| commands::UiNode {
+            id,
+            parent,
+            role: role.into(),
+            name: Some(name.into()),
+            x,
+            y,
+            width,
+            height,
+            enabled: true,
+            ..Default::default()
+        };
+        // KWrite reports the menu and each item relative to the window.
+        // A control after the menu in tree order still belongs to the window.
+        let tree = commands::WindowTree {
+            title: "Notes".into(),
+            width: 900,
+            height: 480,
+            nodes: vec![
+                node(1, None, "Window", "Notes", 0., 0., 900., 480.),
+                node(2, Some(1), "MenuBar", "", 0., 0., 900., 22.),
+                node(3, Some(2), "MenuItem", "File", 6., 0., 28., 22.),
+                node(4, Some(3), "PopupMenu", "Notes", 6., 22., 277., 487.),
+                node(5, Some(4), "MenuItem", "Archive", 6., 484., 277., 25.),
+                node(6, Some(1), "Button", "Save", 52., 78., 80., 24.),
+                node(7, Some(2), "Menu", "Other", 340., 22., 277., 487.),
+            ],
+            ..Default::default()
+        };
+        let placed = place_trees(&[window], &mut [(72, vec![tree])], Some(3)).unwrap();
+        let visible = outline(&placed, &Filter { visible_only: true, ..Default::default() });
+        assert!(visible.contains("Archive"), "{visible}");
+        let found = |name: &str| find::matches(&placed, &find::Query { name: Some(name.into()), ..Default::default() }).remove(0);
+        let item = found("Archive");
+        assert_eq!((item.view, item.center, item.under_popup), (popup, (353., 623.), false));
+        let button = found("Save");
+        assert_eq!((button.view, button.center, button.under_popup), (content, (300., 216.), true));
     }
 
     #[test]
