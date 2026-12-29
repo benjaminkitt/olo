@@ -1928,16 +1928,20 @@ impl Detail {
         let mut face = canvas(move |g, b| {
             let p = theme::palette();
             let label = &face_label;
+            let ground = if !hovered {
+                p.document_background
+            } else if p.mode == olo_theme::ThemeMode::Dark {
+                olo_theme::mix(p.document_background, p.document_text, 0.07)
+            } else {
+                p.shade(p.document_background, 1.04)
+            };
             if hovered {
                 // (Square, as a list's selection is; `BAND_PAD` past the
                 // text and the buttons all round.)
                 let side = m::WINDOW_INSET - BAND_PAD;
                 let top = FIELD_LABEL_Y - olo_kit::widgets::SMALL_BUTTON_HEIGHT / 2.0 - BAND_PAD;
                 let lit = style::snap(g, Bounds::from_corners(b.origin + point(px(side), px(top)), b.bottom_right() - point(px(side), px(1.0))));
-                // (Towards the text in dark: a shade of a dark ground was
-                // all but unseen there.)
-                let ground = if p.mode == olo_theme::ThemeMode::Dark { c(olo_theme::mix(p.document_background, p.document_text, 0.07)) } else { style::shade(&p, p.document_background, 1.04) };
-                g.paint_quad(fill(lit, ground));
+                g.paint_quad(fill(lit, c(ground)));
             }
             let x = b.left() + px(m::WINDOW_INSET);
             // What the search looks for, marked (not in a secret, which
@@ -1954,7 +1958,7 @@ impl Detail {
                 let y = FIELD_VALUE_Y + (face_lines.len() - 1) as f32 * FIELD_LINE + FIELD_NOTE;
                 style::label_fit(g, x, b.top() + px(y), style::Align::Left, why.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
             }
-            let color = if link { c(p.keyboard_navigation) } else { c(p.document_text) };
+            let color = if link { style::link_ink(&p, ground) } else { c(p.document_text) };
             // (The whole width: its buttons are on the label's line.)
             let room = (b.right() - x - px(m::WINDOW_INSET)).max(px(0.0));
             let mut v: Option<Bounds<Pixels>> = None;
