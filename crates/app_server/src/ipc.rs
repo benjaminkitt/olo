@@ -889,7 +889,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     }
                 }
                 if capture {
-                    conn.send(&Reply::Event { event: Event::KeyboardCapture { apps: self.keyboard_capture_apps() } });
+                    self.keyboard_capture_snapshot(conn);
                 }
                 if let Some(event) = ending {
                     conn.send(&Reply::Event { event });
@@ -1175,6 +1175,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             Request::Place { id, frame } => match self.window_by_id(id) {
                 Some(w) if self.space.element_location(&w).is_some() => {
+                    // Place moves the shared frame. Activate selects a tab.
+                    let w = self.front_in_group(&w).unwrap_or(w);
                     w.meta().moved_by_hand();
                     // (No smaller than its app can draw it: its least, with
                     // the tab and border.)
@@ -1788,8 +1790,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             Request::Record { path, frames, output } => {
                 // Choose once so unplugging the first display ends its
                 // recording too.
-                let display = self.space.outputs().chain(&self.mirrors).find(|o| output.as_ref().is_none_or(|name| *name == o.name()));
+                let display = self.space.outputs().chain(&self.mirrors).find(|o| output.as_ref().map_or_else(|| self.can_capture_display(o), |name| *name == o.name()));
                 match display {
+                    Some(o) if !self.can_capture_display(o) => Reply::Error { message: format!("{} is switched off", o.name()) },
                     Some(o) => {
                         self.ipc.recording = Some(crate::screenshot::Recording::start(PathBuf::from(path), frames, Some(o.name())));
                         Reply::Ok
@@ -2112,6 +2115,25 @@ mod tests {
             assert!(!frames(&mut rig).model);
             rig.state.backend_data.filtered_pad = None;
             assert!(!frames(&mut rig).filter);
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn switching_off_a_display_ends_its_recording_and_refuses_another() {
+        use crate::test_panels::{Rig, isolated};
+
+        isolated("ipc::tests::switching_off_a_display_ends_its_recording_and_refuses_another", || {
+            let mut rig = Rig::start();
+            let panel = rig.panels[0].name();
+            let folder = std::env::temp_dir();
+            let record = |name: &str| Request::Record { path: folder.join(name).to_string_lossy().into_owned(), frames: 120, output: Some(panel.clone()) };
+            assert!(matches!(rig.state.handle_ipc(record("before"), &Conn::test_pair().0), Some(Reply::Ok)));
+            rig.state.configure_output(&panel, olo_protocol::OutputConfig { enabled: Some(false), ..Default::default() }).unwrap();
+            let stopped = rig.state.ipc.recording.is_none();
+            assert!(matches!(rig.state.handle_ipc(record("after"), &Conn::test_pair().0), Some(Reply::Error { .. })));
+            assert!(!folder.join("after").exists());
+            assert!(stopped, "the first recording outlived the display");
         });
     }
 

@@ -191,6 +191,14 @@ fn find_embedded_icon(name: &str) -> Option<&'static [u8]> {
     EMBEDDED_ICONS.get()?.iter().find(|&&(n, _)| n == name).map(|&(_, b)| b)
 }
 
+/// How far the kit and app_server thicken small text, in points.
+/// OLO_TEXT_DARKEN sets the amount at 12 pt. It tapers to zero at 24 pt.
+pub fn text_darkening(points: f32) -> f32 {
+    static AT_12: OnceLock<f32> = OnceLock::new();
+    let at_12 = *AT_12.get_or_init(|| std::env::var("OLO_TEXT_DARKEN").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.1).max(0.));
+    at_12 * ((24. - points) / 12.).clamp(0., 1.)
+}
+
 /// Olo's own fonts (`data/fonts`: Noto Sans and the faces that fill in
 /// its symbols), from the first data directory that has them.
 pub fn fonts_dir() -> Option<PathBuf> {

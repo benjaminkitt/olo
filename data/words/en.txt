@@ -3342,6 +3342,7 @@ Key:
 Keyboard
 Keyboard Hints
 Keyboard Profile
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
 Keyboard Shortcuts
 Keyboard shortcuts
 Keyboard: the Mac profile came along, ⌘ on the Super key (the Windows key on most PC keyboards). Preferences ▸ Keyboard picks another for this keyboard.

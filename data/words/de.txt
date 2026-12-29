@@ -10107,6 +10107,9 @@ Tastaturhinweise
 Keyboard Profile
 Tastaturprofil
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo konnte „{}“ nicht lesen. Prüfen Sie die Datei und ihre Zugriffsrechte. Ihre Tastenkürzel wurden nicht geändert.
+
 Keyboard Shortcuts
 Tastenkürzel
 

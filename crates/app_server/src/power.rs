@@ -97,6 +97,7 @@ pub mod keys {
     pub const STOP_CD: u32 = 166;
     pub const PLAY_CD: u32 = 200;
     pub const PAUSE_CD: u32 = 201;
+    pub const PLAY: u32 = 207;
 
     /// The keys for the computer's own hardware: the built-in display's
     /// backlight, the keyboard's light, the radios, the cameras and
@@ -302,7 +303,7 @@ pub struct Power {
     lid_ok: Arc<std::sync::atomic::AtomicBool>,
     /// Sleep was asked for in this idle stretch (don't ask again).
     slept: bool,
-    inhibitors: Vec<WlSurface>,
+    inhibitors: Vec<(WlSurface, usize)>,
     /// IPC connections keeping the screens awake while they stay open
     /// (`Request::KeepAwake`), and why.
     pub keep_awake: Vec<(std::rc::Rc<crate::ipc::Conn>, String)>,
@@ -919,6 +920,11 @@ impl<B: Backend> AnvilState<B> {
     /// Cap only the panel's refresh, at the chosen resolution. Its saved
     /// display mode always describes what the person wants after Saver.
     pub fn apply_saver_refresh(&mut self) {
+        // Remote Desktop takes the computer's displays out of the
+        // layout. Keep the capped panel's mode until it comes back.
+        if self.power.capped_panel().is_some_and(|name| self.remote_desktop.hidden.iter().any(|o| o.name() == name)) {
+            return;
+        }
         // Mirroring can change which panel comes first. Keep following
         // the one we capped, even if it now mirrors another display.
         let limited = self.limits_refresh();
@@ -941,8 +947,10 @@ impl<B: Backend> AnvilState<B> {
             let Some(capped) = listed.or_else(|| self.backend_data.supports_mode(&panel, at_60).then_some(at_60)) else { return };
             capped
         } else {
-            let Some((_, previous)) = self.power.panel_before_saver.take() else { return };
+            let Some((_, previous)) = self.power.panel_before_saver.as_ref() else { return };
+            let previous = *previous;
             if previous.size != now.size || !self.backend_data.supports_mode(&panel, previous) {
+                self.power.panel_before_saver = None;
                 return;
             }
             previous
@@ -952,6 +960,8 @@ impl<B: Backend> AnvilState<B> {
         } else {
             if limited {
                 self.power.panel_before_saver = Some((panel.name(), now));
+            } else {
+                self.power.panel_before_saver = None;
             }
             self.backend_data.reset_buffers(&panel);
             self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
@@ -1295,7 +1305,7 @@ impl<B: Backend> AnvilState<B> {
             self.power.last_activity = Instant::now();
         }
         let before = self.power.inhibitors.len() + self.power.keep_awake.len();
-        self.power.inhibitors.retain(|s| s.is_alive());
+        self.power.inhibitors.retain(|(s, _)| s.is_alive());
         self.power.keep_awake.retain(|(c, _)| !c.is_dead());
         let pruned = self.power.inhibitors.len() + self.power.keep_awake.len() != before;
         self.power.keep_from_sleep.retain(|(c, _)| !c.is_dead());
@@ -1812,10 +1822,25 @@ impl<B: Backend> AnvilState<B> {
     }
 
     pub fn idle_inhibit(&mut self, surface: WlSurface, on: bool) {
-        self.power.inhibitors.retain(|s| *s != surface && s.is_alive());
+        // A surface can have several independent inhibitor objects.
+        // Count it once for Deskbar until the last object is destroyed.
+        let held = &mut self.power.inhibitors;
+        let index = held.iter().position(|(s, _)| *s == surface);
         if on {
-            self.power.inhibitors.push(surface);
+            if let Some(i) = index {
+                held[i].1 += 1;
+                return;
+            }
+            held.push((surface, 1));
             self.power_activity();
+        } else if let Some(i) = index {
+            held[i].1 -= 1;
+            if held[i].1 != 0 {
+                return;
+            }
+            held.swap_remove(i);
+        } else {
+            return;
         }
         self.power_changed();
     }
@@ -1823,8 +1848,9 @@ impl<B: Backend> AnvilState<B> {
     /// A surface is gone. A program that ends without destroying its
     /// inhibitor says no more than this.
     pub fn inhibitor_gone(&mut self, surface: &WlSurface) {
-        if self.power.inhibitors.contains(surface) {
-            self.idle_inhibit(surface.clone(), false);
+        if let Some(i) = self.power.inhibitors.iter().position(|(s, _)| s == surface) {
+            self.power.inhibitors.swap_remove(i);
+            self.power_changed();
         }
     }
 
@@ -1914,7 +1940,7 @@ impl<B: Backend> AnvilState<B> {
         use olo_system::media::Command;
         let command = match key {
             keys::PLAY_PAUSE => Command::PlayPause,
-            keys::PLAY_CD => Command::Play,
+            keys::PLAY_CD | keys::PLAY => Command::Play,
             keys::PAUSE_CD => Command::Pause,
             keys::STOP_CD => Command::Stop,
             keys::NEXT_SONG => Command::Next,
@@ -2160,6 +2186,58 @@ impl<B: Backend> AnvilState<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_surface_stays_awake_until_its_last_inhibitor_goes() {
+        use crate::{input_handler::touch_input_tests::Window, test_panels::{Rig, isolated}};
+        use smithay::wayland::idle_inhibit::IdleInhibitHandler;
+
+        isolated("power::tests::a_surface_stays_awake_until_its_last_inhibitor_goes", || {
+            let mut rig = Rig::start();
+            let _window = Window::framed(&mut rig, 0);
+            let surface = rig.state.space.elements().next().unwrap().wl_surface().unwrap().into_owned();
+            rig.state.inhibit(surface.clone());
+            rig.state.inhibit(surface.clone());
+            assert_eq!(rig.state.power_status().app_inhibitors, 1);
+            rig.state.uninhibit(surface.clone());
+            assert_eq!(rig.state.power_status().app_inhibitors, 1);
+            rig.state.uninhibit(surface);
+            assert_eq!(rig.state.power_status().app_inhibitors, 0);
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_rejected_refresh_restore_can_retry_at_the_same_resolution() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::power_mode::{Mode, Modes, State};
+        isolated("power::tests::a_rejected_refresh_restore_can_retry_at_the_same_resolution", || {
+            let mut rig = Rig::start();
+            let panel = rig.panels[0].clone();
+            let slow = panel.current_mode().unwrap();
+            let fast = smithay::output::Mode { refresh: 120_000, ..slow };
+            panel.add_mode(fast);
+            panel.change_current_state(Some(fast), None, None, None);
+            let saver = || State { modes: Some(Modes { active: Mode::PowerSaver, available: Mode::ALL.to_vec(), degraded: None, drivers: vec![] }), ..Default::default() };
+            rig.state.apply_power_policy(saver());
+            assert_eq!(panel.current_mode(), Some(slow));
+            rig.state.backend_data.refused_refresh = Some(fast.refresh);
+            rig.state.apply_power_policy(State::default());
+            assert_eq!(panel.current_mode(), Some(slow));
+            rig.state.backend_data.refused_refresh = None;
+            rig.state.apply_mode_choices();
+            assert_eq!(panel.current_mode(), Some(fast));
+
+            rig.state.apply_power_policy(saver());
+            let smaller = smithay::output::Mode { size: (slow.size.w - 100, slow.size.h).into(), ..slow };
+            panel.add_mode(smaller);
+            panel.change_current_state(Some(smaller), None, None, None);
+            rig.state.backend_data.allow_resolution_change = true;
+            rig.state.apply_power_policy(State::default());
+            assert_eq!(panel.current_mode(), Some(smaller), "restoring a refresh rate must not undo a resolution change");
+        });
+    }
 
     #[cfg(feature = "udev")]
     #[test]

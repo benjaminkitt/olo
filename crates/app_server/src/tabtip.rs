@@ -201,16 +201,29 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     fn tab_tip_show(&mut self) {
-        let Some((id, _, local)) = self.tab_tip.over.clone() else { return };
         if self.tab_tip.pressed || self.lock.locked() || self.tab_tip.shown_on.is_some() {
             return;
         }
+        if let Some(output) = self.draw_tab_tip(None) {
+            self.tab_tip.shown_on = Some(output);
+            self.backend_data.wake(None);
+        }
+    }
+
+    pub(crate) fn refresh_tab_tip(&self, output: &Output) {
+        if self.tab_tip.shown_on.as_ref() == Some(output) && self.draw_tab_tip(Some(output)).is_none() {
+            *slot(output).0.lock().unwrap() = None;
+        }
+    }
+
+    fn draw_tab_tip(&self, on: Option<&Output>) -> Option<Output> {
+        let (id, _, local) = self.tab_tip.over.as_ref()?;
         // On screen: from the pointer, less where it is in the window.
-        let Some(window) = self.space.elements().find(|w| w.id() == id).cloned() else { return };
+        let window = self.space.elements().find(|w| w.id() == *id)?;
         let origin = self.pointer.current_location() - window.decoration().pointer;
         let rect = Rectangle::new((origin + local.loc.to_f64()).to_i32_round(), local.size);
-        let Some(output) = self.space.output_under(rect.loc.to_f64()).next().cloned() else { return };
-        let Some(geo) = self.space.output_geometry(&output) else { return };
+        let output = on.or_else(|| self.space.output_under(rect.loc.to_f64()).next())?;
+        let geo = self.space.output_geometry(output)?;
         let s = output.current_scale().fractional_scale();
         let title = window.window_label().replace(char::is_control, " ");
         let source = window.meta().window_name.borrow().as_ref().filter(|l| l.name.is_some()).map(|_| {
@@ -220,7 +233,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         });
         let max = |n: i32| ((n as f64 - 2.0 * MARGIN) * s) as i32;
         let mark = window.decoration().mark.clone();
-        let Some(pm) = name_plate(&theme::palette(), &title, &mark, source.as_deref(), max(geo.size.w), max(geo.size.h), s) else { return };
+        let pm = name_plate(&theme::palette(), &title, &mark, source.as_deref(), max(geo.size.w), max(geo.size.h), s)?;
         let (w, h) = (pm.width() as i32, pm.height() as i32);
         // Under the title, its text where the title's starts; kept on the
         // display (above the tab if there's no room under it).
@@ -233,8 +246,50 @@ impl<B: Backend + 'static> AnvilState<B> {
         let at = Point::<f64, Logical>::from((x, y.max(0.0))).to_physical(s).to_i32_round();
         let size: Size<i32, Buffer> = (w, h).into();
         let buffer = MemoryRenderBuffer::from_slice(pm.data(), Fourcc::Abgr8888, size, 1, Transform::Normal, Some(vec![Rectangle::from_size(size)]));
-        *slot(&output).0.lock().unwrap() = Some((buffer, at, (w, h)));
-        self.tab_tip.shown_on = Some(output);
-        self.backend_data.wake(None);
+        *slot(output).0.lock().unwrap() = Some((buffer, at, (w, h)));
+        Some(output.clone())
+    }
+}
+
+#[cfg(all(test, feature = "udev"))]
+mod tests {
+    use super::*;
+    use crate::{input_handler::touch_input_tests::Window, test_panels::{Rig, isolated}};
+
+    #[test]
+    fn line_breaks_in_a_window_title_stay_on_one_tab_line() {
+        isolated("tabtip::tests::line_breaks_in_a_window_title_stay_on_one_tab_line", || {
+            let mut rig = Rig::start();
+            let mut client = Window::framed(&mut rig, 0);
+            let mut width = |title: &str| {
+                client.title(&mut rig, title);
+                let info = rig.state.window_infos_with_frames().into_iter().find(|w| w.title == title).expect("the original title");
+                info.tab_frame.unwrap().width
+            };
+            let expected = width("Summer garden sketch");
+            assert_eq!(width("Summer\ngarden sketch"), expected);
+            assert_eq!(width("Summer\r\ngarden sketch"), expected);
+        });
+    }
+
+    #[test]
+    fn a_shown_tab_tip_follows_the_displays_scale() {
+        isolated("tabtip::tests::a_shown_tab_tip_follows_the_displays_scale", || {
+            let mut rig = Rig::start();
+            let mut client = Window::framed(&mut rig, 0);
+            client.title(&mut rig, "Drawings of the garden in summer and winter");
+            let panel = rig.panels[0].clone();
+            let window = rig.state.space.elements().next().unwrap().clone();
+            let origin = rig.state.pointer.current_location() - window.decoration().pointer;
+            let local = Point::<i32, Logical>::from((24, 16)) - origin.to_i32_round();
+            rig.state.tab_tip_hover(&window, window.window_label(), Some(Rectangle::new(local, (120, 20).into())));
+            rig.state.tab_tip_now();
+            let height = || slot(&panel).0.lock().unwrap().as_ref().expect("the tip is showing").2.1;
+            let original = height();
+            for s in [1.5, 2.0, 1.0] {
+                rig.state.set_output_scale(&panel, s, None);
+                assert_eq!(height(), (f64::from(original) * s).round() as i32, "tip at {s}×");
+            }
+        });
     }
 }

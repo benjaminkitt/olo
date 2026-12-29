@@ -602,13 +602,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         // depth they came back in whatever order their app showed them,
         // and two windows of one app changed places under a third, four
         // upgrades in six.
-        let shown = self.space.elements().count();
         let showing: Vec<u64> = self.space.elements().map(|w| w.id()).collect();
+        // A returning window waits offscreen for its display or its
+        // parent. It already claimed its place from self.layout.
+        let mut windows = self.all_windows();
+        for w in self.waiting_for_display.iter().chain(&self.waiting_for_parent) {
+            if w.alive() && w.meta().returning.borrow().is_some() && !windows.contains(w) {
+                windows.push(w.clone());
+            }
+        }
         // Those that went: still away (remembered), or back already and
         // not shown yet (one that reconnected just as this app_server is
         // told to go keeps the place it claimed, `placement_of`).
-        let back: Vec<(usize, Placement)> =
-            self.all_windows().iter().enumerate().filter(|(_, w)| !w.meta().placed.get()).filter_map(|(i, w)| w.meta().returning.borrow().clone().map(|p| (i, p))).collect();
+        let back: Vec<(usize, Placement)> = windows.iter().enumerate().filter(|(_, w)| !w.meta().placed.get()).filter_map(|(i, w)| w.meta().returning.borrow().clone().map(|p| (i, p))).collect();
         let away = self.layout.iter().enumerate().filter(|(_, p)| now().saturating_sub(p.at) < KEEP.as_secs()).map(|(at, p)| (WasAt::Remembered(at), p));
         let went: Vec<(WasAt, &Placement)> = away.chain(back.iter().map(|(i, p)| (WasAt::Back(*i), p))).filter(|(_, p)| p.stacking.is_some()).collect();
         let gone: Vec<Gone<'_>> = went.iter().enumerate().filter_map(|(at, (_, p))| p.stacking.as_ref().map(|(under, over)| Gone { at, id: p.id, under, over })).collect();
@@ -622,13 +628,12 @@ impl<B: Backend + 'static> AnvilState<B> {
             was: u64,
             slot: u64,
         }
-        let (here, mut list): (Vec<Open>, Vec<Placement>) = self
-            .all_windows()
+        let (here, mut list): (Vec<Open>, Vec<Placement>) = windows
             .iter()
             .enumerate()
             .filter_map(|(i, w)| {
                 let p = self.placement_of(w, focused.as_ref())?;
-                let depth = if i < shown && w.meta().placed.get() {
+                let depth = if i < showing.len() && w.meta().placed.get() {
                     depth_of(Who::Showing(i))
                 } else {
                     match depth_of_gone(WasAt::Back(i)) {
@@ -640,10 +645,6 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Some((Open { id: w.id(), was: meta.was.get(), slot: meta.slot.get() }, Placement { depth, ..p }))
             })
             .unzip();
-        // Each window's slot, by its id (the list follows `all_windows`
-        // where it has a place).
-        let windows = self.all_windows();
-        let ids: Vec<u64> = windows.iter().filter(|w| !w.app_id().is_empty() && (w.meta().placed.get() || w.meta().returning.borrow().is_some())).map(|w| w.id()).collect();
         let open = list.len();
         list.extend(in_save_order(&self.layout).map(|(at, p)| {
             let depth = match depth_of_gone(WasAt::Remembered(at)) {
@@ -694,7 +695,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             p.parent_slot = slot;
         }
         // Each tile names its window's slot or all its group's slots.
-        let slot_of = |id: u64| ids.iter().position(|&i| i == id).filter(|&i| i < open).map(|i| i as u64 + 1);
+        let slot_of = |id: u64| here.iter().position(|w| w.id == id).map(|i| list[i].slot);
         // A tile with only an app and title must name the slot the
         // returning window will claim.
         let like = |app_id: &str, title: &str| matching_place(&list, |p| p.app_id == app_id && p.title == title).map(|i| list[i].slot);
@@ -1138,7 +1139,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             && let Some(newcomer) = newcomer
             && let Some(now) = self.focused_window().filter(|f| *f != newcomer && !crate::shell::groups::is_alert(f))
         {
-            newcomer.meta().focus_when_drawn.set(Some(now.id()));
+            newcomer.meta().focus_when_drawn.set(Some(crate::desktop::FocusWhenDrawn::From(now.id())));
         }
         // A quiet window stays behind the window with the keyboard, as it
         // opened: mapping it here put it on top, and its act, or none if
@@ -1181,6 +1182,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         let mut over: Vec<(u32, WindowElement)> =
             self.space.elements().filter(|w| *w != window).filter_map(|w| w.meta().restored_depth.get().filter(|(d, t)| *d > depth && t.elapsed() < KEEP).map(|(d, _)| (d, w.clone()))).collect();
         over.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
+        // A tab can reconnect after the one above it, while the app
+        // that had the keyboard is still starting. Give the visible tab
+        // the keyboard before restoring the rest of the stack.
+        if self.focused_window().as_ref() == Some(window) && self.groupable(window)
+            && let Some(key) = self.group_key(window)
+            && let Some((_, front)) = over.iter().find(|(_, w)| {
+                self.groupable(w) && self.group_key(w).as_ref() == Some(&key) && self.window_output(w) == self.window_output(window) && self.can_return_keyboard_to(w)
+            })
+        {
+            self.focus_window(front);
+        }
         for (_, w) in &over {
             self.space.raise_element_above(w, window, false);
         }
@@ -1265,8 +1277,13 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// meanwhile keeps it, as it does from one put away with a window on
     /// another workspace that it moved to (`go_with`).
     pub(crate) fn give_when_drawn(&mut self, window: &WindowElement) {
+        use crate::desktop::FocusWhenDrawn;
         let Some(from) = window.meta().focus_when_drawn.take() else { return };
-        if self.space.element_location(window).is_some() && !self.quiet(window) && !self.held(window) && self.focused_window().is_some_and(|f| f.id() == from) {
+        let available = match from {
+            FocusWhenDrawn::From(id) => self.focused_window().is_some_and(|w| w.id() == id),
+            FocusWhenDrawn::Vacant => !self.lock.locked() && !crate::rescue::active() && self.seat.get_keyboard().is_some_and(|k| k.current_focus().is_none()),
+        };
+        if available && self.space.element_location(window).is_some() && !self.quiet(window) && !self.held(window) {
             self.focus_window(window);
         }
     }
@@ -1312,7 +1329,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// nor one not drawn yet (begun, it is in the space before its first
     /// content) or unmapped since. A dialog that isn't an alert (a Find
     /// panel) leaves the keyboard to its window.
-    fn alert_over(&self, base: &WindowElement) -> Option<WindowElement> {
+    pub(crate) fn alert_over(&self, base: &WindowElement) -> Option<WindowElement> {
         let shown = |w: &WindowElement| w.meta().placed.get() && !w.meta().no_buffer.get() && !self.held(w);
         self.space.elements().rev().find(|w| *w != base && crate::shell::groups::is_alert(w) && shown(w) && self.is_or_over((*w).clone(), base)).cloned()
     }
@@ -2207,6 +2224,64 @@ mod reload_tests {
             let p = reload(&mut rig, None);
             assert_eq!((p.grouping, p.tab_order), (group, order));
             assert_eq!((p.x, p.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn a_second_reload_keeps_a_window_waiting_for_its_display() {
+        isolated_with_env("layout::reload_tests::a_second_reload_keeps_a_window_waiting_for_its_display", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let _client = Window::framed(&mut rig, 0);
+            let w = window(&rig, 0);
+            let mut place = rig.state.placement_of(&w, None).unwrap();
+            place.client = None;
+            place.screen = Some(("DP-9".into(), [0, 0, 640, 480]));
+            place.screen_key = None;
+            (place.x, place.y) = SECOND;
+            rig.state.layout.push(place);
+            // The window reconnects before DRM reports DP-9.
+            w.meta().placed.set(false);
+            let surface = w.wl_surface().unwrap();
+            rig.state.display_wait_until = Some(std::time::Instant::now() + DISPLAY_WAIT);
+            rig.state.claim_placement(&surface);
+            rig.state.restore_placement(&surface);
+            assert!(rig.state.waiting_for_display.contains(&w));
+
+            rig.state.save_layout();
+            let saved = load().pop().expect("the waiting window's place");
+            assert!(!saved.closed);
+            assert_eq!(saved.screen.unwrap().0, "DP-9");
+            assert_eq!((saved.x, saved.y), SECOND);
+        });
+    }
+
+    #[test]
+    fn picture_in_picture_does_not_take_a_saved_tiles_slot() {
+        use crate::shell::autotile::SavedNode;
+        isolated_with_env("layout::reload_tests::picture_in_picture_does_not_take_a_saved_tiles_slot", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+            let mut rig = Rig::start();
+            let _pip = Window::framed(&mut rig, 1);
+            window(&rig, 1).meta().pip.set(true);
+            let _client = Window::framed(&mut rig, 0);
+            let tile = window(&rig, 0);
+            let panel = rig.panels[0].clone();
+            assert!(rig.state.set_auto_tiling(Some(true), Some(0), Some(panel.clone())));
+            rig.state.auto_tick();
+            assert!(rig.state.auto_tiled(&tile));
+            rig.state.space.raise_element(&tile, false);
+            rig.state.save_layout();
+            let places = load();
+            assert_eq!(places.len(), 1);
+            assert_eq!(places[0].title, "Amber");
+            let tree = load_trees().into_iter().find(|t| t.output == panel.name()).unwrap();
+            fn has_slot(tree: &SavedNode, slot: u64) -> bool {
+                match tree {
+                    SavedNode::Slots(slots) => slots.as_slice() == [slot],
+                    SavedNode::Split { a, b, .. } => has_slot(a, slot) || has_slot(b, slot),
+                    _ => false,
+                }
+            }
+            assert!(has_slot(&tree.tree, places[0].slot), "{:?}", tree.tree);
         });
     }
 

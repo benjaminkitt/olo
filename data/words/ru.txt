@@ -10255,6 +10255,9 @@ Keyboard Hints
 Keyboard Profile
 Профиль клавиатуры
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo не удалось прочитать «{}». Проверьте файл и права доступа к нему. Сочетания клавиш не изменились.
+
 Keyboard Shortcuts
 Сочетания клавиш
 

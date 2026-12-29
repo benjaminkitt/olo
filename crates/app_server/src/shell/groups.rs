@@ -293,6 +293,8 @@ pub fn mark_behind(space: &Space<WindowElement>) {
         let showing = d.group.and_then(|g| meanwhile.iter().find(|(mg, _)| *mg == g).map(|&(_, m)| m));
         let behind = match d.group {
             _ if d.docked => false,
+            // An empty surface cannot carry a bundle panel either.
+            Some(_) if w.meta().no_buffer.get() => true,
             Some(g) if d.bundle.as_ref().is_some_and(|s| s.panel) => {
                 d.fronting = None;
                 fronts.push(g);
@@ -300,10 +302,6 @@ pub fn mark_behind(space: &Space<WindowElement>) {
                 false
             }
             Some(_) if d.bundle.as_ref().is_some_and(|s| s.hidden) => true,
-            // Nothing to show (`WindowMeta::no_buffer`): marked behind and
-            // not its group's front, so another that can show is. A wait
-            // it has goes on (code review, 2026-12-19, FIX 5's finding 2).
-            Some(_) if w.meta().no_buffer.get() => true,
             Some(g) if fronts.contains(&g) => {
                 d.fronting = None;
                 true
@@ -553,8 +551,6 @@ fn ask_again(w: &WindowElement) {
     }
 }
 
-/// The smallest frame `w` can be (its app's minimum, with the tab and
-/// border).
 /// Whether a group may take `w`, wherever it is yet (`groupable`): a
 /// document window, not a dialog, a picture in picture or one of a fixed
 /// size (a panel, which floats).
@@ -569,6 +565,7 @@ fn comes_back(w: &WindowElement) -> bool {
     !w.meta().minimized.get() && may_group(w)
 }
 
+/// The smallest frame `w` can be (its app's minimum, with the tab and border).
 pub(crate) fn least_frame(w: &WindowElement) -> Size<i32, Logical> {
     use smithay::wayland::{compositor::with_states, shell::xdg::SurfaceCachedState};
     let content = w.wl_surface().map(|s| with_states(&s, |st| st.cached_state.get::<SurfaceCachedState>().current().min_size)).unwrap_or_default();
@@ -593,11 +590,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// A window in a group but not its front one: arranging commands
     /// move the front one and the rest follow.
     pub fn behind_in_group(&self, w: &WindowElement) -> bool {
+        self.front_in_group(w).is_some_and(|front| front != *w)
+    }
+
+    /// The window whose frame a placement request should move.
+    pub(crate) fn front_in_group(&self, w: &WindowElement) -> Option<WindowElement> {
         let mates = self.groups.mates(w);
         if mates.is_empty() {
-            return false;
+            return None;
         }
-        self.space.elements().rev().find(|o| mates.contains(o)).is_some_and(|front| front != w)
+        self.space.elements().rev().find(|o| !o.meta().no_buffer.get() && mates.contains(o)).cloned()
     }
 
     /// A window behind others in its group to the front of it, as
@@ -749,10 +751,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub(super) fn group_key_in(&self, w: &WindowElement, focus: impl FnOnce() -> bool) -> Option<GroupKey> {
         let grouping = w.meta().grouping.borrow().clone();
         match grouping {
-            Grouping::Auto if focus() && !w.app_id().is_empty() => Some(GroupKey::App(w.app_id())),
             Grouping::Auto => {
-                let app = w.app_id();
-                self.groups_app(&app).then_some(GroupKey::App(app))
+                let mut app = w.app_id();
+                if app.is_empty() {
+                    // A null buffer clears the xdg app ID. Keep only the
+                    // tab's group until its client supplies a new ID.
+                    let group = self.groups.number_of(w)?;
+                    let ((previous, _), _) = self.groups.numbers.iter().find(|(_, n)| *n == group)?;
+                    app.clone_from(previous);
+                }
+                (focus() || self.groups_app(&app)).then_some(GroupKey::App(app))
             }
             Grouping::Alone => None,
             Grouping::With(k) => Some(k),
@@ -872,18 +880,27 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             };
             let was_member = |w: &WindowElement| number_before.is_some_and(|n| before.list.iter().any(|(m, g)| *m == n && g.contains(w))) || before.away.iter().any(|(a, m)| a == w && *m);
             let was_seen = |w: &WindowElement| before.seen_on.iter().any(|(s, d)| s == w && d == display) || before.away.iter().any(|(a, _)| a == w);
-            let leads = |w: &&WindowElement| !before.joining.contains(w) && was_settling(w).is_none();
+            // A tab without a buffer still belongs to the group, but its
+            // empty geometry must never size the windows that are showing.
+            let drawn = |w: &&WindowElement| !w.meta().no_buffer.get();
+            let Some(visible) = g.iter().rev().find(drawn) else {
+                if let Some(number) = number_before {
+                    list.push((number, g.clone()));
+                }
+                continue;
+            };
+            let leads = |w: &&WindowElement| drawn(w) && !before.joining.contains(w) && was_settling(w).is_none();
             // Auto-tiled, its tile says where the group is: the window in
             // it leads (one just back from a restart too, settling or not);
             // if two are (one put in by its tab from a tile of its own),
             // the one that was there first.
-            let tiled: Vec<WindowElement> = g.iter().filter(|w| self.tree_of(w).is_some()).cloned().collect();
+            let tiled: Vec<WindowElement> = g.iter().filter(drawn).filter(|w| self.tree_of(w).is_some()).cloned().collect();
             let pool = if tiled.is_empty() { g } else { &tiled };
             // (Arranged by a command, where nothing auto-tiles: the tile
             // says where an auto-tiled group is.)
-            let arranged = before.leads.as_ref().filter(|l| tiled.is_empty() && pool.contains(l));
+            let arranged = before.leads.as_ref().filter(drawn).filter(|l| tiled.is_empty() && pool.contains(l));
             let leader =
-                arranged.or_else(|| pool.iter().rev().filter(leads).find(|w| was_member(w))).or_else(|| pool.iter().rev().filter(leads).find(|w| was_seen(w))).unwrap_or(&pool[pool.len() - 1]).clone();
+                arranged.or_else(|| pool.iter().rev().filter(leads).find(|w| was_member(w))).or_else(|| pool.iter().rev().filter(leads).find(|w| was_seen(w))).or_else(|| tiled.last()).unwrap_or(visible).clone();
             let joined = fresh.len();
             fresh.extend(g.iter().filter(|w| !was_member(w)).cloned());
             // One come into the group, from another or from none, other

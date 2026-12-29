@@ -640,6 +640,24 @@ fn a_layout_that_does_not_load_leaves_the_keyboard_it_was() {
     });
 }
 
+#[test]
+fn a_layout_added_in_a_new_xkb_folder_loads_without_restarting() {
+    isolated("input_handler::keyboard_layout_tests::a_layout_added_in_a_new_xkb_folder_loads_without_restarting", || {
+        let mut rig = Rig::start();
+        let mut settings = rig.state.told_settings();
+        settings.keyboard.layout = "mine".into();
+        settings.keyboard.layout_from_computer = Some(false);
+        rig.state.set_settings(settings);
+        assert_eq!(typed(&mut rig), [Letters::default()]);
+
+        // The user creates the whole xkb folder after login. The
+        // original context only knew directories that existed then.
+        std::fs::write(symbols_folder().join("mine"), "xkb_symbols \"basic\" { include \"de(basic)\" };\n").unwrap();
+        rig.state.load_layout();
+        assert_eq!(typed(&mut rig), crate::letters::layouts(&xkb_keymap("de", "")));
+    });
+}
+
 /// The keys someone recorded on a German keyboard before shortcuts went by
 /// the layout keep doing what they did, once: read again at the next start
 /// they would move to other keys.
@@ -767,7 +785,8 @@ fn commands_that_cannot_be_read_are_not_lost() {
                 drop(last.take());
                 let mut rig = Rig::start();
                 assert_eq!(command_keys(&rig), [""; 0], "{unread}");
-                assert!(matches!(rig.replace_commands(vec![write()]), Reply::Error { .. }), "{unread}: saved over what is there");
+                let reply = rig.replace_commands(vec![write()]);
+                assert!(matches!(reply, Reply::Error { message } if message.contains(path.to_str().unwrap())), "{unread}: the refusal must name the unreadable file");
                 let settings = sent(&rig.state.told_settings(), &[("layout", layout.into())]);
                 rig.state.set_settings(settings);
                 settled();
@@ -1205,6 +1224,34 @@ fn commands_stay_in_the_settings_no_longer_than_they_must() {
             assert_eq!((rig.replace_commands(new_command()), in_settings()), (Reply::Ok, false), "closed: {closed}");
             assert_eq!(path.is_symlink(), closed);
         }
+    });
+}
+
+#[test]
+fn future_keyboard_choices_leave_the_lock_settings_and_file_intact() {
+    isolated("input_handler::keyboard_layout_tests::future_keyboard_choices_leave_the_lock_settings_and_file_intact", || {
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = r#"{
+            "workspace_count": 7,
+            "security": {"never_lock_by_itself": true, "passwords": {"lock_minutes": 3}},
+            "keyboard": {
+                "profile": {"name": "Personal", "platform": "future", "hyper": {"key": "future"}},
+                "profiles": [{"name": "Office", "command_key": "future", "hyper": {"tap": "future"}}]
+            }
+        }"#;
+        std::fs::write(&path, text).unwrap();
+        let mut rig = Rig::start();
+        let mut settings = rig.state.told_settings();
+        assert_eq!(settings.workspace_count, 7);
+        assert_eq!(settings.security.never_lock_by_itself, Some(true));
+        assert_eq!(settings.security.passwords.lock_minutes, 3);
+        assert_eq!(settings.keyboard.profile.name, "Personal");
+        assert_eq!(settings.keyboard.profiles[0].name, "Office");
+        settings.workspace_count = 6;
+        rig.state.set_settings(settings);
+        drop(rig);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     });
 }
 

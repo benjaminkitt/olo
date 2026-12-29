@@ -91,7 +91,7 @@ pub(crate) fn pointer_id(id: u64) -> String {
 }
 
 impl Remote {
-    fn new_source(&mut self) -> u64 {
+    pub(crate) fn new_source(&mut self) -> u64 {
         let id = self.next;
         self.next += 1;
         id

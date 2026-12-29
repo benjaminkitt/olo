@@ -306,7 +306,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     fn physical_key_from(&mut self, key: u32, pressed: bool, time: InputTime, remote: Option<u64>) -> KeyAction {
         let setting = self.settings.keyboard.profile.hyper;
-        if !self.remote.key_transition(remote, key, pressed, || self.keymap.is_held(&[key]) || self.hyper.held() && setting.key.code() == Some(key)) {
+        if !self.remote.key_transition(remote, key, pressed, || self.keymap.is_held(&[key]) || self.hyper.held_key() == Some(key)) {
             return KeyAction::None;
         }
         if pressed && !self.hyper.held() && setting.key.code() == Some(key) {
@@ -606,6 +606,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// Palette opened over the desktop.
     pub(crate) fn run_shortcut_at(&mut self, shortcut: olo_protocol::Shortcut, focused: Option<crate::shell::WindowElement>, output: Option<Output>) {
         use olo_protocol::Shortcut as S;
+        if matches!(shortcut, S::NextWorkspace | S::PreviousWorkspace | S::Workspace(_)) {
+            self.chose_window_or_workspace();
+        }
         // Another shortcut puts away the guide its own put up, before it
         // does anything (`snap`).
         if shortcut != S::ShowPlaces {
@@ -1592,7 +1595,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     // In front again, as any window clicked: what was over
                     // it (`shell::in_front_of_fullscreen`) goes behind,
                     // its own dialogs staying over it.
-                    self.space.raise_element(&window, true);
+                    let window = self.raise_with_alert(&window).unwrap_or(window);
+                    if !self.has_keyboard(&window) {
+                        self.chose_window_or_workspace();
+                    }
                     self.keep_children_above();
                     keyboard.set_focus(self, Some(window.into()), serial);
                     return;
@@ -1644,7 +1650,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         _ => {}
                     }
                 }
-                self.space.raise_element(&window, true);
+                let window = self.raise_with_alert(&window).unwrap_or(window);
+                if !self.has_keyboard(&window) {
+                    self.chose_window_or_workspace();
+                }
                 self.keep_children_above();
                 keyboard.set_focus(self, Some(window.into()), serial);
                 return;
@@ -2461,7 +2470,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let _ = self.physical_key(held, false, InputTime::now());
         }
         for sent in self.asus_rows.remove(|| device.id()) {
-            self.keymap.command_used();
+            self.held_keys_used();
             let _ = self.physical_key(sent, false, InputTime::now());
         }
         if device.has_capability(DeviceCapability::TabletTool) {
@@ -2699,11 +2708,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// (`insert::press_keys`): through the profile, its shortcuts too.
     pub(crate) fn press_physical(&mut self, keys: &[u32]) {
         let time = InputTime::now();
+        // The command palette can press Shift while a keyboard holds
+        // it. Give this chord a source of its own for the paired releases.
+        let source = Some(self.remote.new_source());
         for &k in keys {
-            let _ = self.physical_key(k, true, time);
+            let _ = self.physical_key_from(k, true, time, source);
         }
         for &k in keys.iter().rev() {
-            let _ = self.physical_key(k, false, time);
+            let _ = self.physical_key_from(k, false, time, source);
         }
     }
 

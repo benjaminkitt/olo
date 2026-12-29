@@ -28,6 +28,50 @@ fn key(rig: &mut Rig, key: u32, pressed: bool) {
     assert!(rig.state.synthetic_input(Input::Key { key, pressed }));
 }
 
+#[test]
+fn hyper_waits_for_the_last_keyboard_to_let_go() {
+    isolated("input_handler::held_key_tests::hyper_waits_for_the_last_keyboard_to_let_go", || {
+        let mut rig = Rig::start();
+        let mut window = Window::framed(&mut rig, 0);
+        let element = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&element);
+        let mut settings = rig.state.settings.clone();
+        settings.keyboard.profile.hyper = Hyper { key: HyperKey::CapsLock, tap: HyperTap::Escape, ..Default::default() };
+        settings.keyboard.record("overview", "Ctrl+Alt+Cmd+F9".parse().ok());
+        rig.state.set_settings(settings);
+        let laptop = test_device(1, "laptop", DeviceCapability::Keyboard);
+        let desk = test_device(2, "desk", DeviceCapability::Keyboard);
+        let caps = |rig: &mut Rig, device, pressed| {
+            let data = Key { code: (CAPS + 8).into(), pressed, count: u32::from(pressed) };
+            rig.state.keyboard_key_to_action::<Threaded>(Ev { time: 1000, device, data });
+        };
+        caps(&mut rig, laptop.clone(), true);
+        caps(&mut rig, desk.clone(), true);
+        caps(&mut rig, laptop, false);
+        assert!(!window.take_keys(&mut rig).contains(&ESC), "one release typed Escape");
+        rig.state.press_physical(&[67]); // F9
+        assert!(rig.state.overview.is_some(), "the second keyboard lost Hyper");
+        caps(&mut rig, desk, false);
+    });
+}
+
+#[test]
+fn a_shortcut_pressed_for_a_program_leaves_shift_held_by_hand() {
+    isolated("input_handler::held_key_tests::a_shortcut_pressed_for_a_program_leaves_shift_held_by_hand", || {
+        let mut rig = Rig::start();
+        let mut window = Window::framed(&mut rig, 0);
+        let element = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&element);
+        key(&mut rig, SHIFT, true);
+        rig.state.press_physical(&[SHIFT, 30]); // Shift+A
+        let first = window.take_strokes(&mut rig);
+        assert!(first.contains(&(30, true)), "{first:?}");
+        assert!(!first.contains(&(SHIFT, false)), "Shift went up before its keyboard released it");
+        key(&mut rig, SHIFT, false);
+        assert_eq!(window.take_strokes(&mut rig), [(SHIFT, false)]);
+    });
+}
+
 fn button(rig: &mut Rig) {
     for pressed in [true, false] {
         assert!(rig.state.synthetic_input(Input::Button { button: 0x110, pressed }));

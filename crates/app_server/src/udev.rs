@@ -5101,6 +5101,15 @@ mod tests {
             sizes.sort_unstable();
             assert_eq!(sizes, [(640, 480), (640, 480), (640, 480), (1280, 800)]);
             assert!(rig.state.ipc.pending_screenshots.is_empty());
+
+            // With the last mirror dark, no frame can serve either request.
+            assert!(rig.state.set_output_on(mirror, false));
+            for output in [source, mirror] {
+                let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join("dark.png"));
+                shot.output = Some(output.name());
+                assert!(rig.state.request_screenshot(shot).is_err());
+            }
+            assert!(rig.state.ipc.pending_screenshots.is_empty());
         });
     }
 

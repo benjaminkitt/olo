@@ -461,11 +461,38 @@ fn minimizing_an_unfocused_window_keeps_the_keyboard_below_an_on_top_window() {
         assert_eq!((front(&rig)[0], focused(&rig)), (above, Some(editor)));
         keeper.entered(&mut rig);
 
+        rig.request_ok(Request::SendToBack { id: background });
+        assert_eq!((focused(&rig), keeper.entered(&mut rig)), (Some(editor), vec![]), "lowering a background window interrupted typing");
         rig.request_ok(Request::Minimize { id: background });
         let after_background = (listed(&mut rig, background).minimized, focused(&rig), keeper.entered(&mut rig));
         rig.request_ok(Request::Minimize { id: editor });
         assert_eq!((listed(&mut rig, editor).minimized, focused(&rig)), (true, Some(above)));
         assert_eq!(after_background, (true, Some(editor), vec![]), "hiding the background window must not send the keyboard to the front window");
+    });
+}
+
+#[test]
+fn activating_a_parent_and_closing_a_sibling_keep_typing_in_the_front_alert() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::activating_a_parent_and_closing_a_sibling_keep_typing_in_the_front_alert", || {
+        let mut rig = Rig::start();
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let (parent, panel, first, second) = (editor.surface(), editor.surface(), editor.surface(), editor.surface());
+        let id = editor.make(&mut rig, parent);
+        editor.begin_child(&mut rig, panel, Some(parent));
+        editor.drawn(&mut rig, panel);
+        rig.request_ok(Request::Activate { id });
+        assert_eq!(focused(&rig), Some(id), "a Find panel should let its owner take the keyboard");
+        editor.begin_alert(&mut rig, first, Some(parent));
+        let a = editor.drawn(&mut rig, first);
+        editor.begin_alert(&mut rig, second, Some(parent));
+        let b = editor.drawn(&mut rig, second);
+        editor.entered(&mut rig);
+        rig.request_ok(Request::Activate { id });
+        let activated = focused(&rig);
+        editor.close(&mut rig, second);
+        tick(&mut rig);
+        assert_eq!((activated, focused(&rig)), (Some(b), Some(a)));
+        assert!(!editor.entered(&mut rig).contains(&parent), "the document received keys through its alert");
     });
 }
 
@@ -524,6 +551,192 @@ fn a_running_otalk_window_survives_reload_even_without_a_launcher() {
         let second = other.open(&mut rig);
         assert!(!listed(&mut rig, second).kept);
         assert!(listed(&mut rig, first).kept);
+    });
+}
+
+#[test]
+fn a_press_while_a_reveal_waits_wins_but_closing_a_menu_allows_the_reveal() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_press_while_a_reveal_waits_wins_but_closing_a_menu_allows_the_reveal", || {
+        use super::super::{InputTime, SYNTHETIC_DEVICE, wl_pointer::ButtonState};
+        let mut rig = Rig::start();
+        let mut editor = super::Window::framed(&mut rig, 0);
+        let typing = focused(&rig).unwrap();
+        let mut tracker = Program::connect(&mut rig, "olo.test.tracker", true);
+        let first = tracker.open(&mut rig);
+        tracker.heard.hold = true;
+        for before_done in [true, false] {
+            rig.request_ok(Request::Activate { id: first });
+            let act = tracker.group();
+            let n = tracker.surface();
+            tracker.add(&act, n, 0);
+            tracker.add(&act, 0, 1);
+            let new = tracker.begin(&mut rig, n);
+            if !before_done {
+                act.done();
+                tracker.sync(&mut rig);
+            }
+            tracker.entered(&mut rig);
+            rig.state.warp_pointer(((WIDTH - 26) as f64, (HEIGHT - 45) as f64).into());
+            for phase in [ButtonState::Pressed, ButtonState::Released] {
+                rig.state.pointer_button(SYNTHETIC_DEVICE, 0x110, phase, InputTime::now());
+            }
+            assert_eq!(focused(&rig), Some(typing), "the press reached the editor");
+            if before_done {
+                act.done();
+            }
+            tracker.draw(&mut rig, n);
+            tick(&mut rig);
+            assert_eq!((focused(&rig), top(&rig, 1), tracker.entered(&mut rig)), (Some(typing), vec![typing], vec![]), "reveal of {new} interrupted typing");
+        }
+        let menu = editor.open_menu(&mut rig);
+        let act = tracker.group();
+        tracker.add(&act, 0, 0);
+        tracker.sync(&mut rig);
+        editor.close_menu(&mut rig, menu);
+        rig.step();
+        act.done();
+        tracker.sync(&mut rig);
+        assert_eq!(focused(&rig), Some(first), "dismissing the menu cancelled the reveal it started");
+    });
+}
+
+#[test]
+fn a_new_olo_program_opening_after_a_switch_keeps_the_users_choice() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_new_olo_program_opening_after_a_switch_keeps_the_users_choice", || {
+        let mut rig = Rig::start();
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let typing = editor.open(&mut rig);
+        rig.state.run_shortcut(Shortcut::NextWorkspace, None);
+        let mut late = Program::connect(&mut rig, "olo.test.late", true);
+        rig.state.run_shortcut(Shortcut::PreviousWorkspace, None);
+        assert_eq!(focused(&rig), Some(typing));
+        late.open(&mut rig);
+        tick(&mut rig);
+        assert_eq!((focused(&rig), top(&rig, 1), late.entered(&mut rig)), (Some(typing), vec![typing], vec![]));
+        let new = late.open(&mut rig);
+        assert_eq!(focused(&rig), Some(new), "the interruption should not affect later requests");
+    });
+}
+
+#[test]
+fn the_group_is_ready_on_the_first_frame_back_on_its_workspace() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::the_group_is_ready_on_the_first_frame_back_on_its_workspace", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.folders", true);
+        let (a, b) = (app.open(&mut rig), app.open(&mut rig));
+        tick(&mut rig);
+        assert!(listed(&mut rig, a).group.is_some());
+        let act = app.group();
+        app.add(&act, 0, 0);
+        app.sync(&mut rig);
+        rig.state.run_shortcut(Shortcut::NextWorkspace, None);
+        tick(&mut rig);
+        act.done();
+        app.sync(&mut rig);
+        let stayed = rig.state.workspace();
+        rig.request_ok(Request::SwitchWorkspace { index: 0, output: None });
+        let groups = (listed(&mut rig, a).group, listed(&mut rig, b).group);
+        assert_eq!((stayed, groups.0.is_some(), groups.0 == groups.1), (1, true, true));
+        assert_eq!(focused(&rig), Some(b));
+    });
+}
+
+#[test]
+fn a_new_or_restored_tab_takes_the_group_frame_before_its_first_paint() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_new_or_restored_tab_takes_the_group_frame_before_its_first_paint", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.folders", false);
+        let a = app.open(&mut rig);
+        let old = frame(&rig, a);
+        let place = |rig: &mut Rig, x| {
+            let frame = olo_protocol::Frame { x, y: 84, width: old.size.w, height: old.size.h };
+            rig.request_ok(Request::Place { id: a, frame });
+        };
+        place(&mut rig, 105);
+        let b = app.open(&mut rig);
+        assert_eq!(frame(&rig, a).loc, (105, 84).into(), "the second tab moved the first window");
+        let joined = |rig: &mut Rig| {
+            let group = listed(rig, a).group;
+            (group.is_some() && listed(rig, b).group == group, frame(rig, b) == frame(rig, a))
+        };
+        let first = joined(&mut rig);
+        tick(&mut rig);
+        rig.request_ok(Request::Minimize { id: b });
+        tick(&mut rig);
+        place(&mut rig, 25);
+        rig.request_ok(Request::ActivateAll { ids: vec![b] });
+        assert_eq!((first, joined(&mut rig)), ((true, true), (true, true)));
+    });
+}
+
+#[test]
+fn a_tab_restored_behind_the_front_never_keeps_the_keyboard() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_tab_restored_behind_the_front_never_keeps_the_keyboard", || {
+        let mut rig = Rig::start();
+        let mut before = Program::connect(&mut rig, "olo.test.folders", false);
+        let ids = [before.open(&mut rig), before.open(&mut rig)];
+        tick(&mut rig);
+        let mut places = Vec::new();
+        for (i, id) in ids.into_iter().enumerate() {
+            let mut p = rig.state.placement_of(&window(&rig, id), None).unwrap();
+            p.client = None;
+            p.id = 0;
+            p.depth = i as u32 + 1;
+            p.focused = false;
+            places.push(p);
+        }
+        before.quit(&mut rig);
+        rig.state.layout = places;
+        let mut after = Program::connect(&mut rig, "olo.test.folders", false);
+        let (back, front) = (after.surface(), after.surface());
+        let front = after.make(&mut rig, front);
+        tick(&mut rig);
+        let back = after.make(&mut rig, back);
+        tick(&mut rig);
+        assert_eq!(top(&rig, 2), vec![front, back]);
+        assert!(window(&rig, back).tab_only());
+        assert_eq!(focused(&rig), Some(front));
+    });
+}
+
+#[test]
+fn deskbar_gives_the_keyboard_directly_to_the_app_on_another_workspace() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::deskbar_gives_the_keyboard_directly_to_the_app_on_another_workspace", || {
+        let mut rig = Rig::start();
+        let mut other = Program::connect(&mut rig, "olo.test.other", false);
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let other_id = other.open(&mut rig);
+        let id = editor.open(&mut rig);
+        rig.request_ok(Request::Minimize { id });
+        assert_eq!(focused(&rig), Some(other_id));
+        rig.request_ok(Request::SwitchWorkspace { index: 1, output: None });
+        assert_eq!(focused(&rig), None);
+        other.entered(&mut rig);
+        rig.request_ok(Request::ActivateAll { ids: vec![id] });
+        assert_eq!((focused(&rig), other.entered(&mut rig)), (Some(id), vec![]));
+    });
+}
+
+#[test]
+fn placing_a_background_tab_moves_the_group_and_keeps_the_active_page() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::placing_a_background_tab_moves_the_group_and_keeps_the_active_page", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.editor", false);
+        app.heard.follow = true;
+        let a = app.open(&mut rig);
+        tick(&mut rig);
+        let b = app.open(&mut rig);
+        tick(&mut rig);
+        assert_eq!(tabs(&rig, b), vec![a, b]);
+        assert_eq!(focused(&rig), Some(b));
+        let f = frame(&rig, b);
+        let to = olo_protocol::Frame { x: 63, y: 84, width: f.size.w, height: f.size.h };
+        rig.request_ok(Request::Place { id: a, frame: to });
+        tick(&mut rig);
+        assert_eq!(frame(&rig, b).loc, (to.x, to.y).into());
+        assert_eq!(frame(&rig, a), frame(&rig, b));
+        assert_eq!((top(&rig, 2), focused(&rig), active(&rig, b)), (vec![b, a], Some(b), true));
+        assert!(window(&rig, a).tab_only() && !window(&rig, b).tab_only());
     });
 }
 
@@ -1147,6 +1360,48 @@ fn an_act_waits_for_a_window_waiting_for_its_display() {
         rig.state.displays_changed();
         assert_eq!((top(&rig, 2), focused(&rig)), (vec![a_id, b_id], Some(a_id)), "the act not raised once B was placed");
         assert!(!tracker.entered(&mut rig).contains(&b), "B had the keyboard");
+    });
+}
+
+#[test]
+fn a_group_waiting_for_its_display_uses_the_last_buffers_committed() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_group_waiting_for_its_display_uses_the_last_buffers_committed", || {
+        use crate::shell::groups::{GroupKey, Grouping};
+        let mut rig = Rig::start();
+        let app = "olo.test.notes";
+        let mut before = Program::connect(&mut rig, app, false);
+        let ids = [before.open(&mut rig), before.open(&mut rig)];
+        let places = ids.map(|id| {
+            let mut place = rig.state.placement_of(&window(&rig, id), None).unwrap();
+            place.client = None;
+            place.screen = Some(("DP-9".into(), [0, 0, WIDTH, HEIGHT]));
+            place.screen_key = None;
+            place.grouping = Grouping::With(GroupKey::Id(42));
+            place
+        });
+        before.quit(&mut rig);
+        rig.state.layout = places.into();
+        rig.state.display_wait_until = Some(Instant::now() + Duration::from_secs(3600));
+
+        let mut notes = Program::connect(&mut rig, app, false);
+        notes.heard.hold = true;
+        let (a, b) = (notes.surface(), notes.surface());
+        let a_id = notes.begin(&mut rig, a);
+        notes.draw(&mut rig, a);
+        let b_id = notes.begin(&mut rig, b);
+        notes.draw(&mut rig, b);
+        assert_eq!(rig.state.waiting_for_display.len(), 2);
+        let size = (WIDTH / 3, HEIGHT / 3);
+        notes.heard.sizes.push((notes.heard.surfaces[a].clone(), size));
+        notes.draw(&mut rig, a);
+        notes.unmap(&mut rig, b);
+        rig.state.display_wait_until = Some(Instant::now());
+        rig.state.displays_changed();
+        tick(&mut rig);
+        let (ready, gone) = (window(&rig, a_id), window(&rig, b_id));
+        assert_eq!((ready.content_size().w, ready.content_size().h), size);
+        assert_eq!(tabs(&rig, a_id).len(), 2);
+        assert!(!ready.tab_only() && gone.tab_only(), "the window that withdrew its buffer covered the ready tab");
     });
 }
 
@@ -2164,6 +2419,102 @@ fn unmapping_passes_the_keyboard_to_a_drawn_window_only_when_it_had_it() {
 
         program.unmap(&mut rig, next);
         assert!(rig.state.seat.get_keyboard().unwrap().current_focus().is_none(), "a bufferless window took the keyboard");
+    });
+}
+
+#[test]
+fn a_remapped_tab_keeps_its_place_until_the_app_names_another_group() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_remapped_tab_keeps_its_place_until_the_app_names_another_group", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.folders", false);
+        let a = app.open(&mut rig);
+        tick(&mut rig);
+        let n = app.surface();
+        let b = app.make(&mut rig, n);
+        tick(&mut rig);
+        assert_eq!(tabs(&rig, b), [a, b]);
+        app.unmap(&mut rig, n);
+        app.sync(&mut rig);
+        tick(&mut rig);
+        assert!(window(&rig, b).content_size().w > 0 && window(&rig, b).has_ssd());
+        assert_eq!(tabs(&rig, b), [a, b], "the tab reappeared on its own");
+        assert_ne!(window(&rig, a).tab_only(), window(&rig, b).tab_only());
+        app.windows[&n].1.set_app_id("olo.test.other".into());
+        app.heard.surfaces[n].commit();
+        app.sync(&mut rig);
+        tick(&mut rig);
+        assert!(tabs(&rig, b).is_empty(), "a new app ID still grouped with the previous app");
+    });
+}
+
+#[test]
+fn an_unmapped_tab_keeps_its_group_without_shrinking_its_neighbor() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_unmapped_tab_keeps_its_group_without_shrinking_its_neighbor", || {
+        let mut rig = Rig::start();
+        let mut left = Program::connect(&mut rig, "olo.test.left", false);
+        let mut right = Program::connect(&mut rig, "olo.test.right", false);
+        left.heard.follow = true;
+        right.heard.follow = true;
+        let a = left.open(&mut rig);
+        let b = right.open(&mut rig);
+        rig.request_ok(Request::GroupWindow { id: b, with: a, index: None });
+        tick(&mut rig);
+        let group = tabs(&rig, a);
+        assert_eq!(group.len(), 2);
+        let was = frame(&rig, a);
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let typing = editor.open(&mut rig);
+        right.heard.hold = true;
+        right.unmap(&mut rig, 0);
+        tick(&mut rig);
+        left.sync(&mut rig);
+        left.sync(&mut rig);
+        tick(&mut rig);
+        let during = frame(&rig, a);
+        right.windows[&0].1.set_app_id(right.app_id.to_owned());
+        right.heard.surfaces[0].commit();
+        right.draw(&mut rig, 0);
+        tick(&mut rig);
+        assert_eq!(tabs(&rig, b), group);
+        assert_eq!((during, frame(&rig, a), focused(&rig)), (was, was, Some(typing)));
+    });
+}
+
+#[test]
+fn a_bundle_panel_uses_a_drawn_tab_when_its_carrier_unmaps_behind_another_app() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_bundle_panel_uses_a_drawn_tab_when_its_carrier_unmaps_behind_another_app", || {
+        let mut rig = Rig::start();
+        let mut a = Program::connect(&mut rig, "olo.test.one", false);
+        let mut b = Program::connect(&mut rig, "olo.test.two", false);
+        let (a_id, b_id) = (a.open(&mut rig), b.open(&mut rig));
+        rig.request_ok(Request::GroupWindow { id: b_id, with: a_id, index: None });
+        tick(&mut rig);
+        let front = window(&rig, b_id);
+        let ids = rig.state.bundle_frame(&front).unwrap().candidates(None).unwrap();
+        rig.state.bundle_tabs(&front, &ids).unwrap();
+        let owner = rig.state.focused_bundle().unwrap();
+        let (client, other, mate) = if owner.id() == a_id { (&mut a, &mut b, b_id) } else { (&mut b, &mut a, a_id) };
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let typing = editor.open(&mut rig);
+        client.heard.hold = true;
+        client.unmap(&mut rig, 0);
+        tick(&mut rig);
+        assert_eq!(focused(&rig), Some(typing));
+        let mate = window(&rig, mate);
+        assert!(owner.tab_only(), "the withdrawn tab still carries the panel");
+        assert!(mate.decoration().bundle.as_ref().is_some_and(|slot| slot.panel), "the open panel did not move to the drawn tab");
+        assert!(!mate.tab_only(), "the new panel carrier is still hidden");
+
+        other.heard.hold = true;
+        other.unmap(&mut rig, 0);
+        tick(&mut rig);
+        assert!(owner.tab_only() && mate.tab_only(), "a panel without a drawable tab stayed on screen");
+        client.heard.surfaces[0].commit();
+        client.draw(&mut rig, 0);
+        tick(&mut rig);
+        assert!(owner.has_ssd() && !owner.tab_only());
+        assert!(owner.decoration().bundle.as_ref().is_some_and(|slot| slot.panel), "the panel did not return with the tab");
+        assert_eq!(focused(&rig), Some(typing));
     });
 }
 
@@ -3238,12 +3589,17 @@ fn a_tab_come_forward_shows_once_drawn_at_its_groups_size() {
             notes.sync(rig);
         };
         // Drawn at its group's size.
+        crate::shell::groups::hold_time(Some(t0));
         let n = notes.surface();
         let n_id = notes.begin(&mut rig, n);
         notes.draw(&mut rig, n);
         at(&mut rig, 0);
         assert_eq!(tabs(&rig, x), vec![x, n_id], "the new window didn't join its group");
         assert_eq!((shows(&rig, x), shows(&rig, n_id)), (true, false), "joined, the new tab showed before it drew at its group's size");
+        rig.state.open_overview();
+        let visible: Vec<_> = rig.state.overview_info().windows.iter().map(|w| w.id).collect();
+        rig.state.overview_interrupted();
+        assert_eq!(visible, vec![x], "Overview should show the page still on screen");
         commit_unasked(&mut notes, &mut rig, n);
         at(&mut rig, 16);
         assert_eq!((shows(&rig, x), shows(&rig, n_id)), (true, false), "the new tab showed after a commit at another size");
@@ -3259,6 +3615,7 @@ fn a_tab_come_forward_shows_once_drawn_at_its_groups_size() {
         assert_eq!((shows(&rig, x), shows(&rig, n_id)), (false, true), "drawn at its group's size, the new tab doesn't show");
         assert_eq!((front(&rig)[0], frame(&rig, n_id)), (n_id, frame(&rig, x)), "the new tab isn't in front in its group's frame");
         // Never drawn at its group's size.
+        crate::shell::groups::hold_time(Some(t0 + Duration::from_millis(1000)));
         let m = notes.surface();
         let m_id = notes.begin(&mut rig, m);
         notes.draw(&mut rig, m);
@@ -3903,6 +4260,22 @@ enum Had {
     Other,
 }
 
+/// Older sessions could save a document with the keyboard even under a
+/// modal alert. Recreate that seat state and the original sibling order.
+/// A current Activate would also raise the alert over the Find panel.
+fn activate_before_restart(rig: &mut Rig, id: u64) {
+    let owner = window(rig, id);
+    if rig.state.alert_over(&owner).is_some() {
+        rig.state.space.raise_element(&owner, true);
+        rig.state.keep_children_above();
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        keyboard.set_focus(&mut rig.state, Some(owner.into()), smithay::utils::SERIAL_COUNTER.next_serial());
+    } else {
+        rig.request_ok(Request::Activate { id });
+    }
+    assert_eq!(focused(rig), Some(id), "the old session had the keyboard on this window");
+}
+
 /// An alert gone with its program: the program's window (surface 0),
 /// another window, and an alert, surface `old` (1, titled as the alert
 /// that comes back is, or 2), over `over` of those windows or none,
@@ -3928,8 +4301,7 @@ fn alert_went(rig: &mut Rig, o: u64, old: usize, over: Option<usize>, back: Back
         Had::Its => doc_id,
         Had::Other => other_id,
     };
-    rig.request_ok(Request::Activate { id: had_id });
-    assert_eq!(focused(rig), Some(had_id), "the window to have the keyboard as the program went didn't take it");
+    activate_before_restart(rig, had_id);
     if back == Back::Restarted {
         rig.state.save_layout();
     }
@@ -3970,8 +4342,7 @@ fn went_over(rig: &mut Rig, kids: &[bool], back: Back, had: Option<u64>) {
         ids.push(before.drawn(rig, n));
     }
     let had = had.unwrap_or(doc_id);
-    rig.request_ok(Request::Activate { id: had });
-    assert_eq!(focused(rig), Some(had), "the window to have the keyboard as the program went didn't take it");
+    activate_before_restart(rig, had);
     assert!(ids.windows(2).all(|w| depth(rig, w[0]) < depth(rig, w[1])), "the windows over the program's window weren't stacked in the order they opened");
     if back == Back::Restarted {
         rig.state.save_layout();

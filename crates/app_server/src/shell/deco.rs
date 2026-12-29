@@ -1265,8 +1265,7 @@ fn draw_tab(palette: &Palette, key: &TabKey, tab: &TabLayout, s: f64) -> Pixmap 
         };
         let tx = (px(tab.title_x()) + advance) as f32;
         // Level with the boxes.
-        let ty = text::top_for_centre(centre, font_px, true);
-        text::draw(&mut pixmap, &title, tx, ty, (font_px, s), true, text_color);
+        text::draw_tab_title(&mut pixmap, &title, tx, centre, (font_px, s), text_color);
         rendered_title_end = Some(tx as i32 + text::measure(&title, font_px, true).ceil() as i32);
     }
 
@@ -1508,6 +1507,26 @@ mod look_tests {
             zoom: true,
             dot: false,
             locked: false,
+        }
+    }
+
+    #[test]
+    fn narrow_tabs_keep_letters_beside_the_punctuation_that_distinguishes_them() {
+        let names = ["legacy.txt", "legacy-bad.txt"];
+        let (x, width) = crate::shell::groups::tab_bar(&[100; 9], 652)[8];
+        let tab = TabLayout { x, width, zoom: true, dot: false, locked: false };
+        for (name, difference) in names.into_iter().zip(olo_kit_base::names::differences(names.into_iter())) {
+            let title = GroupTitle { name: name.into(), difference, fit: Default::default() };
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                let px = |pt: i32| (pt as f64 * scale).round() as i32;
+                let pixels = px(tab.title_x() + tab.title_space()) - px(tab.title_x());
+                for (pixels, limit) in [(pixels, 100), (px(48), 4)] {
+                    let space = Space { pixels, font: fonts::TAB_SIZE * scale as f32, limit, generation: 1 };
+                    let label = title.label(space);
+                    let readable = if name == "legacy.txt" { label.contains("y.") || label.contains(".t") } else { label.contains("y-") || label.contains("-b") };
+                    assert!(readable && label.graphemes(true).count() <= limit && text::measure(&label, space.font, true) <= pixels as f32, "{name} became {label} at {scale}× in {pixels} pixels");
+                }
+            }
         }
     }
 

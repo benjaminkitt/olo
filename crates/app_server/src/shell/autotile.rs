@@ -2049,7 +2049,7 @@ fn bounded(max: i32) -> bool {
 }
 
 fn floating_kind(app_id: &str, title: &str) -> bool {
-    app_id.starts_with("xdg-desktop-portal") || app_id.ends_with(".portal") || super::pip::pip_title(title)
+    app_id.starts_with("xdg-desktop-portal") || app_id.ends_with(".portal") || super::pip::pip_title(app_id, title)
 }
 
 /// `r` grown to `min`, and moved only as far as it must to be in `area`.

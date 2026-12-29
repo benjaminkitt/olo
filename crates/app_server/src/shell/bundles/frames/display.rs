@@ -291,13 +291,13 @@ impl<B: Backend + 'static> AnvilState<B> {
         let fronts: Vec<_> = self
             .groups
             .stacks()
-            .filter_map(|g| g.last())
+            .filter_map(|g| g.iter().rev().find(|w| !w.meta().no_buffer.get()))
             .chain(self.bundles.records.iter().filter_map(|r| {
                 let b = &r.bundle;
                 if b.minimized.is_empty() || b.places.len() != b.minimized.len() + 1 {
                     return None;
                 }
-                self.space.elements().find(|w| b.places.contains_key(&w.id()) && !self.groups.has(w))
+                self.space.elements().find(|w| !w.meta().no_buffer.get() && b.places.contains_key(&w.id()) && !self.groups.has(w))
             }))
             .filter_map(|front| {
                 if all {
@@ -305,7 +305,11 @@ impl<B: Backend + 'static> AnvilState<B> {
                 } else {
                     let previous = {
                         let d = front.decoration();
-                        let scene = d.bundle.as_ref()?.face.scene.borrow();
+                        let slot = d.bundle.as_ref()?;
+                        if !slot.panel && self.bundles.of(front.id()).is_some_and(|b| b.target() == Target::Bundle) {
+                            return Some(front.clone());
+                        }
+                        let scene = slot.face.scene.borrow();
                         let Some(scene) = scene.as_ref() else { return Some(front.clone()) };
                         (scene.scale, scene.size)
                     };
@@ -316,8 +320,16 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Some(front.clone())
             })
             .collect();
+        let mut transferred = false;
         for front in fronts {
+            let carried = front.decoration().bundle.as_ref().is_some_and(|slot| slot.panel);
             self.attach_tabs(&front);
+            transferred |= !carried && front.decoration().bundle.as_ref().is_some_and(|slot| slot.panel);
+        }
+        // The group was marked before the panel moved. Its new carrier
+        // must take clicks even before the next paint.
+        if transferred {
+            groups::mark_behind(&self.space);
         }
     }
 

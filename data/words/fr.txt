@@ -10107,6 +10107,9 @@ Indications clavier
 Keyboard Profile
 Profil de clavier
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo n’a pas pu lire « {} ». Vérifiez le fichier et ses droits d’accès. Vos raccourcis n’ont pas changé.
+
 Keyboard Shortcuts
 Raccourcis clavier
 

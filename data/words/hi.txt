@@ -10107,6 +10107,9 @@ Keyboard Hints
 Keyboard Profile
 कीबोर्ड प्रोफ़ाइल
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo “{}” को नहीं पढ़ सका। फ़ाइल और उसकी अनुमतियाँ जाँचें। आपके शॉर्टकट नहीं बदले हैं।
+
 Keyboard Shortcuts
 कीबोर्ड शॉर्टकट
 

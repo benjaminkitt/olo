@@ -10033,6 +10033,9 @@ Keyboard Hints
 Keyboard Profile
 鍵盤設定檔
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo 無法讀取「{}」。請檢查檔案及其存取權限。快速鍵未變更。
+
 Keyboard Shortcuts
 鍵盤快速鍵
 

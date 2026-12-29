@@ -10033,6 +10033,9 @@ Keyboard Hints
 Keyboard Profile
 键盘配置
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo 无法读取“{}”。请检查文件及其访问权限。快捷键未更改。
+
 Keyboard Shortcuts
 键盘快捷键
 

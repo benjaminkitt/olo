@@ -10107,6 +10107,9 @@ Toetshints
 Keyboard Profile
 Toetsenbordprofiel
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo kon ‘{}’ niet lezen. Controleer het bestand en de toegangsrechten. Je sneltoetsen zijn niet gewijzigd.
+
 Keyboard Shortcuts
 Sneltoetsen
 

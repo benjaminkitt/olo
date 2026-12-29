@@ -10107,6 +10107,9 @@ Suggerimenti da tastiera
 Keyboard Profile
 Profilo tastiera
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo non ha potuto leggere “{}”. Controlla il file e i suoi permessi. Le scorciatoie non sono cambiate.
+
 Keyboard Shortcuts
 Abbreviazioni da tastiera
 

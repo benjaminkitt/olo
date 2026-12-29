@@ -101,12 +101,15 @@ fn deskbar_raises_the_bundle_until_a_window_is_named() {
         for hide in [false, true] {
             if hide {
                 rig.state.hide_bundle_group(&front).unwrap();
-                rig.state.tick();
+                turn(&mut rig);
                 assert!(windows.iter().all(|w| w.meta().minimized.get()));
             }
             let ids = windows.iter().map(|w| w.id()).collect();
             rig.request_ok(Request::ActivateAll { ids });
-            rig.state.tick();
+            // A second command can arrive before the next turn.
+            if !hide {
+                turn(&mut rig);
+            }
             assert!(windows.iter().all(|w| !w.meta().minimized.get()));
             assert!(rig.state.focused_bundle().is_some(), "the app row opened a tab");
             assert_eq!(rig.state.bundles.of(front.id()).unwrap().count(), 2);

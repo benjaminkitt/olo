@@ -647,6 +647,10 @@ pub enum Shortcut {
     Command(u16),
 }
 
+/// A SetCommands refusal followed by the file path alone. Preferences
+/// can explain the failure without displaying a program's arguments.
+pub const UNREADABLE_COMMANDS: &str = "Cannot read command shortcuts from ";
+
 /// A program of the person's own started by keys, whatever the keyboard profile (kept in
 /// app_server's `commands.json`, apart from the settings): a
 /// text-to-speech client reading the selection, a script. app_server
@@ -2000,7 +2004,7 @@ struct Row {
     /// Its key goes by something else than what it types.
     special: bool,
     works: bool,
-    /// What has its keys, by another name of them, and that name.
+    /// The shortcut that took these keys, and the name it uses for them.
     by: Option<(Whose, Keys)>,
     /// Nothing has its keys, and they don't start the command.
     gone: bool,
@@ -2084,6 +2088,12 @@ fn settle(rows: &mut [Row], start: impl Fn(&Keys) -> bool) {
             if row.keys.clashes(&other.keys) {
                 if row.scope.is_none() && other.scope.is_none() {
                     row.works = false;
+                    // A hand-edited profile can assign exactly the same
+                    // keys twice. Show the action app_server actually runs.
+                    if row.whose != other.whose && matches!((row.whose, other.whose), (Whose::Entry(_), Whose::Entry(_))) {
+                        row.by = Some((other.whose, other.keys));
+                        break;
+                    }
                 }
             } else if (row.special || other.special) && row.pressed.clashes(&other.pressed) {
                 (row.works, row.by) = (false, Some((other.whose, other.keys)));
@@ -2103,7 +2113,7 @@ fn settle(rows: &mut [Row], start: impl Fn(&Keys) -> bool) {
 /// them before one that comes with the platform, and one that names its
 /// Shift before one that borrows it.
 pub fn shadowed(profile: &KeyboardProfile, commands: &[CommandShortcut], letters: &Letters) -> Vec<Shadowed> {
-    if !two_names(profile, commands.iter(), letters) {
+    if profile.shortcuts.is_empty() && !two_names(profile, commands.iter(), letters) {
         return Vec::new();
     }
     weigh(profile, commands.iter().enumerate(), letters, |_| true).into_iter().filter_map(Row::shadowed).collect()
@@ -2114,7 +2124,7 @@ pub fn shadowed(profile: &KeyboardProfile, commands: &[CommandShortcut], letters
 /// whose program is gone has none of them and takes nobody's. Keys of its that
 /// start another command are that one's.
 pub fn shadowed_in_list(profile: &KeyboardProfile, commands: &[CommandShortcut], starting: &[String], letters: &Letters) -> Vec<Shadowed> {
-    if !two_names(profile, commands.iter(), letters) {
+    if profile.shortcuts.is_empty() && !two_names(profile, commands.iter(), letters) {
         return Vec::new();
     }
     let starting: Vec<Keys> = starting.iter().filter_map(|keys| keys.parse().ok()).collect();
@@ -3515,6 +3525,20 @@ mod tests {
         commands.push(commands[10].clone());
         assert!(shadowed(&commands, &last).contains(&by_the_last), "nor is the second's, and a third has them too");
         assert_eq!(WEIGHED.with(std::cell::Cell::get), 4);
+    }
+
+    #[test]
+    fn a_hand_edited_desktop_shortcut_shows_which_action_has_its_keys() {
+        let mut profile = KeyboardProfile::default();
+        let keys: Keys = "Ctrl+Cmd+F9".parse().unwrap();
+        for id in ["zoom", "overview"] {
+            profile.shortcuts.insert(id.into(), vec![keys.to_string()]);
+        }
+        let bound: Vec<_> = bindings_with(&profile, &[]).into_iter().filter_map(|(k, action)| (k == keys).then_some(action)).collect();
+        assert_eq!(bound, [Shortcut::Zoom]);
+        let lost = shadowed_in_list(&profile, &[], &[], &Letters::default());
+        assert_eq!(lost, [Shadowed { whose: Whose::Entry("overview"), keys, by: Whose::Entry("zoom") }]);
+        assert_eq!(shadowed(&profile, &[], &Letters::default()), lost);
     }
 
     #[test]

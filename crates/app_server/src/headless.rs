@@ -437,6 +437,12 @@ impl Screen {
 
     /// Keep the current picture and its damage until GL accepts the new size.
     fn resize(&mut self, renderer: &mut GlesRenderer, size: Size<i32, Buffer>) -> Result<(), String> {
+        use smithay::backend::renderer::Texture;
+        // Battery Saver changes the refresh rate without changing
+        // the pixels. Keep the current colour and HDR targets.
+        if self.target.size() == size {
+            return Ok(());
+        }
         let made = bound_target(renderer, Fourcc::Abgr8888, size).map(|target| {
             self.target = target;
             self.damage_tracker = OutputDamageTracker::from_output(&self.output);

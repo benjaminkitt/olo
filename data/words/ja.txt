@@ -10033,6 +10033,9 @@ Keyboard Hints
 Keyboard Profile
 キーボードプロファイル
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo は「{}」を読み込めませんでした。ファイルとアクセス権を確認してください。ショートカットは変更されていません。
+
 Keyboard Shortcuts
 キーボードショートカット
 

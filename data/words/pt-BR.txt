@@ -10107,6 +10107,9 @@ Dicas de teclado
 Keyboard Profile
 Perfil do teclado
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+O Olo não conseguiu ler “{}”. Verifique o arquivo e as permissões de acesso. Seus atalhos não mudaram.
+
 Keyboard Shortcuts
 Atalhos de teclado
 

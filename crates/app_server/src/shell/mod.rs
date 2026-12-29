@@ -341,12 +341,12 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         } else {
             None
         };
-        // Held for its parent (`layout::hold_for_parent`): its size kept
-        // up with its content, a subsurface's too, to be placed at it.
+        // A window waiting for a parent or display can resize or
+        // withdraw its buffer while it is out of the space.
         if mapped.is_none()
             && parked.is_none()
             && !is_sync_subsurface(surface)
-            && let Some(held) = self.waiting_for_parent.iter().find(|w| w.wl_surface().as_deref() == Some(&root))
+            && let Some(held) = self.waiting_for_parent.iter().chain(&self.waiting_for_display).find(|w| w.wl_surface().as_deref() == Some(&root))
         {
             held.0.on_commit();
             if &root == surface {
@@ -541,10 +541,16 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         self.focus_front_drawn(self.bundles.of(window.id()).map(|b| b.id()));
     }
 
+    /// A window may take the keyboard when it opens, before it draws.
+    /// When handing the keyboard back, choose one with content on screen.
+    pub(crate) fn can_return_keyboard_to(&self, w: &WindowElement) -> bool {
+        live(w) && !w.meta().pip.get() && !self.passed_over(w) && w.wl_surface().as_deref().is_some_and(has_buffer)
+    }
+
     /// A window that withdrew its buffer can still be in the space.
     /// Only expose a hidden tab when replacing a tab in the same bundle.
     pub(crate) fn focus_front_drawn(&mut self, bundle: Option<u64>) {
-        let next = self.space.elements().rev().filter(|w| live(w) && !w.meta().pip.get() && !self.passed_over(w) && w.wl_surface().as_deref().is_some_and(has_buffer)).find_map(|w| {
+        let next = self.space.elements().rev().filter(|w| self.can_return_keyboard_to(w)).find_map(|w| {
             let same_bundle = bundle.is_some_and(|id| self.bundles.of(w.id()).is_some_and(|b| b.id() == id));
             // A visible panel can use a tab whose own content is hidden.
             let hidden_tab = w.decoration().bundle.as_ref().is_some_and(|slot| slot.hidden && !slot.panel);

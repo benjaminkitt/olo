@@ -639,6 +639,20 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.keyboard_capture.asked.iter().map(app).collect()
     }
 
+    /// The caller has subscribed and received its acknowledgement. If
+    /// another listener still has an older list, bring both up to date
+    /// before a title change can make the old list current again.
+    pub(crate) fn keyboard_capture_snapshot(&mut self, conn: &crate::ipc::Conn) {
+        let apps = self.keyboard_capture_apps();
+        self.keyboard_capture.changed = false;
+        if self.keyboard_capture.sent.as_ref() == Some(&apps) {
+            conn.send(&olo_protocol::Reply::Event { event: Event::KeyboardCapture { apps } });
+        } else {
+            self.keyboard_capture.sent = Some(apps.clone());
+            self.ipc.broadcast(Event::KeyboardCapture { apps });
+        }
+    }
+
     /// Tells whoever listens what is new since they were told. A name read
     /// late, a window's title and its tab change without the keyboard or an
     /// answer, so the loop asks at every turn ([`AnvilState::tick`]).

@@ -236,6 +236,7 @@ pub(crate) struct KbdInternal<D: SeatHandler> {
     pub(crate) forwarded_pressed_keys: HashSet<Keycode>,
     pub(crate) mods_state: ModifiersState,
     xkb: Arc<Mutex<Xkb>>,
+    context_flags: ContextFlags,
     pub(crate) repeat_rate: i32,
     pub(crate) repeat_delay: i32,
     led_mapping: LedMapping,
@@ -293,6 +294,7 @@ impl<D: SeatHandler + 'static> KbdInternal<D> {
                 keymap,
                 state,
             })),
+            context_flags,
             repeat_rate,
             repeat_delay,
             led_mapping,
@@ -905,7 +907,7 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
         true
     }
 
-    fn update_xkb_state(&self, data: &mut D, keymap: xkb::Keymap) {
+    fn update_xkb_state(&self, data: &mut D, keymap: xkb::Keymap, context: Option<xkb::Context>) {
         let mut internal = self.arc.internal.lock().unwrap();
 
         let mut state = xkb::State::new(&keymap);
@@ -918,6 +920,9 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
         internal.mods_state.update_with(&state);
         let leds_changed = internal.led_state.update_with(&state, &led_mapping);
         let mut xkb = internal.xkb.lock().unwrap();
+        if let Some(context) = context {
+            xkb.context = context;
+        }
         xkb.keymap = keymap.clone();
         xkb.state = state;
         drop(xkb);
@@ -958,19 +963,21 @@ impl<D: SeatHandler + 'static> KeyboardHandle<D> {
             debug!("Loading keymap from string failed");
             Error::BadKeymap
         })?;
-        self.update_xkb_state(data, keymap);
+        self.update_xkb_state(data, keymap, None);
         Ok(())
     }
 
     /// Change the [`XkbConfig`] used by the keyboard.
     pub fn set_xkb_config(&self, data: &mut D, xkb_config: XkbConfig<'_>) -> Result<(), Error> {
-        let keymap = xkb_config
-            .compile_keymap(&self.arc.internal.lock().unwrap().xkb.lock().unwrap().context)
-            .map_err(|_| {
-                debug!("Loading keymap from XkbConfig failed");
-                Error::BadKeymap
-            })?;
-        self.update_xkb_state(data, keymap);
+        // xkbcommon skips include directories that don't exist when it
+        // creates the context. A user can add ~/.config/xkb after login.
+        let flags = self.arc.internal.lock().unwrap().context_flags;
+        let context = xkb::Context::new(flags);
+        let keymap = xkb_config.compile_keymap(&context).map_err(|_| {
+            debug!("Loading keymap from XkbConfig failed");
+            Error::BadKeymap
+        })?;
+        self.update_xkb_state(data, keymap, Some(context));
         Ok(())
     }
 

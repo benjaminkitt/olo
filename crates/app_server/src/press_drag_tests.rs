@@ -2194,6 +2194,35 @@ fn moved_by(rig: &mut Rig, mouse: &Dev, from: (f64, f64)) {
 }
 
 #[test]
+fn a_window_confining_the_pointer_keeps_the_drag_buttons() {
+    isolated("input_handler::press_drag_tests::a_window_confining_the_pointer_keeps_the_drag_buttons", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 100, y: 60, width: 300, height: 200 });
+        let from = middle(&rig, &window);
+        to(&mut rig, from.0, from.1);
+        let fence = app.confine(&mut rig);
+        assert!(rig.state.pointer_held_and_over_fullscreen().0);
+        let before = frame(&rig, &window);
+        let device = mouse(21, "mouse");
+        input(&mut rig, Input::Key { key: ALT, pressed: true });
+        for button in [BTN_LEFT, BTN_RIGHT] {
+            click_with(&mut rig, &device, button, true);
+            assert!(rig.state.pointer_held_and_over_fullscreen().0, "the press freed the pointer");
+            to(&mut rig, from.0 + 10.0, from.1 + 10.0);
+            click_with(&mut rig, &device, button, false);
+            assert_eq!(app.take_buttons(&mut rig).len(), 2, "the press and release belong to the app");
+            assert_eq!(frame(&rig, &window), before);
+        }
+        input(&mut rig, Input::Key { key: ALT, pressed: false });
+        fence.destroy();
+        app.sync(&mut rig);
+        moved_by(&mut rig, &device, from);
+        click_with(&mut rig, &device, BTN_LEFT, false);
+        assert_ne!(frame(&rig, &window).loc, before.loc);
+    });
+}
+
+#[test]
 fn two_mice_on_one_button_let_go_together() {
     isolated("input_handler::press_drag_tests::two_mice_on_one_button_let_go_together", || {
         let mut rig = Rig::start();

@@ -1148,9 +1148,7 @@ fn lcd_filter(samples: &[u8], width: usize, height: usize, layout: SubpixelLayou
 /// smoother text, without turning it bold. `OLO_TEXT_DARKEN` sets the
 /// amount at 12 points (0: none).
 fn darkening(points: f32) -> f32 {
-    static AT_12: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    let at_12 = *AT_12.get_or_init(|| std::env::var("OLO_TEXT_DARKEN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.1));
-    at_12 * ((24.0 - points) / 12.0).clamp(0.0, 1.0)
+    olo_xdg::text_darkening(points)
 }
 
 /// A colour glyph (an emoji), unhinted, cropped to what it paints.

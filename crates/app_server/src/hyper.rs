@@ -59,7 +59,7 @@ impl Hyper {
     /// to take in its place, in order.
     pub fn feed(&mut self, key: u32, pressed: bool, now: Instant, setting: &Setting) -> Vec<(u32, bool)> {
         let mut out = Vec::new();
-        if self.held.as_ref().is_some_and(|h| h.key == key) {
+        if self.held_key() == Some(key) {
             // (Pressed again while down: a second keyboard's. Ignored.)
             if !pressed && let Some(hold) = self.held.take() {
                 if hold.pressed {
@@ -107,6 +107,11 @@ impl Hyper {
     /// Whether a key is held as the Hyper key.
     pub fn held(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// The key that started the hold, even after a profile change.
+    pub fn held_key(&self) -> Option<u32> {
+        self.held.as_ref().map(|h| h.key)
     }
 
     /// Something was done with it held that no key here says (a click, a

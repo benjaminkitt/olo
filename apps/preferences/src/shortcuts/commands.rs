@@ -197,10 +197,17 @@ fn exchange(mut old: Vec<CommandShortcut>, change: Option<Change>) -> Result<Vec
             (Ok(Reply::Commands { commands }), _) | (_, Request::SetCommands { commands, .. }) => Ok(commands),
             _ => unreachable!(),
         },
-        Err(ClientError::Server(s)) if s.ends_with("its program isn't installed or can't be run.") => Err(tr("Olo can’t run this program. Check the name and permissions.").into()),
-        // (Another client changed them since they were asked for, or there
-        // are others in their file. Nothing was saved.)
-        Err(ClientError::Server(_)) if matches!(client.request(&Request::Commands), Ok(Reply::Commands { commands }) if old != commands) => Err(changed()),
+        Err(ClientError::Server(s)) => {
+            if let Some(path) = s.strip_prefix(shortcuts::UNREADABLE_COMMANDS) {
+                Err(olo_kit::tr!("Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.", path))
+            } else if s.ends_with("its program isn't installed or can't be run.") {
+                Err(tr("Olo can’t run this program. Check the name and permissions.").into())
+            } else if matches!(client.request(&Request::Commands), Ok(Reply::Commands { commands }) if old != commands) {
+                Err(changed())
+            } else {
+                Err(tr(FAILED).into())
+            }
+        }
         _ => Err(tr(FAILED).into()),
     }
 }

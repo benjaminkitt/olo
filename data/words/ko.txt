@@ -10033,6 +10033,9 @@ Keyboard Hints
 Keyboard Profile
 키보드 프로필
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo가 “{}” 파일을 읽지 못했습니다. 파일과 접근 권한을 확인하세요. 단축키는 변경되지 않았습니다.
+
 Keyboard Shortcuts
 키보드 단축키
 

@@ -575,6 +575,32 @@ fn minimizing_windows_leaves_only_a_visible_windows_menu_grab() {
 }
 
 #[test]
+fn a_clipboard_helper_returns_the_keyboard_unless_someone_else_has_it() {
+    isolated("input_handler::touch_input_tests::a_clipboard_helper_returns_the_keyboard_unless_someone_else_has_it", || {
+        let mut rig = Rig::start();
+        let mut previous = Window::framed(&mut rig, 0);
+        let _typing = Window::framed(&mut rig, 1);
+        let id = |app: &str| rig.state.space.elements().find(|w| w.app_id() == app).unwrap().id();
+        let (before, editor) = (id("olo.test.touch-0"), id("olo.test.touch-1"));
+        for moved in [false, true] {
+            let mut helper = Window::framed(&mut rig, 2);
+            rig.request_ok(Request::Activate { id: before });
+            helper.app_id(&mut rig, "io.github.bugaevc.wl-clipboard");
+            assert!(rig.state.focused_window().is_none(), "the helper takes the keyboard off screen");
+            if moved {
+                rig.request_ok(Request::Activate { id: editor });
+            }
+            previous.take_enters(&mut rig);
+            helper.accept_close(&mut rig);
+            rig.step();
+            let expected = if moved { editor } else { before };
+            assert_eq!(rig.state.focused_window().map(|w| w.id()), Some(expected));
+            assert_eq!(previous.take_enters(&mut rig), usize::from(!moved));
+        }
+    });
+}
+
+#[test]
 fn closing_a_layer_menu_skips_the_window_minimized_while_it_was_open() {
     isolated("input_handler::touch_input_tests::closing_a_layer_menu_skips_the_window_minimized_while_it_was_open", || {
         use zwlr_layer_surface_v1::KeyboardInteractivity;
@@ -588,8 +614,8 @@ fn closing_a_layer_menu_skips_the_window_minimized_while_it_was_open() {
         let keyboard = rig.state.seat.get_keyboard().unwrap();
         let mut results = Vec::new();
 
-        for expected in [Some(fallback_id), None] {
-            if expected.is_none() {
+        for (expected, unmap) in [(Some(fallback_id), false), (None, false), (None, true)] {
+            if expected.is_none() && !unmap {
                 rig.request_ok(Request::Minimize { id: fallback_id });
             }
             rig.request_ok(Request::Activate { id: previous_id });
@@ -602,7 +628,11 @@ fn closing_a_layer_menu_skips_the_window_minimized_while_it_was_open() {
             let popup = keyboard.current_focus();
             assert!(matches!(popup, Some(crate::focus::KeyboardFocusTarget::Popup(_))));
 
-            rig.request_ok(Request::Minimize { id: previous_id });
+            if unmap {
+                previous.unmap_for_good(&mut rig);
+            } else {
+                rig.request_ok(Request::Minimize { id: previous_id });
+            }
             assert_eq!(keyboard.current_focus(), popup);
             assert!(keyboard.is_grabbed() && rig.state.pointer.is_grabbed(), "the layer menu keeps both grabs while it is open");
             menu.destroy();
@@ -613,7 +643,7 @@ fn closing_a_layer_menu_skips_the_window_minimized_while_it_was_open() {
             let enters = previous.take_enters(&mut rig);
             results.push((returned, keyboard.current_focus().is_none(), enters));
         }
-        assert_eq!(results, [(Some(fallback_id), false, 0), (None, true, 0)], "the closing menu gives focus only to a remaining window");
+        assert_eq!(results, [(Some(fallback_id), false, 0), (None, true, 0), (None, true, 0)], "the closing menu gives focus only to a remaining window");
     });
 }
 
@@ -1165,6 +1195,36 @@ impl KeyboardLayer {
     fn sync(&mut self, rig: &mut Rig) {
         Window::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
+}
+
+#[test]
+fn switching_workspaces_preserves_an_exclusive_layer_and_its_menu() {
+    isolated("input_handler::touch_input_tests::switching_workspaces_preserves_an_exclusive_layer_and_its_menu", || {
+        let mut rig = Rig::start();
+        let _editor = Window::framed(&mut rig, 0);
+        let mut layer = KeyboardLayer::open(&mut rig, "deskbar");
+        // Send the first buffer drawn for the layer's configure.
+        layer.sync(&mut rig);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let owner = keyboard.current_focus();
+        assert!(matches!(owner, Some(crate::focus::KeyboardFocusTarget::LayerSurface(_))));
+        rig.request_ok(Request::SwitchWorkspace { index: 1, output: None });
+        assert_eq!(keyboard.current_focus(), owner);
+
+        let menu = Menu::new(&layer.client, &layer.queue.handle(), None);
+        layer.layer.get_popup(&menu.popup);
+        menu.grab(&layer.client);
+        layer.sync(&mut rig);
+        layer.sync(&mut rig);
+        let popup = keyboard.current_focus();
+        assert!(matches!(popup, Some(crate::focus::KeyboardFocusTarget::Popup(_))));
+        rig.request_ok(Request::SwitchWorkspace { index: 0, output: None });
+        assert_eq!(keyboard.current_focus(), popup);
+        menu.destroy();
+        layer.sync(&mut rig);
+        rig.step();
+        assert_eq!(keyboard.current_focus(), owner);
+    });
 }
 
 #[test]

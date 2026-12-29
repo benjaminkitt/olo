@@ -425,23 +425,31 @@ impl<B: Backend> AnvilState<B> {
             let mut raised = c.raised.lock().unwrap_or_else(|e| e.into_inner());
             *raised = Some(raised.map_or(order, |r| r.max(order)));
         }
-        let id = client.id();
+        self.supersede_waiters(Some((client.id(), order)));
+    }
+
+    /// A newer group cancels earlier requests on its own connection.
+    /// An explicit window or workspace choice cancels every request that
+    /// has reached the server, including those still collecting windows.
+    pub(crate) fn supersede_waiters(&mut self, winner: Option<(ClientId, u32)>) {
+        if self.raise_groups.due.is_empty() && self.raise_groups.waiting.is_empty() {
+            return;
+        }
+        let earlier = |client: &ClientId, order: u32| winner.as_ref().is_none_or(|(id, since)| client == id && order < *since);
         let mut quiet = Vec::new();
         self.raise_groups.due.retain(|act| {
-            let earlier = act.client == id && act.order < order;
-            if earlier {
+            let superseded = earlier(&act.client, act.order);
+            if superseded {
                 // (Each made already: it has its tab.)
                 quiet.extend(act.places.iter().map(|(_, s)| (s.clone(), None)));
             }
-            !earlier
+            !superseded
         });
         self.raise_groups.waiting.retain(|g| {
             let Some(group) = g.data::<RaiseGroup>() else { return false };
-            if !g.client().is_some_and(|c| c.id() == id) {
-                return true;
-            }
+            let Some(client) = g.client() else { return false };
             let mut m = group.members();
-            if m.order >= order {
+            if !earlier(&client.id(), m.order) {
                 return true;
             }
             m.stage = Stage::Superseded;
@@ -504,7 +512,7 @@ impl<B: Backend> AnvilState<B> {
     /// `tab`: the place its group kept for its tab, which it takes if its
     /// toplevel is made after this (`superseded_tab`). A window made
     /// already keeps the tab it has.
-    fn keep_quiet(&mut self, surface: WlSurface, tab: Option<u64>) {
+    pub(crate) fn keep_quiet(&mut self, surface: WlSurface, tab: Option<u64>) {
         if !surface.is_alive() || self.member(&surface).is_some_and(|w| w.meta().placed.get()) {
             return;
         }

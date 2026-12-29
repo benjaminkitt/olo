@@ -699,6 +699,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     fn session_end_gone(&mut self, client: ClientId, let_go: bool) {
         let Some(act) = &mut self.session_ends.act else { return };
         act.agreed.retain(|c| c.id() != client);
+        let queued = act.line.len();
         act.line.retain(|m| m.client.id() != client);
         let turn = act.turn.as_ref().filter(|t| t.member.client.id() == client);
         let nothing_to_ask = turn.is_some_and(|t| let_go && t.on.is_some() && !t.asking);
@@ -710,6 +711,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.session_end_next();
         } else if turn.is_some() {
             self.session_end_left();
+        } else if act.noticed && !act.done && act.turn.is_some() && act.line.len() != queued {
+            // The question stays up, but Deskbar names the next program
+            // in line and that one may have quit.
+            self.session_end_told();
         }
     }
 

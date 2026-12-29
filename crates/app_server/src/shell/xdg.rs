@@ -71,6 +71,10 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         // without it: its act gives the keyboard as it is raised
         // (raise_group.rs). One that has them only for having just opened
         // (not shown yet) passes on what it had.
+        if client.as_ref().is_some_and(|client| self.interrupted_startup(client)) && window.meta().born_in.get().is_none() {
+            self.keep_quiet(surface.wl_surface().clone(), None);
+            window.meta().kept_back.set(true);
+        }
         let behind = self.quiet(&window);
         let before = match self.focused_window().filter(|w| !w.meta().placed.get()) {
             Some(new) => new.meta().focus_before.borrow().clone(),
@@ -196,9 +200,16 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             helper.meta().fullscreen.set(false);
             self.clear_fullscreen_surface(surface.wl_surface(), None);
             // (Once the helper's client is gone, if it's going: see below.)
-            self.handle.insert_idle(move |state| match before.filter(|w| state.space.element_location(w).is_some()) {
-                Some(w) => state.focus_window(&w),
-                None => state.focus_topmost(),
+            self.handle.insert_idle(move |state| {
+                // Someone may have started typing elsewhere during the
+                // copy, or since the helper closed.
+                if state.seat.get_keyboard().and_then(|k| k.current_focus()).is_some_and(|focus| !focus.is_of(&helper)) {
+                    return;
+                }
+                match before.filter(|w| state.space.element_location(w).is_some() && state.can_return_keyboard_to(w)) {
+                    Some(w) => state.focus_window(&w),
+                    None => state.focus_topmost(),
+                }
             });
             return;
         }
@@ -514,13 +525,14 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 // tab menu's layer: the keyboard stays where its choice put
                 // it).
                 let before = state.menus.take_before(g);
-                // A minimized window still has a live surface. It can get
-                // the keyboard back when it is mapped again.
+                // A minimized window and one that withdrew its buffer
+                // both keep their live surface.
+                let shown = |w: &WindowElement| state.space.element_location(w).is_some() && state.can_return_keyboard_to(w);
                 let takes = |focus: &KeyboardFocusTarget| {
                     focus.alive()
                         && match focus {
-                            KeyboardFocusTarget::Window(w) => state.space.element_location(&WindowElement(w.clone())).is_some(),
-                            KeyboardFocusTarget::Bundle(w) => state.space.element_location(w).is_some(),
+                            KeyboardFocusTarget::Window(w) => shown(&WindowElement(w.clone())),
+                            KeyboardFocusTarget::Bundle(w) => shown(w),
                             KeyboardFocusTarget::LayerSurface(layer) => layer.can_receive_keyboard_focus(),
                             _ => true,
                         }
@@ -1712,13 +1724,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // Even a new window without a saved place can duplicate a
             // restore key. Check once its first content has been placed.
             self.check_window_names();
-            // With alerts or dialogs of its own, into its app's group of
-            // tabs now, not at the next turn: they go over it where it
-            // stays, never shown over where it opened first. So does a
-            // window of an act, or of one superseded, which shows first
-            // where it stays (design review, 2026-12-19, FIX 2 point 4).
+            // Remember even the first tab's frame. If two windows open
+            // before the next turn, the second joins the first there.
             let of_act = window.meta().born_in.get().is_some() || self.raise_groups.is_superseded(surface);
-            if self.groupable(window) && (self.has_children(surface) || of_act) {
+            if self.groupable(window) && (of_act || self.has_children(surface) || self.group_key(window).is_some()) {
                 self.sync_groups();
             }
             self.recentre_children(surface);

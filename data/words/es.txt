@@ -10107,6 +10107,9 @@ Pistas de teclado
 Keyboard Profile
 Perfil de teclado
 
+Olo couldn’t read “{}”. Check the file and its permissions. Your shortcuts haven’t changed.
+Olo no pudo leer «{}». Comprueba el archivo y sus permisos. Tus atajos no han cambiado.
+
 Keyboard Shortcuts
 Atajos de teclado
 

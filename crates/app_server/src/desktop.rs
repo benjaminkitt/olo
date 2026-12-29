@@ -97,6 +97,15 @@ impl Centred {
     }
 }
 
+/// The keyboard a new window can take back as it first draws.
+#[derive(Clone, Copy)]
+pub(crate) enum FocusWhenDrawn {
+    /// Its dialog closed or was minimized before the window appeared.
+    Vacant,
+    /// A window coming back took its keyboard.
+    From(u64),
+}
+
 /// Per-window bookkeeping that isn't decoration.
 pub struct WindowMeta {
     pub id: u64,
@@ -129,11 +138,7 @@ pub struct WindowMeta {
     /// It was the focused window before an in-place restart, put back at
     /// this time.
     pub restored_focus: Cell<Option<std::time::Instant>>,
-    /// A new window not drawn yet that a window coming back took the
-    /// keyboard from (`restore_placement`): the id of the window that
-    /// took it, which gives it back as this one draws, if it still has
-    /// it (`give_when_drawn`).
-    pub focus_when_drawn: Cell<Option<u64>>,
+    pub(crate) focus_when_drawn: Cell<Option<FocusWhenDrawn>>,
     /// A window placed behind as one of an act a newer one superseded:
     /// an alert naming no parent (`layout::place_in_display_middle`), or
     /// a window opened directly over its parent without the keyboard
@@ -588,7 +593,7 @@ pub fn load_commands(keyboard: &KeyboardSettings, raw: &str, letters: impl Fn(&K
     let on = serde_json::from_str(raw).ok().and_then(|raw| commands_on(&raw)).unwrap_or_else(|| (keyboard.layout.clone(), keyboard.variant.clone()));
     let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
     let has = InSettings::of(raw);
-    let found = find_commands(EarlierCommands { on, in_settings: has.commands.clone(), unread: false }, letters, &mut file, ReadCommands::AtStart);
+    let found = find_commands(EarlierCommands { on, in_settings: has.commands.clone(), unread: None }, letters, &mut file, ReadCommands::AtStart);
     *EARLIER_COMMANDS.lock().unwrap() = found.earlier;
     hold_settings_file().has = has;
     found.commands
@@ -658,27 +663,30 @@ fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSetting
     let path = commands_path();
     let (on, had) = (earlier.on.clone(), file.clone());
     loop {
-        let in_settings = || earlier.in_settings.as_deref().map_or(Ok(Vec::new()), commands_in).map_err(|e| format!("in the settings: {e}"));
         let text = commands_text();
         let no_file = matches!(text, Ok(None));
         let read = || {
             if no_file && matches!(read_for, ReadCommands::Restored) {
-                return Err("the restored command list is missing".to_owned());
+                return Err((path.clone(), "the restored command list is missing".to_owned()));
             }
-            let saved = text.clone()?.map_or_else(in_settings, |text| commands_in(&text))?;
+            let saved = match &text {
+                Ok(Some(text)) => commands_in(text).map_err(|why| (path.clone(), why))?,
+                Ok(None) => earlier.in_settings.as_deref().map_or(Ok(Vec::new()), commands_in).map_err(|why| (config_path(), why))?,
+                Err(why) => return Err((path.clone(), why.clone())),
+            };
             let undated = !no_file && need_layout(&saved);
-            let said = if undated { recorded_by_the_settings().map_err(|e| format!("the settings may say which layout they were recorded on: {e}"))? } else { None };
-            Ok::<_, String>((saved, undated, said))
+            let said = if undated { recorded_by_the_settings().map_err(|e| (config_path(), format!("could not read the recorded layout: {e}")))? } else { None };
+            Ok((saved, undated, said))
         };
         let (saved, undated, said) = match read() {
             Ok(read) => read,
-            Err(why) => {
+            Err((path, why)) => {
                 warn!(path = %path.display(), "could not read command shortcuts: {why}");
                 *file = had;
-                return FoundCommands { commands: Vec::new(), earlier: Some(EarlierCommands { on, unread: true, ..earlier }) };
+                return FoundCommands { commands: Vec::new(), earlier: Some(EarlierCommands { on, unread: Some(path), ..earlier }) };
             }
         };
-        (earlier.unread, *file) = (false, text.unwrap_or_default());
+        (earlier.unread, *file) = (None, text.unwrap_or_default());
         // (The file may be gone when it is read again. The settings' copy
         // doesn't come back for that.)
         if !no_file {
@@ -915,7 +923,7 @@ fn recorded_by_the_settings() -> std::io::Result<Option<(String, String)>> {
     let Some(there) = SettingsThere::read()? else { return Ok(None) };
     let Some(keyboard) = fields(&there.text)?.remove("keyboard") else { return Ok(None) };
     let mut keyboard: serde_json::Value = serde_json::from_str(keyboard.get())?;
-    let read = EARLIER_COMMANDS.lock().unwrap().clone().filter(|earlier| !earlier.unread);
+    let read = EARLIER_COMMANDS.lock().unwrap().clone().filter(|earlier| earlier.unread.is_none());
     if read.is_some_and(|earlier| commands_on(&keyboard) == Some(earlier.on))
         && let Some(keyboard) = keyboard.as_object_mut()
     {
@@ -1033,9 +1041,8 @@ struct EarlierCommands {
     /// As that version's settings have them, where they do: maybe their
     /// only copy.
     in_settings: Option<String>,
-    /// What there is couldn't be read. It may be all there is, so it is
-    /// never written over ([`AnvilState::set_commands`]).
-    unread: bool,
+    /// The file Olo couldn't read. It may be the only copy.
+    unread: Option<PathBuf>,
 }
 
 /// Which of `now` each of `commands` was, before a client changed them. That is
@@ -1545,6 +1552,46 @@ pub fn load_settings() -> Settings {
     read_settings().0
 }
 
+/// A newer keyboard profile can name keys this version doesn't know.
+/// Use the defaults for those choices alone. The file stays read-only
+/// so changing a workspace can't overwrite a newer profile.
+fn settings_with_older_keyboard(text: &str) -> Option<Settings> {
+    use olo_protocol::shortcuts::{CommandKey, HyperKey, HyperTap, Platform};
+    use serde_json::Value;
+
+    fn omit_unknown<T: serde::de::DeserializeOwned>(object: &mut Value, name: &str) -> bool {
+        let Some(fields) = object.as_object_mut() else { return false };
+        if fields.get(name).is_some_and(|v| v.is_string() && serde_json::from_value::<T>(v.clone()).is_err()) {
+            fields.remove(name);
+            return true;
+        }
+        false
+    }
+
+    fn profile(p: &mut Value) -> bool {
+        let mut changed = omit_unknown::<Platform>(p, "platform");
+        changed |= omit_unknown::<CommandKey>(p, "command_key");
+        if let Some(hyper) = p.get_mut("hyper") {
+            changed |= omit_unknown::<HyperKey>(hyper, "key");
+            changed |= omit_unknown::<HyperTap>(hyper, "tap");
+        }
+        changed
+    }
+
+    let mut settings = serde_json::from_str::<Value>(text).ok()?;
+    let keyboard = settings.get_mut("keyboard")?;
+    let mut changed = keyboard.get_mut("profile").is_some_and(profile);
+    if let Some(profiles) = keyboard.get_mut("profiles").and_then(Value::as_array_mut) {
+        for p in profiles {
+            changed |= profile(p);
+        }
+    }
+    if !changed {
+        return None;
+    }
+    serde_json::from_value(settings).ok()
+}
+
 /// [`load_settings`], and the file's own `keyboard` as it is written there,
 /// which may have command shortcuts of an earlier version ([`load_commands`]).
 /// Of one reading: a second could fail where the first didn't, and those would
@@ -1565,8 +1612,13 @@ pub(crate) fn read_settings() -> (Settings, String, bool) {
         Ok(text) => match serde_json::from_str(&text) {
             Ok(settings) => (settings, true),
             Err(e) => {
-                warn!(?e, "leaving malformed settings alone");
-                (first(), false)
+                if let Some(settings) = settings_with_older_keyboard(&text) {
+                    warn!(?e, "using defaults for unknown keyboard choices and leaving the settings file alone");
+                    (settings, false)
+                } else {
+                    warn!(?e, "leaving malformed settings alone");
+                    (first(), false)
+                }
             }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && !config_path().is_symlink() => (first(), true),
@@ -2871,6 +2923,10 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         if self.parked.0.borrow().contains(window) {
             self.unpark(window);
+            // The group may have moved while this tab was minimized.
+            if self.groupable(window) && self.group_key(window).is_some() {
+                self.sync_groups();
+            }
         }
         self.focus_window(window);
     }
@@ -2909,7 +2965,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !self.shows(&front)
             && let Some(o) = self.display_of(&front)
         {
-            self.switch_workspace_on(&o, self.workspace_of(&front));
+            self.switch_workspace_quietly(&o, self.workspace_of(&front));
         }
         // Each display shows a workspace of its own. On the chosen one's
         // display the rest are those on its workspace, just gone to; on
@@ -2928,18 +2984,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         // In a mixed group this app can be inside the bundle while
         // another app has an exposed tab in front. Open the panel before
         // giving it the keyboard. A hidden group must first rejoin.
-        if let Some(bundle) = self.bundles.of(front.id())
-            && bundle.contains(front.id())
-            && matches!(bundle.target(), crate::shell::bundles::Target::Window(_))
-        {
+        if self.bundles.of(front.id()).is_some_and(|bundle| bundle.contains(front.id())) {
             self.overview_interrupted();
             if self.parked.0.borrow().contains(&front) {
                 self.unpark(&front);
             }
+            // Hide Group can follow ActivateAll before the next turn.
+            // Restore the stack even when its panel was already selected.
             if !self.groups.has(&front) {
                 self.sync_groups();
             }
-            return self.open_bundle(&front).is_ok();
+            if self.bundles.of(front.id()).is_some_and(|bundle| matches!(bundle.target(), crate::shell::bundles::Target::Window(_))) {
+                return self.open_bundle(&front).is_ok();
+            }
         }
         self.restore_visible_tab(&front);
         true
@@ -2949,10 +3006,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (Not picture in picture, over everything but never handed the
         // keyboard, nor a window of an act not raised yet or of one
         // superseded, not placed yet: `passed_over`.)
-        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w)).cloned();
+        let front = self.space.elements().rev().find(|w| self.can_return_keyboard_to(w)).cloned();
         match front {
             Some(front) => self.focus_window(&front),
             None => {
+                // A dialog can close before its new window has a first
+                // buffer. Wait for the window to draw before typing in it.
+                if let Some(w) = self.space.elements().rev().find(|w| {
+                    !w.meta().placed.get() && !w.meta().taken_off.get() && !w.meta().pip.get() && crate::shell::live(w) && !self.passed_over(w)
+                }) {
+                    w.meta().focus_when_drawn.set(Some(FocusWhenDrawn::Vacant));
+                }
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
                 if let Some(keyboard) = self.seat.get_keyboard() {
                     keyboard.set_focus(self, None, serial);
@@ -2967,7 +3031,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// for the keyboard (`passed_over`: a window of an act not raised
     /// yet, or a superseded one's not placed yet).
     pub fn focus_parent_or_topmost(&mut self, parent: Option<&crate::focus::WlSurface>) {
-        let owner = parent.and_then(|parent| self.space.elements().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w) && w.wl_surface().as_deref() == Some(parent)).cloned());
+        let owner = parent.and_then(|parent| self.space.elements().find(|w| w.wl_surface().as_deref() == Some(parent) && self.can_return_keyboard_to(w)).cloned());
         if let Some(owner) = owner {
             self.focus_window(&owner);
             return;
@@ -3372,6 +3436,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// ⌘ released: the chosen window stays in front, the rest where they
     /// were (`twitch_step` put each back as it passed it).
     pub fn twitch_done(&mut self) {
+        if self.twitch.is_some() {
+            self.chose_window_or_workspace();
+        }
         if let Some(t) = self.twitch.take()
             && let Some(&id) = t.rows.get(t.row).and_then(|(_, ids)| ids.get(t.index))
             && self.bundles.of(id).is_some()
@@ -3693,7 +3760,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (Commands that don't say so were recorded on the layout the
         // settings have, as at a start.)
         let own = &self.rescue.as_ref().map_or(&self.settings, |r| &r.real).keyboard;
-        let others = EarlierCommands { on: (own.layout.clone(), own.variant.clone()), in_settings: None, unread: false };
+        let others = EarlierCommands { on: (own.layout.clone(), own.variant.clone()), in_settings: None, unread: None };
         let (tx, rx) = channel::channel::<Outcome>();
         // A successful worker sends a result and then closes. Only the
         // first event can finish this save or release the next writer.
@@ -3752,7 +3819,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                         let commands = {
                             let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
                             let found = find_commands(others, crate::computer_layout::letters, &mut file, ReadCommands::Restored);
-                            if found.earlier.is_some_and(|earlier| earlier.unread) {
+                            if found.earlier.is_some_and(|earlier| earlier.unread.is_some()) {
                                 return Outcome::Failed("The restored command shortcuts could not be read.".into());
                             }
                             COMMANDS_LIST.fetch_add(1, SeqCst);
@@ -3795,18 +3862,18 @@ impl<B: Backend + 'static> AnvilState<B> {
                     loop {
                         // (What there is of an earlier version's, as far as the
                         // file has been read by now.)
-                        let unread = EARLIER_COMMANDS.lock().unwrap().clone().filter(|e| e.unread);
+                        let unread = EARLIER_COMMANDS.lock().unwrap().clone().filter(|e| e.unread.is_some());
                         if unread.is_some() || !commands_text().is_ok_and(|there| there == *file) {
                             let found = find_commands(unread.as_ref().unwrap_or(&others).clone(), crate::computer_layout::letters, &mut file, ReadCommands::BeforeEdit);
-                            let read = found.earlier.as_ref().is_none_or(|e| !e.unread);
+                            let failed_at = found.earlier.as_ref().and_then(|e| e.unread.as_deref()).map(|p| format!("{}{}", olo_protocol::shortcuts::UNREADABLE_COMMANDS, p.display()));
                             // (Also where this comes to nothing: once the file
                             // was read, the settings' copy is never used
                             // again, though the file may go away then.)
-                            if read || unread.is_some() {
+                            if failed_at.is_none() || unread.is_some() {
                                 *EARLIER_COMMANDS.lock().unwrap() = found.earlier;
                             }
-                            if !read {
-                                return Outcome::Failed(failed());
+                            if let Some(message) = failed_at {
+                                return Outcome::Failed(message);
                             }
                             if found.commands != now {
                                 COMMANDS_LIST.fetch_add(1, SeqCst);
@@ -3926,7 +3993,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (not picture in picture: it is on each workspace).
         // (Nor a window on all workspaces: it stays, on the one coming.)
         let leaving: Vec<WindowElement> = self.space.elements().filter(|w| self.window_output(w).as_ref() == Some(output) && !w.meta().pip.get() && !w.meta().all_workspaces.get()).cloned().collect();
-        let had_focus = self.focused_window().is_none_or(|f| leaving.contains(&f));
+        let had_focus = match self.seat.get_keyboard().and_then(|k| k.current_focus()) {
+            Some(KeyboardFocusTarget::Popup(popup)) => {
+                let goes = find_popup_root_surface(&popup).is_ok_and(|root| leaving.iter().any(|w| w.wl_surface().as_deref() == Some(&root)));
+                if goes {
+                    self.put_away_menus_for(None);
+                }
+                goes
+            }
+            Some(focus) => leaving.iter().any(|w| focus.is_of(w)),
+            None => true,
+        };
         // (Each was on the screen, though a turn may not have seen it yet:
         // back, it is what was there, for its app's group.)
         let away: Vec<WindowElement> = leaving.iter().filter(|w| self.groupable(w)).cloned().collect();
@@ -3947,6 +4024,11 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.parked.0.borrow().iter().filter(|w| w.meta().workspace.get() == Some(index) && !w.meta().minimized.get() && self.display_of(w).as_ref() == Some(output)).cloned().collect();
         for w in &coming {
             self.unpark(w);
+        }
+        // The next paint can precede the next upkeep turn. Put the
+        // strip back together before exposing the workspace.
+        if coming.iter().any(|w| self.groupable(w)) {
+            self.sync_groups();
         }
         // The keyboard goes to the front window there (none if it has
         // none), not to another display's.
@@ -3980,7 +4062,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub(crate) fn focus_topmost_on(&mut self, output: &Output) {
-        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w) && self.window_output(w).as_ref() == Some(output)).cloned();
+        let front = self.space.elements().rev().find(|w| self.can_return_keyboard_to(w) && self.window_output(w).as_ref() == Some(output)).cloned();
         match front {
             Some(front) => self.focus_window(&front),
             None => {
@@ -4298,9 +4380,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// A future display with this name can belong to another connection.
     pub(crate) fn end_display_captures(&mut self, output: &Output) {
-        let name = output.name();
-        self.ipc.refuse_shots_for(&name);
-        self.ipc.recording.take_if(|r| r.output.as_ref() == Some(&name));
+        self.ipc.end_display_captures(&output.name());
         self.captures.stop_cursors_on(output);
     }
 
@@ -4689,6 +4769,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // Changing scale in place leaves the same displays connected.
         if previous != scale {
             self.check_window_names();
+            self.refresh_tab_tip(output);
         }
     }
 
@@ -4808,7 +4889,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             crate::render::set_mirror_source(o, source.clone());
             if is_off {
-                self.ipc.refuse_shots_for(&o.name());
+                self.ipc.end_display_captures(&o.name());
             }
             if source.is_some() || is_off {
                 // Its windows go as an unplugged display's do, and come
@@ -5115,6 +5196,10 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn apply_color(&mut self, output: &Output) -> Result<(), String> {
         let key = display_key(output);
         let config = self.settings.display.config(&key, &output.name()).unwrap_or_default();
+        self.apply_display_color(output, &config)
+    }
+
+    pub(crate) fn apply_display_color(&mut self, output: &Output, config: &OutputConfig) -> Result<(), String> {
         // SDR's white, unless set: a built-in panel's as bright as its SDR
         // was (its full-screen light at the brightness it's at, as macOS
         // keeps it), else BT.2408's 203 cd/m². At 203 the ThinkPad's OLED,
@@ -5284,14 +5369,16 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// `settings` live (all but their brightness, which is kept as it's
     /// set), from what's live now: only what changed is done again.
-    pub fn apply_settings(&mut self, settings: Settings) {
+    pub fn apply_settings(&mut self, mut settings: Settings) {
+        keep_brightness(&mut settings, &self.settings);
         self.apply_settings_with_modes(settings, false);
     }
 
     /// On leaving Rescue, apply Battery Saver to the restored display
-    /// modes even if the power settings stayed the same.
+    /// modes even if the power settings stayed the same. Rescue keeps
+    /// backlight changes in the saved settings alongside the SDR white
+    /// level chosen for when HDR returns.
     pub(crate) fn apply_settings_with_modes(&mut self, mut settings: Settings, modes_restored: bool) {
-        keep_brightness(&mut settings, &self.settings);
         // (Said by `rebind_keys`, never by who sent these.)
         settings.keyboard.command_keys = self.settings.keyboard.command_keys.clone();
         let mode_choices_changed = settings.power.modes != self.settings.power.modes;

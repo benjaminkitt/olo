@@ -162,28 +162,34 @@ impl Shot {
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
+    /// A lit mirror also draws its source's frame when the source panel
+    /// is dark at zero brightness.
+    pub(crate) fn can_capture_display(&self, output: &Output) -> bool {
+        let lit = |o: &Output| !self.displays_off.contains(o) && self.backend_data.output_on(o);
+        lit(output) || (!self.displays_off.contains(output) && self.mirrors.iter().any(|m| lit(m) && crate::render::mirror_source(m).as_ref() == Some(output)))
+    }
+
     /// Queue a screenshot for the right output's next frame.
     pub fn request_screenshot(&mut self, mut shot: Shot) -> Result<(), String> {
         if let Some(id) = shot.window {
             let window = self.space.elements().find(|w| w.id() == id).ok_or("no such window on screen")?;
             let geo = self.space.element_geometry(window).ok_or("no such window on screen")?;
             // The output that shows most of it.
-            shot.output = self.space.outputs().filter_map(|o| Some((o, self.space.output_geometry(o)?.intersection(geo)?))).max_by_key(|(_, r)| r.size.w * r.size.h).map(|(o, _)| o.name());
+            shot.output = self.space.outputs().filter(|o| self.can_capture_display(o)).filter_map(|o| Some((o, self.space.output_geometry(o)?.intersection(geo)?))).max_by_key(|(_, r)| r.size.w * r.size.h).map(|(o, _)| o.name());
             if shot.output.is_none() {
                 return Err("the window is off screen".into());
             }
         } else if let Some(name) = &shot.output {
-            if !self.space.outputs().chain(self.mirrors.iter()).any(|o| &o.name() == name) {
-                return Err(format!("no output {name}"));
-            }
+            let output = self.space.outputs().chain(&self.mirrors).find(|o| &o.name() == name).ok_or_else(|| format!("no output {name}"))?;
             // (It draws no frame to take it from: the request would wait
             // until it's back on, and then show what it wasn't asked for.)
-            if self.displays_off.iter().any(|o| &o.name() == name) {
+            if !self.can_capture_display(output) {
                 return Err(format!("{name} is switched off"));
             }
         } else {
             let at = self.pointer.current_location();
-            shot.output = self.space.output_under(at).next().or_else(|| self.space.outputs().next()).map(|o| o.name());
+            let output = self.space.output_under(at).chain(self.space.outputs()).find(|o| self.can_capture_display(o)).ok_or("no display to capture")?;
+            shot.output = Some(output.name());
         }
         self.ipc.pending_screenshots.push(shot);
         Ok(())
@@ -193,7 +199,8 @@ impl<B: Backend + 'static> AnvilState<B> {
 impl IpcState {
     /// The display went away or was switched off. A later frame could
     /// belong to a different display with the same name.
-    pub fn refuse_shots_for(&mut self, name: &str) {
+    pub fn end_display_captures(&mut self, name: &str) {
+        self.recording.take_if(|r| r.output.as_deref() == Some(name));
         let (theirs, rest) = std::mem::take(&mut self.pending_screenshots).into_iter().partition(|s: &Shot| s.output.as_deref() == Some(name));
         self.pending_screenshots = rest;
         for shot in theirs {
