@@ -3294,6 +3294,8 @@ pub struct HubState {
     /// Controlling Rex pane for each desktop Agent Screen (from `NAME.owner.json`
     /// and bridged `olo.screen` calls), keyed by screen name.
     pub desktop_screen_owners: HashMap<String, olo_rex_link::screen_wire::ScreenOwner>,
+    /// A bridge command can finish while the desktop watcher reads the owner files.
+    pub(crate) desktop_owner_revision: u64,
     /// Live local desktop screens (running + owned stopped) scanned off the UI thread.
     pub desktop_screens: Vec<olo_screen_pane::rex_sock::RexScreen>,
     /// True once the initial off-thread desktop screens scan has completed.
@@ -3750,6 +3752,7 @@ impl HubState {
             agents_snapshot_pending: HashMap::new(),
             agent_states: HashMap::new(),
             desktop_screen_owners: HashMap::new(),
+            desktop_owner_revision: 0,
             desktop_screens: Vec::new(),
             desktop_screens_loaded: false,
             screens_rev: 0,
@@ -5500,6 +5503,7 @@ impl RexHub {
             agents_snapshot_pending: HashMap::new(),
             agent_states: HashMap::new(),
             desktop_screen_owners: HashMap::new(),
+            desktop_owner_revision: 0,
             desktop_screens: Vec::new(),
             desktop_screens_loaded: false,
             screens_rev: 0,

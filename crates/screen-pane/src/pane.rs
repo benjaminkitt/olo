@@ -3678,6 +3678,9 @@ impl ScreenPane {
             status_text.clear();
         }
         let color = if primary_ink && !disconnected { c(p.panel_text) } else { style::secondary_text(&p) };
+        // Stop Controlling already says who has control. Preserve warnings
+        // even when the rest of the caption has to be shortened.
+        let control_notice = controlling && !matches!(&self.state.live_status, LiveStatus::Warning(msg) if !msg.is_empty());
         let pane_w_for_caption = self.width.unwrap_or(800.0);
         let status = canvas(move |g, b| {
             if let Some((cmd, suffix)) = &latest_runs {
@@ -3723,7 +3726,7 @@ impl ScreenPane {
                 agent::record(g, agent::Node::label(full_with_prefix, t));
                 return;
             }
-            if status_text.is_empty() {
+            if status_text.is_empty() || (control_notice && style::text_width(status_text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) > b.size.width) {
                 return;
             }
             let t = style::label_fit(g, b.left(), b.center().y, style::Align::Left, status_text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), color, b.size.width);
@@ -4051,10 +4054,11 @@ impl ScreenPane {
             }
             PaneMsg::Given { id, binding, launch, label, result } => {
                 self.state.giving = false;
+                let icon = if result.is_ok() { "warning" } else { "stop" };
                 if self.matches_binding(&id, binding, launch)
                     && let Some(message) = give_result_alert(label.as_deref(), result)
                 {
-                    self.alert(&message, cx);
+                    open_alert(cx, "Agent Screens", icon, &message, &["OK"], |_, _| {});
                 }
             }
             PaneMsg::Started(orig_id, r) => match *r {
@@ -4940,6 +4944,63 @@ mod tests {
     }
 
     #[test]
+    fn result_filter_counts_follow_a_history_replaced_with_the_same_number_of_actions() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (callbacks, history) = mpsc::channel();
+        let mut source = MockSource::local_running("work");
+        Arc::get_mut(&mut source).unwrap().history_callbacks = Some(callbacks);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("History", 1050.0, 680.0), move |cx| {
+            let mut pane = ScreenPane::new(Tab::History, cx);
+            pane.set_source(Some(source), cx);
+            pane.set_tab(Tab::History, cx);
+            pane
+        });
+        let history = history.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        for (at, error) in [(100, None), (200, Some("window closed".to_owned()))] {
+            history(HistoryEvent::loaded(vec![history::Action { at, kind: "click".into(), error, ..Default::default() }], true, Arc::default()));
+            olo_kit::lint::until_drawn(&window, "replaced action", move |pane, cx| pane.latest_used(cx).is_some_and(|(_, time)| time == at));
+        }
+        let result = olo_kit::lint::nodes(&window).into_iter().find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(tr!("Result"))).unwrap();
+        let at = point(px(result.x + result.width / 2.0), px(result.y + result.height / 2.0));
+        for down in [true, false] {
+            olo_kit::lint::drawn(&window, move |cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, olo_kit::Modifiers::default(), 1)).recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        }
+        let menu = olo_kit::lint::drawn(&window, olo_kit::menu::shown).expect("Result menu");
+        let counts = ["v:failed", "v:ok"].map(|cmd| menu.find_action(cmd).unwrap().keys.as_ref().unwrap().to_string());
+        window.close();
+        assert_eq!(counts, ["1", "0"]);
+    }
+
+    #[test]
+    fn the_control_notice_fits_beside_the_german_release_button_or_stays_out() {
+        let test = concat!(module_path!(), "::the_control_notice_fits_beside_the_german_release_button_or_stays_out");
+        if crate::private_test_process_with(test, "pane-control-", |cmd| {
+            cmd.env("OLO_LANGUAGE", "de");
+        }) {
+            return;
+        }
+        let mut lint = olo_kit::lint::Lint::new();
+        assert_eq!(olo_kit::words::current().code, "de");
+        let notice = tr!("You have control of this screen’s pointer and keys.");
+        let release = tr!("Stop Controlling");
+        for width in [800.0, 320.0] {
+            let options = olo_kit::WindowOptions::new("Control", width, 540.0);
+            let tree = lint.tree_after(
+                &options,
+                |cx| ScreenPane::new(Tab::Live, cx),
+                move |pane, cx| {
+                    pane.set_size(width, 540.0, cx);
+                    pane.set_source(Some(MockSource::local_running("work")), cx);
+                    pane.live.update(cx, |live, cx| live.set_shot(Arc::new(Shot { size: [1, 1], rgba: vec![255; 4] }), cx));
+                    pane.take_control(cx);
+                },
+            );
+            assert!(tree.iter().any(|node| node.name.as_deref() == Some(release)), "missing release button at {width}");
+            assert_eq!(tree.iter().any(|node| node.name.as_deref() == Some(notice)), width > 320.0, "control notice at {width}");
+        }
+    }
+
+    #[test]
     fn a_give_reply_from_another_screen_does_not_show_an_alert() {
         let _lint = olo_kit::lint::Lint::new();
         let (queries, asked) = mpsc::channel();
@@ -4960,7 +5021,11 @@ mod tests {
         let alerts = || {
             olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
                 let tree = olo_kit::agent::tree(cx);
-                (tree.title == alert_title).then_some(tree.nodes)
+                if tree.title != alert_title {
+                    return None;
+                }
+                cx.close_window();
+                Some(tree.nodes)
             })
         };
         let stale = alerts();
@@ -4968,16 +5033,15 @@ mod tests {
         asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Err("second screen refused the move".into())).unwrap();
         olo_kit::lint::until_drawn(&window, "the second move reply", |pane, _| !pane.state.giving);
         let current = alerts();
-        olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
-            let tree = olo_kit::agent::tree(cx);
-            if tree.title == alert_title {
-                cx.close_window();
-            }
-            Some(())
-        });
+        change_pane(&window, |pane, cx| pane.give(None, cx));
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(workspace_alert_report(&[], true))).unwrap();
+        olo_kit::lint::until_drawn(&window, "the partial move reply", |pane, _| !pane.state.giving);
+        let partial = alerts();
         window.close();
         assert!(stale.is_empty(), "a move on the previous screen opened an alert");
         assert!(current.iter().flatten().any(|node| node.name.as_deref().is_some_and(|name| name.contains("second screen refused the move"))));
+        assert!(partial.iter().flatten().any(|node| node.name.as_deref() == Some(tr!("Some windows stayed on the agent screen."))));
+        assert_eq!(partial.iter().flatten().filter(|node| node.name.as_deref() == Some("Tracker refused the move")).count(), 1);
     }
 
     #[test]

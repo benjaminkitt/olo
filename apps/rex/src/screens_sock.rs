@@ -389,47 +389,9 @@ fn c_name(name: &str) -> io::Result<CString> {
     CString::new(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL byte in filename"))
 }
 
-/// In a user namespace that leaves root unmapped, only these system
-/// folders can stand in for root-owned ancestors. Match Rex Link's list.
-fn root_unmapped_owner(path: &Path, owner: u32) -> bool {
-    const SYSTEM_FOLDERS: [&str; 7] = ["/run", "/run/user", "/var", "/var/tmp", "/tmp", "/home", "/var/home"];
-    if !SYSTEM_FOLDERS.iter().any(|f| path == Path::new(f)) {
-        return false;
-    }
-    static UNMAPPED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    let unmapped = UNMAPPED.get_or_init(|| {
-        // Each row starts with the first UID mapped inside the namespace.
-        let map = std::fs::read_to_string("/proc/self/uid_map").ok()?;
-        if map.lines().any(|l| l.split_whitespace().next() == Some("0")) {
-            return None;
-        }
-        Some(std::fs::read_to_string("/proc/sys/kernel/overflowuid").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(65534))
-    });
-    *unmapped == Some(owner)
-}
-
-/// Verify that every existing ancestor directory of `dir` is either root-owned
-/// without world/group write (unless sticky) or owned by our UID without world
-/// write. Prevents trusting a symlinked or other-user-writable directory tree.
-fn verify_safe_ancestors(dir: &Path, uid: u32) -> io::Result<()> {
-    let mut anc = dir.parent();
-    while let Some(p) = anc {
-        if p.as_os_str().is_empty() || p == Path::new("/") {
-            break;
-        }
-        if let Ok(m) = std::fs::metadata(p) {
-            let mode = m.mode();
-            let auid = m.uid();
-            let safe_root = (auid == 0 || root_unmapped_owner(p, auid)) && ((mode & 0o022) == 0 || (mode & libc::S_ISVTX) != 0);
-            let safe_self = auid == uid && (mode & 0o002) == 0;
-            if !safe_root && !safe_self {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("unsafe ancestor directory {}", p.display())));
-            }
-        }
-        anc = p.parent();
-    }
-    Ok(())
-}
+#[cfg(test)]
+use olo_rex_link::screen_process::root_unmapped_owner;
+use olo_rex_link::screen_process::{uid_owned_dir_mode_safe, verify_ancestors_safe as verify_safe_ancestors};
 
 /// Open or create a private `0700` directory pinned by an `O_DIRECTORY |
 /// O_NOFOLLOW | O_CLOEXEC` file descriptor.
@@ -494,7 +456,7 @@ fn open_verified_private_dir(dir: &Path) -> io::Result<OwnedFd> {
 /// while rejecting symlinks, non-directories, world-writable, and other-UID dirs).
 fn open_verified_owned_dir(dir: &Path, create_if_missing: bool) -> io::Result<OwnedFd> {
     let uid = my_euid();
-    verify_safe_ancestors(dir, uid)?;
+    let inside_private = verify_safe_ancestors(dir, uid)?;
     if create_if_missing && std::fs::symlink_metadata(dir).is_err() {
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true).mode(0o700);
@@ -512,7 +474,7 @@ fn open_verified_owned_dir(dir: &Path, create_if_missing: bool) -> io::Result<Ow
     if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || st.st_uid != uid || (st.st_mode & 0o002) != 0 {
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR || !uid_owned_dir_mode_safe(uid, st.st_uid, st.st_gid, st.st_mode, inside_private) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("unsafe directory {}", dir.display())));
     }
     Ok(fd)
@@ -1360,12 +1322,13 @@ fn load_single_desktop_screen(
     owner_rec: Option<&ScreenOwner>,
     name: &str,
 ) -> Option<RexScreen> {
-    let (has_state_marker, archived, title, kept_meta) = match state_root_fd.and_then(|sroot| open_verified_subdir_at(sroot, name, false).ok()) {
+    let (has_state_marker, archived, title, kept_meta, observed) = match state_root_fd.and_then(|sroot| open_verified_subdir_at(sroot, name, false).ok()) {
         Some(sub_fd) => {
             let has_marker = regular_exists_at(&sub_fd, "screen.json") || regular_exists_at(&sub_fd, "actions.jsonl");
-            (has_marker, regular_exists_at(&sub_fd, "archived"), read_small_text_at(&sub_fd, "title").map(|t| truncate_utf8(&t, MAX_TITLE_LEN)), read_kept_screen_size_at(&sub_fd))
+            let history = olo_screen_pane::history::ListedHistory::at(&sub_fd, name).map(Some);
+            (has_marker, regular_exists_at(&sub_fd, "archived"), read_small_text_at(&sub_fd, "title").map(|t| truncate_utf8(&t, MAX_TITLE_LEN)), read_kept_screen_size_at(&sub_fd), history)
         }
-        None => (false, false, None, None),
+        None => (false, false, None, None, olo_screen_pane::history::ListedHistory::read(state_root, name)),
     };
     if running.is_none() && !has_state_marker {
         return None;
@@ -1373,10 +1336,12 @@ fn load_single_desktop_screen(
     // Use the shared checked history reader (handles lines > 64 KiB cleanly
     // and distinguishes verified-empty `Ok(None)` -> `actions = Some(0)` from
     // corrupt/unreadable `Err(_)` -> `actions = None` — Astra #6 / #22).
-    let (last_used, actions) = match olo_screen_pane::history::last_used_fast_checked_in(state_root, name) {
-        Ok(Some(ts)) => (Some(ts), None),
-        Ok(None) => (None, Some(0)),
-        Err(_) => (None, None),
+    let (local_history, last_used, actions) = match observed {
+        Ok(history) => {
+            let last_used = history.and_then(|h| h.last_used);
+            (history, last_used, last_used.is_none().then_some(0))
+        }
+        Err(_) => (None, None, None),
     };
     let owner_pane = owner_rec.map(|o| OwnerPane { host_key: o.host_key.clone(), session_id: o.session_id.clone(), block_id: o.block_id.clone() });
     let started_by = owner_rec.and_then(|o| o.started_by.clone());
@@ -1408,6 +1373,7 @@ fn load_single_desktop_screen(
         pid,
         started,
         launch_token,
+        local_history,
         last_used,
         actions,
         controlled,
@@ -1561,6 +1527,7 @@ fn record_bridge_screen_outcome_in(
             None => st.desktop_screen_owners.remove(&name).is_some(),
         };
         if changed {
+            st.desktop_owner_revision = st.desktop_owner_revision.wrapping_add(1);
             st.screens_rev = st.screens_rev.wrapping_add(1);
         }
     };
@@ -2407,6 +2374,7 @@ pub(crate) fn watch_desktop_screen_owners_in(
                 if !do_full && batch_names.is_empty() {
                     break;
                 }
+                let owner_revision = state.lock().unwrap_or_else(|e| e.into_inner()).desktop_owner_revision;
                 let r = rt_scan.clone();
                 let s = state_scan.clone();
                 let watch_io = watch_bg.clone();
@@ -2587,6 +2555,14 @@ pub(crate) fn watch_desktop_screen_owners_in(
                 next_screens.sort_by(|a, b| a.name.cmp(&b.name));
                 let changed = {
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.desktop_owner_revision != owner_revision {
+                        // A bridge command published a newer owner while this
+                        // scan was in flight. Read screens and owners together
+                        // again before notifying any Activity windows.
+                        cur_owners.clone_from(&st.desktop_screen_owners);
+                        pending_full.store(true, Ordering::Release);
+                        continue;
+                    }
                     let mut diff = false;
                     if do_full {
                         if st.desktop_screen_owners != cur_owners {
@@ -5724,6 +5700,41 @@ mod tests {
         assert!(flags >= 0 && flags & libc::O_NONBLOCK != 0);
         drop(session);
         let _ready = tokio::time::timeout(Duration::from_secs(75), fd.readable()).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_desktop_inventory_cannot_undo_a_newer_bridge_claim() {
+        let scratch = scratch_dir();
+        let rt = scratch.path().join("olo-screens");
+        let root = scratch.path().join("state");
+        std::fs::create_dir(&rt).unwrap();
+        std::fs::create_dir_all(root.join("qa")).unwrap();
+        let child = FixtureChild::new(&rt, "olo-session", "qa");
+        let descriptor = serde_json::json!({"name":"qa","pid":child.pid(),"started":1000,"launch_token":vec![3u8;16]}).to_string();
+        std::fs::write(rt.join("qa.json"), &descriptor).unwrap();
+        let state = Arc::new(Mutex::new(HubState::test_empty()));
+        let (runtime, history, bridge) = (rt.clone(), root.clone(), state.clone());
+        // The watcher has read the old owner and is about to pin the session.
+        BEFORE_PIDFD.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                record_bridge_screen_outcome_in(&runtime, &history, &bridge, "local", Some("session"), Some("pane"), &["start".into()], &descriptor, DesktopScreenBefore::NoDescriptor);
+            })))
+        });
+        let observed = state.clone();
+        let (publish, mut published) = tokio::sync::mpsc::unbounded_channel();
+        let _watcher = watch_desktop_screen_owners_in(
+            tokio::runtime::Handle::current(),
+            rt,
+            root,
+            state,
+            Arc::new(move |_| {
+                let state = observed.lock().unwrap();
+                let owner = state.desktop_screen_owners.get("qa").map(|o| o.block_id.clone());
+                let _ = publish.send(owner);
+            }),
+        );
+        let first = tokio::time::timeout(Duration::from_secs(15), published.recv()).await.unwrap().unwrap();
+        assert_eq!(first.as_deref(), Some("pane"), "the watcher published the pre-Start owner");
     }
 
     #[tokio::test]
@@ -9651,6 +9662,7 @@ mod tests {
             pid: (state == HostScreenState::Running).then_some(100),
             started: (state == HostScreenState::Running).then_some(500),
             launch_token: None,
+            local_history: None,
             last_used: None,
             actions: Some(0),
             controlled: false,

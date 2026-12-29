@@ -112,6 +112,64 @@ fn run_olo_screen(bin: &Path, home: &Path, rt: &Path, screens_state: Option<&Pat
 }
 
 #[test]
+fn look_round_trips_a_byte_path_and_refuses_to_misreport_it_in_json() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::os::unix::{ffi::OsStrExt as _, net::UnixListener};
+
+    let dir = test_dir::with_limit("os-look-", 107 - "/qa.sock".len());
+    let root = dir.path();
+    let session = root.join("olo-session");
+    std::os::unix::fs::symlink("/bin/sleep", &session).unwrap();
+    let child = FakeSession::spawn(&session, root, "qa");
+    write_runtime_screen(root, "qa", child.pid(), 1);
+    let listener = UnixListener::bind(root.join("qa.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let name = std::ffi::OsStr::from_bytes(b"frame-\xff.png");
+    let path = root.join(name);
+    for json in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_olo-screen"));
+        cmd.env_clear()
+            .env("HOME", root)
+            .env("TMPDIR", root)
+            .env("XDG_RUNTIME_DIR", root)
+            .current_dir(root)
+            .args(["look", "qa", "--window", "42"])
+            .arg(name)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if json {
+            cmd.arg("--json");
+        }
+        let mut look = cmd.spawn().unwrap();
+        let until = Instant::now() + HANG_GUARD;
+        while look.try_wait().unwrap().is_none() {
+            if let Ok((stream, _)) = listener.accept() {
+                assert!(!json, "look took the picture before checking the JSON path");
+                stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
+                let mut peer = BufReader::new(stream);
+                let mut request = String::new();
+                peer.read_line(&mut request).unwrap();
+                let wire: serde_json::Value = serde_json::from_str(&request).unwrap();
+                assert_eq!(wire["path"], serde_json::json!(path.as_os_str().as_bytes()));
+                assert_eq!(wire["window"], 42);
+                writeln!(peer.get_mut(), "{}", serde_json::to_string(&olo_protocol::Reply::Ok).unwrap()).unwrap();
+            }
+            assert!(Instant::now() < until, "waiting for look to finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let output = look.wait_with_output().unwrap();
+        if json {
+            assert_eq!(output.status.code(), Some(1));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("UTF-8"));
+        } else {
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, [path.as_os_str().as_bytes(), b"\n"].concat());
+        }
+    }
+}
+
+#[test]
 #[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
 fn headless_chrome_can_prove_the_focused_field_to_guarded_fill() {
     chrome_fill("aria", r#"<input id="email" type="email" aria-label="Your work email">"#, None);

@@ -285,6 +285,7 @@ enum Refusal {
     OneWindow,
     OldProxy,
     NotArrived,
+    PartialArrival,
     Reported(String),
 }
 
@@ -318,6 +319,7 @@ impl Refusal {
             Self::NoReason => (Some("no_reason"), tr!("{} refused the move and gave no reason.", app())),
             Self::OneWindow => (Some("one_window"), tr!("{} can’t move one window on its own. Move all its windows together.", app())),
             Self::OldProxy => (Some("old_proxy"), tr!("{} needs a restart. After that you can move the window on its own.", app())),
+            Self::PartialArrival => (Some("not_arrived"), tr!("A window from {} hasn’t opened at the destination yet.", app())),
             Self::NotArrived => {
                 let why = if to.screen.is_some() {
                     tr!("{} was sent to the agent screen but hasn’t opened a window there yet.", app())
@@ -399,7 +401,15 @@ fn move_listed_windows(from: &Place, all: &[WindowInfo], ids: &[u64], to: &Place
             if answer.ok {
                 let now = answer.pid.unwrap_or(pid);
                 let how = if now == pid { "kit" } else { "copy" };
-                let expect = if now == pid { theirs.len() } else { 1 };
+                // A copy takes one window. When the original app moves
+                // after earlier copies or refusals, count only the requests left.
+                let expect = if now != pid {
+                    1
+                } else if window.is_none() {
+                    going.len()
+                } else {
+                    asks.len() - k
+                };
                 waiting.push((Went { pid, now, app_id: app_id.clone(), windows: Vec::new(), how, note: None, not_placed: Vec::new() }, expect));
                 if now == pid {
                     break;
@@ -482,9 +492,12 @@ fn move_listed_windows(from: &Place, all: &[WindowInfo], ids: &[u64], to: &Place
         }
         std::thread::sleep(Duration::from_millis(100).min(remaining));
     }
-    for (went, _) in waiting {
-        if went.windows.is_empty() {
-            out.stayed.push(Refusal::NotArrived.report(0, &went.app_id, to, &entries));
+    for (went, expected) in waiting {
+        if went.windows.len() < expected {
+            // A new process can assign different surface IDs. Report the
+            // number still missing without guessing which source IDs they had.
+            let why = if went.windows.is_empty() { Refusal::NotArrived } else { Refusal::PartialArrival };
+            out.stayed.extend(std::iter::repeat_n(why.report(0, &went.app_id, to, &entries), expected - went.windows.len()));
         }
         out.went.push(went);
     }
@@ -1089,8 +1102,9 @@ mod tests {
             use crate::{LocalScreenSource, ScreenSource};
 
             let (record, requests) = std::sync::mpsc::channel();
+            let runtime = crate::screens::dir();
             let (from, server) = list_windows(&dir, "from", move || {
-                record.send(()).unwrap();
+                record.send(crate::screens::try_lock_lifecycle_in(&runtime, "test").is_ok()).unwrap();
                 Vec::new()
             });
             let mut replacement = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("25").env("OLO_SCREEN", "test").spawn().unwrap();
@@ -1111,10 +1125,17 @@ mod tests {
 
             assert!(source.give_windows(None, None).unwrap_err().contains("could not be verified"));
             let why = source.give_windows(selected, None).unwrap_err();
+            assert!(requests.try_recv().is_err(), "the replacement compositor was contacted");
+            let selected = source.launch_identity();
+            let replacing = crate::screens::try_lock_lifecycle_in(&folder, "test").unwrap();
+            assert!(source.give_windows(selected, None).is_err());
+            drop(replacing);
+            assert!(source.give_windows(selected, None).unwrap_err().contains("no windows"));
+            let _released = crate::screens::try_lock_lifecycle_in(&folder, "test").unwrap();
             replacement.kill().unwrap();
             replacement.wait().unwrap();
             stop_server(&from.olo_socket, server);
-            assert_eq!(requests.into_iter().count(), 0, "the replacement compositor was contacted");
+            assert_eq!(requests.into_iter().collect::<Vec<_>>(), [false], "the session could be replaced during Give");
             assert!(why.contains("was replaced"), "{why}");
         });
     }
@@ -1296,16 +1317,15 @@ mod tests {
             stop_server(&path, kit);
             let closed = target.join().unwrap();
             assert_eq!((closed, report.went[0].windows.as_slice()), (true, &[101][..]), "the caller must close the silent socket and retain the last observed arrival");
+            assert_eq!(report.stayed.iter().map(|s| s.code).collect::<Vec<_>>(), [Some("not_arrived")], "the other window never arrived");
         });
     }
 
     #[test]
     fn workspace_placement_rejects_a_reused_destination_id() {
         isolated_move("moving::tests::workspace_placement_rejects_a_reused_destination_id", |dir| {
-            use std::io::Read as _;
-
             let pid = std::process::id();
-            let (from, source) = list_windows(&dir, "from", move || vec![window(1, pid, Some(41)), window(2, pid, Some(42))]);
+            let (from, source) = list_windows(&dir, "from", move || vec![window(1, pid, Some(41))]);
             let screen = fixture_screen(&from);
             let person = Place::person().unwrap();
             let socket = person.olo_socket.clone();
@@ -1321,8 +1341,9 @@ mod tests {
                 };
                 writeln!(request(Request::Workspaces), "{}", json!({"type":"workspaces","count":2,"current":0})).unwrap();
                 writeln!(request(Request::ListWindows), "{}", json!({"type": "windows", "windows": []})).unwrap();
-                writeln!(request(Request::ListWindows), "{}", json!({"type": "windows", "windows": [window(101, pid, Some(41))]})).unwrap();
-                let mut held = request(Request::ListWindows);
+                // The old compositor can still confirm the arrival on its
+                // open connection. Placement will reach the new compositor.
+                let mut arrival = request(Request::ListWindows);
                 std::fs::remove_file(&socket).unwrap();
                 let replacement = serve(&socket, move |line| {
                     let req = serde_json::from_str::<Request>(line).unwrap();
@@ -1334,17 +1355,17 @@ mod tests {
                     record.send(req).unwrap();
                     format!("{reply}\n")
                 });
-                held.set_read_timeout(Some(ARRIVE + Duration::from_secs(10))).unwrap();
-                assert_eq!(held.read(&mut [0; 1]).unwrap(), 0);
+                writeln!(arrival, "{}", json!({"type": "windows", "windows": [window(101, pid, Some(41))]})).unwrap();
                 replacement
             });
             let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
             let kit = serve(&path, move |_| format!("{}\n", json!({"ok": true, "pid": pid})));
 
-            let report = give(&screen, Some(vec![1, 2]), Some(1), None).unwrap();
+            let report = give(&screen, Some(vec![1]), Some(1), None).unwrap();
             stop_server(&from.olo_socket, source);
             stop_server(&path, kit);
             stop_server(&person.olo_socket, target.join().unwrap());
+            assert!(report.stayed.is_empty());
             assert_eq!(report.went[0].windows, [101]);
             let requests: Vec<_> = requests.into_iter().collect();
             assert_eq!(requests, [Request::ListWindows], "the replacement compositor must never place the reused window 101");

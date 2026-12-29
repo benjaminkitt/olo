@@ -3836,6 +3836,7 @@ Move Tab to New Window
 Move Tab to Window
 Move To
 Move Up
+A window from {} hasn’t opened at the destination yet.
 Move Window
 Move Window To
 Move Windows To
@@ -9197,6 +9198,8 @@ system randomness failed: {}
 Demo (made up)
 A made-up place
 Prepare the Upgrade to Fedora {}…
+New Screen on This Computer…
+New Screen on {}…
 New Screen…
 Every screen
 This screen

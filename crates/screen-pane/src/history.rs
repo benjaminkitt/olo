@@ -427,17 +427,24 @@ pub fn set_archived(name: &str, on: bool) -> Result<(), String> {
 }
 
 pub(crate) fn set_archived_in(root: &Path, name: &str, on: bool) -> Result<(), String> {
+    let dir = if on {
+        ensure_screen_dir_fd(root, name)?
+    } else if let Ok(dir) = open_screen_dir_fd(root, name) {
+        dir
+    } else {
+        // Re-run name/symlink check so invalid names or symlinks still error.
+        let _ = screen_dir_in(root, name)?;
+        return Ok(());
+    };
+    set_archived_at(&dir, name, on)
+}
+
+pub(crate) fn set_archived_at(dfd: &OwnedFd, name: &str, on: bool) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("couldn't {} {name}: {e}", if on { "archive" } else { "unarchive" });
     if on {
-        let dfd = ensure_screen_dir_fd(root, name)?;
-        let _ = openat_regular(&dfd, "archived", libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644).map_err(failed)?;
+        let _ = openat_regular(dfd, "archived", libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644).map_err(failed)?;
         Ok(())
     } else {
-        let Ok(dfd) = open_screen_dir_fd(root, name) else {
-            // Re-run name/symlink check so invalid names or symlinks still error.
-            let _ = screen_dir_in(root, name)?;
-            return Ok(());
-        };
         let cname = CString::new("archived").unwrap();
         // SAFETY: `dfd` and `cname` are valid; `unlinkat` removes only inside the verified directory fd.
         if unsafe { libc::unlinkat(dfd.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
@@ -692,6 +699,33 @@ pub(crate) fn last_used_fast_in(root: &Path, name: &str) -> Option<u64> {
     last_used_fast_checked_in(root, name).ok().flatten()
 }
 
+/// A saved screen as the local list saw it. Capture the directory and
+/// its activity together without keeping one open file per row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListedHistory {
+    device: u64,
+    inode: u64,
+    created: Option<SystemTime>,
+    pub last_used: Option<u64>,
+}
+
+impl ListedHistory {
+    pub fn read(root: &Path, name: &str) -> Result<Option<Self>, String> {
+        checked_history_dir(root, name)?.map(|dir| Self::at(&dir, name)).transpose()
+    }
+
+    pub fn at(dir: &OwnedFd, name: &str) -> Result<Self, String> {
+        let meta = dir.try_clone().and_then(|fd| File::from(fd).metadata()).map_err(|e| format!("couldn't inspect screen {name:?}: {e}"))?;
+        Ok(Self { device: meta.dev(), inode: meta.ino(), created: meta.created().ok(), last_used: last_used_at(dir, name)? })
+    }
+}
+
+fn checked_history_dir(root: &Path, name: &str) -> Result<Option<OwnedFd>, String> {
+    crate::screens::require_valid_name(name)?;
+    let Some(root_fd) = open_history_root_if_present(root).map_err(|e| format!("couldn't inspect screens folder: {e}"))? else { return Ok(None) };
+    open_screen_child(&root_fd, name)
+}
+
 /// Checked tail-only lookup of a screen's latest recorded action timestamp
 /// (`at + ms`, milliseconds since epoch) for guarded Delete / Clear / Stop
 /// (Astra #2–#3, #23; Agy-review R1 #6):
@@ -704,22 +738,12 @@ pub(crate) fn last_used_fast_in(root: &Path, name: &str) -> Option<u64> {
 /// - Scans backwards in disjoint 64 KiB chunks (up to 4 MiB), validating
 ///   complete JSON objects and skipping valid oversized placeholders.
 pub fn last_used_fast_checked_in(root: &Path, name: &str) -> Result<Option<u64>, String> {
-    crate::screens::require_valid_name(name)?;
-    let Some(root_fd) = open_history_root_if_present(root).map_err(|e| format!("couldn't inspect screens folder: {e}"))? else { return Ok(None) };
-    let cname = CString::new(name).map_err(|_| format!("{name:?} can't name a screen"))?;
-    // SAFETY: valid root dir fd and NUL-terminated single-component name.
-    let raw_dfd = unsafe { libc::openat(root_fd.as_raw_fd(), cname.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
-    let dfd = if raw_dfd < 0 {
-        let e = std::io::Error::last_os_error();
-        if e.kind() == std::io::ErrorKind::NotFound {
-            return Ok(None);
-        }
-        return Err(format!("couldn't inspect screen {name:?}'s history folder: {e}"));
-    } else {
-        // SAFETY: `raw_dfd >= 0` is a freshly opened directory descriptor.
-        unsafe { OwnedFd::from_raw_fd(raw_dfd) }
-    };
-    let mut f = match openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0) {
+    let Some(dir) = checked_history_dir(root, name)? else { return Ok(None) };
+    last_used_at(&dir, name)
+}
+
+fn last_used_at(dfd: &OwnedFd, name: &str) -> Result<Option<u64>, String> {
+    let mut f = match openat_regular(dfd, "actions.jsonl", libc::O_RDONLY, 0) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("couldn't read {name:?}'s action log: {e}")),
@@ -1028,7 +1052,8 @@ pub fn run_program(args: &[String]) -> Option<&str> {
 pub fn stats(name: &str, history: &[Action], running: bool, now: u64) -> Stats {
     let mut s = Stats { name: name.to_owned(), ..Default::default() };
     let mut since: Option<u64> = None;
-    let mut last_end: Option<u64> = None;
+    let mut last_start = 0;
+    let mut ordered = true;
     for a in history {
         // (A new String only for a kind not seen yet: this runs over long
         // histories, in the window as they grow.)
@@ -1065,17 +1090,40 @@ pub fn stats(name: &str, history: &[Action], running: bool, now: u64) -> Stats {
         if a.is_oversized() {
             continue;
         }
-        // In use: an action's own time, and the gap before it when short.
         let end = a.at.saturating_add(a.ms);
-        let gap = last_end.map(|e| a.at.saturating_sub(e)).filter(|g| *g < IDLE_MS).unwrap_or(0);
-        s.active_ms = s.active_ms.saturating_add(a.ms.saturating_add(gap));
-        last_end = Some(last_end.map_or(end, |e| e.max(end)));
+        ordered &= a.at >= last_start;
+        last_start = a.at;
         s.last_used = Some(s.last_used.map_or(end, |l| l.max(end)));
     }
+    // Concurrent actions can finish in a different order from their starts.
+    let intervals = history.iter().filter(|a| !a.is_oversized()).map(|a| (a.at, a.ms));
+    s.active_ms = if ordered {
+        active_time(intervals)
+    } else {
+        let mut intervals: Vec<_> = intervals.collect();
+        intervals.sort_unstable();
+        active_time(intervals)
+    };
     if running && let Some(from) = since {
         s.ran_ms = s.ran_ms.saturating_add(now.saturating_sub(from));
     }
     s
+}
+
+/// Count each active interval once, including pauses shorter than IDLE_MS.
+fn active_time(intervals: impl IntoIterator<Item = (u64, u64)>) -> u64 {
+    let mut end = None::<u64>;
+    let mut total = 0u64;
+    for (at, ms) in intervals {
+        let previous = end.unwrap_or(at);
+        let gap = at.saturating_sub(previous);
+        if gap < IDLE_MS {
+            total = total.saturating_add(gap);
+        }
+        total = total.saturating_add(ms.saturating_sub(previous.saturating_sub(at)));
+        end = Some(previous.max(at.saturating_add(ms)));
+    }
+    total
 }
 
 /// The local midnight that began the day of `ms` (since the epoch).
@@ -1653,6 +1701,23 @@ mod tests {
         // Victim's actions and recordings MUST remain completely intact!
         assert_eq!(read_in(&root, "victim").len(), 1);
         assert!(victim_olof.is_file(), "victim's .olof must not be deleted through symlink alias");
+    }
+
+    #[test]
+    fn active_time_counts_overlapping_actions_once_in_either_order() {
+        let mut h = [
+            act(1_000, 500, "run", &["editor"], None),
+            act(1_100, 50, "click", &[], None),
+            act(1_300, 500, "type", &[], None),
+            act(2_000, 100, "click", &[], None),
+            act(90_000, 200, "click", &[], None),
+        ];
+        for _ in 0..2 {
+            let s = stats("qa", &h, false, 100_000);
+            assert_eq!(s.active_ms, 1_100 + 200);
+            assert_eq!(s.last_used, Some(90_200));
+            h.reverse();
+        }
     }
 
     #[test]

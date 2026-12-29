@@ -297,12 +297,17 @@ pub fn index_known_in(dir: &Path, known: &mut HashMap<PathBuf, (u64, Vec<Entry>)
             if !meta.file_type().is_file() {
                 return None;
             }
-            let len = meta.len();
+            // Keep the original cache type. Replacing a segment can keep
+            // its length while changing all of its timestamps.
+            use std::hash::{Hash as _, Hasher as _};
+            let mut hasher = std::hash::DefaultHasher::new();
+            (file_identity(&meta), meta.len(), meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec()).hash(&mut hasher);
+            let stamp = hasher.finish();
             let frames = match known.get(&path) {
-                Some((l, frames)) if *l == len => frames.clone(),
+                Some((previous, frames)) if *previous == stamp => frames.clone(),
                 _ => {
                     let frames = index_segment_entries(&path)?;
-                    known.insert(path.clone(), (len, frames.clone()));
+                    known.insert(path.clone(), (stamp, frames.clone()));
                     frames
                 }
             };
@@ -1810,6 +1815,25 @@ mod tests {
         assert_eq!(p.at(300), None);
         // Seeking A again must return A's pixels, NOT B's poisoned pixels!
         assert_eq!(p.at(100), Some((100, &a)));
+    }
+
+    #[test]
+    fn indexing_an_equal_sized_replacement_picks_up_its_new_timestamp() {
+        let folder = crate::test_dir::new("olof-same-size-");
+        let dir = folder.path();
+        let image = frame(2, 2, 7);
+        Writer::write_frames(dir, vec![(image.clone(), 100, true)]).unwrap();
+        let mut known = HashMap::new();
+        let old = index_known_in(dir, &mut known);
+        let mut cache = SegmentCache::new();
+        assert_eq!(cache.scan(dir).segments, old);
+        let replacement = dir.join("new");
+        Writer::write_frames(&replacement, vec![(image, 200, true)]).unwrap();
+        let path = segment_path(&replacement, 200);
+        assert_eq!(path.metadata().unwrap().len(), old[0].path.metadata().unwrap().len());
+        std::fs::rename(path, &old[0].path).unwrap();
+        assert_eq!(cache.scan(dir).segments[0].frames[0].at, 200);
+        assert_eq!(index_known_in(dir, &mut known)[0].frames[0].at, 200);
     }
 
     #[test]

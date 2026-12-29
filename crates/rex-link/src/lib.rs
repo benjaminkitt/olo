@@ -39,6 +39,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 pub mod agents;
+#[cfg(feature = "screen-process")]
+pub mod screen_process;
 pub mod screen_wire;
 
 /// A person's pending Take Control or Stop. Agent actions check this

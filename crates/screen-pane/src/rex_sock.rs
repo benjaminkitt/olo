@@ -171,6 +171,9 @@ pub struct RexScreen {
     /// Launch identity from a local desktop descriptor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_token: Option<[u8; 16]>,
+    /// Only the desktop that read this directory can verify an Archive request.
+    #[serde(skip)]
+    pub local_history: Option<crate::history::ListedHistory>,
     /// Milliseconds since the Unix epoch of the latest action (`at + ms`), if
     /// known (used as the generation token for confirmed `clear_history` /
     /// `delete` / `stop` requests; `Some(0)` on requests means "observed empty").
@@ -225,6 +228,7 @@ impl From<HostScreen> for RexScreen {
             pid: s.pid,
             started: s.started,
             launch_token: None,
+            local_history: None,
             last_used: s.last_used,
             actions: s.actions,
             controlled: s.controlled,
@@ -1502,6 +1506,7 @@ mod tests {
                         pid: Some(4242),
                         started: Some(1_795_716_120),
                         launch_token: None,
+                        local_history: None,
                         last_used: Some(1_795_716_400_000),
                         actions: Some(3),
                         controlled: false,
@@ -1534,6 +1539,7 @@ mod tests {
                         pid: None,
                         started: None,
                         launch_token: None,
+                        local_history: None,
                         last_used: Some(1_795_700_000_000),
                         actions: None,
                         controlled: false,

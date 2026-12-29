@@ -778,6 +778,9 @@ impl Replay {
                     self.first_action = first_action;
                     self.texts = texts;
                     self.selected_oversized = None;
+                    // A replacement can keep the action count while changing
+                    // how many succeeded and which kinds appear in the menus.
+                    self.facets = None;
                     (self.kind_counts, self.failed) = ([0; KINDS.len()], 0);
                 } else {
                     self.actions.extend(actions);

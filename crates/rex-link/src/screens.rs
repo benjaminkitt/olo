@@ -472,143 +472,9 @@ pub(crate) fn verify_owned_dir(dir: &Path) -> bool {
     meta.file_type().is_dir() && meta.uid() == uid
 }
 
-/// Return true when `gid` is a standard Linux User Private Group (UPG) solely
-/// belonging to `uid`: `gid == pw_gid`, `gr_name == pw_name`, and `gr_mem`
-/// lists no other username (Finding 1 of Round 1 agy-review).
-fn is_private_user_group(uid: libc::uid_t, gid: libc::gid_t) -> bool {
-    use std::ffi::CStr;
-
-    let mut pw_buf: Vec<libc::c_char> = vec![0; 1024];
-    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut pw_res: *mut libc::passwd = std::ptr::null_mut();
-    loop {
-        // SAFETY: `getpwuid_r` writes into our owned `pw` and `pw_buf`.
-        let rc = unsafe { libc::getpwuid_r(uid, &mut pw, pw_buf.as_mut_ptr(), pw_buf.len(), &mut pw_res) };
-        if rc == libc::ERANGE && pw_buf.len() < 64 * 1024 {
-            pw_buf.resize(pw_buf.len() * 2, 0);
-            continue;
-        }
-        if rc != 0 || pw_res.is_null() {
-            return false;
-        }
-        break;
-    }
-    if pw.pw_gid != gid || pw.pw_name.is_null() {
-        return false;
-    }
-    // SAFETY: `pw.pw_name` is a NUL-terminated string inside `pw_buf`.
-    let pw_name = unsafe { CStr::from_ptr(pw.pw_name) }.to_bytes().to_vec();
-
-    let mut gr_buf: Vec<libc::c_char> = vec![0; 1024];
-    let mut gr: libc::group = unsafe { std::mem::zeroed() };
-    let mut gr_res: *mut libc::group = std::ptr::null_mut();
-    loop {
-        // SAFETY: `getgrgid_r` writes into our owned `gr` and `gr_buf`.
-        let rc = unsafe { libc::getgrgid_r(gid, &mut gr, gr_buf.as_mut_ptr(), gr_buf.len(), &mut gr_res) };
-        if rc == libc::ERANGE && gr_buf.len() < 64 * 1024 {
-            gr_buf.resize(gr_buf.len() * 2, 0);
-            continue;
-        }
-        if rc != 0 || gr_res.is_null() {
-            return false;
-        }
-        break;
-    }
-    if gr.gr_name.is_null() {
-        return false;
-    }
-    // SAFETY: `gr.gr_name` is a NUL-terminated string inside `gr_buf`.
-    let gr_name = unsafe { CStr::from_ptr(gr.gr_name) }.to_bytes();
-    if gr_name != pw_name.as_slice() {
-        return false;
-    }
-    if !gr.gr_mem.is_null() {
-        let mut p = gr.gr_mem;
-        loop {
-            // SAFETY: `gr_mem` is a NULL-terminated array of NUL-terminated C strings inside `gr_buf`.
-            let mem = unsafe { *p };
-            if mem.is_null() {
-                break;
-            }
-            let mem_bytes = unsafe { CStr::from_ptr(mem) }.to_bytes();
-            if mem_bytes != pw_name.as_slice() {
-                return false;
-            }
-            // SAFETY: advancing to next pointer in NULL-terminated `gr_mem`.
-            p = unsafe { p.add(1) };
-        }
-    }
-    true
-}
-
-/// True when a directory owned by `uid` has safe write permissions: NEVER
-/// world-writable (`0o002`), and group-writable (`0o020`) ONLY when already
-/// enclosed inside a `0700` `uid`-owned ancestor or owned by `uid`'s verified
-/// single-user User Private Group (`umask 0002` UPG `0775`).
-fn uid_owned_dir_mode_safe(uid: libc::uid_t, st_uid: libc::uid_t, st_gid: libc::gid_t, st_mode: libc::mode_t, inside_private_ancestor: bool) -> bool {
-    st_uid == uid && (st_mode & 0o002) == 0 && ((st_mode & 0o020) == 0 || inside_private_ancestor || is_private_user_group(uid, st_gid))
-}
-
-/// Whether a folder owned by `owner` is the host's root's as a user namespace that maps no
-/// root shows it: the kernel's overflow user (65534 unless set otherwise). An Armada
-/// agent's sandbox maps only the account's own user (all an unprivileged namespace may
-/// map), so every folder of root's there, `/run` and `/var` among them, has that owner,
-/// and no process in the namespace can be it. Anywhere root is mapped it is a user like
-/// any other. Only the system's own folders (`SYSTEM_FOLDERS`) are taken so: every other
-/// host user's folder has that owner there too, and one of theirs is no ancestor to trust.
-/// (Kept in step with olo-screen's `direct_root_unmapped_owner`.)
-pub(crate) fn root_unmapped_owner(path: &Path, owner: u32) -> bool {
-    const SYSTEM_FOLDERS: [&str; 7] = ["/run", "/run/user", "/var", "/var/tmp", "/tmp", "/home", "/var/home"];
-    if !SYSTEM_FOLDERS.iter().any(|f| path == Path::new(f)) {
-        return false;
-    }
-    static UNMAPPED: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    let unmapped = UNMAPPED.get_or_init(|| {
-        // (`INSIDE OUTSIDE COUNT` a line: root is mapped when a range inside starts at 0.)
-        let map = std::fs::read_to_string("/proc/self/uid_map").ok()?;
-        if map.lines().any(|l| l.split_whitespace().next() == Some("0")) {
-            return None;
-        }
-        Some(std::fs::read_to_string("/proc/sys/kernel/overflowuid").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(65534))
-    });
-    *unmapped == Some(owner)
-}
-
-/// Walk existing non-root ancestors of `dir` top-down, failing closed if any
-/// ancestor is world-writable without sticky bit, owned by another non-root
-/// user, or writable by a non-private shared group outside a `0700` `uid`-owned
-/// ancestor. Returns `Ok(true)` when `dir` is already enclosed by a `0700`
-/// `uid`-owned ancestor (such as `$XDG_RUNTIME_DIR`). Root's folders are root's as a
-/// sandbox's user namespace shows them too ([`root_unmapped_owner`]).
-fn verify_ancestors_safe(dir: &Path, uid: libc::uid_t) -> io::Result<bool> {
-    let mut ancestors = Vec::new();
-    let mut anc = dir.parent();
-    while let Some(p) = anc {
-        if p.as_os_str().is_empty() || p == Path::new("/") {
-            break;
-        }
-        ancestors.push(p);
-        anc = p.parent();
-    }
-    ancestors.reverse();
-    let mut inside_private_ancestor = false;
-    for p in ancestors {
-        if let Ok(m) = std::fs::metadata(p) {
-            let mode = m.mode() as libc::mode_t;
-            let auid = m.uid();
-            let agid = m.gid();
-            let safe_root = (auid == 0 || root_unmapped_owner(p, auid)) && ((mode & 0o022) == 0 || (mode & libc::S_ISVTX) != 0);
-            let safe_self = uid_owned_dir_mode_safe(uid, auid, agid, mode, inside_private_ancestor);
-            if !safe_root && !safe_self {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("unsafe ancestor directory {}", p.display())));
-            }
-            if auid == uid && (mode & 0o077) == 0 {
-                inside_private_ancestor = true;
-            }
-        }
-    }
-    Ok(inside_private_ancestor)
-}
+use olo_rex_link::screen_process::{desktop_session_command, task_has_exited, uid_owned_dir_mode_safe, verify_ancestors_safe};
+#[cfg(test)]
+use olo_rex_link::screen_process::{is_private_user_group, root_unmapped_owner};
 
 /// Open or create `dir` as a real directory (`O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`)
 /// owned by `geteuid()`, verifying ancestors (accepting standard UPG `0775`
@@ -1190,10 +1056,8 @@ fn read_proc_file(path: impl AsRef<Path>) -> io::Result<(Vec<u8>, bool)> {
     Ok((bytes, may_be_cut))
 }
 
-/// Whether process `pid` is screen `name`'s session. A process that ends
-/// between two reads is gone (`ENOENT` before a file of its `/proc` folder
-/// opens, `ESRCH` once it has). Any other failure to read it is told apart:
-/// a screen that can't be read isn't known to have stopped.
+/// Whether process `pid` is screen `name`'s session. A missing procfs
+/// entry alone cannot distinguish an exited process from a hidden one.
 pub(crate) fn screen_presence(name: &str, pid: i32) -> ScreenPresence {
     if pid <= 0 {
         return ScreenPresence::Unknown(format!("it names no process ({pid})"));
@@ -1208,7 +1072,7 @@ pub(crate) fn screen_presence(name: &str, pid: i32) -> ScreenPresence {
 fn read_of_process(pid: i32, file: &str) -> Result<Option<(Vec<u8>, bool)>, String> {
     match read_proc_file(format!("/proc/{pid}/{file}")) {
         Ok(read) => Ok(Some(read)),
-        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => Ok(None),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) && task_has_exited(pid) => Ok(None),
         Err(e) => Err(format!("/proc/{pid}/{file}: {e}")),
     }
 }
@@ -1254,7 +1118,7 @@ fn session_environ_from(name: &str, pid: i32, mut read: impl FnMut(&str) -> Resu
     // (The command line before the environment: a number given again to
     // another account's process is no session, and its environment,
     // which this account can't read, is never asked for.)
-    let Some((cmdline, _)) = read("cmdline")? else { return Ok(None) };
+    let Some((cmdline, cmdline_cut)) = read("cmdline")? else { return Ok(None) };
     // (A process in the middle of `exec` has neither a command line nor
     // an environment for a moment, and a session replaces itself in
     // place after an upgrade: it runs. A process that is ending reads
@@ -1277,6 +1141,12 @@ fn session_environ_from(name: &str, pid: i32, mut read: impl FnMut(&str) -> Resu
     }
     if !is_session_cmdline(&cmdline) {
         return Ok(None);
+    }
+    if !cmdline_cut && desktop_session_command(&cmdline, false) {
+        // A PID reused between these reads would identify another session.
+        let Some((_, _, started)) = parse_proc_stat(&stat) else { return Err(between()) };
+        let Some((after, false)) = read("stat")? else { return Err(between()) };
+        return if parse_proc_stat(&after).is_some_and(|(_, _, ticks)| ticks == started) { Ok(None) } else { Err(between()) };
     }
     let Some((environ, may_be_cut)) = read("environ")? else { return Ok(None) };
     if environ.is_empty() {
@@ -1336,7 +1206,7 @@ pub(crate) fn pidfd_open_result(pid: i32) -> io::Result<OwnedFd> {
 fn pidfd_error(pid: i32, error: io::Error) -> io::Error {
     // Older kernels also return EINVAL for a live thread other than the
     // leader. Only a missing task confirms that the leader was reaped.
-    if error.raw_os_error() == Some(libc::EINVAL) && read_proc_stat(pid).is_err_and(|e| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))) {
+    if error.raw_os_error() == Some(libc::EINVAL) && read_proc_stat(pid).is_err_and(|e| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))) && task_has_exited(pid) {
         io::Error::from_raw_os_error(libc::ESRCH)
     } else {
         error
@@ -6071,13 +5941,11 @@ wait
     fn agy_r1_f1_upg_0775_allowed_world_and_shared_group_rejected() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let base = PathBuf::from(format!("/var/tmp/olo-agy-r1-f1-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let scratch = tempfile::Builder::new().prefix("olo-screens-group-").tempdir_in("/var/tmp").unwrap();
+        let base = scratch.path();
+        std::fs::set_permissions(base, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let uid = unsafe { libc::geteuid() };
-        let primary_gid = unsafe { libc::getegid() };
 
         // Standard Linux UPG (`umask 0002`): `0775` user-owned dir outside any
         // `0700` ancestor is accepted iff its actual group is a single-user UPG.
@@ -6116,32 +5984,11 @@ wait
         assert!(open_verified_owned_dir(&world, false).is_err(), "agy-r1 F1: 0777 dir must be rejected");
         assert!(open_or_create_private_dir_fd(&world.join("child")).is_err(), "agy-r1 F1: 0777 ancestor must be rejected");
 
-        // Non-private shared group (`0775` chgrp'd to a supplementary group if present on this host):
-        // rejected outside a `0700` uid-owned ancestor, accepted inside a `0700` uid-owned ancestor!
-        let mut groups = [0 as libc::gid_t; 64];
-        let ng = unsafe { libc::getgroups(groups.len() as libc::c_int, groups.as_mut_ptr()) };
-        if ng > 0
-            && let Some(&shared_gid) = groups[..ng as usize].iter().find(|&&g| g != primary_gid && !is_private_user_group(uid, g))
-        {
-            let shared = base.join("shared-0775");
-            std::fs::create_dir_all(&shared).unwrap();
-            let cpath = std::ffi::CString::new(shared.as_os_str().as_encoded_bytes()).unwrap();
-            assert_eq!(unsafe { libc::chown(cpath.as_ptr(), uid, shared_gid) }, 0);
-            std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o775)).unwrap();
-            assert!(open_verified_owned_dir(&shared, false).is_err(), "agy-r1 F1: shared-group 0775 dir must be rejected");
-            assert!(open_or_create_private_dir_fd(&shared.join("child")).is_err(), "agy-r1 F1: shared-group 0775 ancestor must be rejected");
-
-            // Inside a `0700` uid-owned ancestor (e.g. `$XDG_RUNTIME_DIR`), a `0775` shared-group child IS enclosed & safe!
-            let enclosed_shared = priv_parent.join("inner-shared-0775");
-            std::fs::create_dir_all(&enclosed_shared).unwrap();
-            let cenc = std::ffi::CString::new(enclosed_shared.as_os_str().as_encoded_bytes()).unwrap();
-            assert_eq!(unsafe { libc::chown(cenc.as_ptr(), uid, shared_gid) }, 0);
-            std::fs::set_permissions(&enclosed_shared, std::fs::Permissions::from_mode(0o775)).unwrap();
-            assert!(open_verified_owned_dir(&enclosed_shared, false).is_ok(), "agy-r1 F1: shared-group 0775 inside 0700 uid-owned ancestor must be accepted");
-            assert!(open_or_create_private_dir_fd(&enclosed_shared.join("views")).is_ok(), "agy-r1 F1: leaf inside 0700 -> shared-group 0775 must be accepted");
-        }
-
-        let _ = std::fs::remove_dir_all(&base);
+        // A user namespace can report supplementary groups whose IDs are
+        // unmapped there. Check the shared group policy without chown.
+        let shared_gid = libc::gid_t::MAX;
+        assert!(!uid_owned_dir_mode_safe(uid, uid, shared_gid, 0o775, false));
+        assert!(uid_owned_dir_mode_safe(uid, uid, shared_gid, 0o775, true));
     }
 
     /// Round 1 agy-review Finding 2 + Round 2 confirming Finding 1:
@@ -6630,7 +6477,7 @@ wait
         // which may be cut short or not.
         let seen_of = |state: &str, flags: &str, cmdline: Option<&[u8]>, environ: Option<Option<&[u8]>>, may_be_cut: bool| {
             screen_presence_from("work", 7, |file| match file {
-                "stat" => Ok(Some((format!("7 (se) R) {state} 1 7 7 0 -1 {flags} 0 0").into_bytes(), false))),
+                "stat" => Ok(Some((format!("7 (se) R) {state} 1 7 7 0 -1 {flags} {}100", "0 ".repeat(12)).into_bytes(), false))),
                 "cmdline" => Ok(cmdline.map(|said| (said.to_vec(), false))),
                 "environ" => Ok(environ.expect("the environment was read").map(|said| (said.to_vec(), may_be_cut))),
                 other => panic!("{other} was read"),
@@ -6640,6 +6487,8 @@ wait
         let between = Unknown("process 7 is starting or ending".into());
         let (session, user, kernel) = (&b"/opt/olo/bin/olo-session\0"[..], "4194560", "69238880");
         assert_eq!(seen("S", user, Some(session), Some(Some(b"A=1\0OLO_SCREEN=work\0"))), Running);
+        assert_eq!(seen("S", user, Some(b"olo-session\0--tty-udev\0"), Some(Some(b"HOME=/home/me\0"))), Gone, "the desktop reused the screen's PID");
+        assert_eq!(seen("S", user, Some(b"olo-session\0--tty-udev\0--headless\0"), Some(Some(b"OLO_SCREEN=work\0"))), Running);
         assert_eq!(seen("R", user, Some(b""), None), between, "no command line yet");
         assert_eq!(seen("R", user, Some(session), Some(Some(b""))), between, "no environment yet");
         assert_eq!(seen("I", kernel, Some(b""), None), Gone, "a kernel thread");
@@ -6693,6 +6542,11 @@ wait
         use std::os::unix::ffi::OsStrExt as _;
         let scratch = tempfile::tempdir().unwrap();
         let rt = Folder::open(scratch.path()).unwrap().unwrap();
+        // A hidden procfs entry and a missing field both return ENOENT.
+        // Keep the process live while making that observation.
+        let pid = std::process::id() as i32;
+        let hidden = verify_session_process_from("work", &rt.fd, &rt.path, pid, |_| read_of_process(pid, "missing-test-field"));
+        assert!(matches!(hidden, Unverifiable(_)));
         // What is read of process 7: its name, state and flags in `stat`,
         // its command line, and its environment, which may be cut short.
         let seen = |comm: &[u8], state: &str, flags: &str, cmdline: &[u8], environ: &[u8], may_be_cut: bool| {

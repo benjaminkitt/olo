@@ -26,7 +26,7 @@
 use std::ffi::CString;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -313,6 +313,8 @@ fn deepest_existing(target: &Path) -> (PathBuf, Option<String>) {
 struct ActionsTail {
     previous: Option<std::fs::Metadata>,
     offset: u64,
+    /// Everything between offset and here belongs to one unfinished row.
+    scanned_to: u64,
 }
 
 fn action_wire_line(bytes: &[u8]) -> Option<String> {
@@ -328,6 +330,7 @@ impl ActionsTail {
     fn unavailable(&mut self) -> (Vec<String>, bool, bool) {
         let reset = self.previous.take().is_some();
         self.offset = 0;
+        self.scanned_to = 0;
         (Vec::new(), reset, false)
     }
 
@@ -349,6 +352,21 @@ impl ActionsTail {
         self.previous = Some(meta.clone());
         if reset {
             self.offset = 0;
+            self.scanned_to = 0;
+        }
+        // Watch only the new bytes for a newline. Once it arrives, read
+        // the whole row from offset to validate it for replay.
+        while self.scanned_to > self.offset {
+            let mut buf = [0u8; 8192];
+            let count = buf.len().min(meta.len().saturating_sub(self.scanned_to) as usize);
+            if count == 0 || f.read_exact_at(&mut buf[..count], self.scanned_to).is_err() {
+                return (Vec::new(), reset, false);
+            }
+            if memchr::memchr(b'\n', &buf[..count]).is_some() {
+                self.scanned_to = 0;
+                break;
+            }
+            self.scanned_to += count as u64;
         }
         let remaining = meta.len().saturating_sub(self.offset) as usize;
         if remaining == 0 {
@@ -404,6 +422,9 @@ impl ActionsTail {
         }
         if !f.metadata().is_ok_and(|m| m.len() <= MAX_ACTION_LOG_READ_BYTES as u64) {
             return self.unavailable();
+        }
+        if whole == 0 {
+            self.scanned_to = self.offset + raw.len() as u64;
         }
         self.offset += consumed as u64;
         let has_more = whole > 0 && (consumed < whole || (meta.len() > self.offset && filled == to_read));
@@ -1137,6 +1158,52 @@ mod tests {
         file.write_all(b"\n").unwrap();
         assert_eq!(tail.next_batch(Some(&dir)), (vec![r#"{"at":12,"kind":"click"}"#.to_owned()], false, false));
         assert_eq!(tail.next_batch(Some(&dir)), (Vec::new(), false, false));
+    }
+
+    #[test]
+    fn action_log_remote_follows_a_growing_row_without_rereading_its_prefix() {
+        use std::io::Write as _;
+        // Linux counts bytes read by this test's thread independently of
+        // the other fixtures, even when the file stays in the page cache.
+        fn read_bytes() -> u64 {
+            std::fs::read_to_string("/proc/thread-self/io").unwrap().lines().find_map(|l| l.strip_prefix("rchar: ")?.parse().ok()).unwrap()
+        }
+
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("qa")).unwrap();
+        let dir = open_verified_subdir(folder.path(), "qa").unwrap();
+        let log = folder.path().join("qa/actions.jsonl");
+        let click = r#"{"at":151,"kind":"click"}"#;
+        let scroll = r#"{"at":152,"kind":"scroll"}"#;
+        let pad = " ".repeat(ACTIONS_BATCH_BYTES + 1);
+        let mut file = std::fs::File::create(&log).unwrap();
+        write!(file, "{pad}{click}").unwrap();
+        let mut tail = ActionsTail::default();
+        let mut messages = || {
+            let mut sent = Vec::new();
+            emit_actions_to(&mut tail, Some(&dir), false, |message| {
+                sent.push(message.clone());
+                true
+            })
+            .unwrap();
+            sent
+        };
+        assert_eq!(messages(), [HistoryMsg::Actions { reset: true, lines: Vec::new() }]);
+        let start = read_bytes();
+        for _ in 0..4 {
+            file.write_all(b" ").unwrap();
+            assert!(messages().is_empty());
+        }
+        let read = read_bytes() - start;
+        writeln!(file).unwrap();
+        assert_eq!(messages(), [HistoryMsg::Actions { reset: false, lines: vec![click.into()] }]);
+        write!(file, "{pad}").unwrap();
+        assert!(messages().is_empty());
+        let replacement = folder.path().join("next");
+        std::fs::write(&replacement, format!("{scroll}\n")).unwrap();
+        std::fs::rename(replacement, &log).unwrap();
+        assert_eq!(messages(), [HistoryMsg::Actions { reset: true, lines: vec![scroll.into()] }]);
+        assert!(read < ACTIONS_BATCH_BYTES as u64, "read {read} bytes for four single-byte appends");
     }
 
     #[test]

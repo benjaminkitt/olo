@@ -1046,7 +1046,7 @@ fn take_picture_bounded(screen: &Screen, views: &Path, watch: &LiveWatch, genera
     // request owns the folder for both its picture and its .part file.
     let (_folder, path) = record::private_picture(views, "view-").map_err(|e| e.to_string())?;
     watch.install_closer(&client, &watch.shot_closer, generation).map_err(|e| e.to_string())?;
-    let res = client.request(&Request::Screenshot { path: path.display().to_string(), output: None, window: None, border: true, pointer: true, format: ImageFormat::Rgba, as_shown: false });
+    let res = client.request(&crate::screens::picture_request(&path, None, true, ImageFormat::Rgba));
     watch.shot_closer.lock().unwrap_or_else(|e| e.into_inner()).take();
     match res {
         Ok(Reply::Ok) => {
@@ -1493,7 +1493,9 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn archive(&self, on: bool) -> Result<(), String> {
-        screens::archive(&self.id.name, on)?;
+        let used = self.info().last_used_ms;
+        let history = history::ListedHistory::read(&history::root(), &self.id.name)?.filter(|seen| seen.last_used == used);
+        screens::archive_listed(&self.id.name, on, history)?;
         let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
         info.state = if on { ScreenState::Archived } else { ScreenState::Stopped };
         Ok(())
@@ -1509,6 +1511,9 @@ impl ScreenSource for LocalScreenSource {
 
     fn give_windows(&self, expected_launch: Option<screens::LaunchIdentity>, to: Option<(u32, String)>) -> Result<moving::Outcome, String> {
         let expected_launch = expected_launch.ok_or_else(|| format!("the session for screen {} could not be verified", self.id.name))?;
+        // Keep Stop and Start from replacing the source while Give waits
+        // for the two compositors or for an application's answer.
+        let _life = screens::try_lock_lifecycle_in(&screens::dir(), &self.id.name)?;
         let screen = screens::get(&self.id.name)?;
         if screen.launch_identity() != expected_launch {
             return Err(format!("screen {} was replaced by a newer session; refusing to move its windows", self.id.name));
