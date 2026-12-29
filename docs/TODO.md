@@ -19856,7 +19856,7 @@ spaces when another filter changes. Four tests, each failing on main
   can restore an older notice after the sender has gone and leave
   an action that no longer works.
 - **P3 · Kit contrast, typography, localization, and `app_server` polish (`crates/kit`, `crates/app_server/src/text.rs:146`, `apps/disk-usage/src/main.rs:466-467`, `apps/preferences/src/sound.rs`, `crates/archive/src/lib.rs:265-275`, `data/words/`):** Add one shared Kit error-text contrast helper across ~128 raw `p.failure` sites; fix night-theme link ink contrast (`vault_details.rs`, `passwords/src/view.rs:1752`); fix Devanagari window-title vertical centering (`app_server/src/text.rs:146`), tab titles with embedded LF, and tooltips on live scale change; standardize mixed catalog terms (`nl` `"Bewaren stoppen"` vs `"Opslaan stoppen"`, `ru`/`zh-Hans`/`zh-Hant`/`it` pin and file nouns, `de`/`es` duplicates); and translate `apps/disk-usage`, `apps/preferences/src/sound.rs`, `crates/archive` errors, and `apps/styled-edit` status line.
-- **P3 · Mail, StyledEdit, Viewer, Video, Kit, and Tracker polish (`apps/mail/src/{composer.rs:406-411,save_all.rs:201}`, `apps/styled-edit/src/save_all.rs:1298`, `apps/viewer/src/main.rs`, `crates/video/src/export.rs`, `crates/kit/src/{save_folder.rs:312,file_panel.rs,links.rs,agent.rs}`, `crates/protocol/src/app_keys.rs`, `crates/files/src/trash.rs:248`, `apps/tracker/src/archive_win.rs`):** Place Mail Reply caret above the quoted message and handle clicks below the first line; prevent StyledEdit and Mail flashing a stale Save All question after Log Out cancels; fix Save All notice body double-escaping and unescaped summary; evaluate raw-copy vs re-encode for unedited Viewer Save As JPEGs and fix `video/src/export.rs` pathname-tracked `.part` cleanup on moved folders; fix `links.rs` `_@example.org` / `www.desk@example.org` email detection; expose `resizing` on `WindowTree`; include global `app.*` keys in `protocol/src/app_keys.rs` clash checks; reduce `trash.rs:248` per-`.trashinfo` fsyncs; and fix Tracker archive-window path-replacement race and Rex drag-out behavior.
+- **P3 · Mail, StyledEdit, Viewer, Video, Kit, and Tracker polish (`apps/mail/src/{composer.rs:406-411,save_all.rs:201}`, `apps/styled-edit/src/save_all.rs:1298`, `apps/viewer/src/main.rs`, `crates/video/src/export.rs`, `crates/kit/src/{save_folder.rs:312,file_panel.rs,links.rs,agent.rs}`, `crates/protocol/src/app_keys.rs`, `crates/files/src/trash.rs:248`, `apps/tracker/src/archive_win.rs`):** fix Save All notice body double-escaping and unescaped summary; evaluate raw-copy vs re-encode for unedited Viewer Save As JPEGs and fix `video/src/export.rs` pathname-tracked `.part` cleanup on moved folders; fix `links.rs` `_@example.org` / `www.desk@example.org` email detection; expose `resizing` on `WindowTree`; include global `app.*` keys in `protocol/src/app_keys.rs` clash checks; reduce `trash.rs:248` per-`.trashinfo` fsyncs; and fix Tracker archive-window path-replacement race and Rex drag-out behavior.
 - **P3 · Voice, Audio, Chrome, Deskbar, Logs, Bus, Watch, and Keyboard polish (`apps/voice`, `apps/airpods`, `apps/calendar`, `apps/chrome/src/{install.rs,main.rs}`, `apps/deskbar`, `apps/logs/src/main.rs`, `crates/bus/src/bus/mod.rs:62`, `crates/watch/src/lib.rs:630,698`, `crates/images/src/bin/wallpaper-hdr.rs`, `crates/protocol/src/lib.rs:5109-5118`):** Fix `apps/voice` idle `latency_ms` sync, failed-model filter reset, shortened-tag speech credit, `Names::late` FIFO read, and `args_os()`; add `apps/airpods` default-device retry; fix `apps/calendar`/`looper.rs` `CLOCK_MONOTONIC` and dead heap timers; add multi-layout keyboard switcher follow-up to `#222`; fix Deskbar off-roster windowless app `"isn't answering"` label; fix `logs/src/main.rs` `"Agent Screen Logs"` 1 px placement lint and one-pass `screen_log_labels` tie-breaker; fix `crates/bus` `unix:abstract=` panic, `zbus 5.19` `%`-escaped Unix socket path parsing, `crates/watch` >16,384 `IN_IGNORED` burst, `wallpaper-hdr.rs` non-exclusive output writes.
 - **P3 · Docs, dev tooling, and Clippy/rustfmt cleanup (`website/assets/manual.{md,html}`, `docs/HACKING.md`, `docs/TODO.md:37578-37609`, `apps/armadad/src/quic_server.rs`, `tools/dev/`, workspace warnings):** Fix page 9 TIP box clipping in `website/assets/manual.{md,html}`, document `went[].not_placed` in `docs/HACKING.md`, fix stale `quic_server.rs:13-14` module doc, and update stale lock-screen share-blackout note in `docs/TODO.md`; fix `tools/dev/gpu-holds` `bpftrace` UTF-8 handling, `tools/dev/armada-live` strict `read_text()` on `user-dirs.dirs`, `tools/dev/armada-lint` `Agent Cut Off` seed timeout, `tools/dev/test-changed` missing sibling live tests, and `tools/dev/ui-lint` missing Helm entry / real host journal read; clean up pre-existing Clippy warnings in `crates/rex-link/src/quic.rs:399`, `apps/passwords/src/{cli_write,main,store,vault}.rs`, `crates/armada-core/src/{account_mode,engine}.rs`, `apps/chrome/src/{codes.rs:74,main.rs:385}`, `crates/interface/build.rs:6`, `apps/notifications/src/main.rs:3015`, duplicate `#[ignore]` in `crates/rex-link/tests/screens.rs:839-841`, and `rustfmt` drift in `apps/armadad/src/quic_server.rs` and `apps/armadad/tests/quic_bridge.rs`.
 - **P3 · Test hygiene, isolation, and portability (`crates/armada-core`, `crates/rex-link`, `crates/screen-pane`, `crates/protocol`, `apps/{armada,armadad,passwords,secrets,logs,calendar,mail}`):** Fix reversed `let (eng, _dir)` drop order across ~200 `crates/armada-core` tests and leftover `olo-armada`/`olo-armadad` test scratch folders; clean up PID-named `/var/tmp` directories, `Host::drop` PID reuse, host-wide `keep-until` matcher, `susp` 3 s timeout and `SIGSTOP` leak, `--tag` x86_64 assumption, and non-UTF-8/apostrophe path assumptions in `crates/rex-link` tests; fix non-UTF-8 `TMPDIR` serialization and `own_program_with` fixtures in `crates/screen-pane`, long socket paths and `read_line` hang in `apps/armadad/tests/quic_bridge.rs`, `TestDir` socket paths / `OLO_ARMADA_CSD=1` inheritance / German-only `tree_rows` assertion in `apps/armada`, D-Bus socket path length in `apps/passwords/src/vault/migration_tests.rs`, `dbus-daemon` dependency in `apps/secrets/tests/prompts.rs`, `apps/logs` `watch_refused` `/var/tmp` PID dir, relative `OLO_SOCKET` test fixtures (`protocol/src/lib.rs:5004`), and non-US `LC_TIME` test failures across calendar and mail (`apps/notifications/src/waiting.rs` race landed in `7fc926aad`; Palette `LC_TIME` landed in `5e9e35887`).
@@ -19964,7 +19964,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing, design review, `crates/kit/src/widgets/text_field.rs:725`) · Single-line Paste turns leading/trailing line breaks into leading/trailing spaces and leaves U+2028/U+2029 unchanged:** Drop leading/trailing line breaks when pasting into a one-line field (only interior breaks become spaces) and check/handle U+2028/U+2029.
 - **P3 (pre-existing test tooling, review) · Seven kit menu tests hard-code English words and fail when `OLO_LANGUAGE` is set (`crates/kit/src/menu.rs:3220,3240,3269,3283,3813,3922,3981`):** `move_to_window…`, `airplay_lists…`, `sorted_by_what_they_say…`, `the_verb_is_the_menus`, `a_field_asked_to_open_below…`, `typing_in_an_open_menu…`, and `a_field_of_several…` compare untranslated English strings; either run each under `in_language("en", …)` or translate expected strings with `tr`.
 - **P3 (pre-existing test tooling, code review) · `apps/armada/src/projects.rs:136-159` `serve_on` detaches listener threads without shutdown, and `comes_to`/`comes_to_show`/`drawn_sized` still poll at 20 ms (`main.rs:15125-35`, `projects.rs:193-202,232-249`):** Give `serve_on` a drop handle that wakes/closes its accept loop and migrate the remaining 20 ms test-helper sleeps to event-driven flush waits.
-- **P3 (pre-existing test tooling, code review, base `f870aebba` `apps/styled-edit/src/main.rs:4426`) · Test helper `said()` scans every open test window:** A window left open by a failing parallel test can match another test's expected words; scope `said()` to the test's own window/panel.
 - **P3 (pre-existing, design review, `crates/kit/src/widgets/alert/save_all.rs:953-958`) · Save All failure report caps its list by row count (8) rather than height, so up to 8 failed rows with multi-line reasons overflow a short/2× screen and scroll the outer window Frame (hiding OK); cap the list by height so the list scrolls and OK stays in sight.**
 - **SSH certificate authorities.** `known_hosts` still ignores
   `@cert-authority` records. Supporting certificate-authority
@@ -20003,11 +20002,7 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing, code review, `apps/armada/src/picture_window.rs:126-128`, `activity_tab.rs:1521-1526`) · Closing a picture window before its in-flight save fails silently drops the failure message:** Both `Request::Written` and `ActivityMsg::SavingEnded` ignore a `false` return from `reply.send(PictureMsg::Failed(why))` on a closed picture messenger; report the error in Armada's main window (`self.say(...)`) when delivery to the picture fails.
 - **P3 (pre-existing, code review, `apps/armada/src/pin_files.rs:225-244`) · Pin-file save drops a failed worker thread spawn after marking the pane busy:** Unlike `activity_tab.rs:1579-1581`, `pin_files.rs` discards the `thread::Builder::spawn` error after setting `self.pins_pane.files.saving = Some(...)`, leaving pin saves disabled forever if thread creation fails.
 - **P3 (flaky startup timeout under load, `apps/armadad/tests/whose_asks.rs:88-104`) · `no_program_started_as_the_daemon_hands_itself_over_holds_its_sockets_or_terminals` timed out after 30 s waiting for `DaemonStatus` under heavy load (`the daemon was still running as the test failed`):** Increase or adapt readiness wait under heavy parallel test runs and dump `daemon.log` on timeout for diagnosis.
-- **P3 (pre-existing, code review, `apps/armada/src/activity_tab.rs:1265-1269,1346-1349`, `board.rs:340-356`) · Jumping from an answered Activity row selects a removed Status decision ID:** Opening an answered Activity decision puts its removed entry ID into `selected_board_entries`; no row is selected visually, yet `Project ▸ Dismiss Item` and the footer count the stale ID until another snapshot and can send `BoardRemove` for an absent entry; filter the jump against the current `self.board` (as `navigation.rs:697` does).
 - **P3 (deferred from Armada saved pictures FIX 1, code review, `apps/armada/src/picture_window.rs:339-344,372-378`, `crates/kit/src/menu.rs`) · Right-clicking a saved picture whose file was externally deleted shows stale `"Show in Folder"` in the already-open popup:** Because `olo-kit`'s `menu::context_menu` takes a static `Menu` snapshot and right-click must not block on filesystem I/O, an external deletion only flips the button to `"Save"` once the async check finishes; if `olo-kit` gains live item updates for an open popup (or designer prefers a different interaction), update the open popup when `Checked` returns.
-- **P3 (pre-existing, review, `apps/armada/src/activity_preview.rs:1658-1667`) · Local Activity picture preview reads the entire regular file into memory before checking its size or SHA-256 digest:** If a saved pathname is replaced with a very large regular file, `activity_preview.rs` reads all bytes into RAM before noticing the digest/size mismatch; cap the read to the expected delivery size (`file.size`) / check metadata length first.
-- **P3 (pre-existing, review, `apps/armada/src/activity_preview.rs:303-314,369-380,426-439,746-757`) · Activity preview cache eviction/reselect and reconnect during in-flight host fetch:** Evicting a picture and reselecting it before its first fetch replies can reuse the same cache identity and accept the stale reply; reconnecting while an in-range host fetch is still pending can leave a `Loading` entry because the stale reply is dropped and reconnect retries only recorded link failures.
-- **P3 (pre-existing, code review, `apps/armada/src/activity_preview.rs:919-936,1772-1784`, `activity_tab.rs:1888`) · Activity text preview cache ignores saved revision:** Previewing a locally edited copy, removing it, and saving the original again can keep showing the stale edited text because the text cache keys only by `(item_id, sha256)`.
 
 - **1Password support across all Olo features
   (issue #131, medium priority, after the upcoming release).** On
@@ -20036,11 +20031,6 @@ spaces when another filter changes. Four tests, each failing on main
   layer switches to `None` or hides while locked, unlock checks only
   `alive` and restores focus to it; recheck visibility and keyboard
   interactivity on unlock.
-- **`app_server`: `SetWindowUnread` trusts caller-supplied PID, surface,
-  or `app_id` without checking socket peer ownership (P2, pre-existing,
-  Issue #141 spike).** `crates/app_server/src/desktop.rs:1264` lets any
-  client on the control socket set or clear another window's red unread
-  dot. Verify the sender owns the target window.
 - **Armada Add Account: duplicate stacked dialog, fast key bursts can
   abort sign-in, and crash/reload locks out sign-in for the rest of the
   600 s deadline (P2, pre-existing, live QA on `626daa2cc`).** (1)
@@ -20500,9 +20490,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **A window can report its first size as settled right before it
   joins a group (P2).** A click sent then can miss. Check the order
   in `shell/groups.rs` from the first frame to the group's resize.
-- **A keyboard hint can take the letter of a shortcut (P2).**
-  Control+Option+Command+G with hints up opened StyledEdit's Table
-  menu. Check both `hints_key` and `overview_key` with modifiers held.
 - **Restoring a window can bring it into Olo Rescue (P2).** Check
   `restore_visible_tab` and `Request::Activate`. Both can bring back
   a person's window and give it the keyboard while Rescue is up.
@@ -24418,9 +24405,6 @@ spaces when another filter changes. Four tests, each failing on main
     cleanup, stale settings on resume and rules that accepted more
     shell arguments than intended. Those findings concerned the
     retired launcher.
-- **Mail’s unread count at 1.25× (P3).** The number 5 and the label
-  “5 unread” sit one pixel apart vertically. Align them in light and
-  dark themes. The same offset appears in German and in v2026.12.16.2.
 - **Kit examples (P3, visual review 266).** After a live switch from
   light to dark, the Tools log still uses the text colours chosen when
   the example started. Check the colour runs against the new paper.
@@ -28320,33 +28304,16 @@ spaces when another filter changes. Four tests, each failing on main
     `app_server`; (2) Quit from child dialog routing through parent's
     unsaved-draft prompt (`crates/kit`); (3) `LinkButton` color role on
     lifted dark cards (`crates/kit`).
-  - *Mail engine & sync follow-ups (`crates/mail`, Astra R3 #11, #15–#17,
-    #20, #24–#27, #29, #31, #34–#38, #44–#45, #47, #49–#50):* idempotent
-    Fastmail Sent-append replay protection (#11); single-thread local draft
-    Undo serialization (#15); late body-fetch revision guard on disk (#16);
-    cross-process draft write locking (#17); strict recipient separator
-    parsing (#20); full Gmail label snapshot on Trash Undo (#24); partial
-    sync visibility (#25); server-search blank-letter guard (#26); small-
-    mailbox backfill threshold (#27); Fastmail rapid flag-flip coalesce
-    (#29); interrupted server-search error surfacing (#31); Round 2 store/
-    demo path migration (#34/#47); legacy address-only draft matching (#35);
-    externally replaced draft conflict detection (#36); durable draft
-    unlink syncing (#37); `Worker::stop` callback draining (#38); non-
-    contention `service.lock` error reporting (#44); total demo-server
-    memory cap (#45); sleep-free `asking_whether_a_service_runs_is_quiet`
-    test (#49); checked `u16` MIME part index (#50).
-  - *Mail/Calendar/Deskbar UI follow-ups (Astra R3 #18–#19, #21, #40–#43,
-    #51–#53, #55–#58):* freeze pending attachment metadata on Send (#18)
-    and disable Composer Undo/Redo while sending (#19); distinguish
-    uncertain SMTP delivery on reply cards (#21); qualify shared Calendar
-    identities by account (#40) and persist pinned Create destination across
-    reload (#41); paragraph/assistant UI layout & body-budget caps
-    (#42/#43); preserve composer reply marker across Save/reopen (#51);
-    exact Delete vs. Move-to-Trash label in mixed threads (#52); off-UI
-    state-collection draft check (#53); sweep legacy Quick Look cache
-    entries (#55); respect folder visibility on server search (#56); target
-    context-menu row across selection changes (#57); second-accurate
-    reminder widget switch on minute-only Deskbar (#58).
+  - *Mail engine and sync (Astra R3 #24, #34, #47).* Check how
+    to restore Gmail labels missing from the local copy on Trash
+    Undo. Mail restores the labels it knows for each message. Find
+    the old store and demo paths in a shipped release before adding
+    a migration.
+  - *Mail, Calendar and Deskbar (Astra R3 #40, #41, #55, #58).*
+    Verify that Calendar distinguishes accounts with matching IDs
+    and restores the pinned Create destination. Verify that a reminder
+    changes on time when Deskbar hides seconds. Identify old Quick
+    Look cache entries before removing any.
 
 - ~~**Mail in Deskbar: widgets of its own**~~ Done (Wave 1B: Mail
   Unread/Inbox Deskbar glance widget + Preferences ▸ Deskbar options).
@@ -36946,6 +36913,35 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Mail drafts and deliveries (`7bccbde23`).**~~ Reply starts
+  above the quoted text and retains the message it answers on
+  reopening. A click in the body puts the caret on that line. Send
+  keeps its attachments and reports uncertain delivery. Another
+  window's saved draft survives Undo. Searches use the visible
+  folders and a menu acts on the message that opened it. The unread
+  counts shared a baseline in English and German at five scales.
+  All 152 local checks passed, including the private mail servers.
+- ~~**Desktop settings (`558056db1`).**~~ Changing the wallpaper,
+  folding Deskbar or choosing a theme keeps unrelated changes made
+  by another program. A pager save kept a scale change that landed
+  while its worker wrote the file. An older server got a fresh read
+  before the compatible write.
+- ~~**Armada Activity (`ec3d52efd`).**~~ Reconnecting retries
+  unfinished previews. A new save replaces the old text in the
+  preview, and a picture replaced with a larger file fails its size
+  check before the first read. Opening an answered decision no
+  longer selects a missing Board item. A sidebar covering Activity
+  leaves its files and unread marks alone.
+- ~~**Desktop shortcuts and unread dots (`ce31710f5`,
+  `2ce8cb390`).**~~ Modified shortcuts kept both the keyboard
+  hints and Overview from choosing a letter. Control still picked
+  the intended window. Two socket tests verified who can set a
+  window's unread dot.
+- ~~**StyledEdit dialog checks (`b797c9f6e`).**~~ A previous
+  test's alert can no longer supply the words a dialog test looks
+  for. All 254 tests passed, including cancellation of Log Out while
+  StyledEdit prepares its Save All question.
 
 - ~~**Host setup, jobs and approvals (`90f4e63a0`).**~~ Set Up
   now records the default cleanup age only when none exists.
