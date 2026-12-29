@@ -804,7 +804,7 @@ pub struct ArmadaEngine {
     /// What each agent's recent turn ends put in the place of its replies, by the agent's id
     /// and the turn-end event's sequence, for words of that turn that come later
     /// ([`Self::last_words_came`]).
-    stood_in: Mutex<HashMap<String, Vec<(u64, Vec<crate::db::replies::StoodIn>)>>>,
+    stood_in: Mutex<HashMap<String, Vec<(u64, replies::Correction)>>>,
     /// The pins (project, name) whose questions the ask limits held from the person, each
     /// waited for on a thread of its own till they may be told
     /// ([`Self::pin_tell_held_later`]).

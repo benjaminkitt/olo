@@ -5,6 +5,7 @@
 //! apps, which are told of it by its event, and no terminal is typed in for it.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use olo_armada_proto::message_words::{on_one_line, pieces};
 use olo_armada_proto::pin_board::ReceiptState;
@@ -16,6 +17,10 @@ use crate::db::replies::{Kept, OwedReply};
 use crate::db::{DbError, EntryOf, NewEvent, StoredAgent};
 
 type Refusal = (String, String);
+
+/// Each turn owns its pending reply IDs. A write for one turn must
+/// not keep the monitor from retiring a different terminal.
+pub(super) type Correction = Arc<Mutex<Vec<crate::db::replies::StoodIn>>>;
 
 /// The most messages the beginning of an id is looked for among.
 const NAMED_AMONG: usize = 256;
@@ -445,6 +450,7 @@ impl ArmadaEngine {
                     }
                     if !stood_in.is_empty() {
                         if let Some(seq) = event_seq {
+                            let stood_in = Arc::new(Mutex::new(stood_in));
                             let mut kept = self.stood_in.lock().unwrap_or_else(|e| e.into_inner());
                             let entries = kept.entry(agent.agent_id.clone()).or_default();
                             if let Some((_, existing)) = entries.iter_mut().find(|(s, _)| *s == seq) {
@@ -479,12 +485,14 @@ impl ArmadaEngine {
     /// they stand in only for the replies left out on that exact turn-end event
     /// ([`Self::replies_unanswered`]).
     pub(super) fn last_words_came(&self, agent: &StoredAgent, event_seq: u64) {
-        let mut kept = self.stood_in.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(stood_in) = kept.get_mut(&agent.agent_id).and_then(|entries| entries.iter_mut().find(|(s, _)| *s == event_seq)).map(|(_, stood)| stood) else {
-            return;
+        let correction = {
+            let kept = self.stood_in.lock().unwrap_or_else(|e| e.into_inner());
+            kept.get(&agent.agent_id).and_then(|entries| entries.iter().find(|(s, _)| *s == event_seq)).map(|(_, stood)| Arc::clone(stood))
         };
-        let said = self.db.words_came(agent, stood_in, &self.last_words(agent));
-        drop(kept);
+        let Some(correction) = correction else { return };
+        let mut held = correction.lock().unwrap_or_else(|e| e.into_inner());
+        let said = self.db.words_came(agent, &mut held, &self.last_words(agent));
+        drop(held);
         let (tree, handle) = (agent.manifest.tree_id.as_str(), agent.manifest.handle.as_str());
         match said {
             Ok(0) => {}
