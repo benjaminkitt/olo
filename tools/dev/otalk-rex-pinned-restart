@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import socket
 import subprocess
+from urllib.parse import urlencode
 
 
 ROOT = Path("/work/pinned")
@@ -100,6 +102,10 @@ def exercise(session, title, sample, invoke, intent, *, check, wait_for, save_re
         session.kit("run", "REX_SERVER_SOCKET=" + ENDPOINT, "OLO_REX_MANAGE_SOCK=" + desk["OLO_REX_MANAGE_SOCK"],
                     session.client_binary, "--profile", session.profile, "open", "rex", *args)
 
+    def link(instance, address, block):
+        sid, tab = address
+        return "rex://session?" + urlencode(dict(instance_id=instance, session_id=sid, window_id=tab, block_id=block))
+
     def inventory():
         try:
             data = invoke("inventory")
@@ -174,6 +180,10 @@ def exercise(session, title, sample, invoke, intent, *, check, wait_for, save_re
         pair = pinned()
         return pair and terminal(pair[0]) and terminal(pair[1], False) and current(key)
 
+    def in_detached():
+        pair = pinned()
+        return pair and terminal(pair[1]) and terminal(pair[0], False) and current(detached)
+
     def waiting():
         pair = pinned()
         if not pair:
@@ -241,10 +251,82 @@ def exercise(session, title, sample, invoke, intent, *, check, wait_for, save_re
         wait_for("Quick Terminal to reconnect on its original tab", attached, 25)
         later = [wait_for("each restored terminal", lambda: shell(query, address), 10) for address in (detached, key)]
         session.ipc("activate", id=torn["id"])
-        wait_for("the detached window to select its own tab", lambda: (pair := pinned()) and terminal(pair[1])
-                 and terminal(pair[0], False) and current(detached), 10)
+        wait_for("the detached window to select its own tab", in_detached, 10)
         check({r["session_id"] for r in query("session.list")["sessions"]} == ids and later[0][1] != later[1][1],
               "Reconnecting created a session or duplicated the active shell.")
         record("both reconnected", same_surfaces=True, same_sessions=True, same_tabs=True, pin_unchanged=True,
                same_blocks=[old[0] == new[0] for old, new in zip(jobs, later)],
                new_shells=[old[1:] != new[1:] for old, new in zip(jobs, later)])
+
+    # Queue a link while Rex is offline. The replacement server has the
+    # same tab IDs but a different instance ID, so the link must fail.
+    wait_for("both pins offline again", waiting, 12)
+    alert = "Couldn’t open the Rex link"
+    stale = link(after["instance_id"], key, later[1][0])
+    display = {name: desk[name] for name in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "OLO_SOCKET")}
+    session.run(session.client_binary, "--profile", session.profile, "open", "rex", stale,
+                env=dict(session.env, REX_SERVER_SOCKET=ENDPOINT, **display))
+    check(waiting() and not any(w["title"] == alert for w in session.screen()), "The offline link picked a workspace.")
+
+    with server("links") as (query, live):
+        check(live["instance_id"] != after["instance_id"] and live["host_id"] == after["host_id"],
+              "The server did not change instance on the same host.")
+        reason = "The linked Rex session, tab or pane is no longer available."
+        popup, _ = session.find(reason, alert)
+        active = session.front(alert)
+        buttons = [n["name"] for n in visible(trees()[popup["surface"]]) if n["role"] == "Button" and n.get("enabled")]
+        check(popup["pid"] == pid and active["id"] == popup["id"] and buttons == ["OK"],
+              "Expected the client to offer only OK for the stale link.")
+        session.kit("key", 28)
+        session.gone(alert)
+        studio, quick_shell = [wait_for("the restored shell", lambda: shell(query, address), 10)
+                               for address in (detached, key)]
+        check(pinned() and [studio[0], quick_shell[0]] == [job[0] for job in later],
+              "The old link lost its tab, pane or workspace.")
+        record("stale link", refused=True, same_panes=True)
+
+        def in_main(address):
+            return terminal(trees().get(owner["surface"], {"nodes": []})) and current(address)
+
+        def follow(address, job, url, focused):
+            # The private shells have a separate runtime directory. Point
+            # only the launcher at this desktop and press Enter on its pane.
+            request = shlex.join(["env", *(f"{k}={v}" for k, v in display.items()), str(session.client_binary),
+                                  "--profile", str(session.profile), "open", "rex", url])
+            check(shell(query, address) == job and focused(), "The calling terminal changed.")
+            sent = query("com.superlogical.terminal.write", session_id=address[0], block_id=job[0], args={"data": request})
+            check(sent["bytes_written"] == len(request.encode()) and focused(), "The launcher command lost its pane.")
+            session.kit("key", 28)
+
+        # Start the main window on a third session. Otherwise a failed
+        # link could look successful if Studio was already selected.
+        session.ipc("activate", id=owner["id"])
+        wait_for("focus on the main workspace", lambda: any(w["id"] == owner["id"] and w["focused"] for w in windows()))
+        created = intent("NewRexSessionIntent", host="local", name="Harbor", folder=str(sample))["session"]
+        harbor = created["id"], created["window_id"]
+        check(harbor[0] not in ids, "The third workspace reused a pinned session.")
+        wait_for("Harbor in the main window", lambda: in_main(harbor), 10)
+        third = wait_for("the Harbor shell", lambda: shell(query, harbor), 10)
+        instance = live["instance_id"]
+        launch(link(instance, key, quick_shell[0]))
+        wait_for("the fresh link to Quick Terminal", attached, 12)
+        url = link(instance, detached, studio[0])
+        follow(key, quick_shell, url, attached)
+        wait_for("the original detached window to receive the link", in_detached, 12)
+        wait_for("the launcher to return to its own shell", lambda: shell(query, key) == quick_shell, 10)
+        follow(detached, studio, link(instance, harbor, third[0]), in_detached)
+        wait_for("the link from Studio to show Harbor", lambda: in_main(harbor), 12)
+        wait_for("the caller back in Studio", lambda: shell(query, detached) == studio, 10)
+        check(pinned() and shell(query, harbor) == third, "A link replaced a workspace or its shell.")
+        record("linked from both pins", same_windows=True, same_shells=True)
+
+        session.ipc("close", id=torn["id"])
+        wait_for("only the original workspace", lambda: {w["id"]: w["surface"] for w in windows()}
+                 == {owner["id"]: owner["surface"]}, 10)
+        follow(harbor, third, url, lambda: in_main(harbor))
+        wait_for("the tab in the remaining workspace", lambda: in_main(detached), 12)
+        wait_for("the caller back in Harbor", lambda: shell(query, harbor) == third, 10)
+        check(len(windows()) == 1 and saved() == target and shell(query, detached) == studio and shell(query, key) == quick_shell
+              and {r["session_id"] for r in query("session.list")["sessions"]} == ids | {harbor[0]},
+              "Opening the returned tab changed a shell, session or pin.")
+        record("returned tab", original_workspace=True, same_sessions=True, same_shells=True)

@@ -267,7 +267,7 @@ Undo history and runs on its own.
 | `peers` | Two clients change focus and resize a shared tab. Check the visible grids and the minimized panes. |
 | `server-restart` | Cancel a local restart, retry and open a new shell in the same window after Rex reconnects. |
 | `server-restart-host` | Keep a second Studio tab selected on a saved host inside the test desktop. Restart only the managed local server. |
-| `pinned-restart` | Keep a detached tab and Quick Terminal open while the private server restarts. Check that both wait for their original sessions and tabs. |
+| `pinned-restart` | Restore a detached tab and Quick Terminal after a server restart. Reject a link from the previous server, follow new links from both shells and reopen the detached tab in another workspace. |
 | `providers` | Assign and remove a Control shortcut. Check the OTalk launcher, command palette and the standalone session index. Requires `olo-palette`. |
 | `paths` | Follow filenames next to Chinese and Japanese punctuation. Copy the selected file from Tracker into another terminal. Requires `olo-tracker`. |
 | `hosts` | Reject a stale link, rename the saved host, cancel a connection, switch hosts, disconnect and reconnect |

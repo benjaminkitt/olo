@@ -50,7 +50,8 @@ time limit, Off and a server that offers only a fixed hold.
 Use --client-case notification-restart with olo-notifications to check
 a pending terminal alert while a private Rex server restores the same tabs.
 Use --client-case pinned-restart to restart a private Rex server with
-a detached tab and Quick Terminal open. Both wait for their original sessions.
+a detached tab and Quick Terminal open. Check session links during a
+restart, from each pinned shell and after closing the detached window.
 Use --client-case server-restart-host with a second host selected. The
 local restart must leave that host's client and program running.
 Use --client-case server-restart alone to cancel and retry a restart on a
