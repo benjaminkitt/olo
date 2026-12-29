@@ -344,11 +344,15 @@ impl Keys {
         keys.iter().map(|k| k.label_in(profile)).collect::<Vec<_>>().join(",   ")
     }
 
-    /// Two shortcuts can't both have these: they're the same keys, or
-    /// one is the other's first part alone (a chord that is a shortcut
-    /// by itself can't start another).
+    /// A chord that is a shortcut by itself can't start another. In a
+    /// group, two shortcuts clash if keeping the first chord's modifiers
+    /// down picks both of them (see [`Keys::picked_by`]).
     pub fn clashes(&self, other: &Keys) -> bool {
-        self.first == other.first && (self.then.is_none() || other.then.is_none() || self.then == other.then)
+        self.first == other.first
+            && match (self.seconds(), other.seconds()) {
+                (Some((_, held)), Some((_, other_held))) => held == other_held,
+                _ => true,
+            }
     }
 
     /// The second chord as it's pressed after `self.first`: `pressed`
@@ -3427,6 +3431,11 @@ mod tests {
         // Clashes: the same keys; a chord alone and what would begin with it.
         let z: Keys = "Ctrl+Alt+Cmd+Z".parse().unwrap();
         assert!(k.clashes(&k) && k.clashes(&z) && z.clashes(&k) && !k.clashes(&"Ctrl+Alt+Cmd+Z H".parse().unwrap()) && !k.clashes(&"Ctrl+Alt+Cmd+F V".parse().unwrap()));
+        // Keeping all three modifiers down would select either command.
+        let ctrl: Keys = "Ctrl+Alt+Cmd+Z Ctrl+V".parse().unwrap();
+        let alt: Keys = "Ctrl+Alt+Cmd+Z Alt+V".parse().unwrap();
+        assert!(ctrl.clashes(&alt) && alt.clashes(&ctrl) && k.clashes(&ctrl));
+        assert!(!k.clashes(&"Ctrl+Alt+Cmd+Z Shift+V".parse().unwrap()));
         // What ⌃⌥⌘Z begins on a Mac: Zoom's four, by that name.
         let p = KeyboardProfile::default();
         let (name, group) = begun_by(c("Ctrl+Alt+Cmd+Z"), &p);
