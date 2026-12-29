@@ -2161,6 +2161,11 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `proxy()` gives a thread a `Proxy` whose messages
   `message_handler(app, f)` takes on the app's looper;
   `stay_resident()` keeps it running after its last window closes.
+  Use `olo_kit::run_with_settings(id, |app, settings| …)` when the
+  first window needs a setting. The Kit passes the latest snapshot
+  it received during setup, or `None` if the server didn't answer.
+  Tracker and Deskbar use it to avoid a second request on the window
+  thread. Keep a settings watch for later changes.
   An embedded view can give a worker `cx.view_handle()`. Its messages
   and updates go to that child. Removing the child retires the handle's
   target, so late replies cannot reach a replacement. Window operations
@@ -3398,6 +3403,10 @@ chosen) and Deskbar's agent screens item (right button). An app with
 something to send uses the same.
 
 ### Ad-hoc popup menus (`menu::context_menu`, `menu::popup`)
+
+Use `Menu::wrap_notes()` for a long status line such as Armada's
+agent details. Commands, shortcuts and headings set the menu width.
+A note wraps within that width and stays one label in the agent tree.
 
 A context menu is `menu::context_menu(cx, menu, position,
 on_choose)`; a menu under a button `menu::popup(cx, menu,

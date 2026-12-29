@@ -4090,6 +4090,7 @@ impl ArmadaApp {
             .separator()
             .item("Copy Reference", "agent.copy_reference")
             .enabled(has_agent)
+            .wrap_notes()
     }
 
     /// What the daemon keeps of the screen selected in the Agent Screens tab (whose it is).

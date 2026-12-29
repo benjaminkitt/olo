@@ -863,6 +863,39 @@ struct Team {
     windows: Vec<WindowInfo>,
 }
 
+/// Prefix repeated window titles so the number survives a narrow menu.
+/// Use the window IDs for a stable order when focus changes, and leave
+/// a title like “1 · Home” free for a window that already has that name.
+fn number_windows(windows: &[WindowInfo], labels: &mut [SharedString]) {
+    if labels.len() < 2 {
+        return;
+    }
+    let mut numbers = HashMap::new();
+    for label in labels.iter() {
+        numbers.entry(label.clone()).and_modify(|n| *n = 1).or_insert(0);
+    }
+    if numbers.len() == labels.len() {
+        return;
+    }
+    let mut by_id: Vec<_> = windows.iter().zip(labels).collect();
+    by_id.sort_unstable_by_key(|(window, _)| window.id);
+    for (_, label) in by_id {
+        let mut next = numbers[&*label];
+        if next == 0 {
+            continue;
+        }
+        loop {
+            let candidate = SharedString::from(format!("{next} · {label}"));
+            next += 1;
+            if !numbers.contains_key(&candidate) {
+                numbers.insert(label.clone(), next);
+                *label = candidate;
+                break;
+            }
+        }
+    }
+}
+
 impl Team {
     /// Its app id: its windows', or, with none, its key (an announced
     /// app's id).
@@ -1831,11 +1864,19 @@ impl Deskbar {
 
     fn team_menu(&self, team: &Team, target: Option<&authoring::Target>) -> Menu {
         let mut m = Menu::new(&team.name);
-        for w in &team.windows {
-            let title = w.name.as_ref().unwrap_or(&w.title);
-            let title = if title.is_empty() { team.name.clone() } else { title.clone() };
-            let label = if w.workspace != self.showing(w.output.as_deref()) { format!("{title}  ({})", w.workspace + 1) } else { title };
-            m = m.item(label, format!("win:{}", w.id)).checked(w.focused).minimized(w.minimized);
+        let mut labels: Vec<SharedString> = team
+            .windows
+            .iter()
+            .map(|w| {
+                let title = w.name.as_ref().unwrap_or(&w.title);
+                let title = if title.is_empty() { &team.name } else { title };
+                let label = if w.workspace != self.showing(w.output.as_deref()) { format!("{title}  ({})", w.workspace + 1) } else { title.clone() };
+                olo_kit::words::ellipsis(label.into())
+            })
+            .collect();
+        number_windows(&team.windows, &mut labels);
+        for (w, label) in team.windows.iter().zip(&labels) {
+            m = m.item(label.clone(), format!("win:{}", w.id)).checked(w.focused).minimized(w.minimized);
             if let Some(emoji) = &w.emoji {
                 m = m.window_emoji(emoji.clone());
             }
@@ -1912,9 +1953,18 @@ impl Deskbar {
             [_] => m.submenu(Menu::airplay("Show on TV", paired, "")),
             windows => {
                 let mut each = Menu::new("Show on TV");
-                for w in windows {
-                    let title = if w.title.is_empty() { team.name.clone() } else { w.title.chars().take(60).collect() };
-                    each = each.submenu(Menu::airplay(&title, paired, &format!("airplay-win:{}:", w.id)));
+                let mut shortened = false;
+                for label in &mut labels {
+                    if let Some((end, _)) = label.char_indices().nth(60) {
+                        *label = olo_kit::words::ellipsis(label[..end].to_owned().into());
+                        shortened = true;
+                    }
+                }
+                if shortened {
+                    number_windows(windows, &mut labels);
+                }
+                for (w, title) in windows.iter().zip(labels) {
+                    each = each.submenu(Menu::airplay(title, paired, &format!("airplay-win:{}:", w.id)));
                 }
                 m.submenu(each)
             }
@@ -7181,7 +7231,7 @@ fn main() {
     // (The shell is realtime for as long as it runs, app_server's doing:
     // its memory in RAM for good, as the rest of the desktop's core.)
     olo_system::realtime::keep_in_memory("Deskbar");
-    olo_kit::run("olo.deskbar", |app| {
+    olo_kit::run_with_settings("olo.deskbar", |app, initial| {
         let proxy = olo_kit::proxy();
         watch_server(proxy.clone());
         std::thread::spawn(|| tell(Msg::Sources(olo_system::meters::sources())));
@@ -7202,7 +7252,6 @@ fn main() {
         let (order, restored_receipts) = olo_kit::restored_state().map(|s| SavedDeskbar::decode(&s)).unwrap_or_default();
         let mut glances = glances::Glances::new();
         glances.restore_receipts(restored_receipts);
-        let initial = olo_kit::settings::current();
         let spot = initial.as_ref().map(|s| s.deskbar.spot()).unwrap_or_default();
         let mut deskbar = Deskbar::new(order, spot, glances, home::Home::follow(proxy.clone()), tray_host);
         // Wait for our own GetSettings reply before offering OTalk. The
@@ -7753,6 +7802,58 @@ mod tests {
 
     fn entry(id: &str, name: &str, exec: &str) -> DesktopEntry {
         DesktopEntry { id: id.into(), name: name.into(), exec: Some(exec.into()), categories: vec!["System".into()], ..Default::default() }
+    }
+
+    #[test]
+    fn same_titled_windows_remain_distinct_in_the_app_menu_and_on_tv() {
+        let bar = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+        let window = |id: u64, title: &str, name: Option<&str>| -> WindowInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "pid": 32, "surface": 100 + id, "app_id": "olo.tracker", "title": title, "name": name,
+                "workspace": 0, "minimized": false, "focused": id == 1
+            }))
+            .unwrap()
+        };
+        let prefix = "Report".repeat(11);
+        let mut team = Team {
+            key: "olo.tracker".into(),
+            name: "Tracker".into(),
+            icon: None,
+            windows: vec![
+                window(1, "Home", None),
+                window(2, "Home", None),
+                window(3, "Work", Some("1 · Home")),
+                window(4, "People", Some("Garden")),
+                window(5, &format!("{prefix} 2024"), None),
+                window(6, &format!("{prefix} 2025"), None),
+            ],
+        };
+        let labels = |team: &Team| {
+            let menu = bar.team_menu(team, None);
+            let rows: HashMap<_, _> = commands(&menu).into_iter().filter_map(|(name, command)| Some((command.strip_prefix("win:")?.to_owned(), name))).collect();
+            let mut screens = HashMap::new();
+            for group in &menu.items {
+                let MenuItem::Submenu(group) = group else { continue };
+                for item in &group.items {
+                    let MenuItem::Submenu(window) = item else { continue };
+                    for (_, command) in commands(window) {
+                        if let Some((id, _)) = command.strip_prefix("airplay-win:").and_then(|s| s.split_once(':')) {
+                            screens.insert(id.to_owned(), window.title.to_string());
+                        }
+                    }
+                }
+            }
+            for names in [&rows, &screens] {
+                assert_eq!(names.len(), team.windows.len());
+                assert_eq!(names.values().collect::<std::collections::HashSet<_>>().len(), names.len(), "{names:?}");
+                assert_eq!(names["3"], "1 · Home");
+                assert_eq!(names["4"], "Garden");
+            }
+            (rows, screens)
+        };
+        let first = labels(&team);
+        team.windows.reverse();
+        assert_eq!(labels(&team), first);
     }
 
     #[test]

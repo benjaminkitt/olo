@@ -135,6 +135,8 @@ pub struct Menu {
     /// before its triangle ([`Menu::detail`]): why it can't be opened.
     pub detail: Option<SharedString>,
     opener: Option<Opener>,
+    /// When requested, the lines of each note, laid out once as the menu opens.
+    note_lines: Option<Vec<Vec<SharedString>>>,
     pub(crate) disabled: bool,
 }
 
@@ -353,6 +355,42 @@ impl Menu {
         let english = label.into();
         self.items.push(MenuItem::Action(Action { label: crate::words::of(english.clone()), english, informational: true, ..Default::default() }));
         self
+    }
+
+    /// Let the commands set the width. Each note wraps in that space
+    /// and stays one label in the agent tree. Headings keep their width.
+    pub fn wrap_notes(mut self) -> Menu {
+        self.note_lines = Some(Vec::new());
+        self
+    }
+
+    fn fit_notes(&mut self, width: f32) {
+        let room = width - 2.0 * POPUP_BORDER - columns(self).1 - ITEM_RIGHT;
+        let font = style::ui_font(FontWeight::NORMAL);
+        let mut lines = Vec::with_capacity(self.items.len());
+        for item in &self.items {
+            let mut note = Vec::new();
+            if let MenuItem::Action(a) = item
+                && a.informational
+                && !a.heading
+            {
+                for row in crate::widgets::views::paragraph_rows(&a.label, style::DETAIL_SIZE, &font, room) {
+                    note.push(SharedString::from(a.label[row].trim().to_owned()));
+                }
+            }
+            lines.push(note);
+        }
+        self.note_lines = Some(lines);
+    }
+
+    fn lines_at(&self, i: usize) -> &[SharedString] {
+        self.note_lines.as_ref().and_then(|lines| lines.get(i)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Count each line separately at a scroll arrow, so a long note
+    /// can pass under it one line at a time.
+    fn rows(&self) -> impl DoubleEndedIterator<Item = &MenuItem> {
+        self.items.iter().enumerate().flat_map(|(i, item)| std::iter::repeat_n(item, self.lines_at(i).len().max(1)))
     }
 
     /// A heading over the items after it, until the next heading or
@@ -911,7 +949,7 @@ impl Pitch {
 
     /// Where item `i` of `menu` begins below its first, in device pixels.
     fn offset_pixels(&self, menu: &Menu, i: usize) -> f32 {
-        menu.items.iter().take(i).map(|item| self.pixels(item)).sum()
+        menu.items.iter().take(i).enumerate().map(|(i, item)| self.pixels(item) * menu.lines_at(i).len().max(1) as f32).sum()
     }
 
     /// The same in points.
@@ -966,6 +1004,7 @@ fn popup_size_hung(menu: &Menu, scale: f32, least: f32, snug: bool) -> (f32, f32
     let font = style::ui_font(FontWeight::NORMAL);
     for item in &menu.items {
         match item {
+            MenuItem::Action(a) if menu.note_lines.is_some() && a.informational && !a.heading => continue,
             MenuItem::Action(a) => {
                 let indent = a.tree.as_ref().map_or(0.0, TreeBranch::indent);
                 let mark = a.window_emoji.as_ref().map_or(0.0, |emoji| crate::window_emoji::advance(emoji, scale));
@@ -1395,12 +1434,19 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
     // A shortcut opens the menu without moving the pointer off its tip.
     crate::tip::cancel(cx);
     // (A menu field's items stay as counted: one of them lies over it.)
-    let menu = if place.selected.is_none() { menu.tidied() } else { menu };
+    let mut menu = if place.selected.is_none() { menu.tidied() } else { menu };
+    if place.selected.is_some() {
+        menu.note_lines = None;
+    }
     // (On the pixels of the window it opens over, as it will be.)
     let scale = olo_interface::scale_factor();
     let pitch = Pitch::at(scale);
-    let (w, full_h) = popup_size_hung(&menu, scale, place.least.unwrap_or(MIN_WIDTH), place.least.is_some());
+    let (w, mut full_h) = popup_size_hung(&menu, scale, place.least.unwrap_or(MIN_WIDTH), place.least.is_some());
     let w = w.max(place.min_width);
+    if menu.note_lines.is_some() {
+        menu.fit_notes(w);
+        full_h = pitch.popup_height(pitch.offset(&menu, menu.items.len()));
+    }
     let Place { anchor, corner, mut offset, selected, lit, .. } = place;
     // Taller than the display: as tall as it allows, its items scrolled
     // (the one chosen in view: a pop-up field's over the field still).
@@ -1529,8 +1575,10 @@ fn content_of(counts: (usize, usize), pitch: &Pitch) -> f32 {
 
 /// How many items (submenus too) and separators `menu` has.
 fn counts(menu: &Menu) -> (usize, usize) {
-    let separators = menu.items.iter().filter(|i| matches!(i, MenuItem::Separator)).count();
-    (menu.items.len() - separators, separators)
+    menu.rows().fold((0, 0), |(items, separators), row| match row {
+        MenuItem::Separator => (items, separators + 1),
+        _ => (items + 1, separators),
+    })
 }
 
 /// A separator takes about half a row. Count whole rows from each end
@@ -1554,8 +1602,8 @@ impl ScrollEnds {
         let mut ends = Self { pitch, max_scroll, bottom: bottom / scale, first_bottom: bottom / scale, last_top: pitch.pad_points() };
         if max_scroll > 0.0 {
             let budget = room - (ARROW_HEIGHT * scale).round();
-            ends.first_bottom = (pitch.pad + pitch.whole_rows(menu.items.iter(), budget)) / scale;
-            ends.last_top = (bottom - pitch.whole_rows(menu.items.iter().rev(), budget)) / scale;
+            ends.first_bottom = (pitch.pad + pitch.whole_rows(menu.rows(), budget)) / scale;
+            ends.last_top = (bottom - pitch.whole_rows(menu.rows().rev(), budget)) / scale;
         }
         ends
     }
@@ -1602,7 +1650,7 @@ impl MenuPopup {
         let s = pitch.scale;
         let mut top = pitch.pad - (self.scrolled() * s).round();
         self.menu.items.iter().enumerate().map(move |(i, item)| {
-            let h = pitch.pixels(item);
+            let h = pitch.pixels(item) * self.menu.lines_at(i).len().max(1) as f32;
             let row = Bounds::from_corners(point(px(POPUP_BORDER), px(top / s)), point(width - px(POPUP_BORDER), px((top + h) / s)));
             top += h;
             (i, row)
@@ -2108,7 +2156,15 @@ impl MenuPopup {
                         // (A note in the detail size: a look of its own, not
                         // a grey between the items' and a dimmed one's.)
                         let size = if a.informational { style::DETAIL_SIZE } else { style::PLAIN_SIZE };
-                        style::label(g, row.left() + px(text_left), cy, style::Align::Left, a.label.clone(), size, font.clone(), ink);
+                        let lines = menu.lines_at(i);
+                        if lines.is_empty() {
+                            style::label(g, row.left() + px(text_left), cy, style::Align::Left, a.label.clone(), size, font.clone(), ink);
+                        } else {
+                            for (line, text) in lines.iter().enumerate() {
+                                let y = row.top() + px((line as f32 + 0.5) * pitch.item_points() - LABEL_LIFT);
+                                style::label(g, row.left() + px(text_left), y, style::Align::Left, text.clone(), size, font.clone(), ink);
+                            }
+                        }
                         let detail = if let Some(keys) = shown_keys(a, selectable) {
                             style::key_combo_column(g, point(row.right() - px(key_right), cy), keys, ink);
                             None

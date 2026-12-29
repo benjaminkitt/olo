@@ -3,6 +3,49 @@ use crate::projects::test_host::project;
 use std::time::Instant;
 
 #[test]
+fn the_german_agent_menu_fits_its_commands_and_keeps_the_status() {
+    use olo_kit::menu::{self, MenuItem};
+    use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+    if !crate::projects::test_host::alone_in("de", "tree_rows::project_menu::the_german_agent_menu_fits_its_commands_and_keeps_the_status") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    olo_kit_base::keys::set_app_id(APP_ID);
+    olo_kit_base::keys::set(&KeyboardProfile::builtin(Platform::Windows));
+    let window = open_window(WindowOptions::new("Olo Agent Armada", 1060., 680.), |cx| ArmadaApp::with_config(None, ClientConfig::default(), cx));
+    let (sent, heard) = mpsc::channel();
+    let (width, popup, status, interrupt) = ask(&window, move |app, cx| {
+        let mut worker = agent("ada", AgentState::Working);
+        worker.has_pty = true;
+        worker.model = Some("claude-opus-4-6".into());
+        worker.lineage.conversation_id = Some("123456789012".into());
+        let status = app.facts(&worker).join(" · ");
+        app.active_tree = Some("t".into());
+        app.agents = vec![worker];
+        app.choose_agent("ada".into());
+        let mut menu = app.agent_menu();
+        menu::resolve(std::slice::from_mut(&mut menu), false);
+        let interrupt = menu.find_action("agent.interrupt").unwrap().label.to_string();
+        let mut commands = menu.clone();
+        commands.items.retain(|row| !matches!(row, MenuItem::Action(a) if a.informational));
+        let plain = menu::context_menu(cx, commands, point(px(10.), px(10.)), |_, _| {}).unwrap();
+        let width = plain.with(cx, |cx| cx.viewport_size().width).unwrap();
+        menu::put_away(cx);
+        let popup = menu::context_menu(cx, menu, point(px(30.), px(10.)), move |command, _| sent.send(command.to_owned()).unwrap()).unwrap();
+        (width, popup.handle(cx), status, interrupt)
+    });
+    let (shown, nodes) = olo_kit::lint::drawn(&popup, |cx| (cx.viewport_size().width, olo_kit::agent::tree(cx).nodes));
+    assert_eq!(shown, width, "a status line or old-host explanation widened the Agent menu");
+    let note = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref() == Some(&status)).expect("the complete status");
+    let row = nodes.iter().find(|n| n.role == "MenuItem" && n.name.as_deref() == Some(&interrupt)).unwrap();
+    assert!(note.height > row.height && note.y + note.height <= row.y);
+    let at = point(px(row.x + row.width - 3.), px(row.y + row.height / 2.));
+    popup.with(move |cx| cx.click_at(at));
+    assert_eq!(heard.recv_timeout(WAIT).unwrap(), "agent.interrupt");
+    window.close();
+}
+
+#[test]
 fn the_keyboard_names_match_armadas_message_and_terminal_menus() {
     let _lint = olo_kit::lint::Lint::new();
     let window = open_window(WindowOptions::new("Olo Agent Armada", 1060., 680.), |cx| ArmadaApp::with_config(None, ClientConfig::default(), cx));

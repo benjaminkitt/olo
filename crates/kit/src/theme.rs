@@ -162,7 +162,7 @@ pub fn palette() -> Arc<Palette> {
     if let Some(palette) = kept_palette() {
         return palette;
     }
-    let palette = Arc::new(initial(settings, language).palette());
+    let palette = Arc::new(initial(settings.as_ref(), language).palette());
     PALETTE.write().unwrap_or_else(|e| e.into_inner()).get_or_insert(palette).clone()
 }
 
@@ -203,9 +203,9 @@ fn startup_words(startup: StartupLanguage, settings: Option<&Settings>) -> Optio
     Some(startup.prepare(settings.map_or("", |s| s.language.as_str())))
 }
 
-fn initial(settings: Option<Settings>, language: Option<PreparedLanguage>) -> Appearance {
+fn initial(settings: Option<&Settings>, language: Option<PreparedLanguage>) -> Appearance {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    if let Some(s) = &settings {
+    if let Some(s) = settings {
         olo_xdg::experimental::set_otalk_enabled(s.otalk_enabled());
         set_keys(&s.keyboard);
         crate::tip::set_delay(s.tip_delay_ms);
@@ -220,7 +220,7 @@ fn initial(settings: Option<Settings>, language: Option<PreparedLanguage>) -> Ap
         language.apply();
     }
     // (Outside Olo, for tests and screenshots: `$OLO_LOOK` names the theme.)
-    let mut a = settings.map(|s| s.appearance).unwrap_or_else(|| Appearance { look: env("OLO_LOOK").unwrap_or_else(|| olo_theme::looks::DEFAULT.into()), ..Appearance::default() });
+    let mut a = settings.map(|s| s.appearance.clone()).unwrap_or_else(|| Appearance { look: env("OLO_LOOK").unwrap_or_else(|| olo_theme::looks::DEFAULT.into()), ..Appearance::default() });
     if let Some(mode) = env("OLO_THEME") {
         a.effective_theme = if mode == "dark" { ThemeMode::Dark } else { ThemeMode::Light };
     }
@@ -276,8 +276,9 @@ fn feed() -> Option<(Client, Snapshot)> {
     Some((client, snapshot))
 }
 
-/// Sets the look up and follows app_server's.
-pub(crate) fn init() {
+/// Follow app_server's look and give the application the settings
+/// that went into its first frame.
+pub(crate) fn init() -> Option<Settings> {
     let startup = StartupLanguage::capture();
     let follows = olo_protocol::socket_path().is_some();
     #[cfg(test)]
@@ -286,14 +287,14 @@ pub(crate) fn init() {
     let language = startup_words(startup, snapshot.settings.as_ref());
     {
         let _initial = INITIAL_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
-        let appearance = initial(snapshot.settings, language);
+        let appearance = initial(snapshot.settings.as_ref(), language);
         olo_xdg::themes::set(appearance.icons());
         set_palette(Arc::new(appearance.palette()));
     }
     apply_outputs(&snapshot.outputs);
     apply_usable(snapshot.usable);
     if !follows {
-        return;
+        return snapshot.settings;
     }
     std::thread::Builder::new()
         .name("theme-watch".into())
@@ -322,6 +323,7 @@ pub(crate) fn init() {
             }
         })
         .ok();
+    snapshot.settings
 }
 
 fn follow_outputs(outputs: &[OutputInfo]) {
@@ -647,7 +649,7 @@ mod tests {
             let mut settings = tell_settings("en", ThemeMode::Light);
             assert!(!reduce_motion());
             settings.appearance.reduce_motion = Some(true);
-            initial(Some(settings.clone()), None);
+            initial(Some(&settings), None);
             assert!(reduce_motion());
             settings.appearance.reduce_motion = Some(false);
             look(settings.clone());
@@ -697,6 +699,37 @@ mod tests {
             assert_eq!(rx.recv_timeout(TEST_GUARD).unwrap(), [Bounds::new(point(px(1080.), px(650.)), size(px(200.), px(150.)))]);
             apply_usable(area(1280));
             assert!(rx.recv_timeout(TEST_GUARD).unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn tracker_and_deskbar_start_with_the_settings_received_during_setup() {
+        in_private_session(&["one connection"], |_, socket| {
+            let listener = UnixListener::bind(&socket).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut conn = connect(&listener);
+                // The open connection still works. A second settings
+                // request from the window loop can no longer reach it.
+                std::fs::remove_file(&socket).unwrap();
+                expect_subscription(&mut conn);
+                answer(&mut conn, [Reply::Ok]);
+                assert!(matches!(heard(&mut conn), Request::GetSettings));
+                answer(&mut conn, [Reply::Settings { settings: Settings::default() }]);
+                assert!(matches!(heard(&mut conn), Request::UsableAreas));
+                answer(&mut conn, [Reply::UsableAreas { areas: area(600) }]);
+                assert!(matches!(heard(&mut conn), Request::Outputs));
+                let mut settings = Settings::default();
+                settings.tracker.column_width = 316;
+                settings.deskbar.main_display_only = true;
+                answer(&mut conn, [Reply::Event { event: Event::SettingsChanged { settings } }, Reply::Outputs { outputs: output(false) }]);
+            });
+            let (send, received) = mpsc::channel();
+            crate::app::run_with_settings("olo.test.startup-settings", move |app, settings| {
+                send.send(settings.map(|s| (s.tracker.column_width, s.deskbar.main_display_only))).unwrap();
+                app.quit();
+            });
+            server.join().unwrap();
+            assert_eq!(received.recv_timeout(TEST_GUARD).unwrap(), Some((316, true)));
         });
     }
 
