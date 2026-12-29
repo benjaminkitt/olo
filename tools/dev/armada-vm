@@ -827,7 +827,6 @@ def goes_with(name: str, owner: int) -> None:
     import ctypes
 
     vm = vm_dir(name)
-    made = vm.stat()
 
     def same_vm() -> bool:
         try:
@@ -836,6 +835,16 @@ def goes_with(name: str, owner: int) -> None:
             return False
 
     with contextlib.ExitStack() as opened:
+        # A caller can have stdin, stdout or stderr closed. Reserve those
+        # slots before pidfd_open or inotify can take one that dup2 replaces.
+        while True:
+            quiet = os.open(os.devnull, os.O_RDWR)
+            opened.callback(os.close, quiet)
+            if quiet > 2:
+                break
+        directory = os.open(vm, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        opened.callback(os.close, directory)
+        made = os.fstat(directory)
         try:
             owner_fd = os.pidfd_open(owner)
         except ProcessLookupError:
@@ -859,16 +868,17 @@ def goes_with(name: str, owner: int) -> None:
         os.setsid()
         if os.fork():
             os._exit(0)
-        quiet = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):
             os.dup2(quiet, fd)
         if owner_fd is not None:
             # The folder could have changed before inotify started watching it.
             if not same_vm() or watch in select.select([owner_fd, watch], [], [])[0]:
                 os._exit(0)
-    if not same_vm():
-        os._exit(0)
-    os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "down", name])
+        if not same_vm():
+            os._exit(0)
+        # A second up can reuse the name while the new interpreter starts.
+        os.set_inheritable(directory, True)
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "down", name, "--watch-fd", str(directory)])
 
 
 def ssh(a) -> None:
@@ -890,8 +900,34 @@ def ssh_options(a) -> None:
 
 def down(a) -> None:
     vm = vm_dir(a.name)
-    if not (vm / "ssh-port").exists():
+    try:
+        directory = os.open(vm, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        if a.watch_fd is not None:
+            return
         sys.exit(f"armada-vm: no VM is called {a.name}")
+    try:
+        made = os.fstat(directory)
+        if a.watch_fd is not None and not os.path.samestat(made, os.fstat(a.watch_fd)):
+            return
+        # An explicit down and the owner watcher can arrive together.
+        # Only one can stop the machine and release its name.
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if a.watch_fd is not None:
+                return
+            sys.exit(f"armada-vm: {a.name} is already stopping")
+        if not (vm / "ssh-port").exists() or not os.path.samestat(vm.lstat(), made):
+            if a.watch_fd is not None:
+                return
+            sys.exit(f"armada-vm: no VM is called {a.name}")
+        stop_machine(a, vm)
+    finally:
+        os.close(directory)
+
+
+def stop_machine(a, vm: Path) -> None:
     if road_of(a.name) == "direct":
         return down_direct(a.name, vm)
     run("podman", "rm", "-f", "-t", "5", container(a.name), check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1096,6 +1132,7 @@ def main() -> None:
     o.set_defaults(fn=ssh_options)
     d = sub.add_parser("down")
     d.add_argument("name")
+    d.add_argument("--watch-fd", type=int, help=argparse.SUPPRESS)
     d.set_defaults(fn=down)
     sub.add_parser("list").set_defaults(fn=listed)
     sub.add_parser("road").set_defaults(fn=road_said)
