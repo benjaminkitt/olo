@@ -358,8 +358,8 @@ The interactive [User’s Guide to Olo](https://olo-desktop.com/assets/manual.ht
 Olo requires **Fedora Workstation 44+** or **Arch Linux / CachyOS** on `x86_64`, **9 GiB free** in your home folder, a **3D-capable GPU**, and a regular user account (do not run as `root`). Olo installs beside GNOME or SDDM without replacing them, and upgrades in place from Deskbar’s tray.
 
 ```sh
-curl -LO https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64
-chmod +x olo-installer-x86_64 && ./olo-installer-x86_64
+curl -fLO https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64 &&
+    chmod +x olo-installer-x86_64 && ./olo-installer-x86_64
 ```
 
 Pass `--console` on minimal or headless installs, or `--login-screen` and `--boot-splash` to add Olo’s login screen and Plymouth theme. Log out and choose **Olo Desktop** at the login screen to start.

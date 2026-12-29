@@ -111,14 +111,13 @@ pub enum Request {
     /// gives them (2 and 4: RSA with SHA-256 or SHA-512); once unlocked and
     /// the asking program's terminal session is allowed.
     SshSign { key: String, data: String, flags: u32 },
-    /// [`Request::SshKeys`] for a program on another machine (`origin`),
-    /// carried here by Rex for a host's terminals (SSH's agent
-    /// forwarding): answered to Rex alone.
+    /// Rex or Armada requests the public keys and item titles for a host.
+    /// Passwords checks the same host permission as [`Request::SshSignFor`]
+    /// and asks for approval on the first request if needed.
     SshKeysFor { origin: SshOrigin },
-    /// [`Request::SshSign`] for a program on another machine: once
-    /// unlocked and the person has allowed that machine (asked as a
-    /// terminal session is, by its name and address, and allowed
-    /// without asking while the tray says so). Answered to Rex alone.
+    /// Rex or Armada requests a signature for a host. Passwords asks by
+    /// name and address once unlocked, unless the host already has
+    /// permission or automatic approval covers this request.
     SshSignFor { origin: SshOrigin, key: String, data: String, flags: u32 },
     /// What's shared with agent screens (Agent Screens' Passwords tab and
     /// Shared with Every Screen), with every item it could share: once

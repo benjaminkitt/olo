@@ -9568,6 +9568,21 @@ impossibile raggiungere il server audio
 can't record
 impossibile registrare
 
+the item lists no ID it can be read by
+nell’elemento manca l’ID necessario per leggere l’allegato
+
+another attachment has the same ID
+un altro allegato ha lo stesso ID
+
+the item changed while it was read
+l’elemento è cambiato durante la lettura
+
+more came than the {} bytes the item lists
+sono arrivati più dei {} byte indicati nell’elemento
+
+{} bytes came, and the item lists {}
+sono arrivati {} byte e l’elemento ne indica {}
+
 couldn’t read its attachment “{}”: {}
 impossibile leggere il suo allegato «{}»: {}
 
@@ -10988,6 +11003,30 @@ Portachiavi di accesso
 
 Login Window
 Finestra di accesso
+
+Log Viewer
+Visualizzatore registri
+
+Log Level
+Livello
+
+Info
+Info
+
+Debug
+Debug
+
+{n} lines
+one: {n} riga
+other: {n} righe
+
+{n} warnings
+one: {n} avviso
+other: {n} avvisi
+
+{n} errors
+one: {n} errore
+other: {n} errori
 
 Logs
 Logs
@@ -13010,6 +13049,9 @@ Non alzati: qui niente sudo
 
 Not recognised. Try again
 Non riconosciuto. Riprova
+
+Software updates and Reload Olo need an Olo session.
+Per aggiornare il software e ricaricare Olo serve una sessione Olo.
 
 Not running under olo-session.
 Eseguito al di fuori di olo-session.
@@ -19887,6 +19929,9 @@ Impossibile salvare l’immagine.
 The picture couldn’t be saved to attach it ({}).
 Impossibile salvare l’immagine per allegarla ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+Il pin non mostra più i file che hai allegato. Non è stato inviato nulla.
+
 The pin stays as it is, and {} can set a command again.
 Il pin resta com’è, e {} può impostare di nuovo un comando.
 
@@ -20904,6 +20949,9 @@ Token Manager non ha dato nulla da sincronizzare.
 Token Manager has this sign-in now. You can close this tab.
 Token Manager ora ha questo accesso. Puoi chiudere questa scheda.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager sta usando un credito di rinnovo per questo account. Riprova al termine dell’operazione.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager è spento: i client usano i propri accessi dalla prossima richiesta.
 
@@ -20918,6 +20966,9 @@ Token Manager è in esecuzione su “{}”, con {} account. Fai clic per aprirlo
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager è in esecuzione su “{}”. Fai clic per aprirlo.
+
+Token Manager is stopping.
+Token Manager si sta arrestando.
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager non è attivo. Le quote appariranno al suo avvio.
@@ -36386,6 +36437,39 @@ Ogni riquadro ha una sessione. SSH ne consente dieci per connessione di norma.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Esegue qui xdg-open, notify-send, op e i comandi degli appunti.
+
+No screens.
+Nessuno schermo.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Aggiorna l’assistente di Olo su questo host per vedere gli schermi in diretta in Olo Rex Client.
+
+Opens the screen live in Olo Rex Client.
+Mostra lo schermo in diretta in Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Chiude tutti i programmi sullo schermo. Lo schermo resta nell’elenco come arrestato.
+
+Install puts the typing helper there first (the Rex tab’s).
+L’installazione aggiunge prima l’assistente di digitazione della scheda Rex.
+
+needs the typing helper first
+serve prima l’assistente di digitazione
+
+Needs the typing helper first.
+Serve prima l’assistente di digitazione.
+
+You can choose this once Agent Screens are installed.
+Puoi scegliere questa opzione dopo l’installazione di Schermi agente.
+
+Install Agent Screens above to choose this.
+Installa Schermi agente qui sopra per scegliere questa opzione.
+
+Agent Screens can’t run on this host.
+Schermi agente non può essere eseguito su questo host.
+
+Keeps working with this computer off.
+Continua a funzionare anche a computer spento.
 
 Look at Screen
 Mostra schermo

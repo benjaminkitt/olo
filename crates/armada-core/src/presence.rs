@@ -41,6 +41,12 @@ pub(crate) struct WirePush {
 
 impl WirePush {
     pub(crate) fn new(push: ServerPush) -> Self {
+        #[cfg(test)]
+        if matches!(push, ServerPush::BoardUpdated { .. })
+            && let Some(before) = tests::BEFORE_BOARD_PUSH.take()
+        {
+            before();
+        }
         Self { push, lines: Mutex::new(Vec::new()) }
     }
 
@@ -579,10 +585,19 @@ fn close_evicted(evicted: Vec<Conn>, extra_sockets: Vec<Arc<UnixStream>>) {
 /// because their push queue was full so the caller shuts down their sockets outside `reg`.
 fn push_now(shared: &Shared, reg: &mut Registry) -> (Vec<Conn>, Vec<Arc<UnixStream>>) {
     reg.pushed_at = Some(Instant::now());
-    let wire = Arc::new(WirePush::new(ServerPush::PresenceUpdated(entries_of(reg))));
-    // (With the registry still held: two changes are pushed in the order they were made.)
-    let (evict, extra_sockets) = crate::engine::queue_for_all(&shared.subs, &wire, |sub| matches!(sub.tx, super::PushSink::Stream(_)));
-    (evict.iter().filter_map(|id| reg.conns.remove(id)).collect(), extra_sockets)
+    let (mut removed, mut sockets) = (Vec::new(), Vec::new());
+    loop {
+        let wire = Arc::new(WirePush::new(ServerPush::PresenceUpdated(entries_of(reg))));
+        let (evict, extra) = crate::engine::queue_for_all(&shared.subs, &wire, |sub| matches!(sub.tx, super::PushSink::Stream(_)));
+        sockets.extend(extra);
+        // A full queue changes the list we sent. Keep the registry locked
+        // through each correction so a newer list can never overtake it.
+        let before = reg.conns.len();
+        removed.extend(evict.into_iter().filter_map(|id| reg.conns.remove(&id)));
+        if reg.conns.len() == before {
+            return (removed, sockets);
+        }
+    }
 }
 
 /// A place changed: pushed now, where none was pushed in the last
@@ -786,6 +801,40 @@ mod tests {
     use super::*;
     use crate::engine::PUSH_QUEUE_CAP;
 
+    thread_local! {
+        pub(super) static BEFORE_BOARD_PUSH: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[test]
+    fn a_late_board_move_cannot_restore_an_item_removed_in_the_meantime() {
+        use crate::engine::tests::{ask, person, test_engine};
+        use olo_armada_proto::{BoardSection, Request, ResponseData};
+        let (eng, _dir) = test_engine();
+        let add = Request::BoardAdd { tree_id: "t".into(), section: BoardSection::Next, text: "Build".into(), owner: None };
+        let Some(ResponseData::Board(board)) = ask(&eng, &person("sam"), add).data else { panic!("missing board") };
+        let entry_id = board[0].id.clone();
+        let updates = eng.subscribe_push();
+        // A second request commits after the move read its snapshot,
+        // before that snapshot reaches the subscribers.
+        let other = eng.clone();
+        let remove = Request::BoardRemove { tree_id: "t".into(), entry_id: entry_id.clone() };
+        BEFORE_BOARD_PUSH.set(Some(Box::new(move || {
+            assert!(ask(&other, &person("lee"), remove).ok);
+        })));
+        let moved = Request::BoardMove { tree_id: "t".into(), entry_id, section: BoardSection::Doing, owner: None };
+        assert!(ask(&eng, &person("sam"), moved).ok);
+        let last = updates
+            .try_iter()
+            .filter_map(|update| match update {
+                ServerPush::BoardUpdated { entries, .. } => Some(entries),
+                _ => None,
+            })
+            .last()
+            .expect("missing board update");
+        assert!(eng.db.list_board("t").unwrap().is_empty());
+        assert!(last.is_empty(), "an older board put the removed item back");
+    }
+
     /// A channel's number one daemon told an app is never another's: an app connected again
     /// to a daemon started since, saying which channel of its own it replaces, puts out none
     /// of the same person's other apps there.
@@ -806,6 +855,23 @@ mod tests {
         assert_eq!(here.len(), 1, "one person");
         assert!(here[0].places.iter().any(|p| p.conn == other_app), "the other app was put out: {here:?}");
         assert_eq!(here[0].places.len(), 2);
+    }
+
+    #[test]
+    fn a_presence_update_leaves_the_remaining_app_with_the_current_list() {
+        let sam = UserIdentity { handle: "sam".into(), email: String::new(), display_name: "Sam".into(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let people = People::new(Subs::default());
+        // The third app fills the second queue. Telling it that the
+        // first app left then costs the second one its connection too.
+        let (tx, _first) = mpsc::sync_channel(3);
+        people.join(sam.clone(), PresenceVia::Local, None, false, false, tx, None);
+        let (tx, _second) = mpsc::sync_channel(3);
+        people.join(sam.clone(), PresenceVia::Local, None, false, false, tx, None);
+        let (tx, updates) = mpsc::sync_channel(PUSH_QUEUE_CAP);
+        let current = people.join(sam, PresenceVia::Local, None, false, false, tx, None);
+        let Some(ServerPush::PresenceUpdated(entries)) = updates.try_iter().last() else { panic!("missing presence update") };
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].places.iter().map(|p| p.conn).collect::<Vec<_>>(), [current]);
     }
 
     #[test]

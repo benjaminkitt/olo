@@ -863,6 +863,39 @@ struct Team {
     windows: Vec<WindowInfo>,
 }
 
+/// Prefix repeated window titles so the number survives a narrow menu.
+/// Use the window IDs for a stable order when focus changes, and leave
+/// a title like “1 · Home” free for a window that already has that name.
+fn number_windows(windows: &[WindowInfo], labels: &mut [SharedString]) {
+    if labels.len() < 2 {
+        return;
+    }
+    let mut numbers = HashMap::new();
+    for label in labels.iter() {
+        numbers.entry(label.clone()).and_modify(|n| *n = 1).or_insert(0);
+    }
+    if numbers.len() == labels.len() {
+        return;
+    }
+    let mut by_id: Vec<_> = windows.iter().zip(labels).collect();
+    by_id.sort_unstable_by_key(|(window, _)| window.id);
+    for (_, label) in by_id {
+        let mut next = numbers[&*label];
+        if next == 0 {
+            continue;
+        }
+        loop {
+            let candidate = SharedString::from(format!("{next} · {label}"));
+            next += 1;
+            if !numbers.contains_key(&candidate) {
+                numbers.insert(label.clone(), next);
+                *label = candidate;
+                break;
+            }
+        }
+    }
+}
+
 impl Team {
     /// Its app id: its windows', or, with none, its key (an announced
     /// app's id).
@@ -1831,11 +1864,19 @@ impl Deskbar {
 
     fn team_menu(&self, team: &Team, target: Option<&authoring::Target>) -> Menu {
         let mut m = Menu::new(&team.name);
-        for w in &team.windows {
-            let title = w.name.as_ref().unwrap_or(&w.title);
-            let title = if title.is_empty() { team.name.clone() } else { title.clone() };
-            let label = if w.workspace != self.showing(w.output.as_deref()) { format!("{title}  ({})", w.workspace + 1) } else { title };
-            m = m.item(label, format!("win:{}", w.id)).checked(w.focused).minimized(w.minimized);
+        let mut labels: Vec<SharedString> = team
+            .windows
+            .iter()
+            .map(|w| {
+                let title = w.name.as_ref().unwrap_or(&w.title);
+                let title = if title.is_empty() { &team.name } else { title };
+                let label = if w.workspace != self.showing(w.output.as_deref()) { format!("{title}  ({})", w.workspace + 1) } else { title.clone() };
+                olo_kit::words::ellipsis(label.into())
+            })
+            .collect();
+        number_windows(&team.windows, &mut labels);
+        for (w, label) in team.windows.iter().zip(&labels) {
+            m = m.item(label.clone(), format!("win:{}", w.id)).checked(w.focused).minimized(w.minimized);
             if let Some(emoji) = &w.emoji {
                 m = m.window_emoji(emoji.clone());
             }
@@ -1912,9 +1953,18 @@ impl Deskbar {
             [_] => m.submenu(Menu::airplay("Show on TV", paired, "")),
             windows => {
                 let mut each = Menu::new("Show on TV");
-                for w in windows {
-                    let title = if w.title.is_empty() { team.name.clone() } else { w.title.chars().take(60).collect() };
-                    each = each.submenu(Menu::airplay(&title, paired, &format!("airplay-win:{}:", w.id)));
+                let mut shortened = false;
+                for label in &mut labels {
+                    if let Some((end, _)) = label.char_indices().nth(60) {
+                        *label = olo_kit::words::ellipsis(label[..end].to_owned().into());
+                        shortened = true;
+                    }
+                }
+                if shortened {
+                    number_windows(windows, &mut labels);
+                }
+                for (w, title) in windows.iter().zip(labels) {
+                    each = each.submenu(Menu::airplay(title, paired, &format!("airplay-win:{}:", w.id)));
                 }
                 m.submenu(each)
             }
@@ -4263,16 +4313,26 @@ fn expand(r: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
     Bounds { origin: point(r.left() - px(by), r.top() - px(by)), size: size(r.size.width + px(2.0 * by), r.size.height + px(2.0 * by)) }
 }
 
-/// Where the middle of tray item `r` is on the screen (`sni::At`): a
-/// Deskbar of size `bar`, at `spot` on `display`, is in that corner or
-/// along that edge of it. The display is as it is shown now: a tablet's
-/// is turned by its sensor, which its settings (`OutputInfo`) don't say.
-fn tray_point(display: Bounds<Pixels>, spot: Spot, bar: olo_kit::Size<Pixels>, r: Bounds<Pixels>) -> sni::At {
+/// app_server places a corner Deskbar inside the space left by panels.
+/// A row reserves its own edge. Use the live display bounds so the tray
+/// follows a tablet when its sensor turns the screen.
+fn bar_origin(display: Bounds<Pixels>, spot: Spot, bar: olo_kit::Size<Pixels>) -> Point<Pixels> {
+    let area = if !spot.is_row()
+        && let Some(free) = theme::free_area_in(display)
+    {
+        Bounds::new(display.origin + free.origin, free.size)
+    } else {
+        display
+    };
     let (top, bottom, left, right) = spot.anchor();
-    let x = if right && !left { display.right() - bar.width } else { display.left() };
-    let y = if bottom && !top { display.bottom() - bar.height } else { display.top() };
-    let middle = r.center();
-    (f32::from(x + middle.x).round() as i32, f32::from(y + middle.y).round() as i32)
+    let x = if right && !left { area.right() - bar.width } else { area.left() };
+    let y = if bottom && !top { area.bottom() - bar.height } else { area.top() };
+    point(x, y)
+}
+
+fn tray_point(origin: Point<Pixels>, r: Bounds<Pixels>) -> sni::At {
+    let middle = origin + r.center();
+    (f32::from(middle.x).round() as i32, f32::from(middle.y).round() as i32)
 }
 
 /// The mouse button used on an area of the bar.
@@ -4993,12 +5053,11 @@ impl Deskbar {
             .collect();
         let replacements = tray_replacements(&apps, &slots[tray_widgets.len()..], well, cx.viewport_size());
         if output.is_none() || display == self.main_output() {
-            let bounds = cx.display_bounds();
-            self.tray_host
-                .positions(apps.iter().zip(&slots[tray_widgets.len()..]).map(|(item, &slot)| (item.key.as_str(), bounds.map(|d| tray_point(d, spot, cx.viewport_size(), slot)).unwrap_or_default())));
+            let origin = cx.display_bounds().filter(|_| !apps.is_empty()).map(|d| bar_origin(d, spot, cx.viewport_size()));
+            self.tray_host.positions(apps.iter().zip(&slots[tray_widgets.len()..]).map(|(item, &slot)| (item.key.as_str(), origin.map(|at| tray_point(at, slot)).unwrap_or_default())));
         }
         let mut slot = slots.into_iter();
-        let plate = if row { ROW_PLATE } else { PLATE };
+        let tray_button = move |r| expand(r, if row { ROW_PLATE } else { PLATE });
         // A tray item: its glyph drawn (lit while hot or its menu is
         // open), its tip, and what the pointer does on it.
         let mut tray_item = |d: &mut Drawing, id: &str, tip_text: String, draw: Box<dyn Fn(&mut Painter, Bounds<Pixels>, bool)>| -> (Bounds<Pixels>, Element) {
@@ -5010,6 +5069,7 @@ impl Deskbar {
                 Bounds::default()
             });
             let key = format!("tray:{id}");
+            let button = tray_button(r);
             let lit = pointer.open(&key);
             if pointer.hot(&key) && widget_of(&key).is_none() {
                 d.retext.push((key.clone().into(), tip_text.clone().into()));
@@ -5018,12 +5078,12 @@ impl Deskbar {
             d.paint(move |g| {
                 if lit {
                     let p = theme::palette();
-                    style::fill_rect(g, expand(r, plate), c(p.menu_selected_background));
+                    style::fill_rect(g, button, c(p.menu_selected_background));
                 }
                 draw(g, r, lit);
-                agent::record(g, agent::Node { role: "Button", name: Some(said.clone().into()), bounds: expand(r, plate), enabled: true, clickable: true, ..Default::default() });
+                agent::record(g, agent::Node { role: "Button", name: Some(said.clone().into()), bounds: button, enabled: true, clickable: true, ..Default::default() });
             });
-            (r, hit(view, &key, expand(r, plate), Some(tip_text)))
+            (r, hit(view, &key, button, Some(tip_text)))
         };
         // The live widgets first, as BeOS's ProcessController sat at the
         // tray's left.
@@ -5034,7 +5094,7 @@ impl Deskbar {
             let inbox_info = is_inbox.then(|| self.inbox_menu_info(w.id)).flatten();
             // (Drawn on the layer over the bar.)
             let (r, h) = tray_item(&mut d, &key, tip_text, Box::new(|_g, _, _| {}));
-            d.placed.push(widgets::Placed { widget: w, spot: widgets::Spot::Tray(r) });
+            d.placed.push(widgets::Placed { widget: w, spot: widgets::Spot::Tray { icon: r, button: tray_button(r) } });
             d.hits.push(self.widget_hit(h, &format!("tray:{key}"), r, false, None, inbox_info, view, &model));
         }
         for (it, picture) in apps.iter().zip(pictures) {
@@ -5077,7 +5137,7 @@ impl Deskbar {
                     let b = button(e);
                     // Where it is now, as the app is told with what was
                     // done: (0, 0) while the display isn't known.
-                    let at = cx.display_bounds().map(|d| tray_point(d, m.read().spot, cx.viewport_size(), r)).unwrap_or_default();
+                    let at = cx.display_bounds().map(|d| tray_point(bar_origin(d, m.read().spot, cx.viewport_size()), r)).unwrap_or_default();
                     // Either button: its menu, if it has one (ending with
                     // what a click did, opening the program), else what a
                     // click does.
@@ -6221,7 +6281,7 @@ impl Deskbar {
                 let key = format!("widget:{}", w.id);
                 let tip_text = self.widget_tip(&w);
                 let at = match spot {
-                    widgets::Spot::Row(r) | widgets::Spot::Tray(r) => r,
+                    widgets::Spot::Row(r) | widgets::Spot::Tray { button: r, .. } => r,
                     // (A cell's hit takes in half the gap at each side;
                     // not above or below, where the rows beside it are.)
                     widgets::Spot::Cell(c) => Bounds { origin: point(c.left() - px(olo_kit::metrics::TIGHT / 2.0), c.top()), size: size(c.size.width + px(olo_kit::metrics::TIGHT), c.size.height) },
@@ -7181,7 +7241,7 @@ fn main() {
     // (The shell is realtime for as long as it runs, app_server's doing:
     // its memory in RAM for good, as the rest of the desktop's core.)
     olo_system::realtime::keep_in_memory("Deskbar");
-    olo_kit::run("olo.deskbar", |app| {
+    olo_kit::run_with_settings("olo.deskbar", |app, initial| {
         let proxy = olo_kit::proxy();
         watch_server(proxy.clone());
         std::thread::spawn(|| tell(Msg::Sources(olo_system::meters::sources())));
@@ -7202,7 +7262,6 @@ fn main() {
         let (order, restored_receipts) = olo_kit::restored_state().map(|s| SavedDeskbar::decode(&s)).unwrap_or_default();
         let mut glances = glances::Glances::new();
         glances.restore_receipts(restored_receipts);
-        let initial = olo_kit::settings::current();
         let spot = initial.as_ref().map(|s| s.deskbar.spot()).unwrap_or_default();
         let mut deskbar = Deskbar::new(order, spot, glances, home::Home::follow(proxy.clone()), tray_host);
         // Wait for our own GetSettings reply before offering OTalk. The
@@ -7227,6 +7286,15 @@ fn main() {
         // in its stead (the Dell's bar hid under the Studio Display's,
         // 2026-11-01).
         olo_kit::on_displays_changed(|| tell(Msg::Displays));
+        // A panel can move the bar without resizing it. Refresh the tray
+        // positions that Notifications uses to open waiting items.
+        let tray = model.clone();
+        theme::on_free_areas_changed(move || {
+            let bar = tray.read();
+            if !bar.spot.is_row() && !bar.tray_apps.is_empty() {
+                tell(Msg::Changed);
+            }
+        });
         olo_kit::message_handler(app, move |message, app| hub.message(message, app));
         // Deskbar stays with no bar open (between a display going and
         // another coming).
@@ -7753,6 +7821,58 @@ mod tests {
 
     fn entry(id: &str, name: &str, exec: &str) -> DesktopEntry {
         DesktopEntry { id: id.into(), name: name.into(), exec: Some(exec.into()), categories: vec!["System".into()], ..Default::default() }
+    }
+
+    #[test]
+    fn same_titled_windows_remain_distinct_in_the_app_menu_and_on_tv() {
+        let bar = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+        let window = |id: u64, title: &str, name: Option<&str>| -> WindowInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "pid": 32, "surface": 100 + id, "app_id": "olo.tracker", "title": title, "name": name,
+                "workspace": 0, "minimized": false, "focused": id == 1
+            }))
+            .unwrap()
+        };
+        let prefix = "Report".repeat(11);
+        let mut team = Team {
+            key: "olo.tracker".into(),
+            name: "Tracker".into(),
+            icon: None,
+            windows: vec![
+                window(1, "Home", None),
+                window(2, "Home", None),
+                window(3, "Work", Some("1 · Home")),
+                window(4, "People", Some("Garden")),
+                window(5, &format!("{prefix} 2024"), None),
+                window(6, &format!("{prefix} 2025"), None),
+            ],
+        };
+        let labels = |team: &Team| {
+            let menu = bar.team_menu(team, None);
+            let rows: HashMap<_, _> = commands(&menu).into_iter().filter_map(|(name, command)| Some((command.strip_prefix("win:")?.to_owned(), name))).collect();
+            let mut screens = HashMap::new();
+            for group in &menu.items {
+                let MenuItem::Submenu(group) = group else { continue };
+                for item in &group.items {
+                    let MenuItem::Submenu(window) = item else { continue };
+                    for (_, command) in commands(window) {
+                        if let Some((id, _)) = command.strip_prefix("airplay-win:").and_then(|s| s.split_once(':')) {
+                            screens.insert(id.to_owned(), window.title.to_string());
+                        }
+                    }
+                }
+            }
+            for names in [&rows, &screens] {
+                assert_eq!(names.len(), team.windows.len());
+                assert_eq!(names.values().collect::<std::collections::HashSet<_>>().len(), names.len(), "{names:?}");
+                assert_eq!(names["3"], "1 · Home");
+                assert_eq!(names["4"], "Garden");
+            }
+            (rows, screens)
+        };
+        let first = labels(&team);
+        team.windows.reverse();
+        assert_eq!(labels(&team), first);
     }
 
     #[test]

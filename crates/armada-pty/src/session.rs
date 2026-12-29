@@ -2215,14 +2215,15 @@ impl PtyManager {
         self.sessions.lock().unwrap().get(&(tree_id.to_owned(), handle.to_owned())).cloned()
     }
 
-    /// Run a short operation while this live terminal is still registered. Its reader says
-    /// the run ended only after the operation, which must not call back into the PTY manager
-    /// or ask the terminal's exit code.
+    /// Keep this terminal live and registered for the operation without
+    /// holding the registry while a database write runs. The operation
+    /// must not remove this terminal or ask for its exit code.
     pub fn with_current_live<T>(&self, tree_id: &str, handle: &str, pty_id: &str, f: impl FnOnce() -> T) -> Option<T> {
-        let sessions = self.sessions.lock().unwrap();
-        let session = sessions.get(&(tree_id.to_owned(), handle.to_owned())).filter(|session| session.pty_id == pty_id)?;
+        let key = (tree_id.to_owned(), handle.to_owned());
+        let session = self.sessions.lock().unwrap().get(&key).filter(|session| session.pty_id == pty_id)?.clone();
         let _not_ended = session.exit_code.lock().unwrap_or_else(|e| e.into_inner());
-        session.is_alive().then(f)
+        let current = self.sessions.lock().unwrap().get(&key).is_some_and(|now| Arc::ptr_eq(now, &session));
+        (current && session.is_alive()).then(f)
     }
 
     pub fn remove(&self, tree_id: &str, handle: &str) -> Option<Arc<PtySession>> {
@@ -2235,17 +2236,36 @@ impl PtyManager {
     }
 
     fn detach(&self, tree_id: &str, handle: &str, pty_id: Option<&str>) -> Option<Arc<PtySession>> {
-        let mut sessions = self.sessions.lock().unwrap();
-        let key = (tree_id.to_owned(), handle.to_owned());
-        if let Some(id) = pty_id
-            && sessions.get(&key)?.pty_id != id
-        {
-            return None;
-        }
-        let session = sessions.remove(&key)?;
-        drop(sessions);
+        let session = self.replace_session((tree_id.to_owned(), handle.to_owned()), pty_id, None)?;
         session.lifetime.finish(TerminalEnd::Replaced);
         Some(session)
+    }
+
+    /// A new launch refuses a live predecessor. Removal and adoption
+    /// can replace one, so they take the same exit lock as `with_current_live`.
+    /// Always wait outside the table and recheck the entry afterwards.
+    fn replace_session(&self, key: (String, String), pty_id: Option<&str>, replacement: Option<&Arc<PtySession>>) -> Option<Arc<PtySession>> {
+        let table = || self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let old = table().get(&key).cloned();
+            if let Some(id) = pty_id
+                && old.as_ref()?.pty_id != id
+            {
+                return None;
+            }
+            let _held = old.as_ref().map(|session| session.exit_code.lock().unwrap_or_else(|e| e.into_inner()));
+            let mut sessions = match replacement {
+                Some(next) => self.keeping_newest(next, table),
+                None => table(),
+            };
+            if sessions.get(&key).map(Arc::as_ptr) != old.as_ref().map(Arc::as_ptr) {
+                continue;
+            }
+            return match replacement {
+                Some(next) => sessions.insert(key, Arc::clone(next)),
+                None => sessions.remove(&key),
+            };
+        }
     }
 
     /// How many terminals have joined so far: read before looking at them, and given to
@@ -2361,7 +2381,7 @@ impl PtyManager {
         for e in entries {
             if let Ok(sess) = unsafe { PtySession::adopt(e, on_event.clone(), None, self.scrollback()) } {
                 let key = (e.tree_id.clone(), e.handle.clone());
-                let old = self.keeping_newest(&sess, || self.sessions.lock().unwrap_or_else(|p| p.into_inner())).insert(key, sess.clone());
+                let old = self.replace_session(key, None, Some(&sess));
                 #[cfg(test)]
                 self.seen_tabled(&sess);
                 if let Some(old) = old {
@@ -2562,33 +2582,17 @@ mod tests {
     /// prompt at the foot of the screen, having waited for an answer that never came.
     #[test]
     fn a_program_that_asks_its_terminal_where_the_cursor_is_is_told() {
-        let mgr = PtyManager::new();
-        let cfg = PtySpawnConfig {
-            // (Two lines down and four along, then the question; the answer is read up to
-            // its `R`, with the terminal's own echo of it off.)
-            argv: vec!["/bin/sh".into(), "-c".into(), "stty -echo; printf 'a\\nb\\ncdef\\033[6n'; IFS= read -r -d R at; echo; echo \"told ${at#*[}\"; sleep 30".into()],
-            cwd: PathBuf::from("/var/tmp"),
-            cols: 100,
-            rows: 30,
-            env: BTreeMap::new(),
-            env_strip: Vec::new(),
-            allow_token_pool: false,
-            init: None,
-            supervise: None,
-            run: 0,
-            personal: false,
-            inherit: Default::default(),
-            job: None,
-            gate: None,
-        };
-        let sess = mgr.spawn("t1".into(), "asks".into(), &cfg, None).expect("spawn pty");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !sess.plain_text(100).contains("told ") && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let text = sess.plain_text(100);
+        // Bash reads the reply up to its final R. Wait for the whole line
+        // from the program, including its marker after the coordinates.
+        let mut cfg = run_of(r#"stty -echo -icanon; printf 'a\nb\ncdef\033[6n'; IFS= read -r -d R at; printf '\ntold %s (answer)' "${at#*[}"; read done"#);
+        cfg.argv[0] = "/bin/bash".into();
+        cfg.cwd = std::env::temp_dir();
+        cfg.env_strip.push("BASH_ENV".into());
+        let (heard, output) = mpsc::channel();
+        let session = Live(PtyManager::new().spawn("t1".into(), "asks".into(), &cfg, Some(heard)).expect("spawn pty"));
+        through(&output, b" (answer)");
+        let text = session.0.plain_text(100);
         assert!(text.contains("told 3;5"), "the program wasn't told where its cursor is (row 3, column 5):\n{text}");
-        sess.terminate(Duration::from_millis(300));
     }
 
     #[test]
@@ -2954,38 +2958,30 @@ mod tests {
     #[test]
     fn a_snapshot_asked_in_the_middle_of_a_sequence_comes_when_it_ends() {
         let mgr = PtyManager::new();
-        let (heard, hears) = mpsc::channel();
-        // (Each second half written once the test has asked, at a line it types.)
-        let run = run_of("stty -echo; printf 'one \\033[3'; read a; printf '1mred\\033[0m '; sleep 0.2; printf '\\342\\224'; read b; printf '\\200 two'; sleep 30");
-        let sess = mgr.spawn("t1".into(), "halves".into(), &run, Some(heard)).expect("spawn pty");
-        let mut told = Vec::new();
-        for (shows, ends_it, whole) in [("one", &b"1mred"[..], "one red"), ("red", &b"\x80 two"[..], "red ─ two")] {
-            let end = Instant::now() + Duration::from_secs(10);
-            while !(sess.plain_text(0).contains(shows) && sess.term.lock().unwrap().encode_snapshot().is_err()) {
-                assert!(Instant::now() < end, "never in the middle of a sequence after {shows:?}");
-                std::thread::sleep(Duration::from_millis(10));
-            }
+        // The next split write must wait for the previous snapshot. Otherwise
+        // a busy reader can get the rest of the colour and half the character at once.
+        let (session, output) = preview_session("stty -echo; printf 'one \\033[3'; read a; printf '1mred'; read next; printf '\\033[0m \\342\\224'; read b; printf '\\200 two'; read done");
+        let sess = &session.0;
+        for (partial, tail, whole) in [(&b"\x1b[3"[..], &b"1mred"[..], "one red"), (b"\xe2\x94", b"\x80 two", "red ─ two")] {
+            through(&output, partial);
             let asking = {
                 let sess = sess.clone();
-                std::thread::spawn(move || sess.snapshot(SNAPSHOT_WAIT))
+                std::thread::spawn(move || sess.snapshot(Duration::from_secs(75)))
             };
+            let end = Instant::now() + Duration::from_secs(75);
             while !sess.wishing.load(Ordering::Acquire) {
-                assert!(Instant::now() < end, "the snapshot was never asked");
+                assert!(Instant::now() < end && !asking.is_finished(), "the snapshot was never asked");
                 std::thread::sleep(Duration::from_millis(5));
             }
             sess.write_input(b"\n".to_vec()).unwrap();
+            let ended = through(&output, tail);
             let shot = asking.join().unwrap().expect("a snapshot once the sequence ended");
             assert!(text_of(&shot).contains(whole), "its screen isn't the host's: {:?}", text_of(&shot));
             assert!(!text_of(&shot).contains("1m"), "the colour was drawn as text: {:?}", text_of(&shot));
-            while let Ok(ev) = hears.try_recv() {
-                if let PtyEvent::Output { seq, bytes, .. } = ev {
-                    told.push((seq, bytes));
-                }
-            }
-            let ended = told.iter().find(|(_, bytes)| bytes.windows(ends_it.len()).any(|w| w == ends_it)).map(|(seq, _)| *seq);
-            assert_eq!(Some(shot.seq), ended, "the snapshot's number isn't the write that ended its sequence: {told:?}");
+            assert_eq!(shot.seq, ended, "the snapshot's number isn't the write that ended its sequence");
+            sess.write_input(b"\n".to_vec()).unwrap();
         }
-        sess.terminate(Duration::from_millis(300));
+        drop(session);
 
         let gone = mgr.spawn("t1".into(), "gone".into(), &run_of("printf 'end \\033['"), None).expect("spawn pty");
         let end = Instant::now() + Duration::from_secs(10);
@@ -3145,6 +3141,29 @@ mod tests {
             st.1 = Some(end);
             READER_END_MOVED.notify_all();
         }
+    }
+
+    #[test]
+    fn a_live_approval_write_does_not_block_the_monitors_terminal_list() {
+        let mgr = PtyManager::new();
+        let session = mgr.spawn("t1".into(), "waiting".into(), &run_of("exec sleep 90"), None).unwrap();
+        let observed = std::thread::scope(|scope| {
+            let (writing, started) = mpsc::channel();
+            let (listed, done) = mpsc::channel();
+            let manager = &mgr;
+            let id = &session.pty_id;
+            let writer = scope.spawn(move || {
+                manager.with_current_live("t1", "waiting", id, || {
+                    writing.send(()).unwrap();
+                    done.recv_timeout(Duration::from_secs(5)).ok()
+                })
+            });
+            started.recv_timeout(Duration::from_secs(75)).expect("the live approval was never claimed");
+            let _ = listed.send(mgr.all().iter().any(|current| Arc::ptr_eq(current, &session)));
+            writer.join().unwrap()
+        });
+        session.terminate(Duration::from_millis(300));
+        assert_eq!(observed, Some(Some(true)), "the terminal list waited for the approval write");
     }
 
     /// A step taken while a terminal is live (an approval's reminder kept) is done before

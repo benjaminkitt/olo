@@ -9568,6 +9568,21 @@ de geluidsserver is niet bereikbaar
 can't record
 opnemen lukt niet
 
+the item lists no ID it can be read by
+het item vermeldt geen ID om de bijlage te lezen
+
+another attachment has the same ID
+een andere bijlage heeft dezelfde ID
+
+the item changed while it was read
+het item is tijdens het lezen gewijzigd
+
+more came than the {} bytes the item lists
+er zijn meer dan de vermelde {} bytes ontvangen
+
+{} bytes came, and the item lists {}
+er zijn {} bytes ontvangen en het item vermeldt er {}
+
 couldn’t read its attachment “{}”: {}
 de bijlage ‘{}’ kon niet worden gelezen: {}
 
@@ -10988,6 +11003,30 @@ Aanmeldsleutelbos
 
 Login Window
 Aanmeldvenster
+
+Log Viewer
+Logboekweergave
+
+Log Level
+Niveau
+
+Info
+Info
+
+Debug
+Foutopsporing
+
+{n} lines
+one: {n} regel
+other: {n} regels
+
+{n} warnings
+one: {n} waarschuwing
+other: {n} waarschuwingen
+
+{n} errors
+one: {n} fout
+other: {n} fouten
 
 Logs
 Logs
@@ -13010,6 +13049,9 @@ Niet verhoogd: hier geen sudo
 
 Not recognised. Try again
 Niet herkend. Probeer het opnieuw
+
+Software updates and Reload Olo need an Olo session.
+Voor software-updates en het herladen van Olo hebt u een Olo-sessie nodig.
 
 Not running under olo-session.
 Draait buiten olo-session.
@@ -19887,6 +19929,9 @@ De afbeelding kon niet worden bewaard.
 The picture couldn’t be saved to attach it ({}).
 De afbeelding kon niet worden bewaard om bij te voegen ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+De pin toont de bestanden die u hebt bijgevoegd niet meer. Er is niets verzonden.
+
 The pin stays as it is, and {} can set a command again.
 De pin blijft zoals hij is, en {} kan opnieuw een opdracht instellen.
 
@@ -20904,6 +20949,9 @@ Token Manager gaf niets om te synchroniseren.
 Token Manager has this sign-in now. You can close this tab.
 Token Manager heeft deze aanmelding nu. U kunt dit tabblad sluiten.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager gebruikt nu vernieuwingstegoed voor dit account. Probeer het daarna opnieuw.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager staat uit: clients gebruiken vanaf hun volgende verzoek hun eigen aanmeldingen.
 
@@ -20918,6 +20966,9 @@ Token Manager draait op ‘{}’, met {} accounts. Klik om het te openen.
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager draait op ‘{}’. Klik om het te openen.
+
+Token Manager is stopping.
+Token Manager wordt afgesloten.
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager is niet actief. De quota verschijnen zodra de dienst start.
@@ -36386,6 +36437,39 @@ Elk paneel krijgt een sessie. SSH staat er standaard tien per verbinding toe.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Voert xdg-open, notify-send, op en klembordopdrachten hier uit.
+
+No screens.
+Geen schermen.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Werk de Olo-hulp op deze host bij om schermen live te bekijken in Olo Rex Client.
+
+Opens the screen live in Olo Rex Client.
+Toont het scherm live in Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Sluit alle programma’s op het scherm. Het gestopte scherm blijft in de lijst staan.
+
+Install puts the typing helper there first (the Rex tab’s).
+Eerst wordt de typhulp van het tabblad Rex geïnstalleerd.
+
+needs the typing helper first
+vereist eerst de typhulp
+
+Needs the typing helper first.
+Vereist eerst de typhulp.
+
+You can choose this once Agent Screens are installed.
+U kunt dit kiezen zodra Agentschermen is geïnstalleerd.
+
+Install Agent Screens above to choose this.
+Installeer hierboven Agentschermen om dit te kiezen.
+
+Agent Screens can’t run on this host.
+Agentschermen kan niet op deze host worden uitgevoerd.
+
+Keeps working with this computer off.
+Blijft werken als deze computer uitstaat.
 
 Look at Screen
 Scherm bekijken

@@ -79,11 +79,11 @@ impl RexPath {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, "/"),
         };
-        let host = percent_decode(host_enc);
+        let host = percent_decode(host_enc)?;
         if host.is_empty() {
             return None;
         }
-        let decoded_tail = percent_decode(tail);
+        let decoded_tail = percent_decode(tail)?;
         let path = normalize_remote_path(&decoded_tail);
         Some(Self { host, path, scheme })
     }
@@ -286,7 +286,7 @@ fn percent_encode_path(path: &str) -> String {
     out
 }
 
-fn percent_decode(s: &str) -> String {
+fn percent_decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -303,7 +303,8 @@ fn percent_decode(s: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    // A replacement character could name a different file on the host.
+    String::from_utf8(out).ok()
 }
 
 /// Where Olo Rex listens for Tracker's remote filesystem requests (one per
@@ -696,6 +697,16 @@ mod tests {
             "/a%20b/100%",
             "/tab\there/new\nline",
         ]);
+    }
+
+    #[test]
+    fn a_remote_address_cannot_turn_invalid_bytes_into_another_filename() {
+        for scheme in ["rex", "armada"] {
+            assert!(RexPath::parse_remote(&format!("{scheme}://dev/note%FF.txt")).is_none());
+            assert!(RexPath::parse_remote(&format!("{scheme}://dev%FF/note.txt")).is_none());
+            let literal = RexPath::parse_remote(&format!("{scheme}://dev/note%EF%BF%BD.txt")).unwrap();
+            assert_eq!(literal.file_name(), "note\u{fffd}.txt");
+        }
     }
 
     #[test]

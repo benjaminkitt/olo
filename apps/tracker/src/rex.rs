@@ -148,7 +148,7 @@ fn demo_list(rex: &RexPath, hidden: bool) -> Result<ListResult, String> {
     if hidden {
         entries.push(demo_entry(&host, &resolved, ".bashrc", false, 1_120, 86_400, 0o644));
     }
-    Ok(ListResult { host, resolved, free_bytes: Some(142 * 1024 * 1024 * 1024), entries })
+    Ok(ListResult { host, resolved, free_bytes: Some(142 * 1024 * 1024 * 1024), omitted_names: 0, entries })
 }
 
 /// Maximum raw bytes sent inline as base64 over Rex's files socket (4 MiB).
@@ -170,9 +170,10 @@ const STALE_STAGE_AGE: Duration = Duration::from_secs(3600);
 
 fn connect_with_read_timeout(read_timeout: Duration) -> Result<UnixStream, String> {
     let sock = olo_kit_base::tracker::rex_files_socket();
-    let stream = UnixStream::connect(&sock).map_err(|_| olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts.").to_owned())?;
-    let _ = stream.set_read_timeout(Some(read_timeout));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let deadline = Instant::now() + read_timeout;
+    let stream = connect_until(&sock, deadline, &AtomicBool::new(false), None).map_err(|e| e.to_string())?;
+    let left = deadline.saturating_duration_since(Instant::now());
+    stream.set_read_timeout(Some(left)).and_then(|()| stream.set_write_timeout(Some(left.min(Duration::from_secs(30))))).and_then(|()| stream.set_nonblocking(false)).map_err(|e| e.to_string())?;
     Ok(stream)
 }
 
@@ -452,86 +453,69 @@ fn call(req: Value) -> Result<Value, String> {
     call_with_timeout(req, DEFAULT_READ_TIMEOUT)
 }
 
-/// A new address or Quick Look selection can cancel even while Rex's
-/// accept queue is full. On Linux a full Unix listener returns EAGAIN
-/// without a pending connection, so wait on Stop and retry the connect.
-fn browse(req: Value, timeout: Duration, cancel: &AtomicBool, wake: Option<&CancelWake>) -> Result<Value, String> {
-    let socket = olo_kit_base::tracker::rex_files_socket();
-    let start = Instant::now();
-    let deadline = start + timeout;
-    let connect_by = (start + Duration::from_secs(30)).min(deadline);
+/// On Linux a full Unix listener returns EAGAIN without a pending
+/// connection. Wait on Stop while retrying within the request deadline.
+fn connect_until(socket: &Path, deadline: Instant, cancel: &AtomicBool, wake: Option<&CancelWake>) -> io::Result<UnixStream> {
+    let connect_by = (Instant::now() + Duration::from_secs(30)).min(deadline);
     let mut retry = Duration::from_millis(2);
-    let stream = loop {
+    loop {
         if cancel.load(Ordering::Acquire) {
-            return Err("cancelled".into());
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
         }
         if Instant::now() >= connect_by {
-            return Err(olo_kit_base::words::tr("Timed out waiting for Rex.").into());
+            return Err(io::Error::new(io::ErrorKind::TimedOut, olo_kit_base::words::tr("Timed out waiting for Rex.")));
         }
-        match olo_protocol::services::connect_now(&socket) {
-            Ok(stream) => break stream,
+        match olo_protocol::services::connect_now(socket) {
+            Ok(stream) => return Ok(stream),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 let until = (Instant::now() + retry).min(connect_by);
-                if poll_socket_or_cancel(-1, 0, CancelWatch::Active(cancel, wake), until).map_err(|e| e.to_string())? == PollOutcome::Cancelled {
-                    return Err("cancelled".into());
+                if poll_socket_or_cancel(-1, 0, CancelWatch::Active(cancel, wake), until)? == PollOutcome::Cancelled {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
                 }
                 retry = (retry * 2).min(Duration::from_millis(100));
             }
-            Err(_) => return Err(olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts.").into()),
+            Err(_) => return Err(io::Error::other(olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts."))),
         }
-    };
+    }
+}
+
+fn browse(req: Value, timeout: Duration, cancel: &AtomicBool, wake: Option<&CancelWake>) -> Result<Value, String> {
+    let deadline = Instant::now() + timeout;
+    let stream = connect_until(&olo_kit_base::tracker::rex_files_socket(), deadline, cancel, wake).map_err(|e| e.to_string())?;
     call_on_stream_cancellable_mode(stream, req, deadline.saturating_duration_since(Instant::now()), cancel, wake, true).map_err(|e| e.to_string())
 }
 
 fn entry_from_json(host: &str, parent_dir: &str, v: &Value) -> Option<Entry> {
     let name = v.get("name")?.as_str()?.to_owned();
-    let is_dir = v.get("is_dir").and_then(Value::as_bool).unwrap_or(false);
-    let is_link = v.get("is_link").and_then(Value::as_bool).unwrap_or(false);
-    let size = v.get("size").and_then(Value::as_u64).unwrap_or(0);
-    let mode = v.get("mode").and_then(Value::as_u64).unwrap_or(if is_dir { 0o755 } else { 0o644 }) as u32;
-    let mtime_secs = v.get("mtime_secs").and_then(Value::as_i64);
-    let mtime_nanos = v.get("mtime_nanos").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let modified = mtime_secs.and_then(|s| if s >= 0 { UNIX_EPOCH.checked_add(Duration::new(s as u64, mtime_nanos)) } else { UNIX_EPOCH.checked_sub(Duration::from_secs(s.unsigned_abs())) });
     let rp = if name == "/" { RexPath::new(host, "/") } else { RexPath::new(host, parent_dir).join(&name) };
-    let kind = olo_kit_base::files::kind_for_name(&name, is_dir, mode);
-    Some(Entry {
-        path: rp.to_path_buf(),
-        name,
-        is_dir,
-        is_link,
-        broken: false,
-        size: if is_dir { 0 } else { size },
-        modified,
-        mode,
-        kind,
-        app_icon: None,
-        downloading: None,
-        leads_out: None,
-        ident: None,
-        launcher: None,
-        shown: Shown::default(),
-    })
+    Some(remote_entry(rp, name, v))
 }
 
 fn entry_at_path_from_json(host: &str, full_path: &str, v: &Value) -> Option<Entry> {
     let name = v.get("name")?.as_str()?.to_owned();
+    Some(remote_entry(RexPath::new(host, full_path), name, v))
+}
+
+fn remote_entry(rp: RexPath, name: String, v: &Value) -> Entry {
     let is_dir = v.get("is_dir").and_then(Value::as_bool).unwrap_or(false);
     let is_link = v.get("is_link").and_then(Value::as_bool).unwrap_or(false);
     let size = v.get("size").and_then(Value::as_u64).unwrap_or(0);
     let mode = v.get("mode").and_then(Value::as_u64).unwrap_or(if is_dir { 0o755 } else { 0o644 }) as u32;
+    // Older helpers give the target's mode on success and the link's
+    // own mode if the host couldn't follow it.
+    let broken = is_link && v.get("broken").and_then(Value::as_bool).unwrap_or(mode & libc::S_IFMT == libc::S_IFLNK);
     let mtime_secs = v.get("mtime_secs").and_then(Value::as_i64);
     let mtime_nanos = v.get("mtime_nanos").and_then(Value::as_u64).unwrap_or(0) as u32;
     let modified = mtime_secs.and_then(|s| if s >= 0 { UNIX_EPOCH.checked_add(Duration::new(s as u64, mtime_nanos)) } else { UNIX_EPOCH.checked_sub(Duration::from_secs(s.unsigned_abs())) });
-    let rp = RexPath::new(host, full_path);
     let kind = olo_kit_base::files::kind_for_name(&name, is_dir, mode);
-    Some(Entry {
+    Entry {
         path: rp.to_path_buf(),
         name,
         is_dir,
         is_link,
-        broken: false,
-        size: if is_dir { 0 } else { size },
+        broken,
+        size: if is_dir || broken { 0 } else { size },
         modified,
         mode,
         kind,
@@ -541,7 +525,7 @@ fn entry_at_path_from_json(host: &str, full_path: &str, v: &Value) -> Option<Ent
         ident: None,
         launcher: None,
         shown: Shown::default(),
-    })
+    }
 }
 
 pub fn hosts() -> Result<Vec<HostInfo>, String> {
@@ -590,11 +574,7 @@ pub fn host_state(host: &str) -> HostState {
 }
 
 pub fn list(rex: &RexPath, hidden: bool) -> Result<ListResult, String> {
-    if demo_mode() {
-        return demo_list(rex, hidden);
-    }
-    let val = call(json!({ "op": "list", "host": rex.host, "path": rex.path, "hidden": hidden }))?;
-    parse_list_result(&val, rex)
+    list_cancellable(rex, hidden, &AtomicBool::new(false), None)
 }
 
 pub fn list_cancellable(rex: &RexPath, hidden: bool, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>) -> Result<ListResult, String> {
@@ -604,16 +584,58 @@ pub fn list_cancellable(rex: &RexPath, hidden: bool, cancel: &AtomicBool, cancel
     if demo_mode() {
         return demo_list(rex, hidden);
     }
+    let deadline = Instant::now() + DEFAULT_READ_TIMEOUT;
     let val = browse(json!({ "op": "list", "host": rex.host, "path": rex.path, "hidden": hidden }), DEFAULT_READ_TIMEOUT, cancel, cancel_wake)?;
-    parse_list_result(&val, rex)
-}
-
-fn parse_list_result(val: &Value, rex: &RexPath) -> Result<ListResult, String> {
     let host = val.get("host").and_then(Value::as_str).unwrap_or(&rex.host).to_owned();
     let resolved = val.get("resolved").and_then(Value::as_str).unwrap_or(&rex.path).to_owned();
     let free_bytes = val.get("free_bytes").and_then(Value::as_u64);
-    let entries = val.get("entries").and_then(Value::as_array).map(|arr| arr.iter().filter_map(|e| entry_from_json(&host, &resolved, e)).collect()).unwrap_or_default();
-    Ok(ListResult { host, resolved, free_bytes, entries })
+    let reported = val.get("omitted_names").and_then(Value::as_u64);
+    let mut omitted_names = reported.unwrap_or_default();
+    let mut entries = Vec::new();
+    let mut verified = std::collections::HashMap::new();
+    for row in val.get("entries").and_then(Value::as_array).into_iter().flatten() {
+        let Some(name) = row.get("name").and_then(Value::as_str).filter(|s| !matches!(*s, "" | "." | "..") && !s.contains(['/', '\0'])) else {
+            omitted_names = omitted_names.saturating_add(1);
+            continue;
+        };
+        // An old helper could give several files the same lossy name.
+        // Ask once for the literal name within the original deadline and
+        // keep only the row whose directory entry the host confirms.
+        if reported.is_none() && name.contains(char::REPLACEMENT_CHARACTER) {
+            let literal = verified.entry(name).or_insert_with(|| {
+                let path = RexPath::new(&host, &resolved).join(name);
+                let request = json!({"op":"stat", "host":host, "path":path.path});
+                let current = browse(request, deadline.saturating_duration_since(Instant::now()), cancel, cancel_wake).ok()?;
+                let found = parse_stat_result(&current, &path);
+                if !found.exists || found.host != host || found.resolved != path.path {
+                    return None;
+                }
+                current.get("entry").and_then(listed_identity)
+            });
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled".into());
+            }
+            if literal.is_none() || *literal != listed_identity(row) {
+                omitted_names = omitted_names.saturating_add(1);
+                continue;
+            }
+            *literal = None;
+        }
+        if let Some(entry) = entry_from_json(&host, &resolved, row) {
+            entries.push(entry);
+        }
+    }
+    Ok(ListResult { host, resolved, free_bytes, omitted_names, entries })
+}
+
+fn listed_identity(row: &Value) -> Option<(u64, u64)> {
+    if let (Some(dev), Some(ino)) = (row.get("lstat_dev"), row.get("lstat_ino")) {
+        return Some((dev.as_u64()?, ino.as_u64()?));
+    }
+    if row.get("is_link").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    Some((row.get("dev")?.as_u64()?, row.get("ino")?.as_u64()?))
 }
 
 pub fn stat(rex: &RexPath) -> Result<StatResult, String> {
@@ -660,6 +682,7 @@ fn demo_stat(rex: &RexPath) -> Result<StatResult, String> {
             resolved,
             exists: false,
             entry: None,
+            link_target: None,
             endpoint_id: Some("demo".into()),
             dev: None,
             ino: None,
@@ -701,6 +724,7 @@ fn demo_stat(rex: &RexPath) -> Result<StatResult, String> {
         resolved,
         exists: true,
         entry: Some(entry),
+        link_target: None,
         endpoint_id: Some("demo".into()),
         dev: None,
         ino: None,
@@ -731,6 +755,7 @@ fn parse_stat_result(val: &Value, rex: &RexPath) -> StatResult {
         resolved,
         exists,
         entry,
+        link_target: raw_entry.and_then(|v| v.get("link_target")).and_then(Value::as_str).map(str::to_owned),
         endpoint_id,
         dev: raw_entry.and_then(|v| v.get("dev")).and_then(Value::as_u64),
         ino: raw_entry.and_then(|v| v.get("ino")).and_then(Value::as_u64),
@@ -772,8 +797,15 @@ pub fn copy_remote(from: &RexPath, to: &RexPath, cancel: &AtomicBool, cancel_wak
         return Err(io::Error::other("Can’t copy directly across different hosts."));
     }
     let sock = olo_kit_base::tracker::rex_files_socket();
-    let stream = UnixStream::connect(&sock).map_err(|_| io::Error::other(olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts.")))?;
-    let val = call_on_stream_cancellable(stream, json!({ "op": "copy_remote", "host": from.host, "from": from.path, "to": to.path }), COPY_REMOTE_READ_TIMEOUT, cancel, cancel_wake)?;
+    let deadline = Instant::now() + COPY_REMOTE_READ_TIMEOUT;
+    let stream = connect_until(&sock, deadline, cancel, cancel_wake)?;
+    let val = call_on_stream_cancellable(
+        stream,
+        json!({ "op": "copy_remote", "host": from.host, "from": from.path, "to": to.path }),
+        deadline.saturating_duration_since(Instant::now()),
+        cancel,
+        cancel_wake,
+    )?;
     let host = val.get("host").and_then(Value::as_str).unwrap_or(&from.host).to_owned();
     let path = val.get("path").and_then(Value::as_str).unwrap_or(&to.path).to_owned();
     Ok(RexPath::new(host, path))
@@ -1063,7 +1095,7 @@ fn write_file_to_socket_with_progress(
         let (parent_dir, name) = split_remote_parent_and_name(&rex.path).map_err(io::Error::other)?;
         let guard = write_staged_paste(stage_dir, bytes, cancel).map_err(|e| if e.kind() == io::ErrorKind::Interrupted { e } else { io::Error::other(format!("Couldn’t stage large paste: {e}")) })?;
         let local_path_str = require_utf8_path(&guard.path, "staged paste")?;
-        let stream = UnixStream::connect(sock).map_err(|_| io::Error::other("Rex isn’t running. Open Rex to transfer files with remote hosts."))?;
+        let stream = connect_until(sock, Instant::now() + STREAM_IDLE_TIMEOUT, cancel, cancel_wake)?;
         let req = json!({
             "op": "upload",
             "host": rex.host,
@@ -1079,8 +1111,8 @@ fn write_file_to_socket_with_progress(
         return Ok(RexPath::new(host, path));
     }
     // 15 s slack over Rex's server upload deadline (120 s + 1 s per 20 KiB).
-    let deadline = Duration::from_secs(135 + bytes.len() as u64 / 20_000);
-    let stream = UnixStream::connect(sock).map_err(|_| io::Error::other(olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts.")))?;
+    let deadline = Instant::now() + Duration::from_secs(135 + bytes.len() as u64 / 20_000);
+    let stream = connect_until(sock, deadline, cancel, cancel_wake)?;
     let val = call_on_stream_cancellable(
         stream,
         json!({
@@ -1090,7 +1122,7 @@ fn write_file_to_socket_with_progress(
             "unique": unique,
             "base64": encode_base64(bytes),
         }),
-        deadline,
+        deadline.saturating_duration_since(Instant::now()),
         cancel,
         cancel_wake,
     )?;
@@ -1167,7 +1199,7 @@ fn parse_upload_result(val: &Value, default_host: &str) -> io::Result<UploadResu
 
 fn stream_transfer(req: Value, progress: &Progress, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>) -> io::Result<Value> {
     let sock = olo_kit_base::tracker::rex_files_socket();
-    let stream = UnixStream::connect(&sock).map_err(|_| io::Error::other("Rex isn’t running. Open Rex to transfer files with remote hosts."))?;
+    let stream = connect_until(&sock, Instant::now() + STREAM_IDLE_TIMEOUT, cancel, cancel_wake)?;
     stream_transfer_on(stream, req, progress, cancel, cancel_wake, STREAM_IDLE_TIMEOUT)
 }
 
@@ -1306,14 +1338,20 @@ mod tests {
         let wake = CancelWake::new();
         let (sent, done) = mpsc::channel();
         std::thread::scope(|scope| {
-            for op in ["stat", "list", "preview"] {
-                let (cancel, wake, sent) = (&cancel, &wake, sent.clone());
+            let operations = ["stat", "list", "preview", "copy", "paste", "download"];
+            for op in operations {
+                let (cancel, wake, sent, socket) = (&cancel, &wake, sent.clone(), &socket);
                 scope.spawn(move || {
                     let path = RexPath::new("dev", "/Photos");
+                    let dest = socket.parent().unwrap();
+                    let progress = Progress::default();
                     let result = match op {
                         "stat" => stat_cancellable(&path, cancel, Some(wake)).map(|_| ()),
                         "list" => list_cancellable(&path, false, cancel, Some(wake)).map(|_| ()),
-                        _ => read_to_cache_cancellable(&path, cancel, Some(wake)).map(|_| ()),
+                        "preview" => read_to_cache_cancellable(&path, cancel, Some(wake)).map(|_| ()),
+                        "copy" => copy_remote(&path, &RexPath::new("dev", "/Backup"), cancel, Some(wake)).map(|_| ()).map_err(|e| e.to_string()),
+                        "paste" => write_file_to_socket_with_progress(socket, dest, &path, true, b"note", &progress, cancel, Some(wake)).map(|_| ()).map_err(|e| e.to_string()),
+                        _ => download_checked(&path, dest, "Photos", true, &progress, cancel, Some(wake)).map(|_| ()).map_err(|e| e.to_string()),
                     };
                     let _ = sent.send((op, result));
                 });
@@ -1322,7 +1360,7 @@ mod tests {
             let pending = done.recv_timeout(Duration::from_millis(50));
             cancel.store(true, Ordering::Release);
             wake.wake();
-            let answers = (0..3).map(|_| done.recv_timeout(Duration::from_secs(2))).collect::<Result<Vec<_>, _>>();
+            let answers = operations.iter().map(|_| done.recv_timeout(Duration::from_secs(2))).collect::<Result<Vec<_>, _>>();
             drop(listener);
             assert_eq!(pending, Err(mpsc::RecvTimeoutError::Timeout));
             for (op, answer) in answers.expect("Stop was stuck waiting for a connection") {
@@ -1620,6 +1658,7 @@ mod tests {
                 launcher: None,
                 shown: Shown::default(),
             }),
+            link_target: None,
             endpoint_id: ep.map(str::to_owned),
             dev: Some(10),
             ino: Some(200),

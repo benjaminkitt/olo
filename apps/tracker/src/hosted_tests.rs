@@ -55,6 +55,127 @@ fn answer(listener: &std::os::unix::net::UnixListener, reply: serde_json::Value)
 }
 
 #[test]
+fn a_rex_listing_keeps_the_real_replacement_character_and_counts_unreadable_names() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let real = json!({"name":"note\u{fffd}.txt", "size":13, "lstat_dev":1, "lstat_ino":10});
+    let alias = json!({"name":"note\u{fffd}.txt", "size":5, "lstat_dev":1, "lstat_ino":11});
+    let plain = json!({"name":"plain.txt", "size":4});
+    for old in [true, false] {
+        let window = olo_kit::open_window(WindowOptions::new("Docs", 720., 480.), |cx| FolderWin::new(1, fs::RexPath::new("Build", "/docs").to_path_buf(), ViewMode::List, false, cx));
+        let reply = if old { json!({"ok":true, "entries":[alias, real, plain]}) } else { json!({"ok":true, "omitted_names":1, "entries":[real, plain]}) };
+        assert!(pending(&listener, 10000));
+        assert_eq!(answer(&listener, reply)["op"], "list");
+        let until = std::time::Instant::now() + lint::DRAWN_GUARD;
+        let mut rows = loop {
+            if pending(&listener, 10) {
+                let check = answer(&listener, json!({"ok":true,"exists":true,"entry":real}));
+                assert!(old && check["op"] == "stat", "{check}");
+                assert_eq!(check["path"], "/docs/note\u{fffd}.txt");
+            }
+            if let Some(rows) =
+                lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| (!view.loading).then(|| view.entries.iter().map(|e| (e.name.clone(), e.size)).collect::<Vec<_>>())).unwrap())
+            {
+                break rows;
+            }
+            assert!(std::time::Instant::now() < until, "waiting for the remote folder");
+        };
+        rows.sort();
+        assert_eq!(rows, [("note\u{fffd}.txt".to_owned(), 13), ("plain.txt".to_owned(), 4)]);
+        assert!(lint::nodes(&window).iter().any(|node| node.name.as_ref().is_some_and(|s| s.contains("1 file couldn’t be read."))));
+        window.close();
+    }
+}
+
+#[test]
+fn a_broken_rex_link_shows_its_status_and_checks_the_host_again_on_open() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let listing = std::thread::spawn(|| fs::list(std::path::Path::new("rex://Build/docs"), false));
+    let broken = json!({"name": "lost.txt", "is_link": true, "mode": 0o120777, "size": 12, "broken": true, "link_target": "/other/report.txt"});
+    let old = json!({"name": "old.txt", "is_link": true, "mode": 0o120777, "size": 9});
+    let good = json!({"name": "back.txt", "is_link": true, "mode": 0o100644, "size": 40});
+    assert!(pending(&listener, 10000));
+    let request = answer(&listener, json!({"ok": true, "entries": [broken, old, good]}));
+    assert_eq!(request["op"], "list");
+    let entries = listing.join().unwrap().unwrap();
+    assert_eq!(entries.len(), 3);
+    for entry in &entries[..2] {
+        assert_eq!(entry.kind_text(), "Broken Link");
+        assert_eq!(entry.size_text(), "—");
+    }
+    assert!(!entries[2].broken);
+
+    for (mut entry, current) in entries.into_iter().zip([broken, old, good]) {
+        // A target can disappear or return after the folder was listed.
+        entry.broken = !entry.broken;
+        let path = entry.path.clone();
+        let read = std::thread::spawn(move || fs::reachable(vec![entry]));
+        assert!(pending(&listener, 10000), "checking {path:?}");
+        let request = answer(&listener, json!({"ok": true, "exists": true, "entry": current}));
+        assert_eq!(request["op"], "stat");
+        assert_eq!(request["host"], "Build");
+        let (fine, unopened) = read.join().unwrap();
+        if path.ends_with("back.txt") {
+            assert_eq!(fine.len(), 1);
+            assert!(!fine[0].broken && unopened.is_empty());
+        } else {
+            assert!(fine.is_empty());
+            let alert = fs::cannot_open_text(&unopened).unwrap();
+            assert!(alert.contains(path.to_str().unwrap()), "{alert}");
+            if path.ends_with("lost.txt") {
+                assert!(alert.contains("rex://Build/other") && alert.contains("report.txt"), "{alert}");
+            } else {
+                assert!(alert.contains("can’t be reached"), "{alert}");
+            }
+        }
+    }
+}
+
+#[test]
+fn opening_a_directory_link_after_its_target_is_gone_keeps_the_original_folder() {
+    if !in_private_home() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    olo_folder_view::set_holder(holder::Tracker { hosted: false });
+    let target = fs::home().join("Project");
+    std::fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, fs::home().join("Shortcut")).unwrap();
+    let window = olo_kit::open_window(WindowOptions::new("Home", 720., 480.), |cx| FolderWin::new(1, fs::home(), ViewMode::List, false, cx));
+    lint::until_drawn(&window, "the directory link", |view, _| view.entries.iter().any(|e| e.is_link && e.is_dir));
+    std::fs::remove_dir(&target).unwrap();
+    let folder = lint::drawn(&window, |cx| {
+        cx.update_main_view(|view: &mut FolderWin, cx| {
+            let item = view.entries.iter().find(|e| e.is_link).unwrap().clone();
+            view.open(&item, cx);
+            view.location()
+        })
+        .unwrap()
+    });
+    assert_eq!(folder, fs::home());
+    let until = std::time::Instant::now() + lint::DRAWN_GUARD;
+    loop {
+        let alerts = olo_kit::ask_windows_with(until.saturating_duration_since(std::time::Instant::now()), |cx, to| {
+            cx.flush_then(move |cx| {
+                let tree = olo_kit::agent::tree(cx);
+                if tree.nodes.iter().any(|node| node.name.as_ref().is_some_and(|s| s.contains("can’t be opened"))) {
+                    let _ = to.send(());
+                    cx.close_window();
+                }
+            });
+        });
+        if !alerts.is_empty() {
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "the missing target had no warning");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    window.close();
+}
+
+#[test]
 fn the_rex_browser_keeps_hosts_with_the_same_label_distinct() {
     let Some(listener) = private_rex() else { return };
     let listing = std::thread::spawn(|| fs::list(std::path::Path::new("rex://"), false));

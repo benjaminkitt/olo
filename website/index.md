@@ -156,8 +156,8 @@ outlines). Colour schemes use Classic's icons.
 On a stock Fedora 44 or 45 Workstation (x86_64):
 
 ```sh
-curl -LO https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64
-chmod +x olo-installer-x86_64 && ./olo-installer-x86_64
+curl -fLO https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64 &&
+    chmod +x olo-installer-x86_64 && ./olo-installer-x86_64
 ```
 
 Or download the Installer itself:

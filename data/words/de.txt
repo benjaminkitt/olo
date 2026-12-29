@@ -9568,6 +9568,21 @@ der Soundserver ist nicht erreichbar
 can't record
 Aufnahme nicht möglich
 
+the item lists no ID it can be read by
+im Eintrag fehlt die ID zum Lesen des Anhangs
+
+another attachment has the same ID
+ein anderer Anhang hat dieselbe ID
+
+the item changed while it was read
+der Eintrag wurde beim Lesen geändert
+
+more came than the {} bytes the item lists
+es kamen mehr als die im Eintrag angegebenen {} Byte an
+
+{} bytes came, and the item lists {}
+{} Byte sind angekommen, im Eintrag stehen {}
+
 couldn’t read its attachment “{}”: {}
 sein Anhang „{}“ konnte nicht gelesen werden: {}
 
@@ -10988,6 +11003,30 @@ Anmelde-Schlüsselbund
 
 Login Window
 Anmeldefenster
+
+Log Viewer
+Protokollanzeige
+
+Log Level
+Stufe
+
+Info
+Info
+
+Debug
+Debug
+
+{n} lines
+one: {n} Zeile
+other: {n} Zeilen
+
+{n} warnings
+one: {n} Warnung
+other: {n} Warnungen
+
+{n} errors
+one: {n} Fehler
+other: {n} Fehler
 
 Logs
 Logs
@@ -13010,6 +13049,9 @@ Nicht angehoben: hier kein sudo
 
 Not recognised. Try again
 Nicht erkannt. Versuchen Sie es erneut
+
+Software updates and Reload Olo need an Olo session.
+Für Softwareupdates und „Olo neu laden“ brauchen Sie eine Olo-Sitzung.
 
 Not running under olo-session.
 Läuft nicht unter olo-session.
@@ -19887,6 +19929,9 @@ Das Bild konnte nicht gesichert werden.
 The picture couldn’t be saved to attach it ({}).
 Das Bild konnte nicht gesichert werden, um es anzuhängen ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+Der Pin zeigt Ihre angehängten Dateien nicht mehr an. Es wurde nichts gesendet.
+
 The pin stays as it is, and {} can set a command again.
 Der Pin bleibt, wie er ist, und {} kann wieder einen Befehl festlegen.
 
@@ -20904,6 +20949,9 @@ Token Manager hat nichts zum Synchronisieren übergeben.
 Token Manager has this sign-in now. You can close this tab.
 Token Manager hat diese Anmeldung jetzt. Sie können diesen Tab schließen.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager löst gerade ein Rücksetz-Guthaben für dieses Konto ein. Versuchen Sie es danach erneut.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager ist aus: Clients nutzen ab ihrer nächsten Anfrage ihre eigenen Anmeldungen.
 
@@ -20918,6 +20966,9 @@ Token Manager läuft auf „{}“ mit {} Konten. Klicken Sie hier, um ihn zu öf
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager läuft auf „{}“. Klicken Sie hier, um ihn zu öffnen.
+
+Token Manager is stopping.
+Token Manager wird beendet.
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager läuft nicht: Seine Kontingente erscheinen, sobald er läuft.
@@ -36386,6 +36437,39 @@ Jeder Bereich erhält eine Sitzung. SSH erlaubt normalerweise zehn pro Verbindun
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Führt xdg-open, notify-send, op und Befehle für die Zwischenablage hier aus.
+
+No screens.
+Keine Bildschirme.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Aktualisieren Sie das Olo-Hilfsprogramm auf diesem Host, um Bildschirme live in Olo Rex Client zu sehen.
+
+Opens the screen live in Olo Rex Client.
+Zeigt den Bildschirm live in Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Beendet alle Programme auf dem Bildschirm. Der gestoppte Bildschirm bleibt in der Liste.
+
+Install puts the typing helper there first (the Rex tab’s).
+Die Installation richtet zuerst die Tipphilfe aus dem Tab „Rex“ ein.
+
+needs the typing helper first
+benötigt zuerst die Tipphilfe
+
+Needs the typing helper first.
+Benötigt zuerst die Tipphilfe.
+
+You can choose this once Agent Screens are installed.
+Nach der Installation von Agenten-Bildschirmen können Sie das auswählen.
+
+Install Agent Screens above to choose this.
+Installieren Sie oben Agenten-Bildschirme, um das auszuwählen.
+
+Agent Screens can’t run on this host.
+Agenten-Bildschirme können auf diesem Host nicht laufen.
+
+Keeps working with this computer off.
+Läuft auch bei ausgeschaltetem Computer weiter.
 
 Look at Screen
 Bildschirm ansehen

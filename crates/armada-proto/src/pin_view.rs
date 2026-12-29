@@ -601,27 +601,53 @@ impl AttachBlock {
     }
 }
 
-/// The `attach` blocks of a view, in its order, as the app draws them: in its columns and
-/// rows ([`DEEPEST`], [`MOST_BLOCKS`]), never in a grid's row (a row's press is about its
-/// row, and carries no files).
+/// Attachments a view can show without any data bindings.
 pub fn attach_blocks(view: &Value) -> Vec<AttachBlock> {
-    fn walk(block: &Value, depth: usize, count: &mut usize, out: &mut Vec<AttachBlock>) {
-        *count += 1;
-        if depth > DEEPEST || *count > MOST_BLOCKS {
-            return;
-        }
-        if let Some(attach) = AttachBlock::of(block) {
+    attachments(view, None)
+}
+
+/// Attachment controls a pin can show. Rows in the data take up room
+/// in a grid but never supply attachment IDs or limits.
+pub fn pin_attach_blocks(pin: &crate::PinInfo) -> Vec<AttachBlock> {
+    attachments(&pin.view, Some(&pin.data))
+}
+
+fn attachments(view: &Value, data: Option<&Value>) -> Vec<AttachBlock> {
+    let mut out = Vec::new();
+    controls::possible(view, data, &mut |block, _, _, grid| {
+        if !grid && let Some(attach) = AttachBlock::of(block) {
             out.push(attach);
         }
-        if matches!(kind_of(block), "column" | "row" | "section") {
-            for child in block.get("children").and_then(Value::as_array).into_iter().flatten() {
-                walk(child, depth + 1, count, out);
-            }
-        }
-    }
-    let (mut count, mut out) = (0, Vec::new());
-    walk(view, 0, &mut count, &mut out);
+    });
     out
+}
+
+/// The values in one answer share a JSON object. Selects can present
+/// different options for one choice, and checkboxes can share a flag.
+/// Text fields need distinct IDs. A grid press supplies `row` itself.
+pub fn answer_ids_wrong(pin: &crate::PinInfo) -> Option<String> {
+    let mut kinds = std::collections::HashMap::new();
+    let mut error = None;
+    controls::possible(&pin.view, Some(&pin.data), &mut |block, _, _, _| {
+        let kind = match kind_of(block) {
+            "field" => "field",
+            "select" => "select",
+            "checkbox" => "checkbox",
+            _ => return,
+        };
+        if error.is_some() {
+            return;
+        }
+        let id = block.get("id").and_then(Value::as_str).unwrap_or(kind);
+        if id == "row" {
+            error = Some("A grid button sends its row as “row”. Give the control another id.".into());
+        } else if let Some(before) = kinds.insert(id.to_owned(), kind)
+            && (before != kind || kind == "field")
+        {
+            error = Some(format!("Two controls would send “{}”. Give each a different id.", shown(id, 64, false).0));
+        }
+    });
+    error
 }
 
 /// Why a view can't be set, in words, where its `attach` blocks are named wrong: an id
@@ -669,6 +695,11 @@ pub fn button_action(block: &Value, data: Option<&Value>) -> String {
 /// the same container. Without such a group only this pin's own default
 /// counts. A grid button would answer a particular row on the user's behalf.
 pub fn field_actions(pin: &crate::PinInfo) -> std::collections::BTreeMap<String, Option<String>> {
+    field_actions_drawn(pin, &|_, _| true, &|_| None, &|_| true)
+}
+
+/// Resolve Enter using this window's folds, row receipts and grid layout.
+pub fn field_actions_drawn(pin: &crate::PinInfo, folded: links::Folded, pressed: controls::RowPress, grids: controls::GridFolds) -> std::collections::BTreeMap<String, Option<String>> {
     fn children(block: &Value) -> &[Value] {
         block.get("children").and_then(Value::as_array).map_or(&[], Vec::as_slice)
     }
@@ -688,68 +719,34 @@ pub fn field_actions(pin: &crate::PinInfo) -> std::collections::BTreeMap<String,
         items.next().is_none().then_some(first)
     }
 
-    #[derive(Default)]
-    struct Form {
-        buttons: std::collections::HashMap<String, usize>,
-        defaults: Vec<String>,
-        fields: Vec<(String, Option<String>, bool)>,
-        count: usize,
-    }
-    impl Form {
-        fn visit(&mut self, block: &Value, after: &[Value], data: Option<&Value>, depth: usize, grid: bool) {
-            if depth > DEEPEST || self.count >= MOST_BLOCKS {
-                return;
+    let mut buttons = std::collections::HashMap::<String, usize>::new();
+    let mut defaults = Vec::new();
+    let mut fields = Vec::new();
+    controls::walk(&pin.view, Some(&pin.data), folded, pressed, grids, &mut |block, after, data, grid| match kind_of(block) {
+        "button" if !grid => {
+            let action = button_action(block, data);
+            if prop_flag(block, "default") {
+                defaults.push(action.clone());
             }
-            self.count += 1;
-            match kind_of(block) {
-                "column" | "row" | "section" => {
-                    let blocks = children(block);
-                    for (i, child) in blocks.iter().enumerate() {
-                        self.visit(child, &blocks[i + 1..], data, depth + 1, grid);
-                    }
-                }
-                "button" if !grid => {
-                    let action = button_action(block, data);
-                    if prop_flag(block, "default") {
-                        self.defaults.push(action.clone());
-                    }
-                    *self.buttons.entry(action).or_default() += 1;
-                }
-                "field" => {
-                    let id = block.get("id").and_then(Value::as_str).unwrap_or("field");
-                    let buttons = group(after);
-                    let chosen = match buttons {
-                        [button] => Some(button),
-                        many => unique(many.iter().filter(|b| prop_flag(b, "default"))),
-                    };
-                    self.fields.push((id.to_owned(), chosen.filter(|_| !grid).map(|b| button_action(b, data)), !grid && buttons.is_empty()));
-                }
-                "grid" => {
-                    let Value::Array(rows) = prop(block, data, "rows") else { return };
-                    let across = block.get("columns").and_then(Value::as_array).map_or(0, |c| c.len().min(GRID_COLUMNS));
-                    for row in rows.iter().take(GRID_ROWS) {
-                        let cells = row.get("cells").unwrap_or(row);
-                        for cell in cells.as_array().into_iter().flatten().take(across) {
-                            let blocks = cell.as_array().map_or(std::slice::from_ref(cell), Vec::as_slice);
-                            for block in blocks.iter().take(CELL_BLOCKS) {
-                                self.visit(block, &[], None, depth + 1, true);
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
+            *buttons.entry(action).or_default() += 1;
         }
-    }
-
-    let mut form = Form::default();
-    form.visit(&pin.view, &[], Some(&pin.data), 0, false);
-    let default = unique(form.defaults.into_iter());
+        "field" => {
+            let id = block.get("id").and_then(Value::as_str).unwrap_or("field");
+            let following = group(after);
+            let chosen = match following {
+                [button] => Some(button),
+                many => unique(many.iter().filter(|b| prop_flag(b, "default"))),
+            };
+            fields.push((id.to_owned(), chosen.filter(|_| !grid).map(|b| button_action(b, data)), !grid && following.is_empty()));
+        }
+        _ => {}
+    });
+    let default = unique(defaults.into_iter());
     let mut actions = std::collections::BTreeMap::new();
-    for (id, button, use_default) in form.fields {
+    for (id, button, use_default) in fields {
         // A repeated id or action cannot identify a single drawn control.
         let action = if use_default { default.clone() } else { button };
-        actions.entry(id).and_modify(|a| *a = None).or_insert_with(|| action.filter(|a| form.buttons.get(a) == Some(&1)));
+        actions.entry(id).and_modify(|a| *a = None).or_insert_with(|| action.filter(|a| buttons.get(a) == Some(&1)));
     }
     actions
 }
@@ -1031,5 +1028,13 @@ mod tests {
         ]});
         let read: Vec<(String, usize, bool)> = attach_blocks(&view).into_iter().map(|a| (a.id, a.most, a.pictures)).collect();
         assert_eq!(read, [("attach".into(), 1, false), ("logs".into(), crate::files::MESSAGE_FILES_MAX, true), ("more".into(), 1, false), ("in-section".into(), 1, false)]);
+
+        let attach = json!({"type":"attach", "id":"photo"});
+        let mut children = vec![json!({"type":"divider"}); MOST_BLOCKS - 3];
+        children.push(json!({"type":"grid", "columns":["Site"], "rows":[[{"type":"text","text":"Canary"}]]}));
+        children.push(attach.clone());
+        assert!(attach_blocks(&json!({"type":"column", "children": children})).is_empty(), "a picture could be sent to block 401");
+        let section = json!({"type":"section", "id":"details", "children": vec![json!({"type":"divider"}); MOST_BLOCKS]});
+        assert_eq!(attach_blocks(&json!({"type":"column","children":[section, attach]})).len(), 1, "folding the section reveals the attachment");
     }
 }

@@ -9688,6 +9688,21 @@ can't reach the sound server
 can't record
 запись невозможна
 
+the item lists no ID it can be read by
+в записи нет идентификатора для чтения вложения
+
+another attachment has the same ID
+у другого вложения тот же идентификатор
+
+the item changed while it was read
+запись изменилась во время чтения
+
+more came than the {} bytes the item lists
+получено больше указанных в записи {} байт
+
+{} bytes came, and the item lists {}
+получено {} байт вместо указанных в записи {}
+
 couldn’t read its attachment “{}”: {}
 не удалось прочитать вложение «{}»: {}
 
@@ -11148,6 +11163,36 @@ Login Keyring
 
 Login Window
 Окно входа
+
+Log Viewer
+Просмотр журналов
+
+Log Level
+Уровень
+
+Info
+Информация
+
+Debug
+Отладка
+
+{n} lines
+one: {n} строка
+few: {n} строки
+many: {n} строк
+other: {n} строки
+
+{n} warnings
+one: {n} предупреждение
+few: {n} предупреждения
+many: {n} предупреждений
+other: {n} предупреждения
+
+{n} errors
+one: {n} ошибка
+few: {n} ошибки
+many: {n} ошибок
+other: {n} ошибки
 
 Logs
 Logs
@@ -13170,6 +13215,9 @@ Not raised: no sudo here
 
 Not recognised. Try again
 Не распознано. Попробуйте снова
+
+Software updates and Reload Olo need an Olo session.
+Чтобы обновить ПО или перезапустить Olo, войдите в сеанс Olo.
 
 Not running under olo-session.
 Запущено вне olo-session.
@@ -20083,6 +20131,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 Не удалось сохранить изображение, чтобы прикрепить его ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+В пине больше не видны прикреплённые вами файлы. Ничего не отправлено.
+
 The pin stays as it is, and {} can set a command again.
 Пин остаётся как есть, и {} может снова задать команду.
 
@@ -21124,6 +21175,9 @@ Token Manager не передал ничего для синхронизации
 Token Manager has this sign-in now. You can close this tab.
 Теперь этот вход есть у Token Manager. Вкладку можно закрыть.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager запрашивает кредит сброса для этого аккаунта. Повторите попытку после завершения запроса.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager выключен: клиенты используют собственные входы со следующего запроса.
 
@@ -21138,6 +21192,9 @@ Token Manager работает на «{}», учётных записей: {}. �
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager работает на «{}». Нажмите, чтобы открыть его.
+
+Token Manager is stopping.
+Token Manager завершает работу.
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager не запущен. Квоты появятся после его запуска.
@@ -37068,6 +37125,39 @@ Lets each pane have its own session; SSH’s default is ten per connection.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Выполняет здесь xdg-open, notify-send, op и команды буфера обмена.
+
+No screens.
+Нет экранов.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Чтобы видеть экраны в реальном времени в Olo Rex Client, обновите помощник Olo на этом хосте.
+
+Opens the screen live in Olo Rex Client.
+Показывает экран в реальном времени в Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Завершает все программы на экране. Остановленный экран остаётся в списке.
+
+Install puts the typing helper there first (the Rex tab’s).
+Сначала установится помощник ввода со вкладки Rex.
+
+needs the typing helper first
+сначала нужен помощник ввода
+
+Needs the typing helper first.
+Сначала нужен помощник ввода.
+
+You can choose this once Agent Screens are installed.
+Этот вариант доступен после установки экранов агентов.
+
+Install Agent Screens above to choose this.
+Чтобы выбрать этот вариант, установите экраны агентов выше.
+
+Agent Screens can’t run on this host.
+Экраны агентов не могут работать на этом хосте.
+
+Keeps working with this computer off.
+Продолжает работать при выключенном компьютере.
 
 Look at Screen
 Показать экран

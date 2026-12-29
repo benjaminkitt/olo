@@ -1741,7 +1741,8 @@ impl Db {
     }
 
     /// Record a reminder only while the same approval and live PTY still stand.
-    /// The database writer and PTY registry stay held until the event is appended.
+    /// The database writer and that terminal's exit lock stay held
+    /// until the event is appended. Other terminals remain available.
     pub(super) fn append_approval_reraise(
         &self,
         ptys: &olo_armada_pty::PtyManager,

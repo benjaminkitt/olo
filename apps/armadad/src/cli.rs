@@ -2708,6 +2708,8 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 Some("attention") => Ok(Request::PinAttention {
                     tree_id: tree_id()?,
                     name: name()?,
+                    expected_created_at: None,
+                    expected_ask_id: None,
                     why: match a(4).ok_or("missing WHY (why the person should look now, in a line), or off")? {
                         "off" => None,
                         why => Some(why.to_owned()),

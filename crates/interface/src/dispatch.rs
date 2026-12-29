@@ -182,6 +182,26 @@ impl WindowCore {
         path
     }
 
+    /// A group such as one of several independent forms on a page can
+    /// keep Return with its own controls.
+    pub(crate) fn local_return(&self, id: NodeId) -> bool {
+        let mut at = Some(id);
+        while let Some(node) = at.and_then(|id| self.nodes.get(id)) {
+            if node.inter.as_ref().is_some_and(|i| i.return_to_focused_control) {
+                return true;
+            }
+            at = node.parent;
+        }
+        false
+    }
+
+    pub(crate) fn window_default_button(&self) -> Option<NodeId> {
+        self.window_listeners
+            .iter()
+            .copied()
+            .find(|id| self.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.is_attached(*id) && !self.local_return(*id))
+    }
+
     /// The path from the window's root down to a node.
     fn path_to(&self, id: NodeId) -> SmallVec<[NodeId; 16]> {
         let mut path: SmallVec<[NodeId; 16]> = SmallVec::new();
@@ -917,23 +937,19 @@ impl WindowCx<'_> {
                 return;
             }
         }
-        // Tab moves the keyboard on; Return clicks the window's default
-        // button.
+        // Tab moves the keyboard on. A group can keep Return local.
         let key = event.keystroke.key.as_str();
         let plain = !event.keystroke.modifiers.control && !event.keystroke.modifiers.alt && !event.keystroke.modifiers.platform;
         if key == "tab" && plain {
             self.focus_next(event.keystroke.modifiers.shift);
             return;
         } else if key == "enter" && !event.keystroke.modifiers.modified() {
-            let default = self
-                .core
-                .window_listeners
-                .iter()
-                .copied()
-                .find(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.core.is_attached(*id));
-            if let Some(default) = default {
+            if let Some(focused) = self.core.focus.filter(|id| self.core.local_return(*id)) {
+                if !event.is_held && self.core.is_shown(focused) {
+                    self.keyboard_click(focused, KeyboardButton::Enter);
+                }
+            } else if let Some(default) = self.core.window_default_button() {
                 self.keyboard_click(default, KeyboardButton::Enter);
-                return;
             }
         }
     }

@@ -9508,6 +9508,21 @@ can't reach the sound server
 can't record
 録音できません
 
+the item lists no ID it can be read by
+添付ファイルの読み取りに必要な ID が項目にありません
+
+another attachment has the same ID
+別の添付ファイルと ID が重複しています
+
+the item changed while it was read
+読み取り中に項目が変更されました
+
+more came than the {} bytes the item lists
+項目に記載された {} バイトを超えるデータを受信しました
+
+{} bytes came, and the item lists {}
+受信したデータは {} バイトですが、項目には {} バイトと記載されています
+
 couldn’t read its attachment “{}”: {}
 添付項目「{}」を読めませんでした：{}
 
@@ -10908,6 +10923,27 @@ Login Keyring
 
 Login Window
 ログインウィンドウ
+
+Log Viewer
+ログビューア
+
+Log Level
+レベル
+
+Info
+情報
+
+Debug
+デバッグ
+
+{n} lines
+other: {n} 行
+
+{n} warnings
+other: 警告 {n} 件
+
+{n} errors
+other: エラー {n} 件
 
 Logs
 Logs
@@ -12930,6 +12966,9 @@ Not raised: no sudo here
 
 Not recognised. Try again
 認識できません。もう一度お試しください
+
+Software updates and Reload Olo need an Olo session.
+ソフトウェアの更新と Olo の再読み込みには、Olo セッションが必要です。
 
 Not running under olo-session.
 olo-sessionの外で実行しています。
@@ -19789,6 +19828,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 添付するための画像を保存できませんでした（{}）。
 
+The pin no longer shows the files you attached. Nothing was sent.
+添付したファイルがピンに表示されなくなりました。何も送信されていません。
+
 The pin stays as it is, and {} can set a command again.
 ピンはそのまま残り、{}はもう一度コマンドを設定できます。
 
@@ -20794,6 +20836,9 @@ Token Managerから同期するものが渡されませんでした。
 Token Manager has this sign-in now. You can close this tab.
 Token Managerがこのサインインを受け取りました。このタブは閉じてかまいません。
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Managerがこのアカウントのリセット用クレジットを申請しています。完了してからもう一度お試しください。
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Managerはオフです。クライアントは次のリクエストから自身のサインインを使います。
 
@@ -20808,6 +20853,9 @@ Token Manager is running on “{}”, with {} accounts. Click to open it.
 
 Token Manager is running on “{}”. Click to open it.
 「{}」でToken Managerが動作中です。クリックして開きます。
+
+Token Manager is stopping.
+Token Managerを終了しています。
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager は停止しています。起動すると利用枠が表示されます。
@@ -36045,6 +36093,39 @@ Lets each pane have its own session; SSH’s default is ten per connection.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 xdg-open、notify-send、op、クリップボードのコマンドをここで実行します。
+
+No screens.
+画面はありません。
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Olo Rex Client で画面をライブ表示するには、このホストの Olo ヘルパーを更新してください。
+
+Opens the screen live in Olo Rex Client.
+Olo Rex Client で画面をライブ表示します。
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+画面上のすべてのプログラムを終了します。停止した画面はリストに残ります。
+
+Install puts the typing helper there first (the Rex tab’s).
+最初に「Rex」タブの入力ヘルパーをインストールします。
+
+needs the typing helper first
+先に入力ヘルパーが必要です
+
+Needs the typing helper first.
+先に入力ヘルパーが必要です。
+
+You can choose this once Agent Screens are installed.
+エージェント画面のインストール後に選択できます。
+
+Install Agent Screens above to choose this.
+選択するには、上でエージェント画面をインストールしてください。
+
+Agent Screens can’t run on this host.
+このホストではエージェント画面を実行できません。
+
+Keeps working with this computer off.
+このコンピュータがオフでも動作します。
 
 Look at Screen
 画面を見る

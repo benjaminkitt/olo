@@ -112,9 +112,9 @@
 #     be "<unknown>" (plain strip left every frame unknown, v2026.12.10.2).
 #  6. Names it vYYYY.MM.DD, "Olo YYYY.MM.DD"; a second one on a day
 #     vYYYY.MM.DD.2, "Olo YYYY.MM.DD (update 2)", and so on.
-#  7. Publishes it at HEAD's full hash with the five files, as the
+#  7. Publishes it at HEAD's full hash with the checked files, as the
 #     latest; a file that didn't go up is sent again (three tries).
-#  8. Checks GitHub has each file whole (its size).
+#  8. Checks the tag's commit and each uploaded file's size and SHA-256.
 #  9. Keeps the latest release and the two before it on GitHub and
 #     deletes the older ones (tools/release-prune.sh; Ben, 2026-11-26:
 #     "for the releases in github let's just keep latest + 2 previous
@@ -590,7 +590,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade)
+TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/dev/release-artifacts)
 # (Untracked ones too: a tool here that the commit lacks isn't the commit's.)
 changed=$( { git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" && git -C "$REPO" ls-files --others --exclude-standard -- "${TOOLS[@]}"; } 2>> "$LOG" | tr '\n' ' ') \
     || fail "the release's tools here couldn't be compared with the commit's (see $LOG)"
@@ -620,6 +620,7 @@ if [ "$image_same" = 0 ]; then
     say "dry run: the image is built from tools/release-image and tools/image-pins as they are here, not as the commit has them"
 fi
 cp "$REPO/tools/dev/test-budget" "$WORK/test-budget"
+cp "$REPO/tools/dev/release-artifacts" "$IMAGE_DIR/release-artifacts" || fail "couldn't copy the artifact checker"
 # Choose VERSION and TAG before building so release binaries carry the exact
 # release tag (`OLO_RELEASE_TAG`) and archive version (`OLO_RELEASE_VERSION`)
 # that will be published, while dev builds leave both unset.
@@ -1144,19 +1145,22 @@ fi
 step "3. the files"
 rm -rf "$WORK/target/dist"
 IN="tools/release.sh target/dist" in_image -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" >> "$LOG" 2>&1 || fail "tools/release.sh failed (see $LOG)"
+DIST="$WORK/target/dist"
+ARCHIVE="$DIST/olo-$VERSION-x86_64.tar.zst"
+ARTIFACT_TOOL="$IMAGE_DIR/release-artifacts"
+release_files=(/usr/bin/python3 -I "$ARTIFACT_TOOL" record "$TARGET_AT/dist" "$VERSION")
+if [ -n "$MACHINE" ]; then release_files=(guest "${release_files[@]}"); fi
+DIGESTS=$("${release_files[@]}" 2>> "$LOG") \
+    || fail "the files don't match the release or its checksums (see $LOG)"
+FILES=()
+while read -r digest name; do FILES+=("$DIST/$name"); done <<< "$DIGESTS"
+# Setup tests the guest's copy. The live upgrade and the upload use the
+# copy on the host. Both must match the same list of checked files.
 if [ -n "$MACHINE" ]; then
     guest cp -a "$TARGET_AT/dist" "$WORK/target/" >> "$LOG" 2>&1 || fail "the files couldn't be copied out of the machine (see $LOG)"
+    (cd "$DIST" && sha256sum --strict --check - <<< "$DIGESTS") >> "$LOG" 2>&1 \
+        || fail "the files copied from the release machine don't match the build (see $LOG)"
 fi
-DIST="$WORK/target/dist"
-ARCHIVE=$(ls "$DIST"/olo-*-x86_64.tar.zst | grep -v wallpapers | head -1)
-VERSION=$(basename "$ARCHIVE" | sed -E 's/^olo-(.*)-x86_64\.tar\.zst$/\1/')
-FILES=("$DIST/olo-installer-x86_64" "$DIST/olo-installer-x86_64.sha256" "$DIST/olo-installer-x86_64.sha512" "$ARCHIVE" "$ARCHIVE.sha256" "$ARCHIVE.sha512" "$DIST/olo-wallpapers-$VERSION.tar.zst")
-for extra in Olo-Agent-Armada-x86_64.AppImage olo-armadad-linux-x86_64 oa-linux-x86_64 olo-armadad-linux-aarch64 oa-linux-aarch64; do
-    if [ -s "$DIST/$extra" ]; then
-        FILES+=("$DIST/$extra" "$DIST/$extra.sha256" "$DIST/$extra.sha512")
-    fi
-done
-for f in "${FILES[@]}"; do [ -s "$f" ] || fail "tools/release.sh didn't make $(basename "$f")"; done
 say "Olo $VERSION: $(du -ch "${FILES[@]}" | tail -1 | cut -f1) in ${#FILES[@]} files"
 lap "files"
 
@@ -1313,13 +1317,15 @@ machine_end
 lap "machine put away"
 
 step "6. its name"
-if [ "$DRY" = 0 ] && { gh release view "$TAG" > /dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; }; then
+if [ "$DRY" = 0 ] && { gh release view "$TAG" --repo "$PUBLISH_REPO" > /dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; }; then
     fail "tag $TAG was published while this release was building; run publish-release.sh again so the binaries carry the new tag"
 fi
 sed "s/VERSION/$VERSION/g" "$NOTES" > "$WORK/notes.md"
 say "$TAG, \"$TITLE\""
 lap "name"
 
+(cd "$DIST" && sha256sum --strict --check - <<< "$DIGESTS") >> "$LOG" 2>&1 \
+    || fail "the release files changed during the checks (see $LOG)"
 if [ "$DRY" = 1 ]; then
     if [ "${OLO_NO_README_UPDATE:-}" != 1 ]; then
         rm -rf "$WORK/readme-dryrun"
@@ -1344,43 +1350,18 @@ if [ "$DRY" = 1 ]; then
 fi
 
 step "7. published"
-if ! gh release create "$TAG" --title "$TITLE" --target "$SHA" --notes-file "$WORK/notes.md" --latest "${FILES[@]}" >> "$LOG" 2>&1; then
-    gh release view "$TAG" > /dev/null 2>&1 || fail "GitHub didn't take the release (see $LOG)"
-    say "the release is there, some of its files may not be: sent again below"
+if ! gh release create "$TAG" --repo "$PUBLISH_REPO" --title "$TITLE" --target "$SHA" --notes-file "$WORK/notes.md" --latest "${FILES[@]}" >> "$LOG" 2>&1; then
+    say "GitHub didn't confirm the upload. Checking the release and its files."
 fi
-# (A file that didn't go up, or went up short, is sent again. What gh
-# says when it can't answer goes to the log: an empty answer was read as
-# "not whole", and update 8's check failed on a file that was.)
-whole() { gh release view "$TAG" --json assets -q ".assets[] | select(.name == \"$(basename "$1")\") | .size" 2>>"$LOG"; }
-for f in "${FILES[@]}"; do
-    for try in 1 2 3; do
-        [ "$(whole "$f")" = "$(stat -c %s "$f")" ] && break
-        say "$(basename "$f") isn't whole there: sending it again ($try of 3)"
-        gh release upload "$TAG" "$f" --clobber >> "$LOG" 2>&1 || true
-    done
-done
-
 lap "published"
 step "8. checked"
-# (Asked again, a few seconds apart, before a file is said not to be
-# whole: GitHub's answer just after a large upload can lag or fail, and
-# update 8's wallpapers, whole there, were said not to be 7 s after they
-# were seen whole.)
-for f in "${FILES[@]}"; do
-    want=$(stat -c %s "$f")
-    for try in 1 2 3 4 5; do
-        got=$(whole "$f")
-        [ "$got" = "$want" ] && break
-        [ "$try" = 5 ] && fail "$(basename "$f") isn't whole on GitHub: it says ${got:-nothing} of $want bytes"
-        say "$(basename "$f"): GitHub says ${got:-nothing} of $want bytes; asking again in 10 s ($try of 5)"
-        sleep 10
-    done
-done
+/usr/bin/python3 -I "$ARTIFACT_TOOL" finish "$DIST" "$PUBLISH_REPO" "$TAG" "$SHA" <<< "$DIGESTS" >> "$LOG" 2>&1 \
+    || fail "couldn't verify the published tag and release files (see $LOG)"
 lap "checked"
 step "9. the older releases"
 # (Only now, with the new one up whole: the last three are never fewer
 # than three good ones.)
-if out=$("$REPO/tools/release-prune.sh" 2>&1); then
+if out=$(GH_REPO="$PUBLISH_REPO" "$REPO/tools/release-prune.sh" 2>&1); then
     say "$(echo "$out" | tail -1)"
 else
     say "the older releases weren't all deleted: $(echo "$out" | grep -E "couldn't|didn't" | head -3 | tr '\n' ' ')(tools/release-prune.sh again)"
@@ -1431,7 +1412,7 @@ else
         say "to retry this build: tools/dev/host-upgrade --work $(printf '%q' "$retry/inputs")"
     fi
 fi
-URL=$(gh release view "$TAG" --json url -q .url)
+URL=$(gh release view "$TAG" --repo "$PUBLISH_REPO" --json url -q .url)
 lap "this host"
 times_said
 say "published $URL"

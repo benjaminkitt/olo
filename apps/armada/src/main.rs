@@ -3788,26 +3788,34 @@ impl ArmadaApp {
             }
         }
         // (Refused, the pane says when it is shown, quietly, over the empty screen.)
-        let waiting = if self.term_sync.refused() {
-            self.current_agent_ref().map(|a| olo_kit::tr!("{}’s screen is shown when its program next writes.", a.handle))
-        } else {
-            None
-        };
-        self.terminal.update(cx, |t, cx| t.set_waiting(waiting, cx));
+        let waiting = if self.term_sync.refused() { self.current_agent_ref().map(|a| olo_kit::tr!("{}’s screen is shown when its program next writes.", a.handle)) } else { None };
+        self.terminal.update(cx, |t, cx| {
+            t.missing_output(self.term_sync.missed());
+            t.set_waiting(waiting, cx);
+        });
+    }
+
+    fn visible_terminal(&self) -> Option<(&str, &str)> {
+        let (tree, handle) = self.term_sync.shown()?;
+        if self.term_sync.denied() || self.active_tree.as_deref() != Some(tree) || self.agent_in_front() != Some(handle) {
+            return None;
+        }
+        Some((tree, handle))
     }
 
     // The list can be ahead of the screen or behind it. A notice has
     // a grid too, but only a live attachment has a destination.
     fn agent_terminal_target(&self) -> Option<(&str, &str, &str)> {
-        let (tree, handle) = self.term_sync.shown()?;
-        if self.term_sync.denied() || self.active_tree.as_deref() != Some(tree) || self.agent_in_front() != Some(handle) {
-            return None;
-        }
+        let (tree, handle) = self.visible_terminal()?;
         Some((tree, handle, self.term_sync.input_pty()?))
     }
 
     fn write_terminal(&self, bytes: Vec<u8>, typed: bool, prediction: u64, keys: Vec<olo_armada_proto::PtyKey>) -> bool {
-        let Some((tree, handle, pty)) = self.agent_terminal_target() else { return false };
+        let Some(target) = self.agent_terminal_target() else { return false };
+        self.write_to_run(target, bytes, typed, prediction, keys)
+    }
+
+    fn write_to_run(&self, (tree, handle, pty): (&str, &str, &str), bytes: Vec<u8>, typed: bool, prediction: u64, keys: Vec<olo_armada_proto::PtyKey>) -> bool {
         // (Its program has ended: what is typed or pasted reaches nothing there.)
         if self.shown_over() {
             return false;
@@ -4090,6 +4098,7 @@ impl ArmadaApp {
             .separator()
             .item("Copy Reference", "agent.copy_reference")
             .enabled(has_agent)
+            .wrap_notes()
     }
 
     /// What the daemon keeps of the screen selected in the Agent Screens tab (whose it is).
@@ -8752,6 +8761,16 @@ impl ArmadaApp {
                     self.run_daemon_action(Request::AgentAutoAnswerHold { tree_id: a.tree_id, handle: a.handle, approval_id, request }, "", cx);
                 }
             }
+            Msg::Terminal(TerminalEvent::Interrupt { pty, key }) => {
+                // The list and the screen must still name the run that
+                // received the key. The host checks the PTY again at write.
+                if let Some((tree, handle)) = self.visible_terminal()
+                    && self.term_sync.missed().or_else(|| self.term_sync.input_pty()) == Some(pty.as_str())
+                    && self.current_agent_ref().is_some_and(|a| a.state.is_live() && a.pty_id.as_ref() == Some(&pty))
+                {
+                    self.write_to_run((tree, handle, &pty), vec![3], true, 0, vec![key]);
+                }
+            }
             // (A key pressed over its terminal while Auto Approve counts stops it, as in Rex
             // Terminal, locked or not: unlocked, the host sees the key; locked, the key is
             // kept from the program, and the host is asked to stop by the countdown's name.)
@@ -11941,23 +11960,9 @@ mod tree_rows {
 
     #[test]
     fn command_and_terminal_badges_use_the_selected_language() {
-        const CASE: &str = "OLO_ARMADA_TEST_BADGE_LANGUAGE";
         const TEST: &str = "tree_rows::command_and_terminal_badges_use_the_selected_language";
         const BADGE_HANG_GUARD: Duration = Duration::from_secs(60);
-        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_BADGE_PARENT", test: TEST, args: &["--exact", TEST, "--nocapture"] };
-        if !invocation.is_child() {
-            for language in ["en", "de"] {
-                let out = invocation.prepare(&mut std::process::Command::new(std::env::current_exe().unwrap())).env(CASE, language).env("OLO_LANGUAGE", language).output().unwrap();
-                assert!(
-                    out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
-                    "{language}: {}{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-            }
-            return;
-        }
-        let language = std::env::var(CASE).unwrap();
+        let Some(language) = crate::projects::test_host::alone_in_each(&["en", "de"], TEST) else { return };
         let _lint = olo_kit::lint::Lint::new();
         assert_eq!(olo_kit::words::current().code, language);
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), |cx| {
@@ -13038,7 +13043,7 @@ mod tree_rows {
     /// the lead's reading of found-3.)
     #[test]
     fn a_job_older_than_the_listing_is_shown_by_its_id() {
-        use crate::projects::test_host::{comes_to_show, drained, serve, shows};
+        use crate::projects::test_host::{comes, comes_to_show, requested, serve, shows, watch_calls};
         let _lint = olo_kit::lint::Lint::new();
         let job = |id: &str, name: &str, at: i64| -> JobRecord {
             serde_json::from_value(serde_json::json!({ "job_id": id, "tree_id": "t", "requested_by": "b-1", "name": name, "command": ["make", name], "cwd": "/var/tmp", "status": "succeeded", "created_at": at })).unwrap()
@@ -13072,35 +13077,29 @@ mod tree_rows {
             cx.invalidate();
         });
         let show = |what: &'static str| {
-            drained(&asked);
+            asked.try_iter().for_each(drop);
+            // The Jobs page asks for missing jobs while drawing.
+            let done = watch_calls(&window);
             ask(&window, move |app, cx| {
                 app.jobs_pane.show_job(what.to_owned());
                 cx.invalidate();
             });
-            ask(&window, |_, _| ());
+            done();
         };
-        let looked_up = |asked: &[Request]| asked.iter().filter_map(|r| if let Request::JobShow { job_id } = r { Some(job_id.clone()) } else { None }).collect::<Vec<_>>();
+        let looked_up = |r| if let Request::JobShow { job_id } = r { Some(job_id) } else { None };
         show("j-old");
         assert!(comes_to_show(&window, "make nightly"), "the job of that id isn't shown");
         assert_eq!(ask(&window, |app, _| app.jobs_pane.chosen.clone()).as_deref(), Some("j-old"));
         show("build");
         assert_eq!(ask(&window, |app, _| app.jobs_pane.chosen.clone()).as_deref(), Some("j-198"), "a name isn't the newest listed of it");
-        assert_eq!(looked_up(&drained(&asked)), Vec::<String>::new(), "a name listed was asked of the host");
+        assert!(asked.try_iter().find_map(looked_up).is_none(), "a name listed was asked of the host");
         show("nightly");
-        let until = std::time::Instant::now() + WAIT;
-        let mut said = Vec::new();
-        while said.is_empty() && std::time::Instant::now() < until {
-            said = looked_up(&drained(&asked));
-        }
+        let said = requested(&asked, "a lookup of the unlisted job", looked_up);
         assert_eq!(said, ["nightly"], "a name not listed is asked as the id it could be, and no more");
         assert_eq!(ask(&window, |app, _| app.jobs_pane.chosen.clone()), None, "a name of no job listed showed one");
         // (Another project's job, by its id: said whose, and nothing shown, here or after.)
         show("j-else");
-        let until = std::time::Instant::now() + WAIT;
-        let mut told = None;
-        while told.is_none() && std::time::Instant::now() < until {
-            told = ask(&window, |app, _| app.toast.clone());
-        }
+        let told = comes(&window, |app| app.toast.clone());
         assert_eq!(told, Some(("That job is another project’s: “docs”.".to_owned(), false)), "another project's job wasn't said whose");
         ask(&window, |_, _| ());
         assert!(!shows(&window, "make publish"), "another project's job was shown in this one's Jobs");
@@ -13137,14 +13136,15 @@ mod tree_rows {
     /// stood left of Remove Reminder, as no other question of the app's: found-3.)
     #[test]
     fn removing_a_reminder_keeps_at_return_and_at_escape() {
-        use crate::projects::test_host::{alert_buttons, alert_says, drained, press_key, serve};
+        use crate::projects::test_host::{alert_buttons, alert_says, drawn_until, press_key, requested, serve};
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("reminder-question-test");
         let sock = dir.join("d.sock");
         let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let by = serde_json::to_value(olo_armada_proto::MessageEnvelope::Human { user: user.clone(), place: None }).unwrap();
         let reminder: olo_armada_proto::InboxItem =
-            serde_json::from_value(serde_json::json!({ "id": "r1", "tree_id": "t", "agent_handle": "a", "pinned": true, "body": "Run the gate before each commit.", "envelope": by, "created_at": 1 })).unwrap();
+            serde_json::from_value(serde_json::json!({ "id": "r1", "tree_id": "t", "agent_handle": "a", "pinned": true, "body": "Run the gate before each commit.", "envelope": by, "created_at": 1 }))
+                .unwrap();
         let asked = serve(&sock, move |request| {
             Ok(match request {
                 Request::InboxList { .. } => ResponseData::Inbox(vec![reminder.clone()]),
@@ -13153,22 +13153,17 @@ mod tree_rows {
         });
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
         let advanced = advanced::AdvancedWindow::open(conn, HostName::Named("build-box".into()), agent("a", AgentState::Idle), PoolStatus::default(), Vec::new());
-        // (Its row is named by its words and when and by whom they were given.)
-        let until = std::time::Instant::now() + WAIT;
-        while !olo_kit::lint::nodes(&advanced).iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|said| said.starts_with("Run the gate before each commit."))) {
-            assert!(std::time::Instant::now() < until, "the reminder isn't listed");
-            ask(&advanced, |_, _| ());
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        drawn_until(&advanced, |nodes| nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|said| said.starts_with("Run the gate before each commit."))).then_some(()))
+            .expect("the reminder isn't listed");
         let title = "Remove this reminder?";
-        let removes = |asked: &mpsc::Receiver<Request>| drained(asked).into_iter().filter(|r| matches!(r, Request::ReminderRemove { .. })).count();
-        drained(&asked);
+        let remove = |r| matches!(r, Request::ReminderRemove { .. }).then_some(());
+        asked.try_iter().for_each(drop);
         for key in ["enter", "escape"] {
             ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::AskRemove, cx));
             assert_eq!(alert_says(&advanced, title), ["Remove Reminder", "Cancel"], "Cancel isn't on the right");
             press_key(&advanced, key);
             assert!(!olo_kit::lint::nodes(&advanced).iter().any(|n| n.role == "Alert" && n.name.as_deref() == Some(title)), "still asked after {key}");
-            assert_eq!(removes(&asked), 0, "{key} removed the reminder");
+            assert!(asked.try_iter().find_map(remove).is_none(), "{key} removed the reminder");
         }
         ask(&advanced, |w, cx| w.message(advanced::AdvancedMsg::AskRemove, cx));
         let go = alert_buttons(&advanced, title).into_iter().next().unwrap();
@@ -13176,11 +13171,7 @@ mod tree_rows {
         ask(&advanced, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
         ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).expect("the display thread takes the press");
         ask(&advanced, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).expect("the display thread takes the release");
-        let (until, mut n) = (std::time::Instant::now() + WAIT, 0);
-        while n == 0 && std::time::Instant::now() < until {
-            n += removes(&asked);
-        }
-        assert_eq!(n, 1, "Remove Reminder pressed asked nothing");
+        assert_eq!(requested(&asked, "Remove Reminder", remove).len(), 1);
         advanced.close();
     }
 
@@ -13462,12 +13453,7 @@ mod tree_rows {
         for width in (560..=1060u32).step_by(2) {
             let width = width as f32;
             ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(width), px(680.0))));
-            let until = std::time::Instant::now() + WAIT;
-            while ask(&window, |_, cx| f32::from(cx.viewport_size().width)) != width {
-                assert!(std::time::Instant::now() < until, "the window never given {width}");
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            ask(&window, |_, _| ());
+            olo_kit::lint::until_drawn(&window, &format!("the Agent window at {width} points"), move |_, cx| f32::from(cx.viewport_size().width) == width);
             let nodes = olo_kit::lint::nodes(&window);
             let button = |word: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(word));
             let last = button(actions).expect("the Agent menu");
@@ -14429,11 +14415,7 @@ mod tree_rows {
         assert_eq!(at_one.len(), 4, "the tree's, the head's, the row's and the status line's \"+2\": {at_one:?}");
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
             ask(&window, move |_, cx| cx.set_headless_scale(scale));
-            let began = std::time::Instant::now();
-            while ask(&window, |_, cx| cx.scale_factor()) != scale && began.elapsed() < WAIT {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            ask(&window, |_, _| ());
+            olo_kit::lint::until_drawn(&window, &format!("the project tree at {scale}×"), move |_, cx| cx.scale_factor() == scale);
             assert_eq!(also(&olo_kit::lint::nodes(&window)), at_one, "at {scale}×");
         }
         window.close();
@@ -14593,13 +14575,12 @@ mod tree_rows {
         let failed: Vec<String> = olo_kit::words::LANGUAGES
             .iter()
             .filter_map(|language| {
-                let run = invocation
-                    .prepare(&mut std::process::Command::new(&me))
-                    .env(IN_LANGUAGE, language.code)
-                    // (Else the kit takes the settings' language as a window opens.)
-                    .env("OLO_LANGUAGE", language.code)
-                    .output()
-                    .expect("the test run again");
+                let mut command = tokio::process::Command::new(&me);
+                invocation.prepare(command.as_std_mut()).env(IN_LANGUAGE, language.code).env("OLO_LANGUAGE", language.code);
+                let run = match crate::projects::test_host::test_output(&mut command) {
+                    Ok(output) => output,
+                    Err(e) => return Some(format!("{}: {e}", language.code)),
+                };
                 let said = String::from_utf8_lossy(&run.stderr).into_owned();
                 eprint!("{}", said.lines().filter(|l| l.starts_with("NOTICE")).map(|l| format!("{l}\n")).collect::<String>());
                 if !run.status.success() {
@@ -15052,13 +15033,13 @@ mod tree_rows {
         });
         ask(&window, |app, cx| {
             let old = app.asking.as_ref().expect("the unlock warning").question.clone();
+            // Deliver the new snapshot in the same turn as the switch back.
+            // Otherwise the test host can answer the attach with a bare Ok first.
             for name in ["ana", "sam"] {
                 app.choose_agent(name.into());
                 app.sync_terminal_for_selected(cx);
             }
             app.message(Msg::ChangeAnswered(old, true), cx);
-        });
-        ask(&window, |app, cx| {
             assert!(app.terminal.read(cx).is_locked(), "a late answer unlocked the terminal");
             assert!(app.unlocked_terminals.is_empty());
             assert!(!app.agent_lock_visible());
@@ -17555,7 +17536,7 @@ mod tree_rows {
 mod projects_shown {
     mod accent_colour;
     use super::*;
-    use crate::projects::test_host::{WAIT, ask, comes_to_show, drained, project, serve, shows, status};
+    use crate::projects::test_host::{WAIT, ask, calls_of, comes_to_show, project, requested, serve, shows, status, watch_calls};
     use olo_kit::WindowHandle;
     use std::sync::Mutex;
 
@@ -17635,15 +17616,12 @@ mod projects_shown {
         .is_some()
     }
 
-    fn opened(asked: &std::sync::mpsc::Receiver<Request>) -> Vec<(String, String)> {
-        drained(asked)
-            .into_iter()
-            .filter_map(|r| match r {
-                Request::AgentUpsert { manifest, .. } => Some((manifest.tree_id, manifest.cwd)),
-                Request::FsList { path, .. } => Some(("listed".into(), path.unwrap_or_default())),
-                _ => None,
-            })
-            .collect()
+    fn opened(request: Request) -> Option<(String, String)> {
+        match request {
+            Request::AgentUpsert { manifest, .. } => Some((manifest.tree_id, manifest.cwd)),
+            Request::FsList { path, .. } => Some(("listed".into(), path.unwrap_or_default())),
+            _ => None,
+        }
     }
 
     /// No terminal is opened and no lead launched with no project, the window saying what
@@ -17665,11 +17643,11 @@ mod projects_shown {
         assert!(shows(&window, tr("No Projects Yet")) && shows(&window, tr("New Project…")), "the window doesn't say to make a project first");
         assert!(shows(&window, &olo_kit::tr!("{} on {}", tr("No Project"), "box")), "the empty tree of terminals is listed as a project");
         for command in ["terminal.new", "lead.launch", "terminal.new_in"] {
-            ask(&window, move |app, cx| app.command(command, cx));
+            calls_of(&window, move |app, cx| app.command(command, cx));
             assert!(comes_to_show(&window, tr("Create a project first: Project ▸ New Project…")), "{command} with no project said nothing");
             ask(&window, |app, _| app.toast = None);
         }
-        assert_eq!(opened(&asked), [], "something was opened with no project");
+        assert!(asked.try_iter().find_map(opened).is_none(), "something was opened with no project");
 
         // A project made (by whoever, wherever): the window shows it, and a terminal opens there.
         *trees.lock().unwrap() = vec![project("site", "Site", 0)];
@@ -17677,11 +17655,7 @@ mod projects_shown {
         assert!(comes_to(&window, "box", Some("site")));
         assert!(comes_to_show(&window, &olo_kit::tr!("{} on {}", "Site", "box")) && comes_to_show(&window, tr("Launch Lead Agent…")));
         ask(&window, |app, cx| app.command("terminal.new", cx));
-        let until = std::time::Instant::now() + WAIT;
-        let mut seen = Vec::new();
-        while seen.is_empty() && std::time::Instant::now() < until {
-            seen = opened(&asked);
-        }
+        let seen = requested(&asked, "the new project's terminal", opened);
         assert_eq!(seen, [("site".to_owned(), "/home/zoe/src/site".to_owned())]);
         window.close();
 
@@ -17847,6 +17821,7 @@ mod projects_shown {
             ask(window, |app, _| (app.config.active_host_id.clone().unwrap_or_default(), app.active_tree.clone().unwrap_or_default(), app.pending_confirm.is_some()))
         };
         let asked_of_shop = ("a".to_owned(), "shop".to_owned(), true);
+        let done = watch_calls(&window);
         // A menu open as the question comes: another project's row, another host's, New
         // Project… and Manage Hosts…, which open no window either. (The windows told by their
         // titles: a menu closes on a looper of its own, and a count of windows has it a while.)
@@ -17892,7 +17867,8 @@ mod projects_shown {
             assert_eq!(here(&window), asked_of_shop, "{command} while the page asks");
             assert!(!ask(&window, |app, _| app.helm.active), "{command} showed the Helm while the page asks");
         }
-        assert!(!drained(&asked).iter().any(|r| matches!(r, Request::VaultRemove { .. } | Request::VaultRemoveMany { .. })), "something was removed unasked");
+        done();
+        assert!(!asked.try_iter().any(|r| matches!(r, Request::VaultRemove { .. } | Request::VaultRemoveMany { .. })), "something was removed unasked");
         // The question answered: each goes where it says, and New Project… and Manage
         // Hosts… open their windows.
         asks(&window, false);
@@ -18427,7 +18403,7 @@ mod projects_shown {
         let dir = crate::test_dir::TestDir::new("terminal-fork");
         let (asked, _b, window) = shop_and_another_host(&dir);
         press_row(&window, "shop-builder");
-        let (at_once, out, before) = ask(&window, |app, cx| {
+        let (at_once, out, before) = calls_of(&window, |app, cx| {
             app.agents.iter_mut().find(|a| a.handle == "shop-builder").expect("shop-builder").lineage.read_only_fork = true;
             assert!(app.command("tree.adopt", cx), "Make This Fork the Lead isn't a command");
             let yes = app.fork_question().expect("Make It the Lead asked nothing").clone();
@@ -18440,7 +18416,7 @@ mod projects_shown {
         assert_eq!((at_once, out), ((false, false), 0), "New Terminal chosen while Make It the Lead asks, then its old Yes");
         new_terminal_chosen(&window, &before);
         assert_eq!(ask(&window, |app, cx| (app.tab, app.terminal.is_focused(cx))), (MainTab::Agent, true), "the terminal came");
-        assert!(!drained(&asked).iter().any(|r| matches!(r, Request::TreeAdopt { .. })), "the fork was made the lead");
+        assert!(!asked.try_iter().any(|r| matches!(r, Request::TreeAdopt { .. })), "the fork was made the lead");
         window.close();
     }
 

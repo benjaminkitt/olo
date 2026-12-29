@@ -3167,6 +3167,11 @@ attachments and tags
 attachments, sections and tags
 can't reach the sound server
 can't record
+the item lists no ID it can be read by
+another attachment has the same ID
+the item changed while it was read
+more came than the {} bytes the item lists
+{} bytes came, and the item lists {}
 couldn’t read its attachment “{}”: {}
 last words in its terminal
 new
@@ -3634,6 +3639,13 @@ Log Out…
 Login
 Login Keyring
 Login Window
+Log Viewer
+Log Level
+Info
+Debug
+{n} lines
+{n} warnings
+{n} errors
 Logs
 Long
 Longest window title
@@ -4308,6 +4320,7 @@ Not paired
 Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 Not recognised. Try again
+Software updates and Reload Olo need an Olo session.
 Not running under olo-session.
 Not running: Codex starts it with its first window.
 Not saved on this computer
@@ -6594,6 +6607,7 @@ The phone’s messages stopped ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
+The pin no longer shows the files you attached. Nothing was sent.
 The pin stays as it is, and {} can set a command again.
 The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
 The place search answered {}.
@@ -6929,11 +6943,13 @@ Token Manager couldn’t be opened: {}
 Token Manager couldn’t start again just now; it is still running.
 Token Manager gave nothing to sync.
 Token Manager has this sign-in now. You can close this tab.
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager is on.
 Token Manager is running on “{}”, with 1 account. Click to open it.
 Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
+Token Manager is stopping.
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager isn’t on “{}”. Click to set it up.
 Token Manager isn’t running on this computer
@@ -12013,6 +12029,17 @@ Keeps working with this computer off. You can’t watch it from here.
 Last sync
 Lets each pane have its own session; SSH’s default is ten per connection.
 Lets xdg-open, notify-send, op and clipboard commands act here.
+No screens.
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Opens the screen live in Olo Rex Client.
+Quits everything running on the screen. The screen stays in the list, stopped.
+Install puts the typing helper there first (the Rex tab’s).
+needs the typing helper first
+Needs the typing helper first.
+You can choose this once Agent Screens are installed.
+Install Agent Screens above to choose this.
+Agent Screens can’t run on this host.
+Keeps working with this computer off.
 Look at Screen
 Needs my attention
 No matching hosts

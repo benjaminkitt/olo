@@ -8363,36 +8363,63 @@ impl RexHub {
         changed
     }
 
-    /// Where a pane's Open in Tracker opens ([`tracker_place`]): its
-    /// program's folder now, else the one its agent was started in
-    /// (`olo agent`'s word, for an exited child or one whose host hasn't
-    /// said its folder yet), else home. With `pin` (the host's live pin
-    /// as a menu was made, `host_live_pin`): none where the host is
-    /// another or no longer connected since (its paths would be another
-    /// host's, or not reached).
-    pub(crate) fn tracker_place(&self, bk: &BlockKey, pin: HostPin) -> Option<TrackerPlace> {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        match pin {
-            HostPin::Any => {}
-            HostPin::MustMatch(Some((instance, conn))) if host_matches_pin_in(&st.hosts, &bk.host_key, instance, conn) => {}
-            HostPin::MustMatch(_) => return None,
+    /// Pin the host when Open in Tracker is chosen. A shell that doesn't
+    /// report directory changes can have moved since the pane was drawn.
+    pub(crate) fn tracker_place(&self, bk: &BlockKey, pin: HostPin) -> impl Future<Output = Option<TrackerPlace>> + Send + 'static + use<> {
+        fn current<'a>(st: &'a HubState, bk: &BlockKey, (instance, conn): (u64, u64)) -> Option<&'a HostRuntime> {
+            let host = st.hosts.get(&bk.host_key)?;
+            (host_matches_pin_in(&st.hosts, &bk.host_key, instance, conn) && crate::files_sock::tracker_reaches(st, &bk.host_key) && files::on_server(host, bk)).then_some(host)
         }
-        // (And Tracker reaches it still: connected, over SSH, its helper
-        // allowed there.)
-        if !crate::files_sock::tracker_reaches(&st, &bk.host_key) {
-            return None;
+
+        let chosen = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let pin = match pin {
+                HostPin::Any => host_live_pin_in(&st.hosts, &bk.host_key),
+                HostPin::MustMatch(pin) => pin,
+            };
+            pin.and_then(|pin| {
+                let host = current(&st, bk, pin)?;
+                let pane = st.blocks.get(bk).map(Arc::downgrade);
+                Some((pin, host.control.clone(), pane))
+            })
+        };
+        let state = Arc::downgrade(&self.state);
+        let bk = bk.clone();
+        async move {
+            let (pin, control, pane) = chosen?;
+            let mut live = resolve_new_window_cwd_candidates(None, Vec::new(), CREATE_WINDOW_CWD_TIMEOUT, || async {
+                let Some(ctrl) = &control else { return Vec::new() };
+                match ctrl.terminal_process(&bk.session_id, &bk.block_id).await {
+                    Ok(reply) => cwds_from_process(Some(&reply.payload)),
+                    Err(_) => Vec::new(),
+                }
+            })
+            .await;
+
+            // The reply and the cached fallback both belong to the
+            // original pane and connection.
+            let state = state.upgrade()?;
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
+            let host = current(&st, &bk, pin)?;
+            if let Some(ctrl) = control
+                && !host.control.as_ref()?.same_connection(&ctrl)
+            {
+                return None;
+            }
+            if let Some(then) = pane {
+                let now = st.blocks.get(&bk)?;
+                if !then.ptr_eq(&Arc::downgrade(now)) {
+                    return None;
+                }
+                if live.is_empty() {
+                    let b = now.lock().unwrap_or_else(|e| e.into_inner());
+                    live = block_cwd_candidates(&b.pwd, b.process.as_ref());
+                }
+            }
+            let started_in = st.subagents.by_block_any(&bk.host_key, Some(&bk.session_id), &bk.block_id).and_then(|e| e.cwd.as_deref());
+            let home = host.is_local.then(local_home).flatten();
+            Some(tracker_place(host.is_local, &tracker_authority(&st.hosts, host), &live, started_in, home.as_deref()))
         }
-        let host = st.hosts.get(&bk.host_key)?;
-        if !files::on_server(host, bk) {
-            return None;
-        }
-        let live = st.blocks.get(bk).map(|b| {
-            let g = b.lock().unwrap_or_else(|e| e.into_inner());
-            block_cwd_candidates(&g.pwd, g.process.as_ref())
-        });
-        let started_in = st.subagents.by_block_any(&bk.host_key, Some(&bk.session_id), &bk.block_id).and_then(|e| e.cwd.as_deref());
-        let home = host.is_local.then(local_home).flatten();
-        Some(tracker_place(host.is_local, &tracker_authority(&st.hosts, host), live.as_deref().unwrap_or_default(), started_in, home.as_deref()))
     }
 
     /// How a host is named in a reference to one of its agents or screens

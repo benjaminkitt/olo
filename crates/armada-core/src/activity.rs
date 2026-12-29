@@ -5536,7 +5536,7 @@ mod tests {
         }
 
         fn sources(&self, by: &CallerContext, what: SourceAsk) -> Result<ResponseData, String> {
-            ask(&self.eng, by, Request::PinSource { tree_id: "site".into(), name: "build".into(), ask: what })
+            ask(&self.eng, by, Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: "site".into(), name: "build".into(), ask: what })
         }
 
         fn set(&self, command: &[&str]) -> SourceAsk {
@@ -6153,9 +6153,9 @@ mod tests {
                 set("build"),
                 set(" build "),
                 Request::PinData { tree_id: tree_id.clone(), name: name.clone(), data: serde_json::json!({ "n": 2 }), merge: false, look: false },
-                Request::PinSource { tree_id: tree_id.clone(), name: name.clone(), ask: at.set(&["true"]) },
-                Request::PinSource { tree_id: tree_id.clone(), name: name.clone(), ask: SourceAsk::Pause },
-                Request::PinSource { tree_id: tree_id.clone(), name: name.clone(), ask: SourceAsk::Off },
+                Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: tree_id.clone(), name: name.clone(), ask: at.set(&["true"]) },
+                Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: tree_id.clone(), name: name.clone(), ask: SourceAsk::Pause },
+                Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: tree_id.clone(), name: name.clone(), ask: SourceAsk::Off },
                 Request::PinRemove { tree_id, name },
             ];
             for request in refused {
@@ -6529,7 +6529,7 @@ mod tests {
         hold.hold(("site".into(), "pin attention".into()));
         std::thread::scope(|s| {
             let _release = LetGo(hold);
-            let attention = Request::PinAttention { tree_id: "site".into(), name: "build".into(), why: Some("Ready to ship?".into()) };
+            let attention = Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "site".into(), name: "build".into(), why: Some("Ready to ship?".into()) };
             let asks = s.spawn(|| ask(&at.eng, &owner, attention).unwrap());
             assert!(hold.reached(5));
             let remove = || ask(&at.eng, &owner, Request::PinRemove { tree_id: "site".into(), name: "build".into() }).unwrap();
@@ -7207,7 +7207,7 @@ mod tests {
         at.settled();
         let pushes = at.eng.subscribe_push();
         at.table("pin_bands", "away");
-        let wants = Request::PinAttention { tree_id: "site".into(), name: "build".into(), why: Some("Pick one".into()) };
+        let wants = Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "site".into(), name: "build".into(), why: Some("Pick one".into()) };
         at.unreadable(|| assert!(ask(&at.eng, &b1, wants).is_err()));
         super::super::tests::until("the pins read again, their bands not", 75, &|| at.eng.pin_changes.pending.lock().unwrap().pushed.get("site").is_some_and(|p| p.unread));
         at.table("away", "pin_bands");
@@ -7229,7 +7229,7 @@ mod tests {
     #[test]
     fn a_pin_that_wanted_someone_before_a_restart_is_counted_out() {
         let at = Late::new();
-        let wants = Request::PinAttention { tree_id: "site".into(), name: "build".into(), why: Some("Pick one".into()) };
+        let wants = Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "site".into(), name: "build".into(), why: Some("Pick one".into()) };
         ask(&at.eng, &agent_caller(&at.eng, "site", "b-1"), wants).unwrap();
         let at = at.restarted();
         let pushes = at.eng.subscribe_push();
@@ -7249,7 +7249,7 @@ mod tests {
     #[test]
     fn the_projects_are_told_once_they_can_be_listed() {
         let at = Late::new();
-        let wants = Request::PinAttention { tree_id: "site".into(), name: "build".into(), why: Some("Pick one".into()) };
+        let wants = Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "site".into(), name: "build".into(), why: Some("Pick one".into()) };
         ask(&at.eng, &agent_caller(&at.eng, "site", "b-1"), wants).unwrap();
         let at = at.restarted();
         let pushes = at.eng.subscribe_push();
@@ -7299,7 +7299,7 @@ mod tests {
             let before = aside(if answered {
                 Request::PinAnswer { tree_id, name, text: "Shipped".into(), press, working: false, done: None, of: None }
             } else {
-                Request::PinSource { tree_id, name, ask: SourceAsk::Pause }
+                Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id, name, ask: SourceAsk::Pause }
             });
             assert!(changes.numbers_hold.reached(75), "never read");
             let title = || {
@@ -7480,7 +7480,7 @@ mod tests {
             // (Held as it is about to be told.)
             let hold = &at.eng.pin_changes.record_hold;
             hold.hold(("site".into(), "build".into()));
-            let first = aside(b1, Request::PinSource { tree_id: "site".into(), name: "build".into(), ask: first });
+            let first = aside(b1, Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: "site".into(), name: "build".into(), ask: first });
             assert!(hold.reached(75), "never told");
             // (Where the pin can be changed by now, it is; else it waits for that to be told.)
             let free = at.eng.pin_writes.try_lock().is_ok();

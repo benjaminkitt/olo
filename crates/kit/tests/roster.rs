@@ -503,6 +503,7 @@ fn a_launch_is_not_taken_while_the_launch_gate_refuses() {
     use std::sync::atomic::{AtomicBool, Ordering};
     static ALLOW: AtomicBool = AtomicBool::new(false);
     let server = Server::new(&paths.socket);
+    let (ready, listening) = mpsc::channel();
     let (accepted_tx, accepted) = mpsc::channel::<Vec<String>>();
     let (ended_tx, ended) = mpsc::channel();
     let app: JoinHandle<()> = std::thread::spawn(move || {
@@ -515,6 +516,7 @@ fn a_launch_is_not_taken_while_the_launch_gate_refuses() {
                 }
             });
             olo_kit::instance::listen("olo.roster-gate", olo_kit::proxy());
+            let _ = ready.send(());
         });
         let _ = ended_tx.send(());
     });
@@ -523,11 +525,8 @@ fn a_launch_is_not_taken_while_the_launch_gate_refuses() {
     let display = olo_xdg::display_name();
     let display = if display.is_empty() { "wayland-0".to_owned() } else { display };
     let sock = paths.runtime.join(format!("olo.roster-gate-{display}.sock"));
-    let deadline = Instant::now() + HANG_GUARD;
-    while !sock.exists() {
-        assert!(Instant::now() < deadline, "the app never listened for launches");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // The socket path appears before the kernel accepts connections.
+    wait_channel(&listening, "the app never listened for launches");
     let send = |args: &[&str]| -> String {
         let stream = UnixStream::connect(&sock).unwrap();
         stream.set_read_timeout(Some(HANG_GUARD)).unwrap();

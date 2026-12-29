@@ -1702,8 +1702,12 @@ impl ArmadaApp {
         let counted = self.activity_searches() && !past;
         let weak = Arc::downgrade(&conn);
         let asked_fresh = fresh.clone();
+        #[cfg(test)]
+        let watch = self.call_watch();
         cx.work(
             move || {
+                #[cfg(test)]
+                let _watch = watch;
                 if older {
                     // (A daemon with no Activity: its files, as items, all of them seen.)
                     return match conn.call(Request::DeliveryList { tree_id: tree }) {
@@ -4280,7 +4284,7 @@ pub(crate) mod tests {
     /// other reached the host in either order; a refused mark stayed drawn.)
     #[test]
     fn a_persons_marks_hold_over_answers_on_their_way_and_go_in_order() {
-        use crate::projects::test_host::{WAIT, ask, drained};
+        use crate::projects::test_host::{WAIT, ask};
         use std::sync::atomic::AtomicBool;
         let _lint = olo_kit::lint::Lint::new();
         let (lists, marks, refuses) = (Held::default(), Held::default(), Arc::new(AtomicBool::new(false)));
@@ -4323,7 +4327,7 @@ pub(crate) mod tests {
         ask(&window, |app, cx| app.command("activity.read", cx));
         reaches();
         ask(&window, |app, cx| app.command("activity.read", cx));
-        let _ = drained(&asked);
+        assert_eq!(ask(&window, |app, _| app.activity_unseen()), 1, "the pending mark was not shown");
         assert_eq!(comes.try_iter().count(), 0, "a mark was sent beside one the host hadn't answered");
         hold(&marks, false);
         assert_eq!((next_mark(&asked), next_mark(&asked)), ((vec![2], Some(true), Some(false)), (vec![2], Some(false), Some(true))));
@@ -4501,7 +4505,7 @@ pub(crate) mod tests {
     /// who kept a pin someone else had changed since.)
     #[test]
     fn a_pins_counted_changes_bring_it_to_a_search_it_was_not_in() {
-        use crate::projects::test_host::{ask, drained};
+        use crate::projects::test_host::{ask, calls_of};
         use olo_armada_proto::{ServerPush, activity::ActivityWording};
         let _lint = olo_kit::lint::Lint::new();
         // (New beside it: the pin's agent asks the person to look at it.)
@@ -4513,12 +4517,13 @@ pub(crate) mod tests {
         let (window, asked, _dir) = window_on_host("activity-pin-news", move |request| Ok(activity_answer(request, &mut on_host.lock().unwrap()).unwrap_or(ResponseData::Ok)));
         ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
         assert_eq!(rows_new(&window, "its changes seen"), vec![(2, true)]);
-        let changed = || ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::PinNews { tree_id: "t".into(), name: "build".into() })), cx));
+        let changed = || calls_of(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::PinNews { tree_id: "t".into(), name: "build".into() })), cx));
         host.lock().unwrap()[1].seen = false;
         changed();
         olo_kit::lint::until_drawn(&window, "the pin changed", |app, _| app.activity.items.iter().any(|i| i.seq == 1));
-        let _ = drained(&asked);
+        asked.try_iter().for_each(drop);
         changed();
+        assert!(!asked.try_iter().any(|r| asks_list(&r)), "the pin already listed as new caused another search");
         assert!(!ask(&window, |app, _| app.activity.due), "listed as new, it was asked for again");
         host.lock().unwrap()[1].by = Some("b-1".into());
         ask(&window, |app, cx| app.activity_search_for("by:b-1".into(), cx));
@@ -4644,22 +4649,24 @@ pub(crate) mod tests {
     /// the field. (Fault: the whole list was asked for in its place, and its rows marked seen.)
     #[test]
     fn a_search_too_long_keeps_the_last_one_and_says_so() {
-        use crate::projects::test_host::{ask, comes_to_show, drained, shows};
+        use crate::projects::test_host::{ask, calls_of, comes_to_show, shows, watch_calls};
         let _lint = olo_kit::lint::Lint::new();
         let (window, asked, _dir) = marking_window("activity-too-long", vec![stopped(2), ActivityItem { seen: true, ..stopped(1) }]);
-        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        calls_of(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
         assert_eq!(rows_new(&window, "what is new"), vec![(2, true)]);
         ask(&window, |app, cx| app.activity_select(2, cx));
-        let _ = drained(&asked);
+        asked.try_iter().for_each(drop);
         let typed = |text: String| {
+            let done = watch_calls(&window);
             ask(&window, move |app, cx| app.activity.search.update(cx, |s, cx| s.choose(text, cx)));
             ask(&window, |_, _| ());
+            done();
         };
         let words = |n: usize| (1..=n).map(|n| format!("w{n}")).collect::<Vec<_>>().join(" ");
         let long = "x".repeat(olo_armada_proto::activity::FIND_VALUE_MOST + 1);
         for text in [words(33), format!("is:new {long}"), long, format!("{} kind:files", words(32))] {
             typed(text.clone());
-            assert_eq!(drained(&asked).iter().filter(|r| asks_list(r)).count(), 0, "asked for {text}");
+            assert_eq!(asked.try_iter().filter(asks_list).count(), 0, "asked for {text}");
             let kept = ask(&window, |app, _| (app.activity.query.clone(), app.activity.selected.iter().copied().collect::<Vec<_>>()));
             assert_eq!((kept, rows_new(&window, "the last search's rows")), (("is:new".to_owned(), vec![2]), vec![(2, true)]), "{text}");
             assert!(comes_to_show(&window, olo_kit::words::tr("Search is too long")), "{text}");
@@ -4667,15 +4674,16 @@ pub(crate) mod tests {
         ask(&window, |app, cx| app.activity_ask(false, cx));
         let refreshed = asked.recv_timeout(crate::projects::test_host::WAIT).unwrap();
         assert!(matches!(&refreshed, Request::ActivitySearch { find, .. } if find.asks_seen() && find.terms.len() == 1), "{refreshed:?}");
-        ask(&window, |app, cx| app.command("activity.files", cx));
+        calls_of(&window, |app, cx| app.command("activity.files", cx));
         assert_eq!(ask(&window, |app, cx| app.activity.search.read(cx).text(cx).to_owned()), "is:new kind:files");
         assert!(!shows(&window, olo_kit::words::tr("Search is too long")));
         // (The last search typed again asks for nothing; one short enough is asked for.)
-        ask(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
-        let _ = (rows_new(&window, "the first search again"), drained(&asked));
+        calls_of(&window, |app, cx| app.activity_search_for("is:new".into(), cx));
+        rows_new(&window, "the first search again");
+        asked.try_iter().for_each(drop);
         typed(words(33));
         typed("is:new".into());
-        assert_eq!(drained(&asked).iter().filter(|r| asks_list(r)).count(), 0);
+        assert_eq!(asked.try_iter().filter(asks_list).count(), 0);
         ask(&window, |_, _| ());
         assert!(!shows(&window, olo_kit::words::tr("Search is too long")));
         typed(words(33));

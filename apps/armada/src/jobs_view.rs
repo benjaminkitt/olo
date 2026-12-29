@@ -1561,16 +1561,22 @@ impl ArmadaApp {
         let Some(conn) = self.conn.clone() else { return };
         let asked = id.clone();
         let visit = self.job_visit();
+        #[cfg(test)]
+        let watch = self.call_watch();
         cx.work(
-            move || match conn.call_reply(Request::JobShow { job_id: asked }) {
-                Ok(reply) if reply.ok => match reply.data {
-                    Some(ResponseData::Job(rec)) => Ok(Some(Box::new(rec))),
-                    _ => Err(olo_kit::words::tr("The host didn’t say the job.").to_owned()),
-                },
-                // (No job of that id: it was a name, of none listed, or a job gone.)
-                Ok(reply) if reply.error_code.as_deref() == Some("no_job") => Ok(None),
-                Ok(reply) => Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("The host didn’t say the job.").to_owned())),
-                Err(trouble) => Err(trouble),
+            move || {
+                #[cfg(test)]
+                let _watch = watch;
+                match conn.call_reply(Request::JobShow { job_id: asked }) {
+                    Ok(reply) if reply.ok => match reply.data {
+                        Some(ResponseData::Job(rec)) => Ok(Some(Box::new(rec))),
+                        _ => Err(olo_kit::words::tr("The host didn’t say the job.").to_owned()),
+                    },
+                    // (No job of that id: it was a name, of none listed, or a job gone.)
+                    Ok(reply) if reply.error_code.as_deref() == Some("no_job") => Ok(None),
+                    Ok(reply) => Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("The host didn’t say the job.").to_owned())),
+                    Err(trouble) => Err(trouble),
+                }
             },
             move |answer| Msg::Jobs(JobsMsg::Looked(visit, id, answer)),
         );

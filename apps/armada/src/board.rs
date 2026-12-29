@@ -133,6 +133,9 @@ pub(super) fn move_label(section: BoardSection) -> &'static str {
 const BOARD_LINE_GAP: f32 = 4.0;
 /// The amber mark before what waits on the person ([`status_mark_el`]).
 const BOARD_MARK: f32 = 8.0;
+/// Leave the warning dot's space on every row so the section names line up.
+const SECTION_LEFT: f32 = m::CELL_INSET + 12.0;
+const SECTION_RIGHT: f32 = 4.0;
 /// The most the List's Owner column takes for its longest handle: past it a handle is cut
 /// (whole in the reader under the list, and to agents).
 const OWNER_MOST: f32 = 180.0;
@@ -842,19 +845,27 @@ impl ArmadaApp {
             let longest = owners.into_iter().map(|o| f32::from(style::text_width(o.to_owned(), style::PLAIN_SIZE, font.clone())).ceil() + 2.0 * m::CELL_INSET + 1.0).fold(least, f32::max);
             longest.min(OWNER_MOST).min((table_w - others - ITEM_KEEPS).max(least))
         };
-        // (Item has the rest.)
+        // Allow a pixel for the line at the column edge. In a narrow
+        // tile the Item and Owner columns still need their minimums.
+        let section = SECTIONS
+            .iter()
+            .map(|&s| f32::from(style::text_width(short_label(s), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + SECTION_LEFT + SECTION_RIGHT + 1.0)
+            .fold(0.0, f32::max);
         let cols = if wide {
-            let owner = owner_w(84.0, 96.0 + 88.0);
+            let section = section.min(table_w - 122.0 - 84.0 - 88.0).max(96.0);
+            let owner = owner_w(84.0, section + 88.0);
             crate::fit_titles(
-                vec![Column::new("Item", (table_w - 184.0 - owner).max(122.0)), Column::new("Section", 96.0), Column::new("Owner", owner), Column::new("Updated", 88.0).right()],
+                vec![Column::new("Item", (table_w - section - 88.0 - owner).max(122.0)), Column::new("Section", section), Column::new("Owner", owner), Column::new("Updated", 88.0).right()],
                 0,
                 122.0,
             )
         } else if table_w >= 300.0 {
-            let owner = owner_w(90.0, 90.0);
-            crate::fit_titles(vec![Column::new("Item", (table_w - 90.0 - owner).max(120.0)), Column::new("Section", 90.0), Column::new("Owner", owner)], 0, 120.0)
+            let section = section.min(table_w - 120.0 - 90.0).max(90.0);
+            let owner = owner_w(90.0, section);
+            crate::fit_titles(vec![Column::new("Item", (table_w - section - owner).max(120.0)), Column::new("Section", section), Column::new("Owner", owner)], 0, 120.0)
         } else {
-            crate::fit_titles(vec![Column::new("Item", (table_w - 84.0).max(100.0)), Column::new("Section", 84.0)], 0, 100.0)
+            let section = section.min(table_w - 100.0).max(84.0);
+            crate::fit_titles(vec![Column::new("Item", (table_w - section).max(100.0)), Column::new("Section", section)], 0, 100.0)
         };
         let n_cols = cols.len();
         let rows = self.board.len();
@@ -1117,44 +1128,21 @@ fn paint_section(cell: &mut Cell, g: &mut Painter, section: BoardSection, row_bg
     // "Decisions" in the list were two names for one thing.)
     let _ = long;
     let said = short_label(section);
-    match section {
+    let ink = match section {
         // (The amber mark, and the name in ordinary ink as the board's headings have
         // it: a section is a place, not a warning's words.)
         BoardSection::DecisionsForOwner | BoardSection::BlockedOn => {
             let dot_x = cell.bounds.left() + px(m::CELL_INSET + 4.0);
             paint_status_mark(g, point(dot_x, cell.bounds.center().y), 7.5, StatusMark::Warning, row_bg);
-            let left = dot_x + px(8.0);
-            style::label_fit(
-                g,
-                left,
-                cell.bounds.center().y,
-                style::Align::Left,
-                said,
-                style::PLAIN_SIZE,
-                style::ui_font(FontWeight::NORMAL),
-                cell.text_color,
-                (cell.bounds.right() - left - px(4.0)).max(px(0.0)),
-            );
-            cell.say(said);
+            cell.text_color
         }
-        _ => {
-            let quiet = if cell.selected { cell.text_color } else { style::secondary_text(p) };
-            // (In line with the marked ones' words.)
-            let left = cell.bounds.left() + px(m::CELL_INSET + 12.0);
-            style::label_fit(
-                g,
-                left,
-                cell.bounds.center().y,
-                style::Align::Left,
-                said,
-                style::PLAIN_SIZE,
-                style::ui_font(FontWeight::NORMAL),
-                quiet,
-                (cell.bounds.right() - left - px(4.0)).max(px(0.0)),
-            );
-            cell.say(said);
-        }
-    }
+        _ if cell.selected => cell.text_color,
+        _ => style::secondary_text(p),
+    };
+    let left = cell.bounds.left() + px(SECTION_LEFT);
+    let room = (cell.bounds.right() - left - px(SECTION_RIGHT)).max(px(0.0));
+    style::label_fit(g, left, cell.bounds.center().y, style::Align::Left, said, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink, room);
+    cell.say(said);
 }
 
 /// How long ago something was last changed, briefly, in the person's words (a job's
@@ -1473,6 +1461,22 @@ mod tests {
         });
         ask(&window, |_, _| ());
         window
+    }
+
+    #[test]
+    fn the_status_list_shows_the_whole_german_section_name() {
+        if !crate::projects::test_host::alone_in("de", "board::tests::the_status_list_shows_the_whole_german_section_name") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = status_window(&local_conn(crate::test_dir::nowhere()), 1060.);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            olo_kit::lint::until_drawn(&window, "Status at the requested scale", move |_, cx| cx.scale_factor() == scale);
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            assert!(lines.iter().any(|(words, ..)| words == "Entscheidungen"), "{scale}×: {lines:?}");
+        }
+        window.close();
     }
 
     /// The List's `rows` selected, as a press on them selects.

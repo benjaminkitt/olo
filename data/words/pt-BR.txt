@@ -9568,6 +9568,21 @@ não é possível acessar o servidor de som
 can't record
 não é possível gravar
 
+the item lists no ID it can be read by
+o item não informa o ID necessário para ler o anexo
+
+another attachment has the same ID
+outro anexo tem o mesmo ID
+
+the item changed while it was read
+o item mudou durante a leitura
+
+more came than the {} bytes the item lists
+chegaram mais de {} bytes, o tamanho informado pelo item
+
+{} bytes came, and the item lists {}
+chegaram {} bytes, mas o item informa {}
+
 couldn’t read its attachment “{}”: {}
 não foi possível ler o anexo “{}”: {}
 
@@ -10988,6 +11003,30 @@ Chaveiro de sessão
 
 Login Window
 Janela de login
+
+Log Viewer
+Visualizador de registros
+
+Log Level
+Nível
+
+Info
+Info
+
+Debug
+Depuração
+
+{n} lines
+one: {n} linha
+other: {n} linhas
+
+{n} warnings
+one: {n} aviso
+other: {n} avisos
+
+{n} errors
+one: {n} erro
+other: {n} erros
 
 Logs
 Logs
@@ -13010,6 +13049,9 @@ Não elevados: sem sudo aqui
 
 Not recognised. Try again
 Não reconhecido. Tente de novo
+
+Software updates and Reload Olo need an Olo session.
+Para atualizar o software e recarregar o Olo, é preciso estar em uma sessão do Olo.
 
 Not running under olo-session.
 Executado fora do olo-session.
@@ -19887,6 +19929,9 @@ Não foi possível salvar a imagem.
 The picture couldn’t be saved to attach it ({}).
 Não foi possível salvar a imagem para anexá-la ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+O pin não mostra mais os arquivos que você anexou. Nada foi enviado.
+
 The pin stays as it is, and {} can set a command again.
 O pin fica como está, e {} pode definir um comando de novo.
 
@@ -20904,6 +20949,9 @@ O Token Manager não entregou nada para sincronizar.
 Token Manager has this sign-in now. You can close this tab.
 O Token Manager já tem este login. Você pode fechar esta aba.
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+O Token Manager está usando um crédito de renovação para esta conta. Tente novamente quando terminar.
+
 Token Manager is off: clients use their own sign-ins from their next request.
 O Token Manager está desligado: os clientes usam os próprios logins a partir da próxima solicitação.
 
@@ -20918,6 +20966,9 @@ O Token Manager está em execução em “{}”, com {} contas. Clique para abri
 
 Token Manager is running on “{}”. Click to open it.
 O Token Manager está em execução em “{}”. Clique para abri-lo.
+
+Token Manager is stopping.
+O Token Manager está sendo encerrado.
 
 Token Manager isn’t running: its quotas are listed once it is.
 O Token Manager está parado. As cotas aparecerão quando ele iniciar.
@@ -36386,6 +36437,39 @@ Cada painel tem sua sessão. O SSH permite dez por conexão por padrão.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 Executa aqui xdg-open, notify-send, op e comandos da área de transferência.
+
+No screens.
+Nenhuma tela.
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Atualize o auxiliar do Olo neste host para ver as telas ao vivo no Olo Rex Client.
+
+Opens the screen live in Olo Rex Client.
+Exibe a tela ao vivo no Olo Rex Client.
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+Encerra tudo que está em execução na tela. A tela parada continua na lista.
+
+Install puts the typing helper there first (the Rex tab’s).
+A instalação adiciona primeiro o auxiliar de digitação da aba Rex.
+
+needs the typing helper first
+requer primeiro o auxiliar de digitação
+
+Needs the typing helper first.
+Requer primeiro o auxiliar de digitação.
+
+You can choose this once Agent Screens are installed.
+Você poderá escolher esta opção após instalar Telas de agente.
+
+Install Agent Screens above to choose this.
+Instale Telas de agente acima para escolher esta opção.
+
+Agent Screens can’t run on this host.
+Telas de agente não pode ser executado neste host.
+
+Keeps working with this computer off.
+Continua funcionando com este computador desligado.
 
 Look at Screen
 Ver tela

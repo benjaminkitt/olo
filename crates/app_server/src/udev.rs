@@ -44,11 +44,12 @@ use smithay::{
         input::InputEvent,
         libinput::LibinputInputBackend,
         renderer::{
-            DebugFlags, ImportAll, ImportDma, ImportMem, ImportMemWl, Renderer,
+            DebugFlags, ExportMem, ImportAll, ImportDma, ImportMem, ImportMemWl, Renderer,
             damage::Error as OutputDamageTrackerError,
             element::{AsRenderElements, Element, Kind, RenderElement, RenderElementStates, memory::MemoryRenderBuffer},
             gles::{Capability, GlesRenderer},
             multigpu::{GpuManager, MultiRenderer, gbm::GbmGlesBackend},
+            sync::SyncPoint,
         },
         session::{
             Event as SessionEvent, Session,
@@ -64,7 +65,7 @@ use smithay::{
     output::{Mode as WlMode, Output, OutputModeSource, PhysicalProperties},
     reexports::{
         calloop::{
-            EventLoop, RegistrationToken,
+            EventLoop, LoopHandle, RegistrationToken,
             timer::{TimeoutAction, Timer},
         },
         drm::{
@@ -137,6 +138,7 @@ pub struct UdevData {
     syncobj_state: Option<DrmSyncobjState>,
     primary_gpu: DrmNode,
     gpus: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
+    readbacks: Vec<(DrmNode, ShotBatch<DrmMapping>)>,
     backends: HashMap<DrmNode, BackendData>,
     pointer_element: PointerElement,
     #[cfg(feature = "debug")]
@@ -1552,6 +1554,131 @@ where
     Ok(state)
 }
 
+/// A screenshot keeps the mapping from the GPU that copied its pixels.
+/// The renderer is borrowed only while starting or finishing a batch.
+struct ShotBatch<M> {
+    context: smithay::backend::renderer::ErasedContextId,
+    shots: Vec<crate::screenshot::Pending<M>>,
+    fence: SyncPoint,
+    watch: std::rc::Rc<std::cell::Cell<Option<RegistrationToken>>>,
+    deadline: Instant,
+}
+
+impl<M> ShotBatch<M> {
+    fn new<S: 'static, R: ExportMem<TextureMapping = M>>(handle: &LoopHandle<'static, S>, renderer: &R, shots: Vec<crate::screenshot::Pending<M>>, fence: SyncPoint) -> Self
+    where
+        R::TextureId: 'static,
+    {
+        let watch = watch_fence(handle, &fence);
+        Self { context: renderer.context_id().erased(), shots, fence, watch, deadline: Instant::now() + Duration::from_secs(10) }
+    }
+
+    fn timeout(&self, idle: Duration) -> Duration {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        // As for screen sharing, check only a fence without a usable fd.
+        idle.min(if self.watch.get().is_some() { left } else { left.min(Duration::from_millis(8)) })
+    }
+
+    fn ready(&self) -> bool {
+        (self.watch.get().is_none() && self.fence.is_reached()) || Instant::now() >= self.deadline
+    }
+
+    fn failed<S: 'static>(self, handle: &LoopHandle<'static, S>, ipc: &mut crate::ipc::IpcState, why: &str) {
+        if let Some(token) = self.watch.take() {
+            handle.remove(token);
+        }
+        for shot in self.shots {
+            shot.failed(ipc, why);
+        }
+    }
+
+    fn finish<S: 'static, R: ExportMem<TextureMapping = M>>(self, handle: &LoopHandle<'static, S>, ipc: &mut crate::ipc::IpcState, renderer: Option<&mut R>)
+    where
+        R::TextureId: 'static,
+        R::Error: std::fmt::Display,
+    {
+        if !self.fence.is_reached() {
+            return self.failed(handle, ipc, "the GPU did not finish the screenshot");
+        }
+        // A replacement can have the same DRM node and different GL objects.
+        let Some(renderer) = renderer.filter(|r| r.context_id().erased() == self.context) else {
+            return self.failed(handle, ipc, "the display's renderer changed before the screenshot was ready");
+        };
+        if let Some(token) = self.watch.take() {
+            handle.remove(token);
+        }
+        for shot in self.shots {
+            crate::screenshot::finish(ipc, renderer, shot);
+        }
+    }
+}
+
+fn shot_fence(renderer: &mut GlesRenderer) -> Option<SyncPoint> {
+    if !renderer.capabilities().contains(&Capability::ExportFence) {
+        return None;
+    }
+    let display = renderer.egl_context().display().clone();
+    renderer
+        .with_context(|gl| {
+            let fence = egl::fence::EGLFence::create(&display).ok()?;
+            // SAFETY: with_context made this renderer current. Flush the
+            // pixel copies and their fence before exporting it.
+            unsafe { gl.Flush() };
+            Some(SyncPoint::from(fence))
+        })
+        .ok()
+        .flatten()
+}
+
+type DrmMapping = <UdevRenderer<'static> as ExportMem>::TextureMapping;
+
+fn submit_shots(
+    handle: &LoopHandle<'static, AnvilState<UdevData>>,
+    readbacks: &mut Vec<(DrmNode, ShotBatch<DrmMapping>)>,
+    ipc: &mut crate::ipc::IpcState,
+    node: DrmNode,
+    renderer: &mut UdevRenderer<'_>,
+    shots: Vec<crate::screenshot::Pending<DrmMapping>>,
+) {
+    if shots.is_empty() {
+        return;
+    }
+    if let Some(fence) = shot_fence(renderer.as_mut()) {
+        readbacks.push((node, ShotBatch::new(handle, renderer, shots, fence)));
+    } else {
+        // Older EGL drivers without sync objects still need to map here.
+        for shot in shots {
+            crate::screenshot::finish(ipc, renderer, shot);
+        }
+    }
+}
+
+fn finish_shots(state: &mut AnvilState<UdevData>) {
+    let UdevData { readbacks, gpus, .. } = &mut state.backend_data;
+    for (node, batch) in readbacks.extract_if(.., |(_, batch)| batch.ready()) {
+        let start = Instant::now();
+        let mut renderer = gpus.single_renderer(&node).ok();
+        batch.finish(&state.handle, &mut state.ipc, renderer.as_mut());
+        state.timings.phase("screenshot readback", start);
+    }
+}
+
+fn watch_fence<S: 'static>(handle: &LoopHandle<'static, S>, fence: &SyncPoint) -> std::rc::Rc<std::cell::Cell<Option<RegistrationToken>>> {
+    use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
+
+    let watch = std::rc::Rc::new(std::cell::Cell::new(None));
+    if let Some(fd) = fence.export() {
+        let token = watch.clone();
+        let source = Generic::new(fd, Interest::READ, Mode::OneShot);
+        let registered = handle.insert_source(source, move |_, _, _| {
+            token.set(None);
+            Ok(PostAction::Remove)
+        });
+        watch.set(registered.ok());
+    }
+    watch
+}
+
 /// A capture can be the last work on a resting display. The physical
 /// displays and REMOTE-1 share this loop, even when one goes away.
 #[derive(Default)]
@@ -1577,8 +1704,6 @@ impl CaptureFences {
     /// Finish before the desktop tick retires ended shares and the loop
     /// flushes clients. A fence never needs a repaint.
     pub(crate) fn after_dispatch<B: Backend + 'static>(&mut self, state: &mut AnvilState<B>) {
-        use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
-
         if !state.captures.drawn_changed && !self.needs_check() {
             return;
         }
@@ -1586,17 +1711,7 @@ impl CaptureFences {
             if self.watches.iter().any(|w| w.frame == *frame) {
                 continue;
             }
-            let watch = CaptureWatch { frame: frame.clone(), token: Default::default() };
-            if let Some(fd) = sync.export() {
-                let token = watch.token.clone();
-                let source = Generic::new(fd, Interest::READ, Mode::OneShot);
-                let registered = state.handle.insert_source(source, move |_, _, _| {
-                    token.set(None);
-                    Ok(PostAction::Remove)
-                });
-                watch.token.set(registered.ok());
-            }
-            self.watches.push(watch);
+            self.watches.push(CaptureWatch { frame: frame.clone(), token: watch_fence(&state.handle, sync) });
         }
         if self.needs_check() {
             state.captures.finish();
@@ -1678,6 +1793,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
                 session,
                 primary_gpu,
                 gpus,
+                readbacks: Vec::new(),
                 backends: HashMap::new(),
                 pointer_element: PointerElement::default(),
                 #[cfg(feature = "debug")]
@@ -2011,7 +2127,8 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
     while state.running.load(Ordering::SeqCst) {
         // A capture shortens the usual timeout only while the GPU has
         // work outstanding without a pollable fence.
-        let result = event_loop.dispatch(Some(fences.timeout(state.loop_timeout())), &mut state);
+        let timeout = state.backend_data.readbacks.iter().fold(fences.timeout(state.loop_timeout()), |idle, (_, batch)| batch.timeout(idle));
+        let result = event_loop.dispatch(Some(timeout), &mut state);
         if let Err(err) = result {
             if state.running.swap(false, Ordering::SeqCst) {
                 error!(%err, "the desktop event loop failed");
@@ -2022,6 +2139,7 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
             state.space.refresh();
             state.popups.cleanup();
             state.timings.phase("space refresh", start);
+            finish_shots(&mut state);
             let t = Instant::now();
             fences.after_dispatch(&mut state);
             state.tick();
@@ -3686,8 +3804,13 @@ impl AnvilState<UdevData> {
                 leasing_global.disable_global::<AnvilState<UdevData>>();
             }
 
-            let UdevData { backends, gpus, .. } = &mut self.backend_data;
-            release_renderer(backend_data.render_node, backends.values().map(|device| device.render_node), |render| gpus.as_mut().remove_node(render));
+            let UdevData { backends, gpus, readbacks, .. } = &mut self.backend_data;
+            release_renderer(backend_data.render_node, backends.values().map(|device| device.render_node), |render| {
+                for (_, batch) in readbacks.extract_if(.., |(node, _)| *node == *render) {
+                    batch.failed(&self.handle, &mut self.ipc, "the display's GPU went away");
+                }
+                gpus.as_mut().remove_node(render);
+            });
 
             self.handle.remove(backend_data.registration_token);
             if let Some(timer) = backend_data.unidentified.timer.take() {
@@ -3989,18 +4112,15 @@ impl AnvilState<UdevData> {
         // (`single_renderer` has the others; HACKING, "A window drawn by
         // one GPU, shown by another").
         let primary_gpu = self.backend_data.primary_gpu;
-        let mut renderer = match surface.render_node {
-            Some(own) => self.backend_data.gpus.single_renderer(&own),
-            None => self.backend_data.gpus.single_renderer(&primary_gpu),
-        }
-        .unwrap();
+        let render_node = surface.render_node.unwrap_or(primary_gpu);
+        let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
 
         let locked = self.lock.locked();
         let shots_from = std::time::Instant::now();
-        let shots = display_shots(&mut self.ipc, &surface.output, &output, &self.backend_data.outputs_off, |ipc, shot, target, scene| {
+        let mut pending = Vec::new();
+        let shots = display_shots(&mut self.ipc, &surface.output, &output, &self.backend_data.outputs_off, |_, shot, target, scene| {
             let overlays = if locked { crate::lock::elements(&self.lock, &mut renderer, scene) } else { Vec::new() };
-            crate::screenshot::take::<_, smithay::backend::renderer::gles::GlesTexture>(
-                ipc,
+            pending.push(crate::screenshot::start::<_, smithay::backend::renderer::gles::GlesTexture>(
                 shot,
                 &mut renderer,
                 target,
@@ -4010,9 +4130,10 @@ impl AnvilState<UdevData> {
                 desktop_color,
                 locked,
                 (self.pointer.current_location(), crate::cursor::pictured(&crate::saver::shown_cursor(&self.saver, &self.cursor_status))),
-            );
+            ));
         });
         if shots > 0 {
+            submit_shots(&self.handle, &mut self.backend_data.readbacks, &mut self.ipc, render_node, &mut renderer, pending);
             self.timings.phase("screenshot", shots_from);
         }
         crate::render::let_go_of_kept_target();
@@ -4852,6 +4973,109 @@ mod tests {
             // SAFETY: the display owns the device and this thread owns the context.
             let display = unsafe { EGLDisplay::new(device) }.unwrap();
             unsafe { GlesRenderer::new(EGLContext::new(&display).unwrap()) }.unwrap()
+        }
+
+        #[test]
+        #[ignore = "live: a private desktop with a software EGL device"]
+        fn a_drm_screenshot_waits_for_its_own_renderers_pixels() {
+            use super::super::{ShotBatch, shot_fence};
+            use crate::{
+                screenshot,
+                test_panels::{isolated_with_env, ready},
+            };
+            use olo_protocol::Reply;
+            use smithay::backend::renderer::{
+                Color32F,
+                gles::GlesTexture,
+                sync::{Fence, Interrupted, SyncPoint},
+            };
+            use std::{
+                io::{BufRead, BufReader, Write},
+                os::{
+                    fd::{AsRawFd, OwnedFd},
+                    unix::net::UnixStream,
+                },
+                time::Duration,
+            };
+
+            // Delay notification of a real software fence, as a DRM
+            // render node does while the display thread carries on.
+            #[derive(Debug)]
+            struct Held(UnixStream, SyncPoint);
+            impl Fence for Held {
+                fn is_signaled(&self) -> bool {
+                    ready(self.0.as_raw_fd(), 0) && self.1.is_reached()
+                }
+                fn wait(&self) -> Result<(), Interrupted> {
+                    panic!("a screenshot must not wait on the display thread")
+                }
+                fn is_exportable(&self) -> bool {
+                    true
+                }
+                fn export(&self) -> Option<OwnedFd> {
+                    Some(self.0.try_clone().unwrap().into())
+                }
+            }
+
+            let software = [("GALLIUM_DRIVER", "llvmpipe"), ("LP_NUM_THREADS", "2"), ("MESA_SHADER_CACHE_DISABLE", "true")];
+            isolated_with_env("udev::tests::mirror::a_drm_screenshot_waits_for_its_own_renderers_pixels", &software, || {
+                let mut rig = Rig::start();
+                let mut gpu = renderer();
+                let panel = rig.panels[0].clone();
+                configure(&panel, (64, 48), 1.0);
+                let folder = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+                let start = |rig: &Rig, gpu: &mut GlesRenderer, name: &str, clear| {
+                    let (conn, peer) = crate::ipc::Conn::test_pair();
+                    let mut shot = screenshot::Shot::screen(folder.join(name));
+                    shot.conn = Some(conn);
+                    let pending = screenshot::start::<_, GlesTexture>(shot, gpu, &panel, &rig.state.space, Vec::new(), None, clear, false, ((0., 0.).into(), None));
+                    (pending, peer)
+                };
+                let answer = |rig: &mut Rig, peer: UnixStream| {
+                    rig.until("the screenshot never answered", |_| ready(peer.as_raw_fd(), 0));
+                    let mut line = String::new();
+                    BufReader::new(peer).read_line(&mut line).unwrap();
+                    serde_json::from_str::<Reply>(&line).unwrap()
+                };
+                let red = Color32F::new(1., 0., 0., 1.);
+                let blue = Color32F::new(0., 0., 1., 1.);
+                let (first, one) = start(&rig, &mut gpu, "one.png", red);
+                let (second, two) = start(&rig, &mut gpu, "two.png", blue);
+                let (gate, mut signal) = UnixStream::pair().unwrap();
+                let sync = Held(gate, shot_fence(&mut gpu).expect("software EGL fence"));
+                let batch = ShotBatch::new(&rig.state.handle, &gpu, vec![first, second], sync.into());
+                rig.step();
+                assert!(!batch.ready() && !ready(one.as_raw_fd(), 0) && !ready(two.as_raw_fd(), 0));
+                assert!(batch.timeout(Duration::from_secs(1)) > Duration::from_millis(16));
+                signal.write_all(&[1]).unwrap();
+                assert!(!batch.ready(), "a pollable fence waits for the event loop");
+                rig.until("the screenshot fence never woke the loop", |_| batch.ready());
+                batch.finish(&rig.state.handle, &mut rig.state.ipc, Some(&mut gpu));
+                for (name, peer, pixel) in [("one.png", one, [255, 0, 0, 255]), ("two.png", two, [0, 0, 255, 255])] {
+                    assert_eq!(answer(&mut rig, peer), Reply::Ok);
+                    let pixels = image::open(folder.join(name)).unwrap().to_rgba8();
+                    assert_eq!(pixels.dimensions(), (64, 48));
+                    assert_eq!(pixels.get_pixel(32, 24).0, pixel);
+                }
+
+                let (lost, peer) = start(&rig, &mut gpu, "gone.png", red);
+                let (gate, signal) = UnixStream::pair().unwrap();
+                let sync = Held(gate, shot_fence(&mut gpu).unwrap());
+                ShotBatch::new(&rig.state.handle, &gpu, vec![lost], sync.into()).failed(&rig.state.handle, &mut rig.state.ipc, "GPU removed");
+                assert!(matches!(answer(&mut rig, peer), Reply::Error { .. }));
+                assert!(ready(signal.as_raw_fd(), 0), "the removed GPU left a fence watch");
+                assert!(!folder.join("gone.png").exists());
+
+                let (old, peer) = start(&rig, &mut gpu, "replaced.png", blue);
+                let fence = shot_fence(&mut gpu).unwrap();
+                let batch = ShotBatch::new(&rig.state.handle, &gpu, vec![old], fence);
+                rig.until("the last software fence never finished", |_| batch.ready());
+                crate::render::let_go_of_kept_target();
+                let mut replacement = renderer();
+                batch.finish(&rig.state.handle, &mut rig.state.ipc, Some(&mut replacement));
+                assert!(matches!(answer(&mut rig, peer), Reply::Error { .. }));
+                assert!(!folder.join("replaced.png").exists());
+            });
         }
 
         fn configure(output: &Output, size: (i32, i32), scale: f64) {

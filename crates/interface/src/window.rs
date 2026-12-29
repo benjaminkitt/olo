@@ -2526,7 +2526,7 @@ impl<'a> WindowCx<'a> {
     /// Whether the window has a default button now (Return, when what
     /// has the keyboard lets it go on, clicks it).
     pub fn has_default_button(&self) -> bool {
-        self.core.window_listeners.iter().any(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.core.is_attached(*id))
+        self.core.focus.is_none_or(|id| !self.core.local_return(id)) && self.core.window_default_button().is_some()
     }
 
     /// Tip pressure from 0 to 1 during a pen event. A mouse or a tool

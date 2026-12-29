@@ -303,7 +303,7 @@ impl Edit {
             Choice::Band(fold) => Request::PinFold { tree_id, names: Vec::new(), fold: Some(*fold), ids: Vec::new(), mine: true, bands: vec![name()] },
             Choice::Width(wide) => Request::PinPlace { tree_id, name: name(), wide: Some(*wide) },
             Choice::Resolve(resolved) => Request::PinResolve { tree_id, name: name(), resolved: resolved.is_some() },
-            Choice::GotIt(_) => Request::PinAttention { tree_id, name: name(), why: None },
+            Choice::GotIt(id) => Request::PinAttention { tree_id, name: name(), why: None, expected_created_at: Some(self.targets[0].1), expected_ask_id: Some(id.clone()) },
         }
     }
 }

@@ -92,6 +92,9 @@ pub(crate) struct PathEdit {
     /// True while a submitted target is resolving/verifying on the bounded
     /// per-window resolver worker.
     pending: bool,
+    /// A folder already open in another window can change while the
+    /// resolver lists it. The reply will tell us its canonical path.
+    changed: BTreeSet<PathBuf>,
     /// True once a slow submission has crossed `PATH_PENDING_DELAY`, showing
     /// a neutral ¾-arc spinner inside the well and `"Opening…"` in the count bar.
     pending_shown: bool,
@@ -110,12 +113,13 @@ pub enum LocalResolution {
 
 /// Verified destination folder listing fetched on the inline address resolver
 /// worker so the window never replaces its current folder until the target can
-/// actually be listed, and never fetches the destination twice.
+/// actually be listed. A change during the listing can require a refresh.
 pub struct VerifiedListing {
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
     pub sorted_order: crate::model::Order,
     pub free_bytes: Option<u64>,
+    pub omitted_names: u64,
     pub host_state: Option<crate::remote::HostState>,
     pub select: Option<PathBuf>,
 }
@@ -343,7 +347,8 @@ pub enum FolderMsg {
         result: Result<Vec<Entry>, String>,
         free_bytes: Option<u64>,
         host_state: Option<crate::remote::HostState>,
-        resolved: Option<PathBuf>,
+        /// Remote folder and number of names the host couldn't show.
+        resolved: Option<(PathBuf, u64)>,
     },
     /// Local free space refreshed off the UI thread after listing or incremental
     /// disk changes (`generation` guards against stale directory listings and
@@ -587,6 +592,7 @@ pub struct FolderWin {
     polling: bool,
     /// Free bytes reported by the root folder's last listing worker (local or remote).
     pub free_bytes: Option<u64>,
+    pub omitted_names: u64,
     /// Debounce timestamp for async local free-space refreshes after watcher events.
     free_refresh_at: Option<Instant>,
     /// True while a trailing free-space refresh timer is scheduled for bursts of edits.
@@ -720,6 +726,7 @@ impl FolderWin {
             names: (u64::MAX, Rc::from(Vec::new())),
             polling: false,
             free_bytes: None,
+            omitted_names: 0,
             free_refresh_at: None,
             free_refresh_pending: false,
             free_refresh_in_flight: false,
@@ -1071,6 +1078,7 @@ impl FolderWin {
     /// Show `path` in this window: listed afresh, sorted as it's sorted,
     /// nothing selected, the window titled for it.
     fn show_folder(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
+        self.omitted_names = 0;
         let same_remote_host = fs::rex_path(&self.path).zip(fs::rex_path(&path)).is_some_and(|(a, b)| a.same_host(&b));
         if !fs::is_remote(&path) {
             let places = path.clone();
@@ -1110,7 +1118,10 @@ impl FolderWin {
     /// Opens `e`: a folder in this window (`go_to`), a file by what opens
     /// its kind.
     pub fn open(&mut self, e: &Entry, cx: &mut Cx<Self>) {
-        if e.is_dir {
+        if e.is_link {
+            let from = fs::OpenedFrom { win: self.id, path: self.path.clone(), folders: 0 };
+            fs::open_files(std::slice::from_ref(e), Some(from));
+        } else if e.is_dir {
             self.go_to(e.path.clone(), None, cx);
         } else {
             fs::open(e);
@@ -1221,7 +1232,7 @@ impl FolderWin {
             }
             TextFieldEvent::Typed(_) => {}
         });
-        self.path_edit = Some(PathEdit { field, base: loc, remote_host, error: None, pending: false, pending_shown: false, pending_since: None });
+        self.path_edit = Some(PathEdit { field, base: loc, remote_host, error: None, pending: false, changed: BTreeSet::new(), pending_shown: false, pending_since: None });
         cx.invalidate();
     }
 
@@ -1307,6 +1318,7 @@ impl FolderWin {
         if let Some(pe) = &mut self.path_edit {
             pe.error = None;
             pe.pending = true;
+            pe.changed.clear();
             pe.pending_shown = false;
             pe.pending_since = None;
         }
@@ -1369,8 +1381,13 @@ impl FolderWin {
         self.dirty = false;
         self.error = None;
         self.free_bytes = v.free_bytes;
+        self.omitted_names = v.omitted_names;
         self.remote_state = v.host_state;
-        if !fs::is_remote(&self.path) && self.free_bytes.is_none() {
+        if self.path_edit.as_ref().is_some_and(|edit| edit.changed.contains(&self.path)) {
+            // The shared watch stays in place, so there won't be another
+            // Watched message to catch a change since this listing.
+            self.request(None);
+        } else if !fs::is_remote(&self.path) && self.free_bytes.is_none() {
             let dir_for_space = self.path.clone();
             let gen_for_space = self.root_generation;
             let to = self.loader.to.clone();
@@ -3064,6 +3081,7 @@ impl FolderWin {
         let show_free = layout.is_some_and(|p| p.find("FolderFreeSpace").is_some());
         let free_first = layout.and_then(|p| p.children.first()).is_some_and(|p| p.kind == "FolderFreeSpace");
         let (entries, list) = self.current();
+        let omitted = self.active_pane().map_or(self.omitted_names, |p| p.omitted_names);
         let n = entries.len();
         let loading = self.loading && self.entries.is_empty() && self.error.is_none();
         let is_connecting = matches!(self.remote_state, Some(crate::remote::HostState::Connecting | crate::remote::HostState::Reconnecting));
@@ -3100,7 +3118,12 @@ impl FolderWin {
                 (n, 0) => items(n as u64),
                 (n, s) => olo_kit::tr!("{} of {} selected", style::integer(s as u64), style::integer(n as u64)),
             };
-            (text, false, false)
+            if omitted > 0 {
+                let warning = olo_kit::words::count(omitted, "1 file couldn’t be read.", "{n} files couldn’t be read.");
+                (format!("{text} · {warning}"), false, true)
+            } else {
+                (text, false, false)
+            }
         };
         let free = if !show_free || self.error.is_some() || error_count { None } else { self.free_space() };
         let free = free.map(|bytes| olo_kit::tr!("{} free", fs::format_size(bytes))).unwrap_or_default();
@@ -3472,7 +3495,12 @@ impl FolderWin {
             }
             "open-new-window" => {
                 for e in entries.iter().filter(|e| e.is_dir) {
-                    crate::holder().open_from(self.id, e.path.clone(), Some(self.path.clone()));
+                    if e.is_link {
+                        let from = fs::OpenedFrom { win: self.id, path: self.path.clone(), folders: 0 };
+                        fs::open_checked(std::slice::from_ref(e), Some(from), true);
+                    } else {
+                        crate::holder().open_from(self.id, e.path.clone(), Some(self.path.clone()));
+                    }
                 }
             }
             // The folder it's in (in column view, closing the deepest child
@@ -4015,6 +4043,15 @@ impl View for FolderWin {
                 }
             }
             FolderMsg::Changed(changes) => {
+                if let Some(edit) = self.path_edit.as_mut().filter(|edit| edit.pending) {
+                    for change in changes.iter() {
+                        if let watch::Change::Item { dir, .. } | watch::Change::Rescan(dir) | watch::Change::Watched(dir) = change
+                            && !edit.changed.contains(dir)
+                        {
+                            edit.changed.insert(dir.clone());
+                        }
+                    }
+                }
                 let touched = changes.iter().any(|c| match c {
                     watch::Change::Item { dir, .. } | watch::Change::Rescan(dir) | watch::Change::Watched(dir) => self.watched().any(|w| w == dir),
                     watch::Change::Mounts => false,
@@ -4384,7 +4421,15 @@ fn resolve_and_verify(job: &PathResolveJob, cancel: &AtomicBool, wake: &CancelWa
         let sorted_order = crate::sorts::of(&dir);
         crate::model::sort_entries(&mut listed.entries, sorted_order);
         return (
-            AddressOutcome::Ready(VerifiedListing { dir, entries: listed.entries, sorted_order, free_bytes: listed.free_bytes, host_state: Some(crate::remote::HostState::Connected), select }),
+            AddressOutcome::Ready(VerifiedListing {
+                dir,
+                entries: listed.entries,
+                sorted_order,
+                free_bytes: listed.free_bytes,
+                omitted_names: listed.omitted_names,
+                host_state: Some(crate::remote::HostState::Connected),
+                select,
+            }),
             kinds,
         );
     }
@@ -4425,7 +4470,7 @@ fn resolve_and_verify_local(target: &Path, job: &PathResolveJob, cancel: &Atomic
     let kinds: std::collections::BTreeSet<String> = entries.iter().map(|e| olo_xdg::open::kind_of(&e.name, e.is_dir)).collect();
     let sorted_order = crate::sorts::of(&dir);
     crate::model::sort_entries(&mut entries, sorted_order);
-    (AddressOutcome::Ready(VerifiedListing { dir, entries, sorted_order, free_bytes: None, host_state: None, select }), kinds)
+    (AddressOutcome::Ready(VerifiedListing { dir, entries, sorted_order, free_bytes: None, omitted_names: 0, host_state: None, select }), kinds)
 }
 
 fn encode_saved_path(p: &Path) -> (PathBuf, Option<Vec<u8>>) {
@@ -4692,6 +4737,60 @@ mod tests {
         change_location(true);
     }
 
+    #[test]
+    fn opening_an_already_watched_folder_keeps_changes_after_the_address_listing() {
+        use super::{FolderMsg, FolderWin, PathResolver, ViewMode, resolve_and_verify, watch};
+        use olo_kit::{View as _, lint};
+        use std::sync::mpsc;
+
+        let mut scratch = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("tracker-watched-")).path();
+            child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).current_dir(home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let root = std::env::current_dir().unwrap();
+        let dir = root.join("Reports");
+        let item = dir.join("Friday.txt");
+        std::fs::create_dir(&dir).unwrap();
+        // A second window has already opened Reports. The shared watcher
+        // will send no new registration when this window gets there.
+        let (send, events) = mpsc::channel();
+        let mut watcher = watch::Watcher::new(move |batch| drop(send.send(batch))).unwrap();
+        watcher.set([dir.clone()].into());
+        let first = events.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert!(first.iter().any(|c| matches!(c, watch::Change::Watched(p) if p == &dir)));
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 640., 420.), move |cx| FolderWin::new(1, root, ViewMode::List, false, cx));
+        lint::until_drawn(&window, "the original folder", |v, _| !v.loading);
+        let (to, listed) = mpsc::channel();
+        window.update(move |v, cx| {
+            v.path_resolver = PathResolver::with_runner(move |job, cancel, wake| {
+                let (outcome, _) = resolve_and_verify(&job, &cancel, &wake);
+                let to = to.clone();
+                Some(Box::new(move |_| drop(to.send(FolderMsg::AddressResolved { edit_gen: job.edit_gen, hidden: job.hidden, outcome }))))
+            });
+            v.begin_path_edit(cx);
+            v.path_edit.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Reports".to_owned(), cx));
+            v.commit_path_edit(cx);
+        });
+        let resolved = listed.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        std::fs::write(&item, "Friday").unwrap();
+        let changes = events.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert!(changes.iter().any(|c| matches!(c, watch::Change::Item { path, .. } if path == &item)));
+        window.update(move |v, cx| {
+            v.message(FolderMsg::Changed(changes.into()), cx);
+            v.message(resolved, cx);
+        });
+        lint::until_drawn(&window, "Reports", move |v, _| v.path == dir && !v.loading);
+        let files = lint::drawn(&window, |cx| cx.update_main_view(|v: &mut FolderWin, _| v.entries.iter().map(|e| e.path.clone()).collect::<Vec<_>>()).unwrap());
+        window.close();
+        assert_eq!(files, [item]);
+    }
+
     fn change_location(reordering: bool) {
         use super::{AddressOutcome, FolderMsg, FolderWin, SortKey, VerifiedListing, ViewMode};
         use olo_kit::{View as _, lint};
@@ -4731,7 +4830,7 @@ mod tests {
             let entries = crate::fs::list(&first, false).unwrap();
             window.update(move |v, cx| {
                 v.begin_path_edit(cx);
-                let listing = VerifiedListing { dir: first, entries, sorted_order: Some((SortKey::Name, true)), free_bytes: None, host_state: None, select: None };
+                let listing = VerifiedListing { dir: first, entries, sorted_order: Some((SortKey::Name, true)), free_bytes: None, omitted_names: 0, host_state: None, select: None };
                 v.message(FolderMsg::AddressResolved { edit_gen: v.path_edit_gen, hidden: false, outcome: AddressOutcome::Ready(listing) }, cx);
             });
         } else {

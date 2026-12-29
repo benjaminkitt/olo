@@ -521,15 +521,19 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
             say(text);
         }
     }
-    // No two of a window's items pressed with the same keys.
-    let mut seen: Vec<(&str, &str)> = Vec::new();
+    // An app can reuse a global shortcut unless the window offers
+    // both commands. The two can even have the same translated label.
+    let mut seen: Vec<&crate::menu::Action> = Vec::new();
     for menu in menus {
         for a in actions(menu).into_iter().filter(|a| a.enabled) {
-            let Some(keys) = a.keys.as_ref().map(|k| k.as_ref()).filter(|_| a.shortcut.is_some()) else { continue };
-            match seen.iter().find(|(k, _)| *k == keys) {
-                Some((_, other)) if *other != a.label.as_ref() => say(format!("{keys} is both {other} and {}", a.label)),
+            let Some(keys) = a.keys.as_ref().filter(|_| a.shortcut.is_some()) else { continue };
+            match seen.iter().find(|other| other.shortcut == a.shortcut) {
+                Some(other) if other.command != a.command && other.label == a.label => {
+                    say(format!("{keys} is both {} ({}) and {} ({})", other.label, other.command, a.label, a.command));
+                }
+                Some(other) if other.command != a.command => say(format!("{keys} is both {} and {}", other.label, a.label)),
                 Some(_) => {}
-                None => seen.push((keys, a.label.as_ref())),
+                None => seen.push(a),
             }
         }
     }
@@ -731,5 +735,27 @@ mod tests {
         crate::menu::resolve(&mut menus, false);
         let found: Vec<String> = review(&menus).into_iter().map(|(_, t)| t).collect();
         assert!(found.iter().any(|t| t.contains("is both Rescan and Rotate Right")), "{found:?}");
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn a_global_shortcut_and_an_apps_own_can_clash_under_the_same_label() {
+        use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+        if crate::lint::own_program(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        olo_kit_base::keys::set_app_id("olo.tracker");
+        for platform in Platform::ALL {
+            olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
+            for enabled in [false, true] {
+                let mut menus = [Menu::new("File").app_items(None).item("Refresh", "reload").close_quit(), Menu::new("View").item("Refresh", "refresh").key("r").enabled(enabled)];
+                crate::menu::resolve(&mut menus, false);
+                let found = review(&menus);
+                assert_eq!(found.len(), usize::from(enabled), "{platform:?}: {found:?}");
+                if enabled {
+                    assert!(found[0].1.contains("reload") && found[0].1.contains("refresh"), "{found:?}");
+                }
+            }
+        }
     }
 }

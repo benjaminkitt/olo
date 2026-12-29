@@ -277,7 +277,7 @@ fn set_asked(sock: &Path, args: &[String], rest: &[String], asked: Vec<(String, 
     }
     let asked = match &req {
         Request::PinSet { tree_id, name, .. } | Request::PinData { tree_id, name, .. } => {
-            attention.map(|why| Request::PinAttention { tree_id: tree_id.clone(), name: name.clone(), why: (why != "off").then_some(why) })
+            attention.map(|why| Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: tree_id.clone(), name: name.clone(), why: (why != "off").then_some(why) })
         }
         _ => None,
     };
@@ -526,7 +526,7 @@ pub fn put_for_press(sock: &Path, user: Option<&olo_armada_proto::UserIdentity>,
         },
     };
     let Some(pin) = pin else { return Err(format!("project `{tree_id}` has no pin `{name}`")) };
-    let blocks = olo_armada_proto::pin_view::attach_blocks(&pin.view);
+    let blocks = olo_armada_proto::pin_view::pin_attach_blocks(&pin);
     let mut by_block: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
     for (block, paths) in asked.files {
         let id = match (block.as_str(), blocks.as_slice()) {
@@ -718,7 +718,7 @@ fn source_at(sock: &Path, (tree_id, name, ask): (String, String, Option<SourceAs
         }
     }
     let req = match ask {
-        Some(ask) => Request::PinSource { tree_id: tree_id.clone(), name: name.clone(), ask },
+        Some(ask) => Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: tree_id.clone(), name: name.clone(), ask },
         None => Request::PinList { tree_id: tree_id.clone() },
     };
     match call(sock, req) {

@@ -137,11 +137,11 @@ pub(crate) mod test_host {
         serve_on(std::os::unix::net::UnixListener::bind(sock).unwrap(), answer)
     }
 
-    struct Host {
+    pub(crate) struct Host {
         path: PathBuf,
         listener: Arc<UnixListener>,
         ended: mpsc::Receiver<()>,
-        worker: std::thread::JoinHandle<()>,
+        worker: Option<std::thread::JoinHandle<()>>,
     }
 
     static HOSTS: Mutex<Vec<Host>> = Mutex::new(Vec::new());
@@ -150,17 +150,21 @@ pub(crate) mod test_host {
     /// receiver. Stop accepting when the test removes the socket folder.
     pub(crate) fn stop_in(folder: &Path) {
         let hosts: Vec<_> = HOSTS.lock().unwrap().extract_if(.., |host| host.path.starts_with(folder)).collect();
-        for host in hosts {
+        drop(hosts);
+    }
+
+    impl Drop for Host {
+        fn drop(&mut self) {
             // SAFETY: the Arc keeps this listener open. On Linux shutdown
             // wakes accept even if no client ever connected.
-            let result = unsafe { libc::shutdown(host.listener.as_raw_fd(), libc::SHUT_RDWR) };
-            if result != 0 || host.ended.recv_timeout(WAIT) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let result = unsafe { libc::shutdown(self.listener.as_raw_fd(), libc::SHUT_RDWR) };
+            if result != 0 || self.ended.recv_timeout(WAIT) == Err(mpsc::RecvTimeoutError::Timeout) {
                 if !std::thread::panicking() {
-                    panic!("the test listener at {} did not stop", host.path.display());
+                    panic!("the test listener at {} did not stop", self.path.display());
                 }
-                continue;
+                return;
             }
-            if let Err(panic) = host.worker.join()
+            if let Err(panic) = self.worker.take().unwrap().join()
                 && !std::thread::panicking()
             {
                 std::panic::resume_unwind(panic);
@@ -168,14 +172,21 @@ pub(crate) mod test_host {
         }
     }
 
-    pub(crate) fn serve_on(listener: UnixListener, answer: impl Fn(&Request) -> Answer + Send + Sync + 'static) -> mpsc::Receiver<Request> {
+    pub(crate) fn listen(listener: UnixListener, serve: impl FnOnce(&UnixListener) + Send + 'static) -> Host {
         let path = listener.local_addr().unwrap().as_pathname().unwrap().to_owned();
         let listener = Arc::new(listener);
         let listening = listener.clone();
         let (running, ended) = mpsc::channel();
-        let (tx, asked) = mpsc::channel();
         let worker = std::thread::spawn(move || {
             let _running = running;
+            serve(&listening);
+        });
+        Host { path, listener, ended, worker: Some(worker) }
+    }
+
+    pub(crate) fn serve_on(listener: UnixListener, answer: impl Fn(&Request) -> Answer + Send + Sync + 'static) -> mpsc::Receiver<Request> {
+        let (tx, asked) = mpsc::channel();
+        let host = listen(listener, move |listening| {
             let answer = Arc::new(answer);
             for stream in listening.incoming().map_while(Result::ok) {
                 let (tx, answer) = (tx.clone(), answer.clone());
@@ -210,7 +221,7 @@ pub(crate) mod test_host {
                 });
             }
         });
-        HOSTS.lock().unwrap().push(Host { path, listener, ended, worker });
+        HOSTS.lock().unwrap().push(host);
         asked
     }
 
@@ -398,21 +409,24 @@ pub(crate) mod test_host {
         if invocation.is_child() {
             return true;
         }
-        // (A child that hangs starting or ending is ended by the hang guard, which only ends
-        // a broken run: `kill_on_drop`, as the timeout drops it.)
-        const HANG_GUARD: Duration = Duration::from_secs(75);
         let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
-        child.env("OLO_LANGUAGE", language).kill_on_drop(true);
+        child.env("OLO_LANGUAGE", language);
         with(&mut child);
         invocation.prepare(child.as_std_mut());
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let out = runtime
-            .block_on(async { tokio::time::timeout(HANG_GUARD, child.output()).await })
-            .unwrap_or_else(|_| panic!("{test}, in {language}, passed the 75 s hang guard"))
-            .unwrap();
+        let out = test_output(&mut child).unwrap_or_else(|e| panic!("{test}, in {language}: {e}"));
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success() && said.contains("1 passed"), "in {language}: {said}");
         false
+    }
+
+    /// Drain both pipes while the test runs. If the timeout drops the
+    /// future, kill the child before returning to the caller.
+    pub(crate) fn test_output(command: &mut tokio::process::Command) -> std::io::Result<std::process::Output> {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let guard = olo_kit::lint::HANG_GUARD;
+        runtime
+            .block_on(async { tokio::time::timeout(guard, command.kill_on_drop(true).output()).await })
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, format!("the test did not finish in {guard:?}")))?
     }
 
     /// Run the case once with compositor decorations and once where Armada
@@ -591,9 +605,22 @@ pub(crate) mod test_host {
         }
     }
 
-    /// The requests asked by now, past those `asked` held.
-    pub(crate) fn drained(asked: &mpsc::Receiver<Request>) -> Vec<Request> {
-        std::thread::sleep(Duration::from_millis(100));
-        asked.try_iter().collect()
+    /// Wait for the host to receive a matching request, then include any
+    /// others already received. Unrelated traffic cannot extend the deadline.
+    pub(crate) fn requested<R>(asked: &mpsc::Receiver<Request>, what: &str, take: impl Fn(Request) -> Option<R>) -> Vec<R> {
+        let end = std::time::Instant::now() + WAIT;
+        let first = loop {
+            let left = end.checked_duration_since(std::time::Instant::now()).unwrap_or_else(|| panic!("waiting for {what}"));
+            let request = asked.recv_timeout(left).unwrap_or_else(|e| panic!("waiting for {what}: {e}"));
+            if let Some(first) = take(request) {
+                break first;
+            }
+        };
+        std::iter::once(first).chain(asked.try_iter().filter_map(take)).collect()
+    }
+
+    /// Read a result after the app has processed a worker's reply.
+    pub(crate) fn comes<R: Send + 'static>(window: &WindowHandle<crate::ArmadaApp>, read: impl Fn(&crate::ArmadaApp) -> Option<R> + Send + 'static) -> Option<R> {
+        after_flush_until(window, move |cx| cx.update_main_view(|app: &mut crate::ArmadaApp, _| read(app)).flatten())
     }
 }

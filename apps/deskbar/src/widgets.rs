@@ -1134,8 +1134,8 @@ fn paint_cell(g: &mut Painter, r: Bounds<Pixels>, s: &Shown, p: &Palette, t: f64
 /// Where on the bar a widget is drawn.
 #[derive(Clone, PartialEq)]
 pub enum Spot {
-    /// An icon's place in the tray.
-    Tray(Bounds<Pixels>),
+    /// The reading fits the icon. A click anywhere on the button opens it.
+    Tray { icon: Bounds<Pixels>, button: Bounds<Pixels> },
     /// A row of its own, its words inset as the tray's.
     Row(Bounds<Pixels>),
     /// A cell of a row it shares.
@@ -1194,9 +1194,9 @@ impl View for Layer {
                     let Some(gl) = m.glances.shown(widget.id) else { continue };
                     let gl = &*gl;
                     let r = match spot {
-                        Spot::Tray(r) => {
-                            olo_kit::glance::paint_tray(g, r, gl);
-                            r
+                        Spot::Tray { icon, button } => {
+                            olo_kit::glance::paint_tray(g, icon, gl);
+                            button
                         }
                         Spot::Row(r) => {
                             olo_kit::glance::paint(g, r, gl, widget.size, crate::TRAY_TEXT, m.glances.inbox_shown(widget.id));
@@ -1222,9 +1222,9 @@ impl View for Layer {
                 }
                 let s = model.read().live.shown(&widget);
                 let r = match spot {
-                    Spot::Tray(r) => {
-                        paint_tray(g, r, &s, &p, t);
-                        r
+                    Spot::Tray { icon, button } => {
+                        paint_tray(g, icon, &s, &p, t);
+                        button
                     }
                     Spot::Row(r) => {
                         paint_row(g, r, &s, &p, crate::TRAY_TEXT, t);

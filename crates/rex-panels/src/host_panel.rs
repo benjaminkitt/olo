@@ -1869,7 +1869,7 @@ pub fn render_host_panel<V: crate::Holds>(
             Some(s) if s.installed.is_none() && host.screens_doing.is_some() => "You can choose this once Agent Screens are installed.",
             Some(s) if s.installed.is_none() => "Install Agent Screens above to choose this.",
             Some(s) if s.lacking().is_some() => "Agent Screens can’t run on this host.",
-            _ => "Keeps working with this computer off. You can’t watch it from here.",
+            _ => "Keeps working with this computer off.",
         };
         // (On this computer is the bridge's to allow: said where it isn't.)
         let desktop_note = if connected && !host.granted.iter().any(|granted| granted == "Agent Screens") {
@@ -2018,6 +2018,17 @@ mod tests {
 
     fn said(s: &Stands) -> (Light, &str, Option<&str>) {
         (s.light, s.said.as_str(), s.more.as_deref())
+    }
+
+    #[test]
+    fn the_screens_tab_explains_installation_in_german() {
+        crate::test_language::in_language("de", || {
+            let mut h = host();
+            h.screens = Some(crate::records::ScreensThere::default());
+            let installation = thing_stands(&h, &Shown::default(), HostThing::Screens);
+            assert_eq!(installation.more.as_deref(), Some("benötigt zuerst die Tipphilfe"));
+            assert_eq!(installation.which.as_deref(), Some("Die Installation richtet zuerst die Tipphilfe aus dem Tab „Rex“ ein."));
+        });
     }
 
     /// Agent Screens of a host's own, on their line: asked, a helper

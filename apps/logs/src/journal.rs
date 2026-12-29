@@ -424,10 +424,9 @@ pub mod tests {
 
     #[test]
     fn reads_both_layouts() {
-        let dir = std::env::temp_dir().join(format!("olo-journal-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::new("olo-journal-");
         for (compact, zstd) in [(false, false), (true, false), (true, true), (false, true)] {
-            let path = dir.join(format!("j-{compact}-{zstd}.journal"));
+            let path = dir.path().join(format!("j-{compact}-{zstd}.journal"));
             write_journal(
                 &path,
                 compact,
@@ -454,7 +453,6 @@ pub mod tests {
             j.read_new(100, &mut out).unwrap();
             assert_eq!(out.len(), 3);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Append an entry with one MESSAGE as journald does: the objects at
@@ -506,7 +504,7 @@ pub mod tests {
 
     #[test]
     fn a_damaged_journal_array_cannot_repeat_an_entry() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::new("olo-journal-array-");
         let path = dir.path().join("bad.journal");
         write_journal(&path, false, false, &[(10, &[("MESSAGE", "once")])]);
         let mut bytes = std::fs::read(&path).unwrap();
@@ -525,10 +523,9 @@ pub mod tests {
 
     #[test]
     fn follows_a_growing_file() {
-        let dir = std::env::temp_dir().join(format!("olo-journal-grow-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::new("olo-journal-grow-");
         for compact in [false, true] {
-            let path = dir.join(format!("g-{compact}.journal"));
+            let path = dir.path().join(format!("g-{compact}.journal"));
             write_journal(&path, compact, false, &[(10, &[("MESSAGE", "one")]), (20, &[("MESSAGE", "two")]), (30, &[("MESSAGE", "three")])]);
             let mut j = Journal::open(&path).unwrap();
             let mut out = Vec::new();
@@ -541,7 +538,6 @@ pub mod tests {
             assert_eq!(out[0].get(Field::Message), Some("four"));
             assert!(!j.replaced());
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

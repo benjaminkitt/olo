@@ -81,6 +81,23 @@ pub enum Took {
     Kept,
 }
 
+impl Synced {
+    /// Prefer the row named by the operator if it still belongs to
+    /// this account. Otherwise match by email or by the sign-in itself.
+    fn existing<'a>(&self, p: &'a super::Pool) -> Option<(&'a Account, Took)> {
+        let named = self
+            .for_id
+            .as_deref()
+            .and_then(|id| p.account(id))
+            .filter(|a| a.provider == self.provider && (a.email.is_none() || self.email.is_none() || same_account(a.provider, a.email.as_deref(), self.provider, self.email.as_deref())));
+        let row = named
+            .or_else(|| p.saved.accounts.iter().find(|a| same_account(a.provider, a.email.as_deref(), self.provider, self.email.as_deref())))
+            .or_else(|| p.saved.accounts.iter().find(|a| a.provider == self.provider && p.saved.credentials.get(&a.id).is_some_and(|c| same_sign_in(c, &self.credential))))?;
+        let usable = p.saved.credentials.get(&row.id).is_some_and(|c| c.refresh.is_some()) && row.signed_out.is_none() && row.kept_on.is_none();
+        Some((row, if usable && self.login <= row.login { Took::Kept } else { Took::Updated }))
+    }
+}
+
 /// One account of a sync, as the pool that took it has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Taken {
@@ -214,6 +231,7 @@ impl Shared {
         for id in order {
             held.push(self.lock_for(id).lock_owned().await);
         }
+        let _edit = self.editing()?;
         let (given, before) = {
             let mut p = self.pool.lock().unwrap();
             let mut given = Vec::new();
@@ -272,6 +290,7 @@ impl Shared {
     /// taken out again.
     pub fn take(self: &Arc<Self>, accounts: Vec<Synced>, from: &str) -> Result<Vec<Taken>, String> {
         let _work = accounts.iter().map(|a| crate::ownership::admit(a.provider)).collect::<Result<Vec<_>, _>>()?;
+        let _edit = self.editing()?;
         let mut taken = Vec::new();
         let mut added: Vec<String> = Vec::new();
         let mut signed_in: Vec<(String, super::Reauthed)> = Vec::new();
@@ -282,6 +301,7 @@ impl Shared {
             }
             // (All of them looked at before any is taken: one that can't be
             // refuses the lot with nothing changed, as it says.)
+            let claiming = p.saved.accounts.iter().any(|a| a.redeeming.is_some());
             for s in &accounts {
                 if !s.provider.is_served() {
                     return Err(format!("This Token Manager doesn’t serve {}.", s.provider.client()));
@@ -289,22 +309,12 @@ impl Shared {
                 if s.credential.access.trim().is_empty() {
                     return Err(format!("{} came with no sign-in.", s.name));
                 }
+                if claiming && let Some((row, Took::Updated)) = s.existing(&p) {
+                    self.can_replace(&p, &row.id)?;
+                }
             }
             for s in accounts {
-                // (The row it was made for, where it is that row's account:
-                // of two rows with one email, the one asked for. Never a
-                // row of another account's: that one is found by its own
-                // email, or is new.)
-                let named = s
-                    .for_id
-                    .as_deref()
-                    .and_then(|id| p.account(id))
-                    .filter(|a| a.provider == s.provider && (a.email.is_none() || s.email.is_none() || same_account(a.provider, a.email.as_deref(), s.provider, s.email.as_deref())));
-                let existing = named
-                    .or_else(|| p.saved.accounts.iter().find(|a| same_account(a.provider, a.email.as_deref(), s.provider, s.email.as_deref())))
-                    .or_else(|| p.saved.accounts.iter().find(|a| a.provider == s.provider && p.saved.credentials.get(&a.id).is_some_and(|c| same_sign_in(c, &s.credential))))
-                    .map(|a| a.id.clone());
-                let Some(id) = existing else {
+                let Some((row, action)) = s.existing(&p) else {
                     let id = crate::store::new_id();
                     let mut a = Account::new(id.clone(), s.name.clone(), s.provider);
                     (a.email, a.plan, a.org) = (s.email.clone(), s.plan.clone(), s.org.clone());
@@ -316,12 +326,8 @@ impl Shared {
                     taken.push(Taken { id, name: s.name, provider: s.provider, took: Took::Added });
                     continue;
                 };
-                let (name, usable, login) = {
-                    let a = p.account(&id).expect("found above");
-                    let has = p.saved.credentials.get(&id).is_some_and(|c| c.refresh.is_some());
-                    (a.name.clone(), has && a.signed_out.is_none() && a.kept_on.is_none(), a.login)
-                };
-                if usable && s.login <= login {
+                let (id, name) = (row.id.clone(), row.name.clone());
+                if action == Took::Kept {
                     taken.push(Taken { id, name, provider: s.provider, took: Took::Kept });
                     continue;
                 }
@@ -433,7 +439,7 @@ impl Shared {
                 kept_elsewhere += 1;
                 // (A claim asked of its keeper, never answered: the
                 // keeper's own to make now.)
-                a.redeeming = None;
+                a.end_claim();
             }
         }
         kept_elsewhere

@@ -9568,6 +9568,21 @@ can't reach the sound server
 can't record
 रिकॉर्ड नहीं किया जा सकता
 
+the item lists no ID it can be read by
+अटैचमेंट पढ़ने के लिए ज़रूरी आईडी इस आइटम में नहीं है
+
+another attachment has the same ID
+एक और अटैचमेंट की आईडी भी यही है
+
+the item changed while it was read
+पढ़ते समय आइटम बदल गया
+
+more came than the {} bytes the item lists
+आइटम में दर्ज {} बाइट से ज़्यादा डेटा मिला
+
+{} bytes came, and the item lists {}
+{} बाइट मिले, जबकि आइटम में {} बाइट दर्ज हैं
+
 couldn’t read its attachment “{}”: {}
 उसका अटैचमेंट “{}” पढ़ा नहीं जा सका: {}
 
@@ -10988,6 +11003,30 @@ Login Keyring
 
 Login Window
 लॉगिन विंडो
+
+Log Viewer
+लॉग व्यूअर
+
+Log Level
+स्तर
+
+Info
+जानकारी
+
+Debug
+डीबग
+
+{n} lines
+one: {n} पंक्ति
+other: {n} पंक्तियाँ
+
+{n} warnings
+one: {n} चेतावनी
+other: {n} चेतावनियाँ
+
+{n} errors
+one: {n} गड़बड़ी
+other: {n} गड़बड़ियाँ
 
 Logs
 Logs
@@ -13010,6 +13049,9 @@ Not raised: no sudo here
 
 Not recognised. Try again
 पहचान नहीं हुई। फिर कोशिश करें
+
+Software updates and Reload Olo need an Olo session.
+सॉफ़्टवेयर अपडेट करने और Olo को रीलोड करने के लिए Olo सत्र चाहिए।
 
 Not running under olo-session.
 olo-session के तहत नहीं चल रहा।
@@ -19887,6 +19929,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 चित्र को संलग्न करने के लिए सहेजा नहीं जा सका ({})।
 
+The pin no longer shows the files you attached. Nothing was sent.
+आपने जो फ़ाइलें संलग्न की थीं, वे अब पिन में नहीं दिखतीं। कुछ भी नहीं भेजा गया।
+
 The pin stays as it is, and {} can set a command again.
 पिन जैसा है वैसा रहता है, और {} फिर से कमांड सेट कर सकता है।
 
@@ -20904,6 +20949,9 @@ Token Manager ने सिंक करने को कुछ नहीं द
 Token Manager has this sign-in now. You can close this tab.
 यह लॉगिन अब Token Manager के पास है। आप यह टैब बंद कर सकते हैं।
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager इस खाते के लिए रीसेट क्रेडिट इस्तेमाल कर रहा है। यह काम पूरा होने पर फिर कोशिश करें।
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager बंद है: क्लाइंट अगले अनुरोध से अपने लॉगिन इस्तेमाल करते हैं।
 
@@ -20918,6 +20966,9 @@ Token Manager “{}” पर {} खातों के साथ चल रह�
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager “{}” पर चल रहा है। खोलने के लिए क्लिक करें।
+
+Token Manager is stopping.
+Token Manager बंद हो रहा है।
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager नहीं चल रहा। शुरू होने पर उसके कोटा दिखेंगे।
@@ -36386,6 +36437,39 @@ Lets each pane have its own session; SSH’s default is ten per connection.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 xdg-open, notify-send, op और क्लिपबोर्ड कमांड यहाँ चलाता है।
+
+No screens.
+कोई स्क्रीन नहीं।
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+Olo Rex Client में स्क्रीन लाइव देखने के लिए इस होस्ट पर Olo का सहायक अपडेट करें।
+
+Opens the screen live in Olo Rex Client.
+Olo Rex Client में स्क्रीन लाइव दिखाता है।
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+स्क्रीन पर चल रहे सभी प्रोग्राम बंद हो जाते हैं। रुकी हुई स्क्रीन सूची में रहती है।
+
+Install puts the typing helper there first (the Rex tab’s).
+इंस्टॉलेशन पहले Rex टैब वाला टाइपिंग सहायक जोड़ता है।
+
+needs the typing helper first
+पहले टाइपिंग सहायक चाहिए
+
+Needs the typing helper first.
+पहले टाइपिंग सहायक चाहिए।
+
+You can choose this once Agent Screens are installed.
+एजेंट स्क्रीन इंस्टॉल होने के बाद आप इसे चुन सकते हैं।
+
+Install Agent Screens above to choose this.
+इसे चुनने के लिए ऊपर एजेंट स्क्रीन इंस्टॉल करें।
+
+Agent Screens can’t run on this host.
+इस होस्ट पर एजेंट स्क्रीन नहीं चल सकतीं।
+
+Keeps working with this computer off.
+यह कंप्यूटर बंद हो तब भी चलता रहता है।
 
 Look at Screen
 स्क्रीन देखें

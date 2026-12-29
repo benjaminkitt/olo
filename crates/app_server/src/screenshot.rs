@@ -235,8 +235,16 @@ pub struct Pending<M> {
     cursor: Option<CapturedCursor>,
 }
 
+#[cfg(feature = "udev")]
+impl<M> Pending<M> {
+    pub(crate) fn failed(self, ipc: &mut IpcState, why: &str) {
+        let message = self.readback.err().unwrap_or_else(|| why.to_owned());
+        save(ipc, self.shot, Err(message), self.scale, None);
+    }
+}
+
 /// Take `shot` with `output`'s renderer and hand it to a thread to save,
-/// waiting for the GPU (the DRM backend's).
+/// waiting for the GPU on the nested desktop.
 #[allow(clippy::too_many_arguments)]
 pub fn take<R, T>(
     ipc: &mut IpcState,
@@ -260,7 +268,7 @@ pub fn take<R, T>(
 }
 
 /// Draw `shot` with `output`'s renderer and ask for its pixels, without
-/// waiting for them (headless: [`finish`] once a fence says the GPU is
+/// waiting for them ([`finish`] once a fence says the GPU is
 /// done, so a shot doesn't hold app_server's loop). `overlays` are what the
 /// backend draws over the windows (the lock screen, the twitcher), for
 /// whole-screen shots.

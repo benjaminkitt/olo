@@ -264,7 +264,10 @@ impl Shared {
                 error: p.error.clone(),
                 save_error: p.save_error.clone(),
                 never_credits: p.saved.never_credits,
-                accounts: p.saved.accounts.iter().filter(|a| a.provider.is_served()).cloned().collect(),
+                accounts: p.saved.accounts.iter().filter(|a| a.provider.is_served()).cloned().map(|mut a| {
+                    a.pending_grant = None;
+                    a
+                }).collect(),
                 sign_ins: p
                     .saved
                     .accounts
@@ -401,13 +404,7 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
             shared.sync_soon(None);
             done()
         }
-        Ask::NeverCredits { on } => {
-            if shared.set_never_credits(on) {
-                done()
-            } else {
-                failed("Token Manager’s accounts aren’t open yet.".into())
-            }
-        }
+        Ask::NeverCredits { on } => shared.try_set_never_credits(on).map_or_else(failed, |()| done()),
         Ask::Client { provider, on } => {
             let port = crate::intercept::port();
             match crate::clients::set(provider, on, port) {

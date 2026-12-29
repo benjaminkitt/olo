@@ -432,7 +432,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                 status.clone(),
                 style::DETAIL_SIZE,
                 style::ui_font(FontWeight::NORMAL),
-                if live { look.accent } else { style::disabled_text(&p) },
+                if live { look.accent } else { style::secondary_text(&p) },
                 room,
             );
             olo_kit::agent::record(gr, olo_kit::agent::Node::label(status.clone(), s));
@@ -530,7 +530,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
     let scale = cx.scale_factor();
     let theme_key = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (p.mode as u8, p.document_background, p.keyboard_navigation).hash(&mut h);
+        (p.mode as u8, p.document_background, p.document_text, p.keyboard_navigation).hash(&mut h);
         h.finish()
     };
     let layouts = &mut conv.layouts;
@@ -1299,7 +1299,7 @@ fn voice_strip(gr: &mut Painter, well: Bounds<Pixels>, held: bool, send_hot: boo
     let right = well.right() - px(16.0);
     let hint_w = if hint.is_empty() { px(0.0) } else { style::text_width(hint, style::DETAIL_SIZE, font.clone()).ceil() + px(12.0) };
     if !hint.is_empty() {
-        style::label(gr, right, mid, Align::Right, hint, style::DETAIL_SIZE, font, style::disabled_text(&p));
+        style::label(gr, right, mid, Align::Right, hint, style::DETAIL_SIZE, font, style::secondary_on(&p, p.document_background));
     }
     // Bars: 2 points wide, 4 apart, as loud as each 100 ms was (from
     // -50 dB to the top).
@@ -1381,7 +1381,7 @@ fn paint_tile(gr: &mut Painter, t: &Tile, hot: bool) {
             olo_kit::icons::paint(gr, style::snap_centred(gr, point(at.origin.x + px(26.0), at.center().y), 32.0, 32.0), icon);
             let x = at.origin.x + px(52.0);
             style::label(gr, x, at.center().y - px(8.0), Align::Left, name.clone(), style::DETAIL_SIZE, style::ui_font(FontWeight::NORMAL), c(p.panel_text));
-            style::label(gr, x, at.center().y + px(9.0), Align::Left, size.clone(), style::DETAIL_SIZE, style::ui_font(FontWeight::NORMAL), style::disabled_text(p));
+            style::label(gr, x, at.center().y + px(9.0), Align::Left, size.clone(), style::DETAIL_SIZE, style::ui_font(FontWeight::NORMAL), style::secondary_on(p, p.document_background));
             if *name != t.whole {
                 olo_kit::cut::note(gr, t.whole.clone(), Bounds::from_corners(point(x, at.origin.y), at.bottom_right()));
             }

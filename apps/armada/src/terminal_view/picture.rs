@@ -21,6 +21,7 @@ enum Discard {
 #[derive(Default)]
 pub(crate) struct Held {
     pub pty: String,
+    behind: bool,
     started: Option<Instant>,
     pub bytes: Vec<u8>,
     pub keys: Vec<PtyKey>,
@@ -161,6 +162,24 @@ impl TerminalView {
             self.held = Some(Held { pty: pty.unwrap_or_default().to_owned(), discarded: pty.is_none().then_some(Discard::Cancelled), ..Default::default() });
             self.held_rev = self.held_rev.wrapping_add(1);
         }
+    }
+
+    pub(crate) fn missing_output(&mut self, run: Option<&str>) {
+        if let Some(held) = &mut self.held {
+            held.behind = run == Some(held.pty.as_str()) && self.run.as_deref() == run;
+        }
+    }
+
+    /// A new Ctrl+C cancels the held line, including a paste still on
+    /// its way. Keep holding subsequent keys until the copy is whole.
+    pub(super) fn interrupt_while_behind(&mut self, key: &PtyKey, cx: &mut Cx<Self>) -> bool {
+        let Some(held) = self.held.as_ref().filter(|held| held.behind) else { return false };
+        let pty = held.pty.clone();
+        self.interrupt_paste(cx);
+        self.held = Some(Held { pty: pty.clone(), behind: true, ..Default::default() });
+        self.held_rev = self.held_rev.wrapping_add(1);
+        cx.emit(TerminalEvent::Interrupt { pty, key: key.clone() });
+        true
     }
 
     pub(crate) fn begin_attach(&mut self, pty: Option<&str>, picture: Option<&Picture>, cx: &mut Cx<Self>) {

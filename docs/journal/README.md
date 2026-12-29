@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Sent messages in Phone
+
+*11:32*
+
+Phone adjusts the bubble colour when a theme makes the text hard to read. The message and time both keep a contrast ratio of at least 4.5 to 1.
+
+![Sent messages in Phone](2026-12-29/113252-sent-messages-in-phone.png)
+
+### Telegram keeps sent text readable in One Dark
+
+*11:32*
+
+Saved Messages shows the file size and the time against the same blue background as the message. Changing the text colour redraws messages already on screen.
+
+![Telegram keeps sent text readable in One Dark](2026-12-29/113251-telegram-keeps-sent-text-readable-in-one-dark.png)
+
+### Inbox keeps the event in a narrow card
+
+*10:51*
+
+The smaller card shortens the project name so you can still see what happened. The next card gives the event a line of its own.
+
+![Inbox keeps the event in a narrow card](2026-12-29/105106-inbox-keeps-the-event-in-a-narrow-card.png)
+
+### Log Viewer follows the desktop language
+
+*10:51*
+
+The filters, warning count and Clear button use German. Each log line keeps the message the program wrote.
+
+![Log Viewer follows the desktop language](2026-12-29/105106-log-viewer-follows-the-desktop-language.png)
+
+### Deskbar tells two Home windows apart
+
+*10:51*
+
+The numbers stay with their windows as focus moves. The checkmark shows which window is active.
+
+![Deskbar tells two Home windows apart](2026-12-29/105105-deskbar-tells-two-home-windows-apart.png)
+
 ### Rex explains what will happen to open sessions
 
 *09:35*

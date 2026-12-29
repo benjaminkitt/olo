@@ -8739,7 +8739,7 @@ esac
     #[test]
     fn a_file_of_keys_set_up_cant_read_holds_neither_the_probe_nor_the_step() {
         use std::io::Write as _;
-        use std::os::unix::process::CommandExt as _;
+        use tokio::io::AsyncReadExt as _;
         let base = crate::test_dir::TestDir::new("keys-file");
         let home = base.join("home");
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
@@ -8785,20 +8785,40 @@ esac
         let opened = format!("<<'{AS_THE_ACCOUNT}'\n");
         let from = step.find(&opened).unwrap() + opened.len();
         let body = format!("KEY_LINE='{}'\nexport KEY_LINE\n{}", sh_escape(&key.line()), &step[from..from + step[from..].find(&format!("\n{AS_THE_ACCOUNT}")).unwrap()]);
-        let step = |what: &str| -> (u32, String, String) {
-            let started = std::time::Instant::now();
-            let mut child = Command::new("/bin/sh").args(["-c", &body]).env_clear().env("PATH", &path).env("HOME", &home).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn().unwrap();
-            while child.try_wait().unwrap().is_none() {
-                if started.elapsed() > HANG_GUARD {
-                    // SAFETY: the group the test started for it, and nothing else.
-                    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-                    let _ = child.wait();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let step = |what: &str| {
+            runtime.block_on(async {
+                let mut child = tokio::process::Command::new("/bin/sh")
+                    .args(["-c", &body])
+                    .env_clear()
+                    .env("PATH", &path)
+                    .env("HOME", &home)
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .process_group(0)
+                    .kill_on_drop(true)
+                    .spawn()
+                    .unwrap();
+                let mut out = child.stdout.take().unwrap();
+                let mut err = child.stderr.take().unwrap();
+                let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+                // Either pipe can fill before the shell exits. Keep the leader
+                // unreaped while a child might still hold a pipe open.
+                let done = tokio::time::timeout(HANG_GUARD, async {
+                    let (output, errors) = tokio::join!(out.read_to_end(&mut stdout), err.read_to_end(&mut stderr));
+                    output.unwrap();
+                    errors.unwrap();
+                    child.wait().await.unwrap()
+                })
+                .await;
+                let Ok(status) = done else {
+                    // SAFETY: only the private group of our unreaped shell.
+                    unsafe { libc::kill(-(child.id().unwrap() as i32), libc::SIGKILL) };
+                    let _ = child.wait().await;
                     panic!("{what}: the step held {HANG_GUARD:?}");
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let out = child.wait_with_output().unwrap();
-            (out.status.code().map_or(255, |c| c as u32), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+                };
+                (status.code().map_or(255, |c| c as u32), String::from_utf8_lossy(&stdout).into_owned(), String::from_utf8_lossy(&stderr).into_owned())
+            })
         };
         let refused = |what: &str| {
             let (exit_code, stdout, stderr) = step(what);

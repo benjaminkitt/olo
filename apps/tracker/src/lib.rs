@@ -1866,7 +1866,7 @@ pub fn standalone() {
     // (Tracker holds its folder windows, and reaches `rex://` through Rex.)
     olo_folder_view::set_holder(holder::Tracker { hosted: false });
     olo_folder_view::remote::set(olo_kit_base::tracker::RemoteScheme::Rex, holder::Rex);
-    olo_kit::run(APP_ID, move |app| {
+    olo_kit::run_with_settings(APP_ID, move |app, initial| {
         olo_kit::tracker::listen_trash(olo_kit::proxy());
         olo_kit::menu::on_quit_shortcut(quit);
         instance::listen(APP_ID, olo_kit::proxy());
@@ -1891,12 +1891,9 @@ pub fn standalone() {
         workspaces::follow();
         thumbs::init(olo_kit::proxy());
         let watcher = watch::Watcher::new(|changes| to_hub(ToHub::Changed(changes)));
-        // Folders opened at startup can't wait for the watcher's first
-        // read: how they show, whether Navigator shows, how wide their columns
-        // are, where Deskbar sits, and Tracker's own workspace. (Read
-        // before the watch starts, so a newer setting it reads is never
-        // put back to this.)
-        let current = olo_kit_base::settings::current().unwrap_or_default();
+        // Open the first folders with the Kit's settings. The watcher
+        // takes over once it has read its own snapshot.
+        let current = initial.unwrap_or_default();
         *OWN_WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = current.tiling.app_workspace(APP_ID);
         olo_kit_base::settings::watch(|s| {
             if let Ok(mut u) = fs::UNGROUPED.lock() {

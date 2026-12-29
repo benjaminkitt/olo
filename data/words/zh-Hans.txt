@@ -9508,6 +9508,21 @@ can't reach the sound server
 can't record
 无法录制
 
+the item lists no ID it can be read by
+项目中没有读取附件所需的 ID
+
+another attachment has the same ID
+另一个附件使用了相同的 ID
+
+the item changed while it was read
+读取时项目已更改
+
+more came than the {} bytes the item lists
+收到的数据超过了项目中列出的 {} 字节
+
+{} bytes came, and the item lists {}
+收到 {} 字节，项目中列出的是 {} 字节
+
 couldn’t read its attachment “{}”: {}
 无法读取其附件“{}”：{}
 
@@ -10908,6 +10923,27 @@ Login Keyring
 
 Login Window
 登录窗口
+
+Log Viewer
+日志查看器
+
+Log Level
+级别
+
+Info
+信息
+
+Debug
+调试
+
+{n} lines
+other: {n} 行
+
+{n} warnings
+other: {n} 条警告
+
+{n} errors
+other: {n} 个错误
 
 Logs
 Logs
@@ -12930,6 +12966,9 @@ Not raised: no sudo here
 
 Not recognised. Try again
 未识别，请重试
+
+Software updates and Reload Olo need an Olo session.
+更新软件和重新载入 Olo 需要 Olo 会话。
 
 Not running under olo-session.
 未在 olo-session 中运行。
@@ -19789,6 +19828,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 无法保存图片以作为附件（{}）。
 
+The pin no longer shows the files you attached. Nothing was sent.
+固定项不再显示您附加的文件。未发送任何内容。
+
 The pin stays as it is, and {} can set a command again.
 固定项保持原样，{} 可以再次设置命令。
 
@@ -20794,6 +20836,9 @@ Token Manager 没有交出可同步的内容。
 Token Manager has this sign-in now. You can close this tab.
 Token Manager 已收到此登录。您可以关闭此标签页。
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager 正在为此账户申请重置点数。请在申请完成后重试。
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager 已关闭：客户端从下一个请求起使用各自的登录。
 
@@ -20808,6 +20853,9 @@ Token Manager 正在“{}”上运行，有 {} 个账户。点按以打开。
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager 正在“{}”上运行。点按以打开。
+
+Token Manager is stopping.
+Token Manager 正在停止。
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager 未运行，启动后即可查看额度。
@@ -36045,6 +36093,39 @@ Lets each pane have its own session; SSH’s default is ten per connection.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 在此处执行 xdg-open、notify-send、op 和剪贴板命令。
+
+No screens.
+没有屏幕。
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+更新此主机上的 Olo 助手，即可在 Olo Rex Client 中实时查看屏幕。
+
+Opens the screen live in Olo Rex Client.
+在 Olo Rex Client 中实时显示屏幕。
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+退出屏幕上运行的所有程序。已停止的屏幕会保留在列表中。
+
+Install puts the typing helper there first (the Rex tab’s).
+安装时会先添加“Rex”标签页中的输入助手。
+
+needs the typing helper first
+需要先安装输入助手
+
+Needs the typing helper first.
+需要先安装输入助手。
+
+You can choose this once Agent Screens are installed.
+安装智能体屏幕后即可选择此项。
+
+Install Agent Screens above to choose this.
+请先在上方安装智能体屏幕，再选择此项。
+
+Agent Screens can’t run on this host.
+此主机无法运行智能体屏幕。
+
+Keeps working with this computer off.
+此电脑关机后仍可运行。
 
 Look at Screen
 查看屏幕

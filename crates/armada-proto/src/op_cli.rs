@@ -220,12 +220,12 @@ pub fn files_named(item: &ImportedOpItem) -> Result<(), FilesError> {
     let mut ids = std::collections::HashSet::new();
     for file in &item.files {
         if file.reference.is_empty() {
-            return refused(file, "the item lists no ID it can be read by");
+            return refused(file, /* words */ "the item lists no ID it can be read by");
         }
         // (Its ID is the last part. In whatever section the other is: for an attachment in
         // none, `op` looks in all of them.)
         if !ids.insert(file.reference.rsplit('/').next().map(str::to_lowercase)) {
-            return refused(file, "another attachment has the same ID");
+            return refused(file, /* words */ "another attachment has the same ID");
         }
     }
     Ok(())
@@ -263,7 +263,7 @@ pub fn read_files(item: &ImportedOpItem, stopped: &dyn Fn() -> bool) -> Result<O
         // (By the item's part of the attachment's reference.)
         let Some(now) = fetch_item(&first.reference, None, stopped).map_err(|why| not_read(first, why))? else { return Ok(None) };
         if let Some(gone) = item.files.iter().find(|file| !now.files.contains(file)) {
-            return Err(not_read(gone, OpError::Refused("the item changed while it was read".into())));
+            return Err(not_read(gone, OpError::Refused(/* words */ "the item changed while it was read".into())));
         }
         files_named(&now)?;
     }
@@ -411,8 +411,8 @@ fn read_file(file: &OpFile, stopped: &dyn Fn() -> bool) -> Result<Option<Zeroizi
     let more = printed.status.is_none();
     let content = printed.whole()?;
     match file.size {
-        Some(size) if more => Err(OpError::Refused(format!("more came than the {size} bytes the item lists"))),
-        Some(size) if size != content.len() as u64 => Err(OpError::Refused(format!("{} bytes came, and the item lists {size}", content.len()))),
+        Some(size) if more => Err(OpError::Refused(format!(/* words */ "more came than the {size} bytes the item lists"))),
+        Some(size) if size != content.len() as u64 => Err(OpError::Refused(format!(/* words */ "{} bytes came, and the item lists {size}", content.len()))),
         // (One whose size wasn't listed may be over what the Vault keeps, as its caller says.)
         _ => Ok(Some(content)),
     }

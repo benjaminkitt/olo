@@ -2413,6 +2413,11 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `proxy()` gives a thread a `Proxy` whose messages
   `message_handler(app, f)` takes on the app's looper;
   `stay_resident()` keeps it running after its last window closes.
+  Use `olo_kit::run_with_settings(id, |app, settings| …)` when the
+  first window needs a setting. The Kit passes the latest snapshot
+  it received during setup, or `None` if the server didn't answer.
+  Tracker and Deskbar use it to avoid a second request on the window
+  thread. Keep a settings watch for later changes.
   For a review on a separate looper, use
   `open_window_over(parent, options, build)` with the owner's
   `cx.window_id()` or `handle.id()`. The owner must have opened first.
@@ -3670,6 +3675,10 @@ chosen) and Deskbar's agent screens item (right button). An app with
 something to send uses the same.
 
 ### Ad-hoc popup menus (`menu::context_menu`, `menu::popup`)
+
+Use `Menu::wrap_notes()` for a long status line such as Armada's
+agent details. Commands, shortcuts and headings set the menu width.
+A note wraps within that width and stays one label in the agent tree.
 
 A context menu is `menu::context_menu(cx, menu, position,
 on_choose)`; a menu under a button `menu::popup(cx, menu,
@@ -8949,7 +8958,11 @@ it.
   as BeOS's (the field doesn't see it); `keeps_enter()` keeps it for a
   field whose Return means something else (a first password field going
   on to the second). A default button that can't be clicked takes no
-  Return.
+  Return. When a window has independent forms, use
+  `return_to_focused_control()` on each form's container. Fields still
+  handle Return first. Otherwise one press activates the focused
+  control. A default button in one form can't answer for another.
+  Armada uses this rule for pins on the same board.
 
 ## The session and in-place reload
 
@@ -22547,10 +22560,12 @@ is drawn and its read-back queued in the frame (`screenshot::start`,
 `render::offscreen_start`), an EGL native fence after it, and the fence's
 fd in the event loop finishes it when it signals (`headless::read_back`,
 `screenshot::finish`: mapped without waiting, copied, saved on a thread;
-with no fence to make, at once as before). The DRM backend still takes
-its shots at once (`screenshot::take`, the two together: the person's own
-Screenshot app, now and then; making it wait for a fence too needs a
-DRM seat to try it on, so it's in TODO's Blocked). Measured as above: the frame's part 5.3–5.5
+with no fence to make, at once as before). DRM batches a display's screenshots
+behind one EGL fence. A native file descriptor wakes the event loop.
+For a fence without one, the loop checks at most every 8 ms. A missing
+or replaced renderer or a 10 s timeout returns an error. Drivers
+without EGL sync support still map the pixels immediately.
+The measurements above were on the headless backend. The frame's part 5.3–5.5
 → 0.35 ms (slowest 0.4), the read-back's 1.6 ms when the fence signals
 (the copy; slowest 1.95), so a shot holds the loop about 2 ms rather than
 5.4; the round trip the same 32 ms.
@@ -23453,12 +23468,14 @@ Screens' Export Video uses too).
   service it uses the shorter `PutAway` interval. The notifications
   client checks for `x-olo-capture-hold` before announcing a new
   capture, including after an upgrade.
-  Tried headless by `tools/dev/shot-note-check` (its own
-  desktop, the notifications service on that desktop's own bus, its
-  programs' state, caches and data in a home of its own, in a folder
-  of its own it alone removes): a shot told of in the lower right,
-  Screenshot's, its picture the file, each action with its receipt;
-  twelve more shots in a row, each taken while the banner before it
+  `tools/dev/shot-note-check` runs on a private desktop with its own
+  bus, Notifications service and home. Add `--fast-poll` to look for
+  the banner every 5 ms during its first resize. Before a click or a
+  drag, the check looks for the target in the display buffer and
+  checks its position again. It compares saved files in sRGB, even
+  with Night Light on. The first banner appears in the lower right
+  and carries a receipt for each action. The check then takes
+  twelve more shots in a row, each while the banner before it
   was up, none with a banner in its picture, each told of; with
   another app's notification up, the next picture that one's alone;
   `--no-notification` telling nothing; the banner's picture (found by
@@ -29284,7 +29301,7 @@ where that group is the caller's alone), made 0700 where it isn't
 there, or the script stops before writing anything; one run uses it
 at a time: `flock` holds a lock on its `run.lock` while the run lasts,
 and a second run stops before it writes anything there); makes
-the five files with `tools/release.sh` in the same container; unpacks
+the files with `tools/release.sh` in the same container; unpacks
 them as Setup does (the test above); unpacks Olo in plain Fedora 44
 and 45 containers (each by its pin in `tools/image-pins`) and has
 `ldd` say no program lacks a library, and
@@ -29294,8 +29311,14 @@ reads their crash reports: each must name the function that panicked
 and every frame under it, or the release fails, saying which;
 names it `vYYYY.MM.DD`, "Olo YYYY.MM.DD" (a second on a day
 `.2`, "(update 2)"); publishes it at HEAD's full hash as the latest,
-VERSION in the notes put in as the release's own; sends again what
-didn't go up whole (three tries) and checks GitHub's size of each.
+with VERSION in the notes replaced by the release's own version.
+
+`tools/dev/release-artifacts` checks the filenames and checksums before
+Setup runs. The copy from the build machine and the files about to go
+to GitHub must match those checksums. Before pruning, the publisher
+checks the tag's commit, the file sizes and the SHA-256 digests on
+GitHub. It downloads any file whose digest is missing and checks it
+locally. It retries missing or incomplete uploads up to three times.
 An installation can skip any number of releases. Step 4b of every
 publication, including a dry run, tests one such jump. The tenth previous
 release comes from the publishing remote's dated tags, ordered by day
@@ -49876,14 +49899,15 @@ forwarded to it, natively, over the SSH connection Rex keeps:
   code Passwords' own agent does and turns each message into a
   keychain request that says whose it is (`Request::SshKeysFor`,
   `SshSignFor`, with `SshOrigin`: the host's name here and its
-  address). Passwords takes such a request from this Olo's Rex alone
-  (`carried_by_rex`: the program's file is `olo-rex` beside its own),
-  and allows a signature as it allows a terminal session of this
-  computer (`cli::Session::of_host`: asked by the host's name and
-  address, "Allow programs on “build (you@build.example)” to sign in
-  with your SSH keys?"; for ten minutes after the host's last request,
-  twelve hours at most, until it locks; without asking while the
-  tray's key says so, said in a quiet notice). The keys never leave
+  address). Passwords accepts a host request only from `olo-rex` or
+  `olo-armada` beside its own executable (`host_carrier`). The first
+  request to list public keys or sign in asks for the host's name
+  and address. Both requests use the same approval, keyed by address
+  (`cli::Session::of_host`). Until then, the host receives neither
+  public keys nor item titles. Approval expires ten minutes after
+  the last request, after twelve hours in total or when Passwords
+  locks, whichever comes first. When the tray allows automatic
+  approval, Passwords gives a quiet notice. Private keys stay in
   Passwords.
 - *Given at each connection and when the permission changes*
   (`follow_shared`): taken back, the relay goes, the kept channel
@@ -61752,10 +61776,13 @@ in it is a fixture, a demo or a painted stand-in):
   terminal, its message bar: said as it starts and after
   `TYPING_QUIET_MS` of quiet, never a key), its terminal unlocked;
   never as the pointer moves, at most one each `PLACES_PUSHED_EVERY_MS`,
-  the latest. The daemon bounds the channel: a line past
-  `SAYS_LINE_MOST` closes it, a name past `PLACE_NAME_MOST` and an
-  unknown tree or agent are no place. It keeps it in memory, never as an
-  event: a person is listed once (`PresenceEntry`), with each app of
+  the latest. The daemon closes the channel on a line longer than
+  `SAYS_LINE_MOST` (1,024 bytes including the newline). To fit that
+  limit, `say_places` drops the quick answer target, then the agent
+  details, then the whole place as needed. It keeps the visit number
+  and never shortens an ID. The daemon ignores unknown projects and
+  agents and names longer than `PLACE_NAME_MOST`. It keeps presence
+  in memory. Each person has one entry (`PresenceEntry`), with each app of
   theirs a place of its own (`places`, an older app reading
   `focused_agent`), pushed to people's apps as `PresenceUpdated` (an
   arrival or a leaving at once, a move at most each 250 ms, by a short
@@ -62140,9 +62167,10 @@ in it is a fixture, a demo or a painted stand-in):
   attach. An attach worker decodes
   the agent's snapshot. If the copy already includes that change, the
   pane keeps its screen and scroll position. Until it has a base, or
-  after a gap, it keeps up to 8 MiB of changes. It installs a snapshot
-  only if it can replay all later changes in order. Only one attach
-  waits at a time. If the host sends the same incomplete base again,
+  after a gap, it keeps up to 8 MiB of changes. It saves the first
+  change after the request and the newest changes that fit. It can
+  then replay each change in order up to the first missing number.
+  Only one attach waits at a time. If the host sends the same incomplete base again,
   the next push triggers a retry.
 
   During synchronized output (DEC mode 2026), `TerminalView` saves
@@ -62270,16 +62298,16 @@ in it is a fixture, a demo or a painted stand-in):
     measures the link anew. The daemon forgets the measure of a
     terminal that was in step for 45 s, or that is asked for as another
     run.
-  - `TermSync` shows every snapshot that is newer than the screen, also
-    where a change after it is missing, and then asks again. Changes can
-    come faster than snapshots over a link that never fills the output
-    lane: 3 MiB a second for the 4 s a snapshot takes is more than the
-    8 MiB the app keeps (`KEPT_MOST`). Such a copy is not whole
-    (`attached_pty` is none), and nothing is sent to its program. An
-    agent's pane holds what is typed meanwhile for up to 2 s from the
-    first key, and sends it once the copy of the same run is whole
-    (`TerminalView::hold_input`). A job's terminal holds nothing: it
-    takes no typing until its copy is whole (`set_nothing_reads`).
+  - `TermSync` shows each newer snapshot and asks again if a change
+    is missing. At 3 MiB a second, a four-second wait exceeds the
+    8 MiB buffer. While the terminal catches up, the agent's pane
+    holds typing for up to two seconds from the first key. It sends
+    the line only if the same run catches up within that time.
+    Ctrl+C cancels the held line and can interrupt the program on
+    screen while output catches up. Typing must be allowed, and the
+    agent list must still identify the same live terminal. The host
+    checks the terminal ID again before it writes. Job terminals
+    accept no input until their copy is current.
   - An agent can stop while its app is behind on it. The host then has
     no terminal to answer the attach with (`no_live_pty`), and the app
     keeps the last whole screen it has (`TermSync::gone`). A listing of
@@ -64473,24 +64501,21 @@ folder). Its daemon has a runtime folder of its own
 `olo-armada` there), are never in the account's `/run/user/UID`, where
 the account's own `olo-screen` lists screens. Every scratch daemon is
 given an `XDG_RUNTIME_DIR` of its own beside its `OLO_ARMADA_STATE_DIR`
-and `OLO_ARMADA_SOCK`. Its agents' sockets are made 37 bytes past that
-folder (`olo-armada/e/RUN/d.sock`), and a socket's path has at most 107.
-Where they or the daemon's own socket wouldn't fit under HOME, the seed
-makes a folder of its own named for HOME (`al-` and 8 hex of its hash)
-in the first of `$XDG_RUNTIME_DIR`, `$TMPDIR` and `/run/user/UID` where
-they do: the daemon's socket and its runtime folder at once. It says
-which in `.armada-lint/sock` (the socket, which ui-lint hands the app)
-and `.armada-lint/run` (which `end` removes once the daemon has gone).
-An agent's own `TMPDIR` and `XDG_RUNTIME_DIR` under Olo Agent Armada are
-49 and 68 bytes, and ui-lint's homes 33 more under its work folder:
-from an agent's `TMPDIR` every seed stopped, and the lint said "29
-errors", each window "not linted" (2026-12-10). `armada-lint fits` says
-where the sockets would go for this HOME, or why no folder keeps them
-short enough; where none does, the seed refuses before it starts
-anything, and ui-lint refuses the run once, in those words, before it
-starts anything. (Deeper, the daemon started no agent and the seed went
-on without them, saying so in lines nobody read: lints in a deep folder
-looked at hosts none of whose agents had started, 2026-12-09.)
+and `OLO_ARMADA_SOCK`. Linux allows 107 bytes for a socket path.
+An agent's `olo-armada/e/RUN/d.sock` adds 37 bytes to the runtime
+folder. An Agent Screen adds 59. If HOME is too long, the seed looks
+for room in `$XDG_RUNTIME_DIR`, `$TMPDIR` and `/run/user/UID`, in that
+order. It makes a private folder named `al-` plus eight hex digits
+from a hash of HOME. The daemon uses it for both its socket and its
+runtime files. See `.armada-lint/sock` for the socket path and
+`.armada-lint/run` for the folder that `end` removes.
+
+`ui-lint` checks the longest test home with `armada-lint fits` before
+starting any app. If you set `TSESSION_DIR`, a path of 36 bytes or
+less leaves room for the seed's 12-byte suffix and a screen socket.
+A longer path can work if the test home is short enough. A check
+that fails names the folders it tried and the space each needs.
+
 The seed waits for its daemon to take a connection at its socket (not
 for the socket's file: the daemon binds it at its path, then listens,
 and an `oa` between the two is refused; a seed's first was, once in

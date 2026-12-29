@@ -24,7 +24,7 @@ def private_folder(folder):
         sys.exit(f"TSESSION_DIR needs a private directory owned by this account (mode 0700) at {folder}")
 
 
-def check_root(name):
+def check_root(name, *, max_bytes=None):
     """A fresh TSESSION_DIR with room for the desktop's longest socket path."""
     import tempfile
     if PRIVATE:
@@ -32,8 +32,10 @@ def check_root(name):
         base = PRIVATE
     else:
         base = os.path.realpath(os.environ.get("TMPDIR") or "/var/tmp")
-        path = os.path.join(base, "tc-XXXXXXXX", "desks", name, "armada", "armadad.sock")
-        if base == "/tmp" or base.startswith("/tmp/") or len(os.fsencode(path)) > 107:
+        root = os.path.join(base, "tc-XXXXXXXX")
+        path = os.path.join(root, "desks", name, "armada", "armadad.sock")
+        too_long = max_bytes is not None and len(os.fsencode(root)) > max_bytes
+        if base == "/tmp" or base.startswith("/tmp/") or too_long or len(os.fsencode(path)) > 107:
             base = "/var/tmp"
     return tempfile.mkdtemp(prefix="tc-", dir=base)
 

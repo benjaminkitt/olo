@@ -24,10 +24,13 @@
 set -euo pipefail
 DRY=0
 if [ "${1:-}" = --dry-run ]; then DRY=1; shift; fi
-KEEP=${1:-3}
-case "$KEEP" in
-    '' | *[!0-9]* | 0) echo "usage: tools/release-prune.sh [--dry-run] [KEEP] (KEEP: 1 or more)" >&2; exit 2 ;;
-esac
+KEEP=${1-3}
+# Reject a misplaced --dry-run and check that Bash can compare the count.
+# An overflowing integer makes every comparison in the loop fail.
+if [ "$#" -gt 1 ] || [[ ! $KEEP =~ ^[0-9]+$ ]] || ! [ "$KEEP" -gt 0 ] 2>/dev/null; then
+    echo "usage: tools/release-prune.sh [--dry-run] [KEEP] (KEEP: 1 or more)" >&2
+    exit 2
+fi
 cd "$(dirname "$0")/.."
 # (Asked once, whole: a list GitHub couldn't give must not read as "no
 # releases", nor as fewer than there are.)

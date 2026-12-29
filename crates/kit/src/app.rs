@@ -1470,6 +1470,13 @@ pub fn before_connecting(f: impl FnOnce() + Send + 'static) {
 /// program quits: when its last window closes, unless it's
 /// [`stay_resident`].
 pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
+    run_with_settings(app_id, move |app, _| build(app));
+}
+
+/// Like [`run`], with the settings the Kit received before opening
+/// any windows. The snapshot can be missing if app_server was unavailable.
+/// Use [`crate::settings::watch`] to follow later changes.
+pub fn run_with_settings(app_id: &str, build: impl FnOnce(&mut AppCx, Option<olo_protocol::Settings>)) {
     // (A question, `--help`, never opens a window. Read as bytes: a first
     // argument that isn't UTF-8, a file's name, panicked in `args()`.)
     olo_kit_base::instance::no_window_for_a_question(app_id, std::env::args_os().nth(1).as_ref().and_then(|a| a.to_str()));
@@ -1499,7 +1506,7 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         before();
     }
     // (This waits for app_server too, for 3 s at most.)
-    theme::init();
+    let settings = theme::init();
     // (Quit with what it copied still on the clipboard, it runs on for
     // that alone: launches start a copy of their own meanwhile, and what
     // it keeps is on disk.)
@@ -1511,12 +1518,12 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
     // (A listed app goes from Deskbar when its looper ends, before it
     // may linger for the clipboard.)
     olo_interface::on_looper_exit(|| crate::roster::withdraw());
-    olo_interface::run(app_id, |app| {
+    olo_interface::run(app_id, move |app| {
         crate::kept::start(olo_interface::has_compositor());
         crate::agent::init();
         crate::upgrade::init();
         carry_messages(app);
-        build(app)
+        build(app, settings)
     });
     // (Launches from now on start a copy of their own at once.) What the
     // app saved (`store::save`), and how its windows were left, is on

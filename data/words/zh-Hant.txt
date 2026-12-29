@@ -9508,6 +9508,21 @@ can't reach the sound server
 can't record
 無法錄製
 
+the item lists no ID it can be read by
+項目中沒有讀取附件所需的 ID
+
+another attachment has the same ID
+另一個附件使用了相同的 ID
+
+the item changed while it was read
+讀取時項目已變更
+
+more came than the {} bytes the item lists
+收到的資料超過項目中列出的 {} 位元組
+
+{} bytes came, and the item lists {}
+收到 {} 位元組，項目中列出的是 {} 位元組
+
 couldn’t read its attachment “{}”: {}
 無法讀取其附件「{}」：{}
 
@@ -10908,6 +10923,27 @@ Login Keyring
 
 Login Window
 登入視窗
+
+Log Viewer
+記錄檢視器
+
+Log Level
+等級
+
+Info
+資訊
+
+Debug
+偵錯
+
+{n} lines
+other: {n} 行
+
+{n} warnings
+other: {n} 則警告
+
+{n} errors
+other: {n} 個錯誤
 
 Logs
 Logs
@@ -12930,6 +12966,9 @@ Not raised: no sudo here
 
 Not recognised. Try again
 未辨識，請再試一次
+
+Software updates and Reload Olo need an Olo session.
+更新軟體和重新載入 Olo 需要 Olo 工作階段。
 
 Not running under olo-session.
 未在 olo-session 中執行。
@@ -19789,6 +19828,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 無法儲存圖片以作為附件（{}）。
 
+The pin no longer shows the files you attached. Nothing was sent.
+固定項不再顯示您附加的檔案。未傳送任何內容。
+
 The pin stays as it is, and {} can set a command again.
 固定項保持原樣，{} 可以再次設定命令。
 
@@ -20794,6 +20836,9 @@ Token Manager 沒有交出可同步的內容。
 Token Manager has this sign-in now. You can close this tab.
 Token Manager 已收到此登入。您可以關閉此分頁。
 
+Token Manager is claiming a reset credit for this account. Try again when it’s done.
+Token Manager 正在為此帳號申請重設點數。請在申請完成後再試一次。
+
 Token Manager is off: clients use their own sign-ins from their next request.
 Token Manager 已關閉：用戶端從下一個要求起使用各自的登入。
 
@@ -20808,6 +20853,9 @@ Token Manager 正在「{}」上執行，有 {} 個帳號。按一下來打開。
 
 Token Manager is running on “{}”. Click to open it.
 Token Manager 正在「{}」上執行。按一下來打開。
+
+Token Manager is stopping.
+Token Manager 正在停止。
 
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager 未執行，啟動後即可查看額度。
@@ -36045,6 +36093,39 @@ Lets each pane have its own session; SSH’s default is ten per connection.
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 在此執行 xdg-open、notify-send、op 和剪貼簿指令。
+
+No screens.
+沒有螢幕。
+
+Update Olo’s helper on this host to view screens live in Olo Rex Client.
+更新此主機上的 Olo 輔助程式，即可在 Olo Rex Client 中即時查看螢幕。
+
+Opens the screen live in Olo Rex Client.
+在 Olo Rex Client 中即時顯示螢幕。
+
+Quits everything running on the screen. The screen stays in the list, stopped.
+結束螢幕上執行的所有程式。已停止的螢幕會保留在列表中。
+
+Install puts the typing helper there first (the Rex tab’s).
+安裝時會先加入「Rex」標籤頁中的輸入輔助程式。
+
+needs the typing helper first
+需先安裝輸入輔助程式
+
+Needs the typing helper first.
+需先安裝輸入輔助程式。
+
+You can choose this once Agent Screens are installed.
+安裝代理螢幕後即可選取此項。
+
+Install Agent Screens above to choose this.
+請先在上方安裝代理螢幕，再選取此項。
+
+Agent Screens can’t run on this host.
+此主機無法執行代理螢幕。
+
+Keeps working with this computer off.
+此電腦關機後仍可運作。
 
 Look at Screen
 檢視螢幕

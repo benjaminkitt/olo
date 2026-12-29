@@ -194,11 +194,15 @@ pub fn toggle_auto_approve(hub: &Arc<RexHub>, key: &BlockKey, said: &str) {
 /// `pin`: its host's live pin as the menu asking was made (nothing is
 /// opened if the host is another, or no longer connected, since).
 fn open_block_in_tracker(hub: &Arc<RexHub>, bk: &BlockKey, pin: crate::hub::HostPin) {
-    match hub.tracker_place(bk, pin) {
-        Some(crate::hub::TrackerPlace::Here(dir)) => bridge::open_folder_in_tracker(&dir),
-        Some(crate::hub::TrackerPlace::There(uri)) => bridge::open_uri_in_tracker(&uri),
-        None => tracing::info!(pane = bk.block_id, "Open in Tracker: the pane's host isn't the one the menu was made for"),
-    }
+    let place = hub.tracker_place(bk, pin);
+    let pane = bk.block_id.clone();
+    hub.rt.spawn(async move {
+        match place.await {
+            Some(crate::hub::TrackerPlace::Here(dir)) => bridge::open_folder_in_tracker(&dir),
+            Some(crate::hub::TrackerPlace::There(uri)) => bridge::open_uri_in_tracker(&uri),
+            None => tracing::info!(pane, "Open in Tracker: the pane's connection changed"),
+        }
+    });
 }
 
 /// The first groups of an agent's menu in Activity (`prefix`: `row` for

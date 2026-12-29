@@ -787,7 +787,7 @@ async function job(size, theme) {
         await ev("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } } })");
         await tap(".install-cmd .copy");
         const c = await ev("[window.__copied, document.querySelector('.install-cmd .copy').textContent]");
-        const want = "curl -LO \\\n    https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64\nchmod +x olo-installer-x86_64 && ./olo-installer-x86_64";
+        const want = "curl -fLO \\\n    https://github.com/benmyles/olo/releases/latest/download/olo-installer-x86_64 &&\n    chmod +x olo-installer-x86_64 && ./olo-installer-x86_64";
         if (c[0] !== want) p.push(`Install's Copy copied ${JSON.stringify(c[0])}, not the commands whole`);
         if (c[1] !== "Copied") p.push(`Install's Copy said “${c[1]}” after a tap, not “Copied”`);
       }

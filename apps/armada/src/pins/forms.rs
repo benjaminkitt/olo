@@ -59,6 +59,18 @@ impl PinsPane {
         of.name == pin.name && of.made == pin.created_at && self.is_here(of)
     }
 
+    pub(super) fn field_action(&self, pin: &PinInfo, id: &str) -> Option<String> {
+        let drawn = self.drawn.get(&self.of(pin)).filter(|last| last.revision == self.controls_revision(pin));
+        olo_armada_proto::pin_view::field_actions_drawn(
+            pin,
+            &|section, cell| self.has_folded(pin, section, cell),
+            &|row| self.row_block_press(pin, row.iter().copied()).map(|(_, stands, words)| stands && words.is_some()),
+            &|path| drawn.is_some_and(|last| last.narrow.contains(path)),
+        )
+        .remove(id)
+        .flatten()
+    }
+
     /// The controls a press of `pin` sends: those it was last drawn with, and those in the
     /// sections folded then, where it has them still. (Taken from the drawing: a count of its
     /// blocks made again can come to more than were drawn, and it left out a field on screen.)

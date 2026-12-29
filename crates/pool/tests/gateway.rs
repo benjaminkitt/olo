@@ -1,5 +1,8 @@
 //! The gateway against a fake provider: never a real account or service.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use olo_sync::Mutex;
 use std::{net::SocketAddr, sync::Arc};
 
@@ -1118,6 +1121,83 @@ fn claims_state() -> Arc<Claims> {
     Arc::new(Claims { reset: Default::default(), made: Default::default(), hosts: Default::default() })
 }
 
+/// The provider used the grant. Its next report shows the refill, but
+/// the claim itself got no usable answer before Token Manager restarted.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_claim_reply_clears_only_the_saved_grants_hold_after_restart() {
+    use olo_token_pool::store::Store;
+    let state = claims_state();
+    let spent = state.clone();
+    let grants = [("a", "ga")];
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(move |_, _, _| {
+        spent.reset.lock().unwrap().push("a".into());
+        (503, json!({"error": "lost reply"}))
+    }));
+    let (s, _, host) = out_of_quota(&["a"], &grants, fake).await;
+    let until = now() + 3600;
+    {
+        let mut p = s.pool.lock().unwrap();
+        let a = p.account_mut("a").unwrap();
+        a.cooldown_until = Some(until);
+        a.model_cooldowns.insert("fable".into(), until);
+    }
+    let original = s.snapshot().saved;
+    assert!(s.redeem("a").await.is_err());
+    // A later report can change another meter without changing the
+    // scope of the grant that was spent.
+    let mut persisted = s.pool.lock().unwrap().saved.clone();
+    persisted.accounts[0].windows.push(olo_token_pool::model::Window {
+        name: "seven_day".into(), label: "Week".into(), used: 42.0, resets_at: Some(until + 86400), models: Vec::new(),
+    });
+    let dir = test_dir::new("pending-reset");
+    let disk = Store::with_key(dir.path().join("pool.vault"), [7; 32]);
+    disk.save(&persisted).unwrap();
+    assert!(serde_json::to_value(s.snapshot().saved).unwrap()["accounts"][0].get("pending_grant").is_none());
+    let saved = disk.read().unwrap();
+    let row = &saved.accounts[0];
+    assert!(row.redeeming.is_some() && row.credits.is_empty());
+    let request = row.redeeming.clone();
+    let restart = |saved| Shared::new(saved, None, Upstreams::fake(&format!("http://{host}")), || {});
+    let next = restart(saved);
+    next.redeem("a").await.unwrap();
+    let p = next.snapshot();
+    let a = p.account("a").unwrap();
+    assert_eq!(a.cooldown_until, None, "the five-hour reset left its hold in place");
+    assert_eq!(a.model_cooldowns.get("fable"), Some(&until));
+    assert!(a.windows.iter().any(|w| w.name == "five_hour" && w.used == 1.0), "the refill was overwritten");
+    assert!(a.windows.iter().any(|w| w.name == "seven_day" && w.used == 42.0));
+    assert!(a.redeeming.is_none());
+
+    let mut changed = disk.read().unwrap();
+    changed.accounts[0].refuse_all(until + 60);
+    let newer = restart(changed);
+    newer.redeem("a").await.unwrap();
+    assert_eq!(newer.snapshot().account("a").unwrap().cooldown_until, Some(until + 60));
+
+    for pair in [("ga", "different request"), ("another grant", request.as_ref().unwrap().1.as_str())] {
+        let mut changed = disk.read().unwrap();
+        changed.accounts[0].redeeming = Some((pair.0.into(), pair.1.into()));
+        let other = restart(changed);
+        other.redeem("a").await.unwrap();
+        assert_eq!(other.snapshot().account("a").unwrap().cooldown_until, Some(until));
+    }
+
+    // An older file has only the two IDs and no grant left to identify
+    // the affected limit. Leave the unknown holds alone.
+    let mut older = original;
+    older.accounts[0].credits.clear();
+    older.accounts[0].redeeming = request;
+    let old = json!({"accounts":older.accounts, "credentials":older.credentials});
+    let legacy = restart(serde_json::from_value(old).unwrap());
+    legacy.redeem("a").await.unwrap();
+    let p = legacy.snapshot();
+    let a = p.account("a").unwrap();
+    assert_eq!(a.cooldown_until, Some(until));
+    assert_eq!(a.model_cooldowns.get("fable"), Some(&until));
+    assert_eq!(claimed_grants(&state), ["ga"], "spent the reset twice");
+}
+
 /// While a claim is unclear, no credit is claimed by any way in: by hand
 /// on another account (Codex's third look: `redeem("b")` claimed B's).
 #[ignore = "live: Token Manager, real processes and sockets"]
@@ -2079,6 +2159,82 @@ async fn a_request_never_sends_an_old_sign_ins_token_as_the_new_ones() {
     assert!(got.iter().skip(1).all(|(_, t)| t == "other"), "the old sign-in's token sent after it was signed in as another: {got:?}");
 }
 
+/// A reset has left the pool. Its account has to be there when the
+/// answer arrives, even if the operator signs in again or removes it.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_awaiting_its_answer_keeps_its_account() {
+    use std::sync::{OnceLock, Weak};
+    let state = claims_state();
+    let grants = [("a", "ga")];
+    let pool: Arc<OnceLock<Weak<Shared>>> = Arc::default();
+    let attempts = Arc::new(OnceLock::new());
+    let (in_claim, tried) = (pool.clone(), attempts.clone());
+    let said = || gateway::SignedInAs { email: Some("sam@example.invalid".into()), plan: None, org: None, separate: true };
+    let replace = move |s: &Arc<Shared>| s.take_sign_in(Some("a"), account("other", 3, 18000), cred("other"), said(), |_| true);
+    let answer: Answer = Arc::new(move |_, _, _| {
+        let s = in_claim.get().unwrap().upgrade().unwrap();
+        let replaced = replace(&s).is_ok_and(|a| a.is_some());
+        let renewed_as_another = s.reauth_as("a", cred("other"), said()).is_some();
+        let removed = s.remove("a").is_ok();
+        let other_removed = s.remove("b").is_ok();
+        let _ = tried.set((replaced, renewed_as_another, removed, other_removed));
+        (200, json!({"result": "reset"}))
+    });
+    let fake = claims_fake(state.clone(), grants.to_vec(), std::time::Duration::ZERO, answer);
+    let (shared, _, _) = out_of_quota(&["a", "b"], &grants, fake).await;
+    shared.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    pool.set(Arc::downgrade(&shared)).unwrap();
+    let result = shared.redeem("a").await;
+    assert_eq!(attempts.get(), Some(&(false, false, false, true)), "a replacement or removal crossed the claim");
+    result.unwrap();
+    assert_eq!(claimed_grants(&state), ["ga"]);
+    let saved = shared.snapshot();
+    let a = saved.account("a").unwrap();
+    assert_eq!(a.email.as_deref(), Some("pat@example.invalid"));
+    assert!(a.redeeming.is_none() && a.credits.is_empty());
+    assert!(replace(&shared).unwrap().is_some(), "the claim is now settled");
+    shared.remove("a").unwrap();
+}
+
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claim_awaiting_its_answer_blocks_sync_only_until_cancelled() {
+    let received = Arc::new(tokio::sync::Notify::new());
+    let answer = Arc::new(tokio::sync::Notify::new());
+    let (sent, wait) = (received.clone(), answer.clone());
+    let fake = Router::new().route("/api/organizations/{org}/reset_rate_limits", post(move || {
+        let (sent, wait) = (sent.clone(), wait.clone());
+        async move {
+            sent.notify_one();
+            wait.notified().await;
+            axum::Json(json!({"result":"reset"}))
+        }
+    }));
+    let (s, _, _) = out_of_quota(&["a"], &[("a", "ga")], fake).await;
+    s.pool.lock().unwrap().account_mut("a").unwrap().email = Some("pat@example.invalid".into());
+    let claiming = s.clone();
+    let claim = tokio::spawn(async move { claiming.redeem("a").await });
+    tokio::time::timeout(Duration::from_secs(10), received.notified()).await.expect("no claim reached the provider");
+
+    let incoming = |name: &str| gateway::Synced {
+        provider: Provider::Claude, name: name.into(), email: Some(format!("{name}@example.invalid")),
+        plan: None, org: None, login: now() * 1000, for_id: None, credential: cred(name),
+    };
+    let batch = vec![incoming("sam"), incoming("pat")];
+    let first = s.take(batch.clone(), "desktop");
+    claim.abort();
+    let cancelled = claim.await;
+    answer.notify_one();
+    assert!(cancelled.unwrap_err().is_cancelled());
+    assert!(first.is_err(), "Sync changed the sign-in before the answer");
+    assert_eq!(s.snapshot().saved.accounts.len(), 1, "Sync took part of a refused batch");
+    let pending = s.snapshot().account("a").unwrap().redeeming.clone();
+    assert!(pending.is_some());
+    assert_eq!(s.take(batch, "desktop").unwrap().len(), 2, "a cancelled claim still holds the account");
+    assert_eq!(s.snapshot().account("a").unwrap().redeeming, pending, "the same account needs the same request ID");
+}
+
 /// Signed in as another account while its reset claim renews its sign-in:
 /// the claim is given up, never made with the old one's grant as the new
 /// one's, nor anything of it settled on the new one (Neon's and Astra's
@@ -2143,6 +2299,7 @@ async fn a_dormant_antigravity_account_is_never_asked_anything() {
     let mut dormant = Account::new("g".into(), "g".into(), Provider::Antigravity);
     dormant.enabled = true;
     dormant.synced = Some(now() - 86_400);
+    dormant.credits.push(olo_token_pool::model::ResetCredit { id: "old".into(), remaining: 1, usable: true, ..Default::default() });
     saved.accounts.push(dormant);
     saved.credentials.insert("g".into(), Credential { access: "tok-g".into(), refresh: Some("r-g".into()), expires_at: Some(now() + 60), account_id: Some("proj".into()) });
     let shared = Shared::new(saved, None, Upstreams::fake(&format!("http://{up_addr}")), || {});
@@ -2154,6 +2311,13 @@ async fn a_dormant_antigravity_account_is_never_asked_anything() {
     shared.sync(None).await;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(seen.lock().unwrap().is_empty(), "nothing was asked of Google: {:?}", seen.lock().unwrap());
+
+    // A client from an older version can still know the row ID.
+    shared.pool.lock().unwrap().saved.credentials.get_mut("g").unwrap().expires_at = Some(now() + 3600);
+    let result = shared.redeem("g").await;
+    assert!(seen.lock().unwrap().is_empty(), "a manual reset reached the dormant provider");
+    assert!(result.is_err());
+    assert_eq!(shared.snapshot().account("g").unwrap().credits[0].remaining, 1);
 
     // (The gateway answers nothing for it, either.)
     let client = reqwest::Client::new();

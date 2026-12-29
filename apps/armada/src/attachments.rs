@@ -53,6 +53,8 @@ pub enum AttachFor {
 pub struct PinSlot {
     pub of: PinOf,
     pub block: String,
+    /// Another agent can take this handle while the file panel is open.
+    pub agent_id: String,
 }
 
 /// A file attached: its name, its size when it was attached (or why it has none), and

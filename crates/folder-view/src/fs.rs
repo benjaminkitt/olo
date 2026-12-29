@@ -362,7 +362,7 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// `entries` parted, each local one looked at as it is now (not as it
+/// `entries` parted, each local item and each Rex link looked at as it is now (not as it
 /// was listed: a file since a link to nothing, a link since gone): those
 /// that can be opened, read again, and those that can't, and why. It reads
 /// the disk: for a worker thread.
@@ -370,6 +370,31 @@ pub fn reachable(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Unopened>) {
     let permissions = LauncherRead::new();
     let (mut fine, mut unopened) = (Vec::new(), Vec::new());
     for e in entries {
+        if e.is_link
+            && let Some(rex) = RexPath::from_path(&e.path)
+        {
+            let status = crate::remote::stat(&rex);
+            let mut problem = LinkProblem::Unreachable;
+            let mut target = None;
+            if let Ok(st) = status {
+                if !st.exists {
+                    problem = LinkProblem::Gone;
+                } else if let Some(fresh) = st.entry
+                    && !fresh.broken
+                {
+                    fine.push(fresh);
+                    continue;
+                } else if let Some(raw) = st.link_target {
+                    // A relative target starts beside the link on the
+                    // host. Keep any .. in it as the host wrote it.
+                    let mut remote = RexPath::new(st.host, &st.resolved);
+                    remote.path = if raw.starts_with('/') { raw } else { format!("{}/{}", remote.parent().map_or(String::new(), |p| p.path).trim_end_matches('/'), raw) };
+                    target = Some(remote.to_path_buf());
+                }
+            }
+            unopened.push(Unopened { label: display_path(&e.path), folder: None, problem, target });
+            continue;
+        }
         if is_remote(&e.path) {
             fine.push(e);
             continue;
@@ -397,10 +422,14 @@ pub fn cannot_open_text(unopened: &[Unopened]) -> Option<String> {
     if rest.is_empty() {
         let name = first.target.as_ref().and_then(|t| t.file_name()).map(|n| n.to_string_lossy().into_owned());
         let folder = first.target.as_ref().and_then(|t| t.parent()).filter(|f| Some(*f) != first.folder.as_deref());
-        let what = name.map(|name| match folder {
-            Some(folder) => olo_kit::tr!("“{}” in {}", name, display_path(folder)),
-            None => olo_kit::tr!("“{}”", name),
-        });
+        let what = if let Some(remote) = first.target.as_ref().filter(|path| is_remote(path)) {
+            Some(olo_kit::tr!("“{}”", remote.display()))
+        } else {
+            name.map(|name| match folder {
+                Some(folder) => olo_kit::tr!("“{}” in {}", name, display_path(folder)),
+                None => olo_kit::tr!("“{}”", name),
+            })
+        };
         let why = match (first.problem, what) {
             // (The name last: a long one, which can't be broken, takes the
             // next line whole, not "is missing." left alone on it: Gemini's
@@ -1082,27 +1111,32 @@ pub fn open(entry: &Entry) {
 /// one alert however many there are (a selection of broken links was a
 /// stack of alerts: review, 2026-11-28), and the rest opened.
 pub fn open_files(entries: &[Entry], from: Option<OpenedFrom>) {
-    let (local, remote): (Vec<&Entry>, Vec<&Entry>) = entries.iter().partition(|e| !is_remote(&e.path));
+    open_checked(entries, from, false);
+}
+
+pub(crate) fn open_checked(entries: &[Entry], from: Option<OpenedFrom>, new_window: bool) {
+    let (check, remote): (Vec<&Entry>, Vec<&Entry>) = entries.iter().partition(|e| !is_remote(&e.path) || e.is_link && RexPath::is_rex(&e.path));
     // (A link to a folder on a host is listed as the folder it leads to: gone into as one,
     // not read as a file there.)
     let folders = from.as_ref().map_or(0, |f| f.folders) + remote.iter().filter(|e| e.is_dir).count();
+    let here = !new_window && folders + check.iter().filter(|e| e.is_dir).count() == 1;
     for e in remote {
-        open_one(e, from.as_ref(), folders);
+        open_one(e, from.as_ref(), here);
     }
-    if local.is_empty() {
+    if check.is_empty() {
         return;
     }
-    let local: Vec<Entry> = local.into_iter().cloned().collect();
+    let check: Vec<Entry> = check.into_iter().cloned().collect();
     std::thread::spawn(move || {
-        let (fine, unopened) = reachable(local);
+        let (fine, unopened) = reachable(check);
         // A folder now (a link to one that wasn't there when it was
         // listed): as a folder of the selection goes, in the window it
         // was opened from where it's the only one, else a window of its
         // own (it opened a window even for a lone folder in an existing
         // one: review, 2026-11-28).
-        let folders = from.as_ref().map_or(0, |f| f.folders) + fine.iter().filter(|e| e.is_dir).count();
+        let here = !new_window && folders + fine.iter().filter(|e| e.is_dir).count() == 1;
         for e in &fine {
-            open_one(e, from.as_ref(), folders);
+            open_one(e, from.as_ref(), here);
         }
         if let Some(why) = cannot_open_text(&unopened) {
             cannot_open(why);
@@ -1110,12 +1144,11 @@ pub fn open_files(entries: &[Entry], from: Option<OpenedFrom>) {
     });
 }
 
-/// Opens `e`, one of `folders` folders opened together from `from`: a file by its app, a
-/// lone folder in the window it was opened from, several each in a window.
-fn open_one(e: &Entry, from: Option<&OpenedFrom>, folders: usize) {
+/// A lone folder can open in the window it came from.
+fn open_one(e: &Entry, from: Option<&OpenedFrom>, here: bool) {
     match (from, e.is_dir) {
         (_, false) => open_now(e),
-        (Some(f), true) if folders == 1 => crate::ask(crate::FolderAsk::GoIn { win: f.win, path: e.path.clone(), select: None }),
+        (Some(f), true) if here => crate::ask(crate::FolderAsk::GoIn { win: f.win, path: e.path.clone(), select: None }),
         (Some(f), true) => crate::holder().open_from(f.win, e.path.clone(), Some(f.path.clone())),
         (None, true) => crate::ask(crate::FolderAsk::Open { path: e.path.clone(), from: None }),
     }
