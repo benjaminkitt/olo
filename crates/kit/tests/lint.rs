@@ -2155,6 +2155,63 @@ fn a_closed_window_ends_the_tab_walk() {
     assert_eq!(lint.tabs_clicked(), 1, "the lint tried to click another tab after the window closed");
 }
 
+#[test]
+fn ui_lint_follows_the_tabs_when_an_earlier_page_moves_the_bar() {
+    use olo_kit::{
+        InteractiveElement as _, MouseButton, lint,
+        widgets::{StringView, TabView},
+    };
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Moving {
+        page: usize,
+        visits: Arc<Mutex<Vec<usize>>>,
+    }
+    impl View for Moving {
+        type Message = usize;
+        fn message(&mut self, page: usize, cx: &mut Cx<Self>) {
+            self.page = page;
+            self.visits.lock().unwrap().push(page);
+            cx.invalidate();
+        }
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            // A notice takes the bar's old place. A click there closes
+            // this window so a misplaced click fails without a long wait.
+            let notice = (self.page != 0).then(|| {
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .h(px(44.0 * self.page as f32))
+                    .px(px(m::WINDOW_INSET))
+                    .pt(px(m::WINDOW_INSET))
+                    .child(StringView::new("Dismiss"))
+                    .on_mouse_down(MouseButton::Left, |_, cx| cx.close_window())
+            });
+            let labels: Vec<olo_kit::SharedString> = ["General", "Files", "Files"].into_iter().map(Into::into).collect();
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(notice)
+                .child(div().flex_1().min_h_0().child(TabView::new("moving", labels, self.page).on_select(cx.msg_with(|i: &usize| *i)).child(StringView::new(format!("Page {}", self.page)))))
+        }
+    }
+    let mut lint = Lint::new();
+    let options = WindowOptions::new("Moving", 380.0, 180.0);
+    let visits = Arc::new(Mutex::new(Vec::new()));
+    let seen = visits.clone();
+    let found = lint.window(&options, move |_| Moving { visits: seen.clone(), ..Default::default() });
+    assert_clean("the moving tab bar", &found);
+    assert_eq!(*visits.lock().unwrap(), [1, 2, 0].repeat(lint::looks().len() * lint::SCALES.len()));
+    let pages = lint.trees(&options, |_| Moving::default());
+    assert_eq!(pages.len(), 3);
+    for (i, (_, nodes)) in pages.iter().enumerate() {
+        let page = format!("Page {i}");
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some(page.as_str())), "{i}: {nodes:?}");
+    }
+}
+
 /// Actions as text buttons and a row of glyph buttons, under a box, in a
 /// window's inset.
 struct Actions;

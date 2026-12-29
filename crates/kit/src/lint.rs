@@ -575,26 +575,23 @@ fn until<V: View>(window: &WindowHandle<V>, deadline: Instant, done: impl Fn(&mu
 /// or two later.
 #[track_caller]
 pub fn settle<V: View>(window: &WindowHandle<V>) {
-    let _ = settle_by(window, Instant::now() + DRAWN_GUARD);
+    if let Err(mpsc::RecvTimeoutError::Timeout) = settle_by(window, Instant::now() + DRAWN_GUARD) {
+        panic!("hit the hang guard waiting for the window to settle");
+    }
 }
 
-#[track_caller]
-fn settle_by<V: View>(window: &WindowHandle<V>, deadline: Instant) -> Option<()> {
+fn settle_by<V: View>(window: &WindowHandle<V>, deadline: Instant) -> Result<(), mpsc::RecvTimeoutError> {
     // A fitted window can ask for a new height during layout. Read
     // its size on two separate turns after the display has answered.
     let mut last = None;
     while Instant::now() < deadline {
-        let size = match after_draw(window, deadline, |cx| (!cx.commit_held() && !cx.resize_pending()).then(|| cx.viewport_size())) {
-            Ok(size) => size,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
-            Err(mpsc::RecvTimeoutError::Timeout) => break,
-        };
+        let size = after_draw(window, deadline, |cx| (!cx.commit_held() && !cx.resize_pending()).then(|| cx.viewport_size()))?;
         if last == Some(size) {
-            return Some(());
+            return Ok(());
         }
         last = Some(size);
     }
-    panic!("hit the hang guard waiting for the window to settle");
+    Err(mpsc::RecvTimeoutError::Timeout)
 }
 
 // Preferences opens each sidebar section separately. Visit the tabs
@@ -603,17 +600,43 @@ fn page_tab(node: &UiNode) -> bool {
     node.role == "Tab" && node.row.is_none()
 }
 
-/// The window's tabs, as agents find them: each one's name, its middle,
-/// and whether it's the one showing; only those that can be chosen (a tab
-/// view turned off shows the page it shows, and clicking its tabs waited
-/// out the wait for each, its page then counted as theirs: Astra's review,
-/// 2026-11-29).
-fn tabs<V: View>(window: &WindowHandle<V>) -> Vec<(String, Point<Pixels>, bool)> {
-    nodes(window)
-        .into_iter()
-        .filter(|n| page_tab(n) && (n.enabled || n.selected == Some(true)))
-        .map(|n| (n.name.unwrap_or_default(), point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0)), n.selected == Some(true)))
-        .collect()
+/// A notice can move the tabs and change their node numbers. Keep each
+/// label and its position among tabs with the same label.
+#[derive(Clone)]
+struct PageTab {
+    name: String,
+    index: usize,
+    count: usize,
+    selected: bool,
+    enabled: bool,
+}
+
+impl PageTab {
+    fn find<'a>(&self, nodes: &'a [UiNode]) -> Option<&'a UiNode> {
+        let mut same = nodes.iter().filter(|n| page_tab(n) && n.name.as_deref().unwrap_or_default() == self.name.as_str());
+        let tab = same.nth(self.index)?;
+        // If one of two identically named tabs disappeared, don't
+        // mistake the other one for it.
+        (self.index + 1 + same.count() == self.count).then_some(tab)
+    }
+}
+
+fn tabs(nodes: &[UiNode]) -> Vec<PageTab> {
+    let mut counts = std::collections::HashMap::new();
+    let mut tabs = Vec::new();
+    for node in nodes.iter().filter(|n| page_tab(n)) {
+        let name = node.name.as_deref().unwrap_or_default();
+        let index = counts.entry(name).or_insert(0);
+        let selected = node.selected == Some(true);
+        if node.enabled || selected {
+            tabs.push(PageTab { name: name.to_owned(), index: *index, count: 0, selected, enabled: node.enabled });
+        }
+        *index += 1;
+    }
+    for tab in &mut tabs {
+        tab.count = counts[tab.name.as_str()];
+    }
+    tabs
 }
 
 /// What `window` shows, as agents read it (`agent::tree`): for a test that presses what
@@ -623,22 +646,54 @@ pub fn nodes<V: View>(window: &WindowHandle<V>) -> Vec<UiNode> {
     on(window, |cx| crate::agent::tree(cx).nodes).unwrap_or_default()
 }
 
-/// One deadline covers the click, page change and layout. None means
-/// the window closed, so the lint can stop looking for its other tabs.
-fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -> Option<bool> {
+enum TabFailure {
+    Closed,
+    Unavailable,
+    TimedOut,
+}
+
+impl TabFailure {
+    fn message(&self, tab: &PageTab) -> String {
+        let name = &tab.name;
+        match self {
+            Self::Closed => format!("The window closed while selecting the {name} tab."),
+            Self::Unavailable => format!("The {name} tab is no longer available."),
+            Self::TimedOut => format!("Timed out waiting for the {name} tab."),
+        }
+    }
+}
+
+impl From<mpsc::RecvTimeoutError> for TabFailure {
+    fn from(error: mpsc::RecvTimeoutError) -> Self {
+        match error {
+            mpsc::RecvTimeoutError::Disconnected => Self::Closed,
+            mpsc::RecvTimeoutError::Timeout => Self::TimedOut,
+        }
+    }
+}
+
+/// Look up and click the target in the same drawn frame. One deadline
+/// covers that frame, the display's answer and the new page's layout.
+fn click_tab<V: View>(window: &WindowHandle<V>, tab: &PageTab) -> Result<(), TabFailure> {
     let deadline = Instant::now() + DRAWN_GUARD;
-    let click = on(window, move |cx| cx.headless_click(at))?;
-    match click.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(()) => {}
-        Err(mpsc::RecvTimeoutError::Disconnected) => return None,
-        Err(mpsc::RecvTimeoutError::Timeout) => panic!("the display didn't queue the click on tab {name}"),
-    }
-    let name = name.to_owned();
-    let shown = until(window, deadline, move |cx| crate::agent::tree(cx).nodes.iter().any(|n| page_tab(n) && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str())))?;
-    if shown {
-        settle_by(window, deadline)?;
-    }
-    Some(shown)
+    let target = tab.clone();
+    let click = after_draw(window, deadline, move |cx| {
+        if cx.commit_held() || cx.resize_pending() {
+            return None;
+        }
+        let tree = crate::agent::tree(cx);
+        let node = target.find(&tree.nodes).filter(|n| n.enabled && n.clickable && !n.offscreen && n.width > 0.0 && n.height > 0.0);
+        Some(node.map(|n| cx.headless_click(point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0)))))
+    })?
+    .ok_or(TabFailure::Unavailable)?;
+    click.recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
+    let target = tab.clone();
+    after_draw(window, deadline, move |cx| {
+        let tree = crate::agent::tree(cx);
+        target.find(&tree.nodes).filter(|n| !n.offscreen && n.selected == Some(true)).map(|_| ())
+    })?;
+    settle_by(window, deadline)?;
+    Ok(())
 }
 
 /// The window drawn once more, recorded and checked: the review's
@@ -712,11 +767,11 @@ impl Lint {
     /// look at every scale: what's wrong with it, if anything.
     pub fn window<V: View>(&mut self, options: &WindowOptions, build: impl Fn(&mut Cx<V>) -> V + Clone + Send + 'static) -> Vec<Found> {
         let mut found = Vec::new();
-        for (look, palette) in looks() {
+        'looks: for (look, palette) in looks() {
             crate::theme::set_palette(palette.clone());
             let dark = palette.mode != olo_theme::ThemeMode::Light;
             let window = crate::open_window(options.clone(), build.clone());
-            'scales: for &scale in SCALES {
+            for &scale in SCALES {
                 on(&window, move |cx| cx.set_headless_scale(scale));
                 let ready = until(&window, Instant::now() + DRAWN_GUARD, move |cx| cx.scale_factor() == scale);
                 assert!(ready.expect("the window closed while setting its scale"), "hit the hang guard waiting for the window to take {scale}×");
@@ -724,7 +779,7 @@ impl Lint {
                 // (As tall as the window is with what it shows now: one
                 // that sizes itself to what it shows has.)
                 let height = |window: &WindowHandle<V>| on(window, |cx| f32::from(cx.viewport_size().height)).unwrap_or(0.0);
-                let first = tabs(&window);
+                let first = tabs(&nodes(&window));
                 let (errors, over, slack, lowest) = check(&window, dark);
                 for (kind, text) in errors {
                     found.push(Found { look, scale, kind, text });
@@ -734,22 +789,20 @@ impl Lint {
                 // its box or pane (a tab's content under Defaults). Every
                 // tab of its tab views: each clicked (as agents find
                 // them) and checked, then the first again.
-                let mut shown = vec![Shown { tab: first.iter().find(|t| t.2).map(|t| t.0.clone()), height: height(&window), over, slack, lowest }];
-                for (name, at, selected) in &first {
-                    if *selected {
-                        continue;
-                    }
-                    // (A tab that can be chosen and isn't, clicked: said,
-                    // and its page not counted as the one still showing.)
+                let mut shown = vec![Shown { tab: first.iter().find(|t| t.selected).map(|t| t.name.clone()), height: height(&window), over, slack, lowest }];
+                let others = first.iter().filter(|t| !t.selected);
+                let restore = first.iter().filter(|t| t.selected && t.enabled && first.iter().any(|other| !other.selected));
+                for tab in others.chain(restore) {
                     self.clicked += 1;
-                    let clicked = click_tab(&window, name, *at);
-                    if clicked != Some(true) {
-                        found.push(Found { look, scale, kind: "tab".into(), text: format!("{name} tab: clicked, and not chosen") });
-                        if clicked.is_none() {
-                            break 'scales;
-                        }
+                    if let Err(error) = click_tab(&window, tab) {
+                        found.push(Found { look, scale, kind: "tab".into(), text: error.message(tab) });
+                        window.close();
+                        break 'looks;
+                    }
+                    if tab.selected {
                         continue;
                     }
+                    let name = &tab.name;
                     let (errors, over, slack, lowest) = check(&window, dark);
                     for (kind, text) in errors {
                         found.push(Found { look, scale, kind, text: format!("{name} tab: {text}") });
@@ -761,13 +814,6 @@ impl Lint {
                 }
                 if let Some(text) = grown(&shown, options.size.1).filter(|_| self.held) {
                     found.push(Found { look, scale, kind: "fit".into(), text });
-                }
-                if let Some((name, at, _)) = first.iter().find(|t| t.2) {
-                    self.clicked += 1;
-                    if click_tab(&window, name, *at).is_none() {
-                        found.push(Found { look, scale, kind: "tab".into(), text: format!("The window closed when returning to the {name} tab.") });
-                        break;
-                    }
                 }
             }
             window.close();
@@ -788,16 +834,17 @@ impl Lint {
         on(&window, |cx| cx.set_headless_scale(1.0));
         settle(&window);
         let first = nodes(&window);
-        let all = tabs(&window);
-        let mut out = vec![(all.iter().find(|t| t.2).map(|t| t.0.clone()), first)];
-        for (name, at, selected) in &all {
-            if *selected {
-                continue;
-            }
+        let all = tabs(&first);
+        let mut out = vec![(all.iter().find(|t| t.selected).map(|t| t.name.clone()), first)];
+        for tab in all.iter().filter(|t| !t.selected) {
             self.clicked += 1;
-            let Some(shown) = click_tab(&window, name, *at) else { break };
-            if shown {
-                out.push((Some(name.clone()), nodes(&window)));
+            match click_tab(&window, tab) {
+                Ok(()) => out.push((Some(tab.name.clone()), nodes(&window))),
+                Err(TabFailure::Closed) => break,
+                Err(error) => {
+                    window.close();
+                    panic!("{}", error.message(tab));
+                }
             }
         }
         window.close();
