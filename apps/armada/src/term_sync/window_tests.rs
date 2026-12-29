@@ -38,6 +38,7 @@ type Answers = Arc<(Mutex<HashMap<(bool, usize), Held>>, Condvar)>;
 /// A host answering each terminal attach and resize when the test says, by its number among
 /// those of its kind (attaches `true`), in the order asked; anything else at once.
 struct PtyHost {
+    _listener: crate::projects::test_host::Host,
     asked: mpsc::Receiver<Request>,
     seen: Vec<Request>,
     answers: Answers,
@@ -57,8 +58,8 @@ impl PtyHost {
         let stop: Arc<Mutex<Option<mpsc::Receiver<()>>>> = Arc::default();
         let gate = stop.clone();
         let (put, uploads) = mpsc::channel();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+        let listener = crate::projects::test_host::listen(listener, move |listener| {
+            for stream in listener.incoming().map_while(Result::ok) {
                 let put = put.clone();
                 let gate = gate.clone();
                 let (tx, held, counts) = (tx.clone(), held.clone(), counts.clone());
@@ -135,7 +136,7 @@ impl PtyHost {
                 });
             }
         });
-        PtyHost { asked, seen: Vec::new(), answers, uploads, stop }
+        PtyHost { _listener: listener, asked, seen: Vec::new(), answers, uploads, stop }
     }
 
     fn answer(&self, attach: bool, k: usize, answer: Held) {
@@ -182,9 +183,11 @@ impl PtyHost {
         &self.seen
     }
 
-    /// The attaches asked, once `n` are (or `WAIT` has passed).
+    /// Wait for at least `n` attach requests.
     fn attaches(&mut self, n: usize) -> usize {
-        self.attaches_in(n, WAIT)
+        let seen = self.attaches_in(n, WAIT);
+        assert!(seen >= n, "the host received {seen} of {n} expected terminal attaches");
+        seen
     }
 
     /// The attaches asked, once `n` are or `wait` has passed: where fewer are to be asked,
@@ -199,6 +202,15 @@ impl PtyHost {
         let sizes = |seen: &[Request]| seen.iter().filter_map(|r| if let Request::PtyResize { cols, rows, .. } = r { Some((*cols, *rows)) } else { None }).collect::<Vec<_>>();
         sizes(self.seen_until(wait, |seen| sizes(seen).len() >= n))
     }
+}
+
+#[test]
+fn a_terminal_host_stops_listening_when_dropped() {
+    let dir = crate::test_dir::TestDir::new("term-host");
+    let socket = dir.join("d.sock");
+    let host = PtyHost::new(&socket);
+    drop(host);
+    assert!(std::os::unix::net::UnixStream::connect(socket).is_err(), "the old terminal host still accepted a connection");
 }
 
 /// The window, 1060 × 720, connected to a [`PtyHost`], its project `t` with `agents`.
@@ -758,12 +770,9 @@ fn a_screen_not_given_yet_is_asked_again_when_its_program_writes() {
     window.close();
 }
 
-/// Once no attach waits for its answer (or `WAIT` has passed).
+/// Wait for the window to process every pending attach reply.
 fn answered_all(window: &WindowHandle<ArmadaApp>) {
-    let end = Instant::now() + WAIT;
-    while ask(window, |app, _| app.term_sync.asked.is_some()) && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    olo_kit::lint::until_drawn(window, "the host to answer the terminal attach", |app, _| app.term_sync.asked.is_none());
 }
 
 /// The same agent shown again while its copy is in step (a press on its row, Show Agent): what
@@ -805,6 +814,10 @@ fn one_attach_waits_at_a_time_whatever_is_pushed_meanwhile() {
     let (window, mut host, _dir) = window("term-sync-flood", &["a"]);
     show(&window, "a");
     host.attaches(1);
+    // Read the ID on the looper after all earlier pushes. A new attach
+    // gets its ID before a worker sends the request to the host.
+    let attachment = || ask(&window, |app, _| app.term_sync.attachment());
+    let first = attachment();
     // (20 MiB, more than is kept, in 64 KiB writes after the snapshot that will come.)
     let chunk = vec![b'y'; 64 << 10];
     let last = (20 << 20) / chunk.len() as u64;
@@ -812,11 +825,13 @@ fn one_attach_waits_at_a_time_whatever_is_pushed_meanwhile() {
         let pushed = output("a", "p1", seq, &chunk);
         window.update(move |app, cx| app.message(Msg::Push(Box::new(pushed)), cx));
     }
-    ask(&window, |_, _| ());
-    assert_eq!(host.attaches_in(2, Duration::from_millis(500)), 1, "asked again while one waited");
+    assert_eq!(attachment(), first, "asked again while one waited");
+    assert_eq!(host.attaches_in(2, Duration::ZERO), 1);
     host.snapshot(0, "p1", "so far", 0);
     assert_eq!(copy_comes_to(&window, "so far"), "so far", "the screen that came wasn't shown");
     assert_eq!(host.attaches(2), 2, "what was let go of was never asked for again");
+    let second = attachment();
+    assert_ne!(first, second);
     // (Its program writing on while the snapshot is asked: what it wrote after it applied
     // from the kept, and nothing asked again for it.)
     push(&window, output("a", "p1", last + 1, b" then"));
@@ -824,7 +839,8 @@ fn one_attach_waits_at_a_time_whatever_is_pushed_meanwhile() {
     assert_eq!(copy_comes_to(&window, "whole then"), "whole then");
     push(&window, output("a", "p1", last + 2, b"!"));
     assert_eq!(copy_comes_to(&window, "whole then!"), "whole then!");
-    assert_eq!(host.attaches_in(3, Duration::from_millis(500)), 2, "asked again with the copy whole");
+    assert_eq!(attachment(), second, "asked again with the copy whole");
+    assert_eq!(host.attaches_in(3, Duration::ZERO), 2);
     window.close();
 }
 

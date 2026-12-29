@@ -13463,12 +13463,7 @@ mod tree_rows {
         for width in (560..=1060u32).step_by(2) {
             let width = width as f32;
             ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(width), px(680.0))));
-            let until = std::time::Instant::now() + WAIT;
-            while ask(&window, |_, cx| f32::from(cx.viewport_size().width)) != width {
-                assert!(std::time::Instant::now() < until, "the window never given {width}");
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            ask(&window, |_, _| ());
+            olo_kit::lint::until_drawn(&window, &format!("the Agent window at {width} points"), move |_, cx| f32::from(cx.viewport_size().width) == width);
             let nodes = olo_kit::lint::nodes(&window);
             let button = |word: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(word));
             let last = button(actions).expect("the Agent menu");
@@ -14430,11 +14425,7 @@ mod tree_rows {
         assert_eq!(at_one.len(), 4, "the tree's, the head's, the row's and the status line's \"+2\": {at_one:?}");
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
             ask(&window, move |_, cx| cx.set_headless_scale(scale));
-            let began = std::time::Instant::now();
-            while ask(&window, |_, cx| cx.scale_factor()) != scale && began.elapsed() < WAIT {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            ask(&window, |_, _| ());
+            olo_kit::lint::until_drawn(&window, &format!("the project tree at {scale}×"), move |_, cx| cx.scale_factor() == scale);
             assert_eq!(also(&olo_kit::lint::nodes(&window)), at_one, "at {scale}×");
         }
         window.close();
@@ -14594,13 +14585,12 @@ mod tree_rows {
         let failed: Vec<String> = olo_kit::words::LANGUAGES
             .iter()
             .filter_map(|language| {
-                let run = invocation
-                    .prepare(&mut std::process::Command::new(&me))
-                    .env(IN_LANGUAGE, language.code)
-                    // (Else the kit takes the settings' language as a window opens.)
-                    .env("OLO_LANGUAGE", language.code)
-                    .output()
-                    .expect("the test run again");
+                let mut command = tokio::process::Command::new(&me);
+                invocation.prepare(command.as_std_mut()).env(IN_LANGUAGE, language.code).env("OLO_LANGUAGE", language.code);
+                let run = match crate::projects::test_host::test_output(&mut command) {
+                    Ok(output) => output,
+                    Err(e) => return Some(format!("{}: {e}", language.code)),
+                };
                 let said = String::from_utf8_lossy(&run.stderr).into_owned();
                 eprint!("{}", said.lines().filter(|l| l.starts_with("NOTICE")).map(|l| format!("{l}\n")).collect::<String>());
                 if !run.status.success() {
@@ -15053,13 +15043,13 @@ mod tree_rows {
         });
         ask(&window, |app, cx| {
             let old = app.asking.as_ref().expect("the unlock warning").question.clone();
+            // Deliver the new snapshot in the same turn as the switch back.
+            // Otherwise the test host can answer the attach with a bare Ok first.
             for name in ["ana", "sam"] {
                 app.choose_agent(name.into());
                 app.sync_terminal_for_selected(cx);
             }
             app.message(Msg::ChangeAnswered(old, true), cx);
-        });
-        ask(&window, |app, cx| {
             assert!(app.terminal.read(cx).is_locked(), "a late answer unlocked the terminal");
             assert!(app.unlocked_terminals.is_empty());
             assert!(!app.agent_lock_visible());
