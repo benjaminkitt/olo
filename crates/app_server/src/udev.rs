@@ -106,6 +106,22 @@ const SUPPORTED_FORMATS_8BIT_ONLY: &[Fourcc] = &[Fourcc::Abgr8888, Fourcc::Argb8
 
 type UdevRenderer<'a> = MultiRenderer<'a, 'a, GbmGlesBackend<GlesRenderer, DrmDeviceFd>, GbmGlesBackend<GlesRenderer, DrmDeviceFd>>;
 
+type FallbackFrames<'a> = DrmOutputRenderElements<UdevRenderer<'a>, OutputRenderElements<UdevRenderer<'a>, WindowRenderElement<UdevRenderer<'a>>>>;
+
+// If a mode needs more bandwidth, Smithay can retry on every output
+// on this card. A commit on a cleared output would turn it back on.
+fn fallback_frames<'a, 'o>(sleeping: bool, off: &std::collections::HashSet<String>, screens: impl IntoIterator<Item = (crtc::Handle, &'o Output)>) -> FallbackFrames<'a> {
+    let mut frames = FallbackFrames::default();
+    if sleeping || !off.is_empty() {
+        for (crtc, output) in screens {
+            if sleeping || off.contains(&output.name()) {
+                frames.skip_output(crtc);
+            }
+        }
+    }
+    frames
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct UdevOutputId {
     device_id: DrmNode,
@@ -995,13 +1011,11 @@ impl Backend for UdevData {
         let primary = self.primary_gpu;
         let device = self.backends.get_mut(&id.device_id).ok_or("its GPU is gone")?;
         let render_node = device.render_node.unwrap_or(primary);
+        let frames = fallback_frames(self.displays_off, &self.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
         let surface = device.surfaces.get_mut(&id.crtc).ok_or("its CRTC is gone")?;
         let drm_mode = surface.drm_modes.find(mode).ok_or("the display doesn't offer that mode")?;
         let mut renderer = self.gpus.single_renderer(&render_node).map_err(|e| e.to_string())?;
-        surface
-            .drm_output
-            .use_mode::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(drm_mode, &mut renderer, &DrmOutputRenderElements::default())
-            .map_err(|e| e.to_string())?;
+        surface.drm_output.use_mode(drm_mode, &mut renderer, &frames).map_err(|e| e.to_string())?;
         surface.drm_modes.committed(output, mode);
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
@@ -2359,6 +2373,16 @@ fn monitor_identity(drm: Option<MonitorFields>, sysfs: impl FnOnce() -> Option<o
     Some((make.unwrap_or_else(unknown), model.unwrap_or_else(unknown), serial.unwrap_or_else(unknown)))
 }
 
+// Several display controllers can use one GPU. Smithay registers that
+// render node once, so the last controller to leave releases it.
+fn release_renderer<N: Eq>(removed: Option<N>, remaining: impl Iterator<Item = Option<N>>, unregister: impl FnOnce(&N)) {
+    if let Some(node) = removed
+        && !remaining.flatten().any(|other| other == node)
+    {
+        unregister(&node);
+    }
+}
+
 struct BackendData {
     pending_outputs: PendingOutputs,
     surfaces: HashMap<crtc::Handle, SurfaceData>,
@@ -3300,16 +3324,9 @@ impl AnvilState<UdevData> {
             let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
             let mut renderer = self.backend_data.gpus.single_renderer(&render_node).inspect_err(|err| warn!("Couldn't initialize a renderer on {render_node}: {err}")).ok()?;
             let initialized = initialize_and_publish::<UdevData, _, _>(&mut device.output_setup, handle, &self.display_handle, &mut self.space, &output, || {
+                let frames = fallback_frames(self.backend_data.displays_off, &self.backend_data.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
                 initialize_at_scale(&output, &mut self.settings, self.rescue.as_mut(), self.keeps_displays, &key, fitted, || {
-                    device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
-                        crtc,
-                        drm_mode,
-                        &[handle],
-                        &output,
-                        Some(planes),
-                        &mut renderer,
-                        &DrmOutputRenderElements::default(),
-                    )
+                    device.drm_output_manager.lock().initialize_output(crtc, drm_mode, &[handle], &output, Some(planes), &mut renderer, &frames)
                 })
             });
             let (drm_output, scale_changed) = match initialized {
@@ -3442,10 +3459,8 @@ impl AnvilState<UdevData> {
         let Some(device) = self.backend_data.backends.get_mut(&node) else { return };
         let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
         let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
-        let _ = device
-            .drm_output_manager
-            .lock()
-            .try_to_restore_modifiers::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(&mut renderer, &DrmOutputRenderElements::default());
+        let frames = fallback_frames(self.backend_data.displays_off, &self.backend_data.outputs_off, device.surfaces.iter().map(|(&id, surface)| (id, &surface.output)));
+        let _ = device.drm_output_manager.lock().try_to_restore_modifiers(&mut renderer, &frames);
     }
 
     fn connector_disconnected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
@@ -3671,9 +3686,8 @@ impl AnvilState<UdevData> {
                 leasing_global.disable_global::<AnvilState<UdevData>>();
             }
 
-            if let Some(render_node) = backend_data.render_node {
-                self.backend_data.gpus.as_mut().remove_node(&render_node);
-            }
+            let UdevData { backends, gpus, .. } = &mut self.backend_data;
+            release_renderer(backend_data.render_node, backends.values().map(|device| device.render_node), |render| gpus.as_mut().remove_node(render));
 
             self.handle.remove(backend_data.registration_token);
             if let Some(timer) = backend_data.unidentified.timer.take() {
@@ -5268,6 +5282,25 @@ mod tests {
     }
 
     #[test]
+    fn a_bandwidth_retry_leaves_switched_off_displays_dark() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_bandwidth_retry_leaves_switched_off_displays_dark", || {
+            let mut rig = Rig::start();
+            let hdmi = rig.attach_sized("HDMI-A-1", 1920, 1080);
+            let [panel, monitor] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+            let screens = [(panel, &rig.panels[0]), (monitor, &hdmi)];
+            let off = std::collections::HashSet::from([hdmi.name()]);
+            let retry = super::fallback_frames(false, &off, screens);
+            assert!(retry.frame_for(panel).is_some());
+            assert!(retry.frame_for(monitor).is_none(), "an empty black frame turns a powered-off display back on");
+            let asleep = super::fallback_frames(true, &off, screens);
+            assert!(asleep.frame_for(panel).is_none() && asleep.frame_for(monitor).is_none());
+            let awake = super::fallback_frames(false, &Default::default(), screens);
+            assert!(awake.frame_for(panel).is_some() && awake.frame_for(monitor).is_some());
+        });
+    }
+
+    #[test]
     fn a_monitor_without_a_serial_has_the_same_name_after_a_late_edid() {
         use crate::test_panels::{Rig, isolated};
         isolated("udev::tests::a_monitor_without_a_serial_has_the_same_name_after_a_late_edid", || {
@@ -6151,6 +6184,29 @@ mod tests {
         use super::{Fourcc, Modifier};
         let own = [Modifier::Nvidia_16bx2_block_four_gob, Modifier::Linear, Modifier::Invalid];
         formats(&[(Fourcc::Argb8888, &own), (Fourcc::Xrgb8888, &own), (Fourcc::Abgr2101010, &own), (Fourcc::Rgb565, &own)])
+    }
+
+    #[test]
+    fn unplugging_a_card_keeps_its_siblings_render_node_available() {
+        use super::{FormatSet, HashMap, Planes};
+        let dock = libc::makedev(226, 2);
+        let mut cards = HashMap::from([(dock, NVIDIA), (NVIDIA_CARD, NVIDIA)]);
+        let mut registered = HashMap::from([(INTEL, intel_formats()), (NVIDIA, nvidia_formats())]);
+        for card in [dock, NVIDIA_CARD] {
+            let removed = cards.remove(&card);
+            super::release_renderer(removed, cards.values().copied().map(Some), |render| {
+                registered.remove(render);
+            });
+            if let Some(&render) = cards.get(&NVIDIA_CARD) {
+                let layouts = registered.get(&render).expect("the remaining controller needs this GPU for its next frame");
+                let composer = super::Composer { device: render, formats: layouts.clone(), linear_rows: 1 };
+                let planes = Planes { device: NVIDIA_CARD, formats: FormatSet::default() };
+                let feedback = super::surface_dmabuf_feedback(INTEL, registered[&INTEL].clone(), Some(composer), planes).unwrap();
+                assert_eq!(heard(&feedback.render_feedback, 6).tranches[0].device, NVIDIA);
+            }
+        }
+        assert!(!registered.contains_key(&NVIDIA));
+        assert!(registered.contains_key(&INTEL));
     }
 
     /// What the windows on a display of NVIDIA's are offered, its planes

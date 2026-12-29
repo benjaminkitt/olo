@@ -1669,7 +1669,7 @@ impl LinuxClient for WaylandClient {
     fn run(&self) {
         let mut event_loop = self.0.borrow_mut().event_loop.take().expect("App is already running");
 
-        let ended = event_loop.run(None, &mut WaylandClientStatePtr(Rc::downgrade(&self.0)), |ptr| {
+        let ended = run_display_loop(&mut event_loop, &mut WaylandClientStatePtr(Rc::downgrade(&self.0)), |ptr| {
             // Olo: the compositor gone (restarted in place, or
             // the connection in error) ends nothing by itself:
             // calloop drops the failing source and the loop
@@ -3546,6 +3546,14 @@ fn connect() -> Result<Connection, wayland_client::ConnectError> {
     Connection::connect_to_env()
 }
 
+fn run_display_loop(event_loop: &mut EventLoop<'static, WaylandClientStatePtr>, state: &mut WaylandClientStatePtr, after_turn: impl FnMut(&mut WaylandClientStatePtr)) -> calloop::Result<()> {
+    // A GPU worker can lose the device while the display is asleep
+    // in poll. Give the normal end-of-turn check a chance to run.
+    let signal = event_loop.get_signal();
+    let _wake = blade_graphics::wake_on_device_loss(move || signal.wakeup());
+    event_loop.run(None, state, after_turn)
+}
+
 /// Whether the event loop's error is its connection hanging up (the
 /// compositor gone: a broken pipe, a reset) and nothing of its own.
 fn loop_hung_up(e: &calloop::Error) -> bool {
@@ -3651,9 +3659,64 @@ mod swipe_tests {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../../../../tools/dev/test_child.rs"]
+mod test_child;
+
 #[cfg(test)]
 mod hung_up_tests {
     use super::loop_hung_up;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn losing_the_gpu_on_a_worker_wakes_an_idle_display() {
+        use super::{Duration, EventLoop, Instant, TimeoutAction, Timer, WaylandClientStatePtr, run_display_loop};
+        use std::{cell::Cell, rc::Rc};
+
+        // Device loss lasts for the life of the process.
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = super::test_invocation::Invocation { marker: "OLO_TEST_IDLE_GPU_LOSS", test, args: &["--exact", test] };
+        if !invocation.is_child() {
+            let mut child = invocation.prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear()).spawn().unwrap();
+            assert!(super::test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+            return;
+        }
+
+        for already_lost in [false, true] {
+            let mut event_loop = EventLoop::try_new().unwrap();
+            let signal = event_loop.get_signal();
+            let expired = Rc::new(Cell::new(false));
+            let guard = expired.clone();
+            event_loop
+                .handle()
+                .insert_source(Timer::from_duration(Duration::from_secs(2)), move |_, _, _| {
+                    guard.set(true);
+                    TimeoutAction::Drop
+                })
+                .unwrap();
+            let mut worker = None;
+            if !already_lost {
+                signal.wakeup();
+            }
+            run_display_loop(&mut event_loop, &mut WaylandClientStatePtr::detached(), |_| {
+                if expired.get() || crate::gpu_device_lost() {
+                    signal.stop();
+                } else if worker.is_none() {
+                    worker = Some(std::thread::spawn(crate::lose_gpu_device));
+                }
+            })
+            .unwrap();
+            if let Some(worker) = worker {
+                worker.join().unwrap();
+            }
+            assert!(!expired.get(), "the display waited for another event after the GPU reset");
+        }
+    }
 
     /// The loop's error for a compositor that went is its source's broken
     /// pipe, wrapped as the loop wraps it (as the log printed it:
