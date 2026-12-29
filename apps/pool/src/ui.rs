@@ -2547,15 +2547,6 @@ fn footer_rows(lead: Vec<Element>, status: Element, last: Element, gap: f32, two
     div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(first).child(row().child(status).child(last)).into_element()
 }
 
-/// Whether a footer's buttons (`labels`, the first at least
-/// `first_least` wide) are too wide for one row `width` wide: `gap`
-/// between each two, and one more for the status between the last two
-/// ([`footer_rows`]).
-fn footer_wraps(labels: &[&str], first_least: f32, gap: f32, width: f32) -> bool {
-    let buttons: f32 = labels.iter().enumerate().map(|(i, l)| if i == 0 { button_width(l, false).max(first_least) } else { button_width(l, false) }).sum();
-    buttons + gap * labels.len() as f32 > width
-}
-
 /// Its height when it opens: with its tab and frame on the smallest
 /// screen, 800 points, with room below (740 ran its bottom off it at 2×),
 /// its list's foot between two lines of the accounts as they open, the
@@ -2578,57 +2569,38 @@ struct FooterMeasures {
     two_rows: bool,
     /// The room between the buttons for a note or the time quota was read.
     room: f32,
-    /// The room the footer's own sentences need for their words
-    /// ([`note_words`]).
-    words_needed: f32,
+    /// How much of that room is left after the mark and its insets.
+    words_room: f32,
+    /// A tall window can put the note above a single row of buttons.
+    note_row: bool,
 }
 
 impl FooterMeasures {
-    /// In a page `page` wide; `host`: a host's window, which has Sync from
-    /// Desktop… where it fits.
-    fn of(page: f32, host: bool) -> FooterMeasures {
+    fn of(page: f32, host: bool, short: bool) -> FooterMeasures {
         let slot = button_width("Add Account…", false).max(button_width("Cancel Sign-In", false));
         let account_width = slot + m::SPACING + button_width("Edit Account…", false);
-        // (Not in a window too narrow for the three on a row, a vertical
-        // third: it ran past the window's edge there. It is in the
-        // Accounts menu, and the footer keeps the two every pool has.)
-        let sync = host && account_width + m::SPACING + button_width("Sync from Desktop…", false) <= page;
-        let sync_w = if sync { button_width("Sync from Desktop…", false) + m::SPACING } else { 0.0 };
-        let labels: &[&str] = if sync { &["Add Account…", "Edit Account…", "Sync from Desktop…", "Refresh Quota"] } else { &["Add Account…", "Edit Account…", "Refresh Quota"] };
-        let two_rows = footer_wraps(labels, slot, m::SPACING, page);
-        let lead_w = if two_rows { 0.0 } else { account_width + m::SPACING + sync_w };
-        let room = page - lead_w - button_width("Refresh Quota", false) - m::SPACING - NOTE_GAP;
-        FooterMeasures { slot, account_width, sync_w, two_rows, room, words_needed: note_words() }
-    }
+        // Sync stays in the Accounts menu when it can't fit beside Edit Account.
+        let sync = if host { button_width("Sync from Desktop…", false) + m::SPACING } else { 0.0 };
+        let sync_w = if account_width + sync <= page { sync } else { 0.0 };
+        let lead = account_width + sync_w + m::SPACING;
+        let before_refresh = page - button_width("Refresh Quota", false) - m::SPACING;
 
-    /// The room a note's words have beside the buttons: `room` less the
-    /// mark's slot, the gap after it and the inset before what follows.
-    /// The rule ([`FooterMeasures::note_row`]) and the drawing
-    /// ([`footer_status`]) both take it from here. They were worked out
-    /// apart once, the rule from `room` and the drawing 52 points less,
-    /// and a note stood beside the buttons where its words had no room.
-    fn words_room(&self) -> f32 {
-        self.room - MARK_SLOT - MARK_GAP - NOTE_GAP
-    }
-
-    /// Whether a note has a row of its own above the buttons: where the
-    /// footer's own sentences don't all fit beside them in the language
-    /// shown ([`note_words`]). The window and the language decide it and
-    /// never the note, so the list is as tall in every state.
-    ///
-    /// The rule was a width: 600 points, then the room the English buttons
-    /// leave there. Longer labels leave less room and longer sentences
-    /// need more, so German had a band of widths, from 738 points, where a
-    /// sign-in's note stood beside the buttons as its mark alone.
-    ///
-    /// Only where the buttons are one row and the window is tall enough
-    /// for it (`short`: it isn't): in a short window (a quarter) it took
-    /// the list's room, and over two rows of buttons (a third) it made
-    /// three, a staircase. There the note, or when quota was read, is on
-    /// the row with Refresh Quota, as Machines' time is with Sync All
-    /// (Opus's and Neon's reviews, 2026-11-28).
-    fn note_row(&self, short: bool) -> bool {
-        self.words_room() < self.words_needed && !self.two_rows && !short
+        // In a short window, keep the result on Refresh Quota's row.
+        // Reserve the wider of the morning and afternoon labels so the
+        // list stays put at noon and when a note arrives.
+        let inset = MARK_SLOT + MARK_GAP + NOTE_GAP;
+        let status = if short {
+            let h24 = olo_kit::when::twenty_four_hour();
+            let updated = |hour| small_width(&olo_kit::tr!("Updated {}", olo_kit::when::civil_time(hour, 58, None, h24))) + 1.0;
+            NOTE_GAP + (inset + NAME_LEAST).max(updated(11)).max(updated(23))
+        } else {
+            0.0
+        };
+        let two_rows = lead + status > before_refresh;
+        let room = before_refresh - NOTE_GAP - if two_rows { 0.0 } else { lead };
+        let words_room = room - inset;
+        let note_row = !short && !two_rows && words_room < note_words();
+        FooterMeasures { slot, account_width, sync_w, two_rows, room, words_room, note_row }
     }
 }
 
@@ -2716,12 +2688,9 @@ struct Drawn {
 /// never a lone "…", nor "… joined", which names no one (Neon's review,
 /// 2026-11-28).
 ///
-/// A named note gave nothing where the words around its name didn't fit.
-/// Beside the buttons that left its mark alone, and on Refresh Quota's
-/// row under two rows of buttons nothing at all. German's sign-in
-/// sentences are 116 to 190 points wide without a name, and its buttons
-/// leave 42 points beside them in a short window 640 points wide and 122
-/// on Refresh Quota's row at the least width.
+/// German sign-in sentences need 116 to 190 points without a name.
+/// The shortest ones fit beside Refresh Quota at the minimum width
+/// only if the name takes at most six points.
 fn fitted(note: &Note, room: f32, width: impl Fn(&str) -> f32, mut cut: impl FnMut(&str, f32, bool) -> String) -> Option<String> {
     let text = note.text.as_str();
     if width(text) <= room {
@@ -4015,7 +3984,8 @@ impl PoolWindow {
                 .items_center()
                 .gap(px(6.0))
                 .child(div().w(px(13.0)).flex_shrink_0().flex().justify_center().child(swatch_dot(provider_color(p, prov), 8.0)))
-                .child(StringView::new(prov.client()).size(style::SMALL_SIZE).bold(true).height(DETAIL_ROW))
+                // A text-sized box can round down and shift the heading a pixel left.
+                .child(StringView::new(prov.client()).size(style::SMALL_SIZE).bold(true).cut(true).height(DETAIL_ROW))
                 .into_element()
         };
 
@@ -4206,7 +4176,7 @@ impl PoolWindow {
         let has_accounts = pool.saved.accounts.iter().any(|a| a.provider.is_served());
         let edit_id = sel_owned.unwrap_or_default();
 
-        let measures = FooterMeasures::of(page_width(vp), self.of.host.is_some());
+        let measures = FooterMeasures::of(page_width(vp), self.of.host.is_some(), compact_h);
         let slot = measures.slot;
         // (This computer's sign-in being read, the keyring perhaps asking
         // for its password: the same, its read let go; Astra's review,
@@ -4232,11 +4202,11 @@ impl PoolWindow {
         let split_accounts = measures.account_width > page_width(vp);
         let sync = sync.filter(|_| measures.sync_w > 0.0);
         let two_rows = measures.two_rows;
-        let note_row = measures.note_row(compact_h);
+        let note_row = measures.note_row;
         // (The time where it fits whole: before Refresh Quota, after the
         // others on its row.)
         let time_room = measures.room;
-        let words_room = measures.words_room();
+        let words_room = measures.words_room;
         let note_el = note.as_ref().map(|n| {
             let place = if note_row { NotePlace::Row } else { NotePlace::Beside };
             let invalidator = cx.invalidator();
@@ -6794,11 +6764,11 @@ mod tests {
             assert_eq!(least.as_ref(), "Work…");
             for host in [false, true] {
                 let beside = |width: f32| {
-                    let m = FooterMeasures::of(page_of(width), host);
-                    (!m.two_rows && !m.note_row(false)).then(|| m.words_room())
+                    let m = FooterMeasures::of(page_of(width), host, false);
+                    (!m.two_rows && !m.note_row).then_some(m.words_room)
                 };
                 let first = (MIN_WIDTH as u32..4000).map(|w| w as f32).find(|w| beside(*w).is_some()).expect("a width with the note beside the buttons");
-                assert!(FooterMeasures::of(page_of(first - 1.0), host).note_row(false), "{language}, host {host}: a row at {}", first - 1.0);
+                assert!(FooterMeasures::of(page_of(first - 1.0), host, false).note_row, "{language}, host {host}: a row at {}", first - 1.0);
                 let room = beside(first).expect("beside the buttons");
                 for note in own_notes(name, "20:00", "10:00") {
                     let shown = note_shown(&note, room, &text_system);
@@ -6815,22 +6785,19 @@ mod tests {
         });
     }
 
-    /// Where a note can have no row of its own (a short window; two rows
-    /// of buttons, the least width), a sign-in's note still names its
-    /// account in German, whose buttons leave 42 points beside them in a
-    /// short window 640 points wide and 122 on Refresh Quota's row at the
-    /// least width. Each sign-in sentence needs 116 to 190 there without a
-    /// name, so the note was its mark alone in the one and nothing in the
-    /// other.
+    /// In German a sign-in note can fit only the account name, both
+    /// beside the buttons and on a second row with Refresh Quota.
     #[test]
     fn a_sign_in_note_names_its_account_where_its_words_dont_fit() {
         crate::test_language::in_language("de", || {
             let text_system = olo_kit::thread_text_system();
-            let short = FooterMeasures::of(page_of(WIDTH), false);
+            let short = FooterMeasures::of(page_of(660.0), false, true);
             assert!(!short.two_rows);
-            let least = FooterMeasures::of(page_width(olo_kit::Size { width: px(MIN_WIDTH), height: px(OPENS_TALL) }), false);
+            let least = FooterMeasures::of(page_width(olo_kit::Size { width: px(MIN_WIDTH), height: px(OPENS_TALL) }), false, false);
             assert!(least.two_rows);
-            for (room, name, starts) in [(short.words_room(), "Home Pro", "Home"), (short.words_room(), "Workspace Dev", "Work"), (least.room, "Home Pro", "Home Pro"), (least.room, "Workspace Dev", "Workspace Dev")] {
+            for (room, name, starts) in
+                [(short.words_room, "Home Pro", "Home"), (short.words_room, "Workspace Dev", "Work"), (least.room, "Home Pro", "Home Pro"), (least.room, "Workspace Dev", "Workspace Dev")]
+            {
                 for (again, quit_agy) in [(false, false), (true, false), (false, true), (true, true)] {
                     let note = Note::signed_in(name, again, quit_agy);
                     let shown = note_shown(&note, room, &text_system).unwrap_or_else(|| panic!("nothing of {:?} in {room}", note.text));

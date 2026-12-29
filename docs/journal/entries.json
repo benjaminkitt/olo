@@ -1720,4 +1720,6 @@
 ,{"time": "2026-12-29T01:11:22", "title": "Backup remembers a stopped import", "caption": "The Import tab shows the reason and keeps the undo backup within reach after the window closes. This example uses a saved report in a test home.", "image": "2026-12-29/011122-backup-remembers-a-stopped-import.png"}
 ,{"time": "2026-12-29T01:11:23", "title": "Armada’s disconnected host before the fix", "caption": "Manage Hosts sat on the left above two buttons on the right.", "image": "2026-12-29/011123-armada-s-disconnected-host-before-the-fix.png"}
 ,{"time": "2026-12-29T01:11:23", "title": "Armada’s disconnected host", "caption": "At 440 points wide, Manage Hosts lines up with Set Up Host and leaves a gap above Try Again.", "image": "2026-12-29/011123-armada-s-disconnected-host.png"}
+,{"time": "2026-12-29T01:13:23", "title": "Token Manager before the fix", "caption": "At 530 × 357 points in French, the account buttons leave no room for the sign-in result.", "image": "2026-12-29/011323-token-manager-before-the-fix.png"}
+,{"time": "2026-12-29T01:13:23", "title": "Token Manager keeps the sign-in result visible", "caption": "When space runs short, the account buttons move up a row. The result or the last update time fits beside Refresh Quota.", "image": "2026-12-29/011323-token-manager-keeps-the-sign-in-result-visible.png"}
 ]

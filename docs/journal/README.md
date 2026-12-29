@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Token Manager keeps the sign-in result visible
+
+*01:13*
+
+When space runs short, the account buttons move up a row. The result or the last update time fits beside Refresh Quota.
+
+![Token Manager keeps the sign-in result visible](2026-12-29/011323-token-manager-keeps-the-sign-in-result-visible.png)
+
+### Token Manager before the fix
+
+*01:13*
+
+At 530 × 357 points in French, the account buttons leave no room for the sign-in result.
+
+![Token Manager before the fix](2026-12-29/011323-token-manager-before-the-fix.png)
+
 ### Armada’s disconnected host
 
 *01:11*
