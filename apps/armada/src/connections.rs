@@ -495,15 +495,18 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     };
     // Hello drains this person's queued notifications. A background dial
     // only reads the protocol version and the authenticated user's profile.
-    let (status, profile) = if helm_only || sign_in.background.load(std::sync::atomic::Ordering::Acquire) {
+    let (status, profile, queued_notifications) = if helm_only || sign_in.background.load(std::sync::atomic::Ordering::Acquire) {
         let ResponseData::DaemonStatus(status) = conn.read_until(Request::DaemonStatus, sign_in, deadline)? else { return Err("expected daemon status".into()) };
         if status.protocol_version != olo_armada_proto::PROTOCOL_VERSION {
             return Err(format!("expected protocol {}, got {}", olo_armada_proto::PROTOCOL_VERSION, status.protocol_version));
         }
-        (status, None)
+        (status, None, Vec::new())
     } else {
-        let ResponseData::Hello { status, profile, .. } = conn.hello(sign_in, deadline)? else { return Err("unexpected Hello response from olo-armadad".into()) };
-        (status, Some(profile))
+        let ResponseData::Hello { status, profile, mut queued_notifications, .. } = conn.hello(sign_in, deadline)? else { return Err("unexpected Hello response from olo-armadad".into()) };
+        // Match the host's limit for one drain, including while this
+        // connection waits behind a different host.
+        queued_notifications.truncate(200);
+        (status, Some(profile), queued_notifications)
     };
     conn.set_daemon_wire(status.wire);
     let line = if let Some(line) = local {
@@ -554,7 +557,7 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
     snapshot.screens_helper_revision = snapshot.screen_completeness.verified_account().then_some(revision);
     let status = snapshot.status.clone().unwrap_or(status);
     let daemon_behind = crate::host_setup::daemon_is_behind(&status);
-    Ok(Box::new(ConnectedPayload { host_id: host.id.clone(), host, conn, status, daemon_behind, profile, snapshot, pending, hearing, navigation_line: Some(line) }))
+    Ok(Box::new(ConnectedPayload { host_id: host.id.clone(), host, conn, status, daemon_behind, profile, queued_notifications, snapshot, pending, hearing, navigation_line: Some(line) }))
 }
 
 fn terminal(agent: &AgentView) -> Option<olo_armada_proto::helm_preview::Tile> {
@@ -1063,8 +1066,15 @@ impl ArmadaApp {
             return;
         };
         let returned = first.is_none();
-        let heard =
+        let mut heard =
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
+        // The person may have switched hosts during Hello. Keep the
+        // notices with the connection that received them. They precede
+        // the live pushes and use the same visibility and grouping rules.
+        let queued = std::mem::take(&mut live.payload.queued_notifications);
+        if !queued.is_empty() {
+            heard = queued.into_iter().map(ServerPush::Notification).chain(heard).collect();
+        }
         let dirty_trees = std::mem::take(&mut live.dirty_trees);
         let incomplete_project = std::mem::take(&mut live.incomplete_project);
         let dirty_jobs = std::mem::take(&mut live.dirty_jobs);
@@ -1834,21 +1844,20 @@ mod fix2_tests {
         assert!(!payload.status.system_elevation, "dial must use authoritative post-subscribe DaemonStatus");
     }
 
-    #[test]
-    fn hidden_window_keeps_foreground_preview_hidden_across_trees_and_present() {
-        let _lint = olo_kit::lint::Lint::new();
-        let dir = crate::test_dir::TestDir::new("hidden-preview-shown");
-        let sock = dir.join("host.sock");
-        let _asked = crate::projects::test_host::serve(&sock, move |req| {
+    fn preview_host(sock: &std::path::Path, queued: impl Fn() -> Vec<olo_armada_proto::QueuedNotification> + Send + Sync + 'static) -> std::sync::mpsc::Receiver<Request> {
+        crate::projects::test_host::serve(sock, move |req| {
             let mut st = crate::projects::test_host::status(true);
             st.helm_preview = olo_armada_proto::helm_preview::VERSION;
             let trees = vec![crate::projects::test_host::project("site", "Site", 1)];
             let ag: AgentView = serde_json::from_value(serde_json::json!({
                 "agent_id": "id-a", "handle": "lead", "tree_id": "site", "cli": CliKind::Claude,
                 "cwd": "/tmp/site", "state": AgentState::Working, "has_pty": true, "pty_id": "p1", "updated_at": 100
-            })).unwrap();
+            }))
+            .unwrap();
             Ok(match req {
-                Request::Hello { .. } => ResponseData::Hello { status: st, profile: Default::default(), trees, presence: Vec::new(), queued_notifications: Vec::new() },
+                Request::Hello { .. } => ResponseData::Hello { status: st, profile: Default::default(), trees, presence: Vec::new(), queued_notifications: queued() },
+                Request::ProfileGet { .. } => ResponseData::Profile(Default::default()),
+                Request::ActivityList { .. } => ResponseData::Activity(Default::default()),
                 Request::DaemonStatus => ResponseData::DaemonStatus(st),
                 Request::TreeList => ResponseData::Trees(trees),
                 Request::AgentList { .. } => ResponseData::Agents(vec![ag]),
@@ -1865,7 +1874,82 @@ mod fix2_tests {
                 Request::PresenceList => ResponseData::Presence(Vec::new()),
                 _ => ResponseData::Ok,
             })
+        })
+    }
+
+    #[test]
+    fn a_queued_notice_follows_its_host_once_and_uses_the_agent_now_in_front() {
+        notice_after_switch(false);
+    }
+
+    #[test]
+    fn a_queued_notice_never_follows_a_change_of_user() {
+        notice_after_switch(true);
+    }
+
+    fn notice_after_switch(change_user: bool) {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("queued-host-notice");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let (asked, entered) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let gate = std::sync::Mutex::new(Some(wait));
+        let _first = preview_host(&a, move || {
+            let Some(wait) = gate.lock().unwrap().take() else { return Vec::new() };
+            asked.send(()).unwrap();
+            wait.recv_timeout(WAIT).expect("release the first host");
+            let notice =
+                |tree: &str, id| olo_armada_proto::QueuedNotification { id, ts: 0, tree_id: tree.into(), handle: Some("lead".into()), title: tree.into(), body: "ready".into(), urgent: false };
+            vec![notice("site", 1), notice("garden", 2)]
         });
+        let _second = preview_host(&b, Vec::new);
+        let host = |id: &str, sock: &std::path::Path| serde_json::from_value(serde_json::json!({"id":id,"label":id,"address":"local","socket_path":sock})).unwrap();
+        let config =
+            ClientConfig { active_host_id: Some("A".into()), hosts: vec![host("A", &a), host("B", &b)], user: LocalUserConfig { handle: "dana".into(), ..Default::default() }, ..Default::default() };
+        let window = open_window(WindowOptions::new("Queued notices", 1060., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+        entered.recv_timeout(WAIT).expect("the first host received Hello");
+        ask(&window, |app, cx| app.connect_host("B", cx));
+        release.send(()).unwrap();
+        let both_hosts = || {
+            let until = Instant::now() + WAIT;
+            while !ask(&window, |app, _| app.connected_host_id.as_deref() == Some("B") && app.connections.route("A").is_some()) {
+                assert!(Instant::now() < until, "waiting for both private hosts");
+            }
+        };
+        both_hosts();
+        if change_user {
+            ask(&window, |app, cx| {
+                let user = LocalUserConfig { handle: "sam".into(), ..Default::default() };
+                app.message(Msg::HostsUpdated(app.config.hosts.clone(), Some("B".into()), user, crate::host_dialog::Change::Save), cx);
+            });
+            both_hosts();
+        }
+        let (before, shown, tree, agent, again) = ask(&window, |app, cx| {
+            let notice = |app: &ArmadaApp| app.toast.as_ref().map(|(text, _)| text.clone()).filter(|line| line.starts_with("site: ") || line.starts_with("garden: "));
+            let before = notice(app);
+            app.connect_host("A", cx);
+            let shown = notice(app);
+            let tree = app.active_tree.clone();
+            let agent = app.agent_in_front().map(str::to_owned);
+            app.connect_host("B", cx);
+            app.connect_host("A", cx);
+            (before, shown, tree, agent, notice(app))
+        });
+        window.close();
+        assert_eq!(tree.as_deref(), Some("site"));
+        assert_eq!(agent.as_deref(), Some("lead"));
+        assert_eq!(before, None, "A's notices appeared on B");
+        assert_eq!(shown.as_deref(), (!change_user).then_some("garden: ready"), "the notice belongs to the first user and the other project's lead");
+        assert_eq!(again, None, "returning to A repeated a notice");
+    }
+
+    #[test]
+    fn hidden_window_keeps_foreground_preview_hidden_across_trees_and_present() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("hidden-preview-shown");
+        let sock = dir.join("host.sock");
+        let _asked = preview_host(&sock, Vec::new);
         let entry: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
         let config = ClientConfig { active_host_id: Some("A".into()), hosts: vec![entry], user: LocalUserConfig { handle: "dana".into(), ..Default::default() }, ..Default::default() };
         let window = open_window(WindowOptions::new("Hidden Preview", 1060., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
