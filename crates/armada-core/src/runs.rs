@@ -117,18 +117,24 @@ impl HeldDir {
     /// Each name in it but `.` and `..`, in turn, till `take` says no more: whether every one
     /// was read and taken.
     pub(crate) fn each(&self, mut take: impl FnMut(&std::ffi::CStr) -> bool) -> bool {
+        self.try_each(|name| Ok(take(name))).unwrap_or(false)
+    }
+
+    /// Keep the reason a directory scan stopped when the caller needs a complete list.
+    pub(crate) fn try_each(&self, mut take: impl FnMut(&std::ffi::CStr) -> std::io::Result<bool>) -> std::io::Result<bool> {
         use std::os::fd::AsRawFd as _;
         // SAFETY: a descriptor we hold; the copy is the stream's, which closes it.
         let copy = unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if copy < 0 {
-            return false;
+            return Err(std::io::Error::last_os_error());
         }
         // SAFETY: a descriptor of ours, of a folder, given to the stream.
         let dir = unsafe { libc::fdopendir(copy) };
         if dir.is_null() {
+            let error = std::io::Error::last_os_error();
             // SAFETY: the copy, which no stream took.
             unsafe { libc::close(copy) };
-            return false;
+            return Err(error);
         }
         // SAFETY: the stream just made, read till its end or till `take` says no more, then
         // closed once. (The copy shares its offset with the descriptor held: read from the
@@ -140,11 +146,14 @@ impl HeldDir {
                 let entry = libc::readdir(dir);
                 if entry.is_null() {
                     // (Its end, or a read that failed part way: not all of it read.)
-                    break *libc::__errno_location() == 0;
+                    break if *libc::__errno_location() == 0 { Ok(true) } else { Err(std::io::Error::last_os_error()) };
                 }
                 let name = std::ffi::CStr::from_ptr((*entry).d_name.as_ptr());
-                if name.to_bytes() != b"." && name.to_bytes() != b".." && !take(name) {
-                    break false;
+                if name.to_bytes() != b"." && name.to_bytes() != b".." {
+                    match take(name) {
+                        Ok(true) => {}
+                        other => break other,
+                    }
                 }
             };
             libc::closedir(dir);
