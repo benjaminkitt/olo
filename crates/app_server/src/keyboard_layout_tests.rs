@@ -24,7 +24,7 @@ use super::touch_input_tests::Window;
 use crate::{
     computer_layout::TAKEN_IN,
     desktop::{commands_path, config_path, load_commands},
-    test_panels::{HANG_GUARD, Rig, isolated, isolated_with_env, settled, test_dir},
+    test_panels::{HANG_GUARD, Rig, hold_settings_read, isolated, isolated_with_env, settled, test_dir},
 };
 
 const COMMAND: u32 = 125;
@@ -1150,12 +1150,8 @@ fn commands_stay_in_the_settings_no_longer_than_they_must() {
 /// time.
 #[test]
 fn a_slow_disk_with_the_settings_holds_nobody_up() {
-    use smithay::reexports::rustix::fs::{CWD, FileType, mknodat};
-    use std::io::Write;
     isolated("input_handler::keyboard_layout_tests::a_slow_disk_with_the_settings_holds_nobody_up", || {
-        let (path, disk) = (config_path(), config_path().with_file_name("disk"));
-        let asked = || asked(&disk);
-        let draft = path.with_extension("json.tmp");
+        let path = config_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let save = |rig: &mut Rig, name: &str| {
             let (conn, peer) = crate::ipc::Conn::test_pair();
@@ -1174,25 +1170,10 @@ fn a_slow_disk_with_the_settings_holds_nobody_up() {
             std::fs::write(commands_path(), "{").unwrap();
             let mut rig = Rig::start();
             std::fs::write(commands_path(), "[]").unwrap();
-            let before = std::fs::read_to_string(&path).unwrap();
-            std::fs::remove_file(&path).unwrap();
-            // (It is known when the loop writes them, too.)
-            for pipe in [&disk, &draft] {
-                mknodat(CWD, pipe, FileType::Fifo, 0o600.into(), 0).unwrap();
-            }
-            std::fs::hard_link(&disk, &path).unwrap();
-            let (writes, wrote) = mpsc::channel();
-            std::thread::spawn({
-                let draft = draft.clone();
-                move || writes.send(std::fs::read(draft).is_ok())
-            });
+            let asked = hold_settings_read();
             assert_eq!(save(&mut rig, "One"), Reply::Ok, "{then}");
-            // (A thread reads them, from here on. What takes their place later
-            // isn't what it reads.)
-            let mut says = asked();
+            let says = asked();
             assert_eq!(save(&mut rig, "Two"), Reply::Ok, "{then}");
-            assert_eq!(wrote.try_recv(), Err(mpsc::TryRecvError::Empty), "the loop writes the settings");
-            std::fs::remove_file(&draft).unwrap();
             match then {
                 "a setting" => set(&mut rig),
                 "a backup" => {
@@ -1202,16 +1183,16 @@ fn a_slow_disk_with_the_settings_holds_nobody_up() {
                 }
                 _ => {}
             }
-            says.write_all(before.as_bytes()).unwrap();
-            drop(says);
-            if then == "a setting at the last moment" {
+            let last = (then == "a setting at the last moment").then(hold_settings_read);
+            says.send(()).unwrap();
+            if let Some(asked) = last {
                 wait_for_a_draft();
-                let mut says = asked();
+                let says = asked();
                 assert_eq!(save(&mut rig, "Three"), Reply::Ok);
                 let (went_on, goes_on) = mpsc::channel();
                 let says = std::thread::spawn(move || {
                     let waits = goes_on.recv_timeout(HANG_GUARD).is_err();
-                    says.write_all(before.as_bytes()).unwrap();
+                    says.send(()).unwrap();
                     waits
                 });
                 set(&mut rig);
@@ -1219,23 +1200,8 @@ fn a_slow_disk_with_the_settings_holds_nobody_up() {
                 assert!(!says.join().unwrap(), "the loop waits for the disk");
             }
             assert_eq!((in_settings(), written(path.clone())["workspace_count"].as_u64()), (false, Some(7)), "{then}");
-            std::fs::remove_file(&disk).unwrap();
         }
     });
-}
-
-/// Whoever reads `disk`, a pipe, waits for what it says. (It opens once
-/// somebody reads, and then for one that waits until all it writes was read.)
-fn asked(disk: &Path) -> std::fs::File {
-    use std::fs::OpenOptions;
-    let since = std::time::Instant::now();
-    loop {
-        if let Ok(_reads) = OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(disk) {
-            break OpenOptions::new().write(true).open(disk).unwrap();
-        }
-        assert!(since.elapsed() < HANG_GUARD, "nobody reads the settings");
-        std::thread::yield_now();
-    }
 }
 
 /// How many files are ready to be put in place of the settings or the
@@ -1779,11 +1745,9 @@ fn no_command_gets_the_number_of_another() {
 /// is another by then, the settings in it are the ones brought up to date.
 #[test]
 fn a_folder_in_the_place_of_the_locked_one_is_not_locked_yet() {
-    use smithay::reexports::rustix::fs::{CWD, FileType, mknodat};
-    use std::io::Write;
     isolated("input_handler::keyboard_layout_tests::a_folder_in_the_place_of_the_locked_one_is_not_locked_yet", || {
         const RESTORED: &str = r#"[{"name":"Restored","command":"/bin/true","keys":["Cmd+F8"],"recorded_on":[]}]"#;
-        let (path, disk) = (config_path(), config_path().with_file_name("disk"));
+        let path = config_path();
         let folder = path.parent().unwrap();
         let aside = folder.with_file_name("aside");
         std::fs::create_dir_all(folder).unwrap();
@@ -1791,16 +1755,16 @@ fn a_folder_in_the_place_of_the_locked_one_is_not_locked_yet() {
         std::fs::write(commands_path(), "{").unwrap();
         let mut rig = Rig::start();
         std::fs::write(commands_path(), "[]").unwrap();
-        std::fs::remove_file(&path).unwrap();
-        mknodat(CWD, &disk, FileType::Fifo, 0o600.into(), 0).unwrap();
-        std::fs::hard_link(&disk, &path).unwrap();
+        let first = hold_settings_read();
         assert_eq!(rig.replace_commands(new_command()), Reply::Ok);
         let ours = std::fs::read_to_string(commands_path()).unwrap();
         // (It reads them once to know what they say, and again with the folder
         // locked.)
-        asked(&disk).write_all(OLD_COMMANDS.as_bytes()).unwrap();
+        let release = first();
+        let second = hold_settings_read();
+        release.send(()).unwrap();
         wait_for_a_draft();
-        let mut says = asked(&disk);
+        let release = second();
 
         std::fs::rename(folder, &aside).unwrap();
         std::fs::create_dir(folder).unwrap();
@@ -1820,8 +1784,7 @@ fn a_folder_in_the_place_of_the_locked_one_is_not_locked_yet() {
         assert!(matches!(read_reply(&mut rig, &peer), Reply::Error { .. }));
         assert_eq!((command_keys(&rig), std::fs::read_to_string(commands_path()).unwrap().as_str()), (vec!["Cmd+F8".to_owned()], RESTORED));
 
-        says.write_all(OLD_COMMANDS.as_bytes()).unwrap();
-        drop(says);
+        release.send(()).unwrap();
         assert!(!in_settings(), "the settings that are there now");
         assert_eq!((drafts(), drafts_in(&aside)), (0, 0));
         drop(rig);
@@ -1947,24 +1910,22 @@ fn an_earlier_preferences_leaves_a_command_what_it_does_not_know() {
 /// The settings and the command shortcuts that an older release left in them
 /// come of one reading as Olo starts. The settings were written over once they
 /// had been read, and a second reading that failed lost the commands. (A
-/// thread that takes them out later reads for itself. Nothing answers it
-/// here.)
+/// thread that takes them out later reads for itself.)
 #[test]
 fn commands_come_with_the_settings_that_were_read() {
     isolated("input_handler::keyboard_layout_tests::commands_come_with_the_settings_that_were_read", || {
         let path = config_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        smithay::reexports::rustix::fs::mknodat(smithay::reexports::rustix::fs::CWD, &path, smithay::reexports::rustix::fs::FileType::Fifo, 0o600.into(), 0).unwrap();
+        std::fs::write(&path, OLD_COMMANDS).unwrap();
         // Whoever opens it first reads the settings, and the next nothing.
-        std::thread::spawn({
-            let path = path.clone();
-            move || {
-                for text in [OLD_COMMANDS, ""] {
-                    std::fs::write(&path, text).unwrap();
-                }
-            }
+        let first = hold_settings_read();
+        let change = std::thread::spawn(move || {
+            let release = first();
+            std::fs::write(path, "").unwrap();
+            release.send(()).unwrap();
         });
         let rig = Rig::start_at_once();
+        change.join().unwrap();
         assert_eq!(command_keys(&rig), ["Cmd+Key4108"]);
         assert_eq!(written(commands_path())[0]["keys"][0], "Cmd+Key4108");
     });

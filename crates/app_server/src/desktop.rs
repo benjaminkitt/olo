@@ -783,6 +783,8 @@ impl SettingsThere {
         };
         let (mut file, mut text) = (olo_xdg::file::open_regular(&path)?, String::new());
         file.read_to_string(&mut text)?;
+        #[cfg(all(test, feature = "udev"))]
+        crate::test_panels::settings_read();
         Ok(Some(SettingsThere { mode: file.metadata()?.permissions().mode(), path, text }))
     }
 }
@@ -1540,6 +1542,8 @@ pub(crate) fn read_settings() -> (Settings, String) {
         s
     };
     let text = read_config(&config_path());
+    #[cfg(all(test, feature = "udev"))]
+    crate::test_panels::settings_read();
     let raw = text.as_ref().ok().and_then(|text| fields(text).ok()).and_then(|mut all| all.remove("keyboard"));
     let mut settings = match text {
         Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {

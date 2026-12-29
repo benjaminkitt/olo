@@ -7,6 +7,7 @@ use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::Path,
     process::Command,
+    sync::{Mutex, mpsc},
     time::Duration,
 };
 
@@ -29,6 +30,25 @@ const PROCESS_GUARD: Duration = Duration::from_secs(75);
 const CASE_ENV: &str = "OLO_TEST_PANEL_CASE";
 pub(crate) const WIDTH: i32 = 640;
 pub(crate) const HEIGHT: i32 = 480;
+
+/// Hold the next settings read after the file has supplied its bytes.
+/// The test can replace it then, as a restore from backup might.
+static NEXT_READ: Mutex<Option<mpsc::Sender<mpsc::Sender<()>>>> = Mutex::new(None);
+
+pub(crate) fn hold_settings_read() -> impl FnOnce() -> mpsc::Sender<()> {
+    let (tx, rx) = mpsc::channel();
+    assert!(NEXT_READ.lock().unwrap().replace(tx).is_none());
+    move || rx.recv_timeout(HANG_GUARD).expect("nobody read the settings")
+}
+
+pub(crate) fn settings_read() {
+    let waiting = NEXT_READ.lock().unwrap().take();
+    if let Some(waiting) = waiting {
+        let (tx, rx) = mpsc::channel();
+        waiting.send(tx).unwrap();
+        rx.recv_timeout(HANG_GUARD).expect("the settings read was never released");
+    }
+}
 
 type ModeCommit = fn(&mut AnvilState<TestBackend>, &Output, Mode, bool) -> bool;
 

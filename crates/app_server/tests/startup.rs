@@ -27,12 +27,13 @@ fn settings_ignore_relative_xdg_folders_and_skip_named_pipes() {
         assert_eq!(app_server::desktop::config_path(), path);
         let settings = app_server::desktop::load_settings();
         assert_eq!(settings.keyboard.layout_from_computer, Some(true));
+        assert!(app_server::desktop::load_commands(&settings.keyboard, "", |_| None).is_empty());
         return;
     }
     let home = test_dir::new("startup.");
     let dir = home.path().join(".config/olo");
     std::fs::create_dir_all(&dir).unwrap();
-    for name in ["app_server.json", "app_server.widgets.json"] {
+    for name in ["app_server.json", "app_server.widgets.json", "commands.json"] {
         rustix::fs::mkfifoat(rustix::fs::CWD, dir.join(name), rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR).unwrap();
     }
     let mut cmd = Command::new(std::env::current_exe().unwrap());
