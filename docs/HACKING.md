@@ -33035,8 +33035,10 @@ wakeups in 30 s).
   filled green, red or orange as its checks pass, fail or run), its
   accessible name says it ("pull request #42 open, checks running"), and
   its menu and Tabs ▸ Repository have **Open Pull Request #42**.
-  `OLO_GITHUB_API` points it at another API (tests use a fake one on
-  localhost).
+  Release builds use `https://api.github.com`. A development build
+  can use `OLO_GITHUB_API=http://127.0.0.1:PORT` for a local test
+  server. Specify a nonzero port. Terminal sends these test requests
+  directly, without the account’s token. Both clients refuse redirects.
 
 **Terminal ▸ Terminal Daemon…** (`src/daemon.rs`) shows olo-termd's
 process and uptime and its shells (whether each is shown here, in
