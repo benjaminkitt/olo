@@ -638,8 +638,17 @@ impl Hub {
         SHOWS_DESKTOP.store(true, Ordering::Release);
         let id = self.take_id();
         let window = olo_kit::open_window(desktop::options(), move |cx| Desktop::new(id, selected, cx));
+        let desktop = window.messenger();
         self.windows.push(Shown { id, win: Win::Desktop(window), path: None });
         self.sync_watches();
+        let read = move || {
+            desktop.send(desktop::first_listing());
+        };
+        if let Some(watcher) = &self.watcher {
+            watcher.after_set(read);
+        } else {
+            olo_kit::pool::run(read).detach();
+        }
     }
 
     fn open_folder(path: PathBuf, from: Option<PathBuf>, token: Option<String>) {
