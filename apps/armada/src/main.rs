@@ -888,6 +888,7 @@ struct ScreenListing {
 #[derive(Clone, Default)]
 struct BusyLists {
     board: bool,
+    pin_bands: bool,
     vault: bool,
     slots: bool,
     locks: bool,
@@ -3210,12 +3211,18 @@ impl ArmadaApp {
             self.people.told(self.presence.clone());
             self.people_changed();
         }
+        // A host can answer either list while the database holds up the other.
+        if !same_project || !snap.busy.pin_bands {
+            self.pin_bands = snap.pin_bands;
+            if let Some(asked) = snap.asked {
+                self.pushed.pin_bands_loaded(asked);
+            }
+        }
         // (A listing whose pins the host failed to read shows none, as before, and removes
         // none: a save's pin may be there still.)
         if snap.pins_failed {
             self.pins_replaced(snap.pins, cx);
         } else {
-            self.pin_bands = snap.pin_bands;
             self.pins_came(snap.pins, cx);
             if let Some(asked) = snap.asked {
                 self.pushed.pins_loaded(asked);
@@ -4268,7 +4275,10 @@ impl ArmadaApp {
                 cx.invalidate();
             }));
         }
-        let (visit, project, asked) = (self.connect_generation, self.project_generation, self.pushed.count());
+        let (visit, project) = (self.connect_generation, self.project_generation);
+        // The list after Remove Pin must outrank a snapshot already
+        // in flight, even if no push arrived between the two reads.
+        let asked = if matches!(follow_up, FollowUp::Pins(_)) { self.pushed.ask() } else { self.pushed.count() };
         let wait = self.follow_up_wait;
         self.lifecycle.retain(|_, lane| !lane.idle());
         let run = reqs.iter().find_map(|req| match req {
@@ -11481,12 +11491,15 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
         Some(ResponseData::VaultSnapshot(v)) => v,
         _ => VaultSnapshot::default(),
     };
-    let mut next = || answers.next().filter(|r| r.ok).and_then(|r| r.data);
-    let (pins, pins_failed) = match next() {
+    let (pins, pins_failed) = match answers.next().filter(|r| r.ok).and_then(|r| r.data) {
         Some(ResponseData::Pins(p)) => (p, false),
         _ => (Vec::new(), true),
     };
-    let pin_bands = match next() {
+    let bands = answers.next();
+    // An older host has no bands. Only a failed database read leaves
+    // this project's last known bands on screen.
+    busy.pin_bands = bands.as_ref().is_some_and(|r| !r.ok && matches!(r.error_code.as_deref(), Some("busy" | "db_error")));
+    let pin_bands = match bands.filter(|r| r.ok).and_then(|r| r.data) {
         Some(ResponseData::PinBands(bands)) => bands,
         _ => Vec::new(),
     };
@@ -19492,6 +19505,14 @@ mod projects_shown {
             let full = mode == "full";
             Ok(match request {
                 Request::SlotList | Request::LockList | Request::BoardGet { .. } | Request::VaultList { .. } if mode == "busy" => return Err(("busy".into(), "busy".into())),
+                Request::PinList { .. } if mode == "bands" => return Err(("busy".into(), "busy".into())),
+                Request::PinList { .. } => ResponseData::Pins(Vec::new()),
+                Request::PinBands { .. } if mode == "busy" => return Err(("busy".into(), "busy".into())),
+                Request::PinBands { .. } if mode == "unreadable" => return Err(("db_error".into(), "read failed".into())),
+                Request::PinBands { .. } if mode == "denied" => return Err(("forbidden".into(), "access denied".into())),
+                Request::PinBands { .. } => ResponseData::PinBands(
+                    (full || mode == "bands").then(|| olo_armada_proto::pin_board::PinBand { name: "Release".into(), folded: mode == "bands", folded_by: Default::default() }).into_iter().collect(),
+                ),
                 Request::VaultList { .. } if mode == "denied" => return Err(("vault_forbidden".into(), "access denied".into())),
                 Request::SlotList => {
                     ResponseData::Slots(full.then(|| serde_json::from_value(serde_json::json!({"name":"build","capacity":2,"held_by":[],"queued":[]})).unwrap()).into_iter().collect())
@@ -19528,19 +19549,24 @@ mod projects_shown {
             ask(&window, move |app, cx| {
                 app.message(Msg::ReadFor(Arc::downgrade(&conn), read, result), cx);
                 assert!(app.call_trouble.is_none());
-                (app.slots.len(), app.locks.len(), app.board.len(), app.vault.owner_handle.clone())
+                (app.slots.len(), app.locks.len(), app.board.len(), app.vault.owner_handle.clone(), app.pin_bands.first().map(|b| b.folded))
             })
         };
         let full = refresh("full");
         let busy = refresh("busy");
+        let bands = refresh("bands");
+        let unreadable = refresh("unreadable");
         let empty = refresh("empty");
         refresh("full");
         let denied = refresh("denied");
         window.close();
-        assert_eq!(full, (1, 1, 1, "lead".into()));
+        assert_eq!(full, (1, 1, 1, "lead".into(), Some(false)));
         assert_eq!(busy, full);
-        assert_eq!(empty, (0, 0, 0, String::new()));
+        assert_eq!(bands.4, Some(true), "the successful band read was lost when PinList failed");
+        assert_eq!(unreadable.4, Some(true));
+        assert_eq!(empty, (0, 0, 0, String::new(), None));
         assert_eq!(denied.3, "");
+        assert_eq!(denied.4, None);
     }
 
     #[test]

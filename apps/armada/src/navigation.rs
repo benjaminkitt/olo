@@ -704,7 +704,7 @@ impl ArmadaApp {
         // (Told as the project was read: applied as they were read, a pin removed was back,
         // and what was written for it with it.)
         if let (Some(snap), Some((pins, bands))) = (&mut loaded.project, pending.pins.take()) {
-            (snap.pins, snap.pin_bands, snap.pins_failed) = (pins, bands, false);
+            (snap.pins, snap.pin_bands, snap.pins_failed, snap.busy.pin_bands) = (pins, bands, false, false);
         }
         let p = pending.visits.here();
         let d = &p.to;

@@ -356,6 +356,7 @@ impl Live {
                 snap.pins.clone_from(pins);
                 snap.pin_bands.clone_from(bands);
                 snap.pins_failed = false;
+                snap.busy.pin_bands = false;
             }
             ServerPush::VaultUpdated(v) => snap.vault.clone_from(v),
             _ => {}
@@ -392,7 +393,7 @@ impl Live {
                 self.dirty_trees = true;
             }
             ServerPush::BoardUpdated { tree_id, entries } if ours(&tree_id) => snap.board = entries,
-            ServerPush::PinsUpdated { tree_id, pins, bands } if ours(&tree_id) => (snap.pins, snap.pin_bands, snap.pins_failed) = (pins, bands, false),
+            ServerPush::PinsUpdated { tree_id, pins, bands } if ours(&tree_id) => (snap.pins, snap.pin_bands, snap.pins_failed, snap.busy.pin_bands) = (pins, bands, false, false),
             ServerPush::VaultUpdated(vault) if ours(&vault.tree_id) => snap.vault = vault,
             ServerPush::PoolUpdated(pool) => snap.pool = pool,
             ServerPush::ProvidersUpdated(providers) => snap.providers = providers,

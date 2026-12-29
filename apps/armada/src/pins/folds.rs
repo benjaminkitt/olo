@@ -575,6 +575,12 @@ impl ArmadaApp {
                     return;
                 }
                 if let Some((pins, bands)) = &left.pins_told {
+                    // The local folds still belong to the pins the person
+                    // saw before leaving. Compare them on return even if
+                    // this reply already applies a replacement by name.
+                    if left.pin_folds.of.is_none() && (!left.pin_folds.sections.is_empty() || !left.pin_folds.opened.is_empty()) {
+                        left.pin_folds.of = Some(std::mem::take(&mut left.pins));
+                    }
                     // Keep checking for replacements. Only the first reply
                     // can know this push arrived after its request went out.
                     left.pins.clone_from(pins);
