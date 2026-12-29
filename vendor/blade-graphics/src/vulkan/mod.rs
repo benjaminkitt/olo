@@ -11,6 +11,9 @@ mod direct;
 mod init;
 mod pipeline;
 mod resource;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use resource::ResourceRefusal;
 mod surface;
 
 const QUERY_POOL_SIZE: usize = crate::limits::PASS_COUNT + 1;

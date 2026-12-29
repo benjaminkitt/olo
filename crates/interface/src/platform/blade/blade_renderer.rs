@@ -1578,6 +1578,11 @@ pub(super) fn render_target<'a>(
         usage: gpu::TextureUsage::TARGET | usage,
         external: None,
     });
+    with_texture_view(gpu, texture, name, format)
+}
+
+/// The texture needs an owner even if Vulkan refuses its view.
+pub(super) fn with_texture_view<'a>(gpu: &'a gpu::Context, texture: gpu::Texture, name: &str, format: gpu::TextureFormat) -> Allocation<'a, (gpu::Texture, gpu::TextureView)> {
     let held = Allocation { gpu, value: Some(texture), destroy: |gpu, t| gpu.destroy_texture(t) };
     let view = gpu.create_texture_view(texture, gpu::TextureViewDesc { name, format, dimension: gpu::ViewDimension::D2, subresources: &Default::default() });
     Allocation { gpu, value: Some((held.keep(), view)), destroy: destroy_target }

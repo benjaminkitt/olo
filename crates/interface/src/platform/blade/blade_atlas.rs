@@ -297,7 +297,7 @@ impl BladeAtlasState {
             usage,
             external: None,
         });
-        let raw_view = self.gpu.create_texture_view(raw, gpu::TextureViewDesc { name: "", format, dimension: gpu::ViewDimension::D2, subresources: &Default::default() });
+        let (raw, raw_view) = super::blade_renderer::with_texture_view(&self.gpu, raw, "", format).keep();
 
         let texture_list = &mut self.storage[kind];
         let index = texture_list.free_list.pop();
@@ -603,6 +603,53 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn picture(n: usize) -> AtlasKey {
         AtlasKey::Image(RenderImageParams { image_id: ImageId(n), frame_index: 0, deep: false })
+    }
+
+    #[cfg(all(target_os = "linux", not(gles), debug_assertions))]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn a_refused_atlas_picture_releases_its_texture_and_upload_buffer() {
+        use gpu::ResourceRefusal::{BufferBind, ImageBind, ImageView};
+        alone("platform::blade::blade_atlas::tests::a_refused_atlas_picture_releases_its_texture_and_upload_buffer", |gpu| {
+            count();
+            let mut kept = Vec::new();
+            for refusal in [ImageBind, ImageView, BufferBind] {
+                let atlas = BladeAtlas::new(gpu);
+                let before = made() - destroyed();
+                refusal.once();
+                let denied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| put(&atlas, picture(1), 16)));
+                assert!(denied.is_err(), "the driver was to refuse {refusal:?}");
+                put(&atlas, picture(1), 16);
+                drop(atlas);
+                only_one(gpu);
+                if made() - destroyed() != before {
+                    kept.push(refusal);
+                }
+            }
+            assert!(kept.is_empty(), "the atlas left memory on the GPU after {kept:?}");
+        });
+    }
+
+    #[cfg(all(target_os = "linux", not(gles), debug_assertions))]
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device with host memory support"]
+    fn a_refused_external_buffer_leaves_the_atlas_able_to_draw() {
+        alone("platform::blade::blade_atlas::tests::a_refused_external_buffer_leaves_the_atlas_able_to_draw", |gpu| {
+            let Some(page) = gpu.host_alignment().map(|align| align.max(4096) as usize) else {
+                eprintln!("this GPU cannot import host memory");
+                return;
+            };
+            let bytes = vec![0u8; page * 2];
+            let address = bytes.as_ptr().wrapping_add(bytes.as_ptr().align_offset(page));
+            gpu::ResourceRefusal::ExternalTypes.once();
+            let denied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let memory = gpu::Memory::External(gpu::ExternalMemorySource::HostAllocation(address as usize));
+                let buffer = gpu.create_buffer(gpu::BufferDesc { name: "external picture", size: page as u64, memory });
+                gpu.destroy_buffer(buffer);
+            }));
+            assert!(denied.is_err());
+            put(&BladeAtlas::new(gpu), picture(1), 16);
+        });
     }
 
     /// A program that ends gives back all of the GPU's memory its atlas

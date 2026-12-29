@@ -2,6 +2,37 @@ use ash::vk;
 use gpu_alloc_ash::AshMemoryDevice;
 use std::{mem, ptr};
 
+/// Olo's isolated GPU tests can refuse one call on their own thread.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceRefusal {
+    BufferBind,
+    ImageBind,
+    ImageView,
+    ExternalTypes,
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static REFUSE: std::cell::Cell<Option<ResourceRefusal>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(debug_assertions)]
+impl ResourceRefusal {
+    pub fn once(self) {
+        REFUSE.set(Some(self));
+    }
+
+    fn check(self) -> Result<(), vk::Result> {
+        if REFUSE.get() == Some(self) {
+            REFUSE.set(None);
+            return Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY);
+        }
+        Ok(())
+    }
+}
+
 struct Allocation {
     memory: vk::DeviceMemory,
     offset: u64,
@@ -11,6 +42,32 @@ struct Allocation {
 }
 
 impl super::Context {
+    fn bind_buffer(&self, raw: vk::Buffer, allocation: &Allocation) -> Result<(), vk::Result> {
+        #[cfg(debug_assertions)]
+        ResourceRefusal::BufferBind.check()?;
+        unsafe {
+            self.device
+                .core
+                .bind_buffer_memory(raw, allocation.memory, allocation.offset)
+        }
+    }
+
+    fn bind_image(&self, raw: vk::Image, allocation: &Allocation) -> Result<(), vk::Result> {
+        #[cfg(debug_assertions)]
+        ResourceRefusal::ImageBind.check()?;
+        unsafe {
+            self.device
+                .core
+                .bind_image_memory(raw, allocation.memory, allocation.offset)
+        }
+    }
+
+    fn image_view(&self, info: &vk::ImageViewCreateInfo<'_>) -> Result<vk::ImageView, vk::Result> {
+        #[cfg(debug_assertions)]
+        ResourceRefusal::ImageView.check()?;
+        unsafe { self.device.core.create_image_view(info, None) }
+    }
+
     /// Olo: memory for a buffer or a texture, or why there is none. The
     /// caller panics over a refusal once this has let the allocator's lock
     /// go. The renderer catches that panic and draws on, and a lock it had
@@ -45,12 +102,23 @@ impl super::Context {
         let memory_types = requirements.memory_type_bits & manager.valid_ash_memory_types;
         let mut block = match memory {
             crate::Memory::External(e) => {
+                #[cfg(debug_assertions)]
+                let memory_types = if ResourceRefusal::ExternalTypes.check().is_err() {
+                    0
+                } else {
+                    memory_types
+                };
                 let memory_properties = unsafe {
                     self.instance
                         .core
                         .get_physical_device_memory_properties(self.physical_device)
                 };
-                let memory_type_index = memory_types.ilog2();
+                let memory_type_index = memory_types
+                    .checked_ilog2()
+                    .ok_or("no compatible external memory type")?;
+                if manager.allocator.remaining_allocations() == 0 {
+                    return Err("no allocation left for external memory".into());
+                }
                 let memory_type: vk::MemoryType =
                     memory_properties.memory_types[memory_type_index as usize];
 
@@ -221,6 +289,10 @@ impl super::Context {
         if types == 0 || requirements.size > size {
             drop(manager);
             return fail("no memory type takes it");
+        }
+        if manager.allocator.remaining_allocations() == 0 {
+            drop(manager);
+            return fail("no allocation left for imported memory");
         }
         let memory_type_index = types.trailing_zeros();
         let mut import = vk::ImportMemoryHostPointerInfoEXT {
@@ -458,22 +530,21 @@ impl crate::traits::ResourceDevice for super::Context {
             desc.name,
             allocation.handle
         );
-        unsafe {
-            self.device
-                .core
-                .bind_buffer_memory(raw, allocation.memory, allocation.offset)
-                .unwrap()
-        };
-        if !desc.name.is_empty() {
-            self.set_object_name(raw, desc.name);
-        }
-
-        super::Buffer {
+        let mut buffer = super::Buffer {
             raw,
             memory_handle: allocation.handle,
             mapped_data: allocation.data,
-            external: fetch_external_source(&self.device, allocation),
+            external: None,
+        };
+        if let Err(e) = self.bind_buffer(raw, &allocation) {
+            self.destroy_buffer(buffer);
+            panic!("Cannot bind memory for buffer '{}': {e}", desc.name);
         }
+        if !desc.name.is_empty() {
+            self.set_object_name(raw, desc.name);
+        }
+        buffer.external = fetch_external_source(&self.device, allocation);
+        buffer
     }
 
     fn sync_buffer(&self, _buffer: super::Buffer) {}
@@ -546,23 +617,22 @@ impl crate::traits::ResourceDevice for super::Context {
             desc.name,
             allocation.handle
         );
-        unsafe {
-            self.device
-                .core
-                .bind_image_memory(raw, allocation.memory, allocation.offset)
-                .unwrap()
-        };
-        if !desc.name.is_empty() {
-            self.set_object_name(raw, desc.name);
-        }
-
-        super::Texture {
+        let mut texture = super::Texture {
             raw,
             memory_handle: allocation.handle,
             target_size: [desc.size.width as u16, desc.size.height as u16],
             format: desc.format,
-            external: fetch_external_source(&self.device, allocation),
+            external: None,
+        };
+        if let Err(e) = self.bind_image(raw, &allocation) {
+            self.destroy_texture(texture);
+            panic!("Cannot bind memory for texture '{}': {e}", desc.name);
         }
+        if !desc.name.is_empty() {
+            self.set_object_name(raw, desc.name);
+        }
+        texture.external = fetch_external_source(&self.device, allocation);
+        texture
     }
 
     fn destroy_texture(&self, texture: super::Texture) {
@@ -590,7 +660,7 @@ impl crate::traits::ResourceDevice for super::Context {
             ..Default::default()
         };
 
-        let raw = unsafe { self.device.core.create_image_view(&vk_info, None).unwrap() };
+        let raw = self.image_view(&vk_info).unwrap();
         if !desc.name.is_empty() {
             self.set_object_name(raw, desc.name);
         }
@@ -650,6 +720,7 @@ impl crate::traits::ResourceDevice for super::Context {
         &self,
         desc: crate::AccelerationStructureDesc,
     ) -> super::AccelerationStructure {
+        let rt = self.device.ray_tracing.as_ref().unwrap();
         let buffer_info = vk::BufferCreateInfo {
             size: desc.size,
             usage: vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR
@@ -667,13 +738,6 @@ impl crate::traits::ResourceDevice for super::Context {
                 panic!("No GPU memory for structure '{}': {e}", desc.name)
             });
 
-        unsafe {
-            self.device
-                .core
-                .bind_buffer_memory(buffer, allocation.memory, allocation.offset)
-                .unwrap()
-        };
-
         let raw_ty = match desc.ty {
             crate::AccelerationStructureType::TopLevel => {
                 vk::AccelerationStructureTypeKHR::TOP_LEVEL
@@ -689,12 +753,17 @@ impl crate::traits::ResourceDevice for super::Context {
             ..Default::default()
         };
 
-        let rt = self.device.ray_tracing.as_ref().unwrap();
-        let raw = unsafe {
-            rt.acceleration_structure
-                .create_acceleration_structure(&vk_info, None)
-                .unwrap()
-        };
+        let raw = self
+            .bind_buffer(buffer, &allocation)
+            .and_then(|()| unsafe {
+                rt.acceleration_structure
+                    .create_acceleration_structure(&vk_info, None)
+            })
+            .unwrap_or_else(|e| {
+                unsafe { self.device.core.destroy_buffer(buffer, None) };
+                self.free_memory(allocation.handle);
+                panic!("Cannot create GPU structure '{}': {e}", desc.name)
+            });
 
         if !desc.name.is_empty() {
             self.set_object_name(buffer, desc.name);
