@@ -377,7 +377,7 @@ fn spawn_reader(
                 let r = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
                 if r == 0 {
                     if feeder.deadline().is_some_and(|d| d <= Instant::now()) {
-                        feeder.flush(&mut *term.lock());
+                        feeder.flush(&mut *term.lock(), &shared);
                     }
                     if tail_due.is_some_and(|d| d <= Instant::now()) {
                         tail_due = None;
@@ -1841,9 +1841,13 @@ mod tests {
 
         /// The daemon's emulator of it, with olo-termd's listener.
         fn daemon(&self) -> (std::sync::Arc<super::io::Shared>, Term<super::Listener>) {
+            self.daemon_with_title(Default::default())
+        }
+
+        fn daemon_with_title(&self, title: std::sync::Arc<super::Mutex<Option<String>>>) -> (std::sync::Arc<super::io::Shared>, Term<super::Listener>) {
             let shared = std::sync::Arc::new(self.shared());
             let (writer, _) = std::sync::mpsc::channel();
-            let listener = super::Listener { title: Default::default(), attached: Default::default(), writer, shared: shared.clone() };
+            let listener = super::Listener { title, attached: Default::default(), writer, shared: shared.clone() };
             (shared, Term::new(Config::default(), &super::io::Size { cols: 80, rows: 24 }, listener))
         }
 
@@ -1933,13 +1937,6 @@ mod tests {
         assert!(super::spawn_directory(&spawn, Some(&other)).is_none());
     }
 
-    /// A title of this computer and user saying `dir`, as a shell's prompt
-    /// sets it.
-    fn title_of(dir: &str) -> Vec<u8> {
-        let here = super::said::here();
-        format!("\x1b]2;{}@{}:{dir}\x07", here.user, here.host).into_bytes()
-    }
-
     /// What a shell says of where it is by OSC 7, while it has the
     /// terminal, olo-termd keeps, and its replay says again to a Terminal
     /// attaching (`replay_of`, as attach and upgrade make it): there it
@@ -1957,17 +1954,38 @@ mod tests {
     /// by its title): the replay says where it is now, never the older.
     #[test]
     fn a_newer_title_is_what_a_reattach_has() {
-        let shell = Shell::start("exec sleep 10");
-        if super::said::here().user.is_empty() || super::said::here().host.is_empty() {
+        let shell = Shell::start("read -r line");
+        let here = super::said::here();
+        if here.user.is_empty() || here.host.is_empty() {
             return;
         }
-        let (daemon, mut term) = shell.daemon();
+        let title = std::sync::Arc::new(super::Mutex::new(None));
+        let (daemon, mut term) = shell.daemon_with_title(title.clone());
         let mut feeder = super::io::Feeder::default();
         feeder.feed(&mut term, &daemon, b"\x1b]7;file:///var/tmp/olo-a\x07$ ", &mut Vec::new());
-        feeder.feed(&mut term, &daemon, &title_of("/var/tmp/olo-b"), &mut Vec::new());
-        let title = Some(format!("{}@{}:/var/tmp/olo-b", super::said::here().user, super::said::here().host));
-        let replay = super::replay_of(&mut term, title.as_deref(), &daemon);
-        assert_eq!(shell.attached(&replay, &shell.shared()), Some(std::path::PathBuf::from("/var/tmp/olo-b")));
+        let root = super::test_dir::new("term-title-");
+        for name in ["draft", "draft "] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        for (code, padding, end) in [(0, " ", "\x07"), (2, "", "\x1b\\")] {
+            for name in ["draft ", "draft"] {
+                let folder = root.path().join(name);
+                let text = format!("{}@{}:{padding}{}", here.user, here.host, folder.display());
+                if code == 2 {
+                    feeder.feed(&mut term, &daemon, b"\x1b[?2026h", &mut Vec::new());
+                }
+                for byte in format!("\x1b]{code};{text}{end}").as_bytes() {
+                    feeder.feed(&mut term, &daemon, &[*byte], &mut Vec::new());
+                }
+                if code == 2 {
+                    feeder.flush(&mut term, &daemon);
+                }
+                let visible = title.lock().unwrap().clone();
+                assert_eq!(visible.as_deref(), Some(text.trim()));
+                let replay = super::replay_of(&mut term, visible.as_deref(), &daemon);
+                assert_eq!(shell.attached(&replay, &shell.shared()), Some(folder));
+            }
+        }
     }
 
     /// A shell whose process follows its `cd` (bash's), moved since it

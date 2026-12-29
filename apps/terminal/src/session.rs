@@ -821,7 +821,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                             {
                                 let mut term = term.lock();
                                 source.drain_grid_edits(&mut term);
-                                feeder.flush(&mut term);
+                                feeder.flush(&mut term, shared);
                                 shared.publish_mode(*term.mode());
                                 shared.link_generation.fetch_add(1, Ordering::Relaxed);
                             }
@@ -937,26 +937,39 @@ mod tests {
     use super::*;
     use alacritty_terminal::grid::Dimensions;
 
-    fn session_with_history(after_wakeup: impl Fn() + Send + Sync + 'static) -> (Session, Link, mpsc::Receiver<()>) {
+    const WAKE_GUARD: Duration = Duration::from_secs(60);
+    type Wakeups = mpsc::Receiver<mpsc::Sender<()>>;
+
+    // A second wakeup is coalesced until the first has been handled. Let
+    // the test process that first frame before the feeder can flush.
+    fn on_wakeup(session: &Session, drawn: &Wakeups, handle: impl FnOnce()) {
+        let resume = drawn.recv_timeout(WAKE_GUARD).expect("the terminal did not wake");
+        session.woke();
+        handle();
+        resume.send(()).unwrap();
+    }
+
+    fn session_with_history() -> (Session, Link, Wakeups) {
         let (wake, drawn) = mpsc::channel();
         let proxy = Proxy::new(move |message| {
             if matches!(message.downcast::<Message>().as_deref(), Ok(Message(_, TermEvent::Wakeup))) {
-                after_wakeup();
-                let _ = wake.send(());
+                let (resume, wait) = mpsc::channel();
+                if wake.send(resume).is_ok() {
+                    wait.recv_timeout(WAKE_GUARD).expect("the test did not finish handling a wakeup");
+                }
             }
         });
         let link = Link::test_offline();
         let session = Session::start(proxy, &link, Size { cols: 80, rows: 2 }, (8, 16), crate::colors::Scheme::light(), Start::Spawn { command: None, cwd: None });
         link.test_output(session.id, "one\r\ntwo\r\nthree");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
-        session.woke();
+        on_wakeup(&session, &drawn, || {});
         assert_eq!(session.term.lock().grid().history_size(), 1);
         (session, link, drawn)
     }
 
     #[test]
     fn scrollbar_scroll_runs_after_an_older_deferred_keyboard_scroll() {
-        let (session, _, _) = session_with_history(|| {});
+        let (session, _, _) = session_with_history();
         // The looper can acquire the grid after a resize is reserved
         // but before the worker acquires it.
         session.reflow.busy.store(true, Ordering::Release);
@@ -974,7 +987,7 @@ mod tests {
             selection::{Selection, SelectionType},
         };
 
-        let (session, _, _) = session_with_history(|| {});
+        let (session, _, _) = session_with_history();
         let mut selection = Selection::new(SelectionType::Simple, Point::new(Line(0), Column(0)), Side::Left);
         selection.update(Point::new(Line(0), Column(2)), Side::Right);
         session.term.lock().selection = Some(selection.clone());
@@ -990,34 +1003,24 @@ mod tests {
 
     #[test]
     fn terminal_fix1_shell_output_observes_deferred_keyboard_edits() {
-        let (session, link, drawn) = session_with_history(|| {});
+        let (session, link, drawn) = session_with_history();
         session.reflow.busy.store(true, Ordering::Release);
         session.scroll(Scroll::Top);
         link.test_output(session.id, "\x1b[?1049h\x1b[?1049l");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        on_wakeup(&session, &drawn, || {});
         let term = session.term.lock();
         assert_eq!(term.grid().display_offset(), 1, "alternate screen ran ahead of the earlier keyboard scroll");
     }
 
     #[test]
     fn terminal_fix1_synchronized_output_flush_observes_deferred_keyboard_edits() {
-        let pending = Arc::new(olo_sync::Mutex::new(None::<Arc<Reflow>>));
-        let (session, link, drawn) = session_with_history({
-            let pending = pending.clone();
-            move || {
-                if let Some(reflow) = pending.lock().unwrap().take() {
-                    reflow.work.lock().unwrap().edits.push(GridEdit::Scroll(Scroll::Top));
-                }
-            }
-        });
+        let (session, link, drawn) = session_with_history();
         session.reflow.busy.store(true, Ordering::Release);
-        *pending.lock().unwrap() = Some(session.reflow.clone());
         // The visible prefix wakes the test after the feeder buffered the
         // alternate-screen switch. Its timeout flushes the switch later.
         link.test_output(session.id, "!\x1b[?2026h\x1b[?1049h\x1b[?1049l");
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
-        session.woke();
-        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        on_wakeup(&session, &drawn, || session.scroll(Scroll::Top));
+        on_wakeup(&session, &drawn, || {});
         let term = session.term.lock();
         assert_eq!(term.grid().display_offset(), 1, "synchronized output ran ahead of the earlier keyboard scroll");
     }

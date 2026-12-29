@@ -43,6 +43,9 @@ enum Source {
 /// What a shell has said of where it is.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Said {
+    /// A folder name can end in spaces that vte trims from the tab title.
+    /// The feeder keeps the original until vte delivers the title event.
+    pub(crate) raw_title: Option<String>,
     /// The folder it last said it's in, and how (OSC 7, or its title).
     word: Option<(PathBuf, Source)>,
     /// Where its process was when it first said where it is.
@@ -103,7 +106,8 @@ impl Said {
         if !its {
             return;
         }
-        match title.and_then(|t| title_dir(t, here)) {
+        let folder = title.and_then(|shown| self.raw_title.as_deref().filter(|raw| raw.trim() == shown).and_then(|raw| title_dir(raw.trim_start(), here)).or_else(|| title_dir(shown, here)));
+        match folder {
             Some(dir) => {
                 self.word = Some((dir, Source::Title));
                 self.saw(cwd);

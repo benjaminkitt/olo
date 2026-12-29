@@ -471,11 +471,13 @@ impl Shared {
 pub struct Feeder {
     parser: Processor,
     scanner: Scanner,
+    title: Option<Vec<u8>>,
+    raw_title_pending: bool,
 }
 
 impl Default for Feeder {
     fn default() -> Self {
-        Feeder { parser: Processor::new(), scanner: Scanner::default() }
+        Feeder { parser: Processor::new(), scanner: Scanner::default(), title: None, raw_title_pending: false }
     }
 }
 
@@ -486,8 +488,48 @@ impl Feeder {
     }
 
     /// The update took too long: show what there is.
-    pub fn flush<T: EventListener>(&mut self, term: &mut Term<T>) {
+    pub fn flush<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared) {
         self.parser.stop_sync(term);
+        self.finish_title(shared);
+    }
+
+    fn finish_title(&mut self, shared: &Shared) {
+        if self.raw_title_pending && self.parser.sync_bytes_count() == 0 {
+            shared.said.lock().unwrap().raw_title = None;
+            self.raw_title_pending = false;
+        }
+    }
+
+    /// The scanner passes OSC 0 and 2 through to vte, starting with the
+    /// three-byte header. Keep the original spelling alongside vte's
+    /// title event only when trimming would lose part of the folder.
+    fn text<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared, bytes: &[u8]) {
+        if let Some(mut title) = self.title.take() {
+            let room = MAX_CWD - title.len();
+            let end = bytes.iter().take(room + 1).position(|&b| matches!(b, 0x07 | 0x18 | 0x1a | 0x1b));
+            if let Some(at) = end {
+                // Most titles fit in one read and need no copy.
+                let raw = if title.is_empty() {
+                    &bytes[..at]
+                } else {
+                    title.extend_from_slice(&bytes[..at]);
+                    title.as_slice()
+                };
+                let spelling = raw.strip_prefix(b";").filter(|_| matches!(bytes[at], 0x07 | 0x1b)).and_then(|text| std::str::from_utf8(text).ok()).filter(|text| text.ends_with(char::is_whitespace));
+                if spelling.is_some() || self.raw_title_pending {
+                    shared.said.lock().unwrap().raw_title = spelling.map(str::to_owned);
+                    self.raw_title_pending = spelling.is_some();
+                }
+            } else if bytes.len() <= room {
+                title.extend_from_slice(bytes);
+                self.title = Some(title);
+            }
+        }
+        if matches!(bytes, b"\x1b]0" | b"\x1b]2") {
+            self.title = Some(Vec::new());
+        }
+        self.parser.advance(term, bytes);
+        self.finish_title(shared);
     }
 
     /// [`Self::feed`] for olo-termd's replay (a Terminal attaching, the
@@ -515,14 +557,14 @@ impl Feeder {
         }
         for piece in pieces {
             match piece {
-                Piece::Text(text) => self.parser.advance(term, text),
-                Piece::Held(text) => self.parser.advance(term, &text),
+                Piece::Text(text) => self.text(term, shared, text),
+                Piece::Held(text) => self.text(term, shared, &text),
                 Piece::Cwd(uri) => shared.said_osc7(&uri),
                 image => {
                     // Apply any synchronized output first so the image
                     // lands after it.
                     if self.parser.sync_bytes_count() > 0 {
-                        self.parser.stop_sync(term);
+                        self.flush(term, shared);
                     }
                     let packed = shared.cell.load(Ordering::Relaxed);
                     let cell = (packed >> 16, packed & 0xffff);
