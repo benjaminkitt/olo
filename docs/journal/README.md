@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### StyledEdit at 1.25×
+
+*03:15*
+
+The ruler gives the numbers space above and below the baseline.
+
+![StyledEdit at 1.25×](2026-12-29/031530-stylededit-at-1-25.png)
+
+### Terminal before logout
+
+*03:15*
+
+Terminal asks before ending the shells in its open tabs.
+
+![Terminal before logout](2026-12-29/031530-terminal-before-logout.png)
+
+### Camera before logout
+
+*03:15*
+
+Camera asks whether to stop and save a recording. Cancel keeps recording.
+
+![Camera before logout](2026-12-29/031530-camera-before-logout.png)
+
 ### A narrow Save panel in German
 
 *02:20*

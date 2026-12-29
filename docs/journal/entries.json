@@ -1732,4 +1732,7 @@
 ,{"time": "2026-12-29T01:52:58", "title": "Default Apps keeps a kind that could not be saved", "caption": "If adding a file kind fails, the panel reports the error and keeps the name, extensions and app ready for another attempt.", "image": "2026-12-29/015258-default-apps-keeps-a-kind-that-could-not-be-save.png"}
 ,{"time": "2026-12-29T02:20:03", "title": "A long movie title in Deskbar", "caption": "Deskbar shortens the middle of a 3,000-character title. The receiver, playback state and controls still fit.", "image": "2026-12-29/022003-a-long-movie-title-in-deskbar.png"}
 ,{"time": "2026-12-29T02:20:03", "title": "A narrow Save panel in German", "caption": "The full name fits in the field. The question wraps so the last word, “Ersetzen?”, stays visible.", "image": "2026-12-29/022003-a-narrow-save-panel-in-german.png"}
+,{"time": "2026-12-29T03:15:30", "title": "Camera before logout", "caption": "Camera asks whether to stop and save a recording. Cancel keeps recording.", "image": "2026-12-29/031530-camera-before-logout.png"}
+,{"time": "2026-12-29T03:15:30", "title": "Terminal before logout", "caption": "Terminal asks before ending the shells in its open tabs.", "image": "2026-12-29/031530-terminal-before-logout.png"}
+,{"time": "2026-12-29T03:15:30", "title": "StyledEdit at 1.25×", "caption": "The ruler gives the numbers space above and below the baseline.", "image": "2026-12-29/031530-stylededit-at-1-25.png"}
 ]
