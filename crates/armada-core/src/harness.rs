@@ -9,7 +9,7 @@ use olo_armada_proto::{AgentManifest, AgentState, AllowRule, ApprovalBox, Approv
 use rusqlite::Connection;
 
 use crate::conversations::{RecordFile, Store};
-use crate::folder_brings::{By, Held};
+use crate::folder_brings::{By, Held, config_text};
 
 pub(crate) mod codex_last;
 
@@ -484,7 +484,7 @@ impl TurnRecord {
         }
         let mut replaced = !self.agy && self.file_id.is_some_and(|old| old != id(&file));
         let unknown = self.its.is_some() && self.head.is_empty();
-        let restamped = self.rollout_check.is_some() && self.question_file.as_ref().is_some_and(|old| !old.can_append(&stamp));
+        let restamped = (self.its.is_some() || self.rollout_check.is_some()) && self.question_file.as_ref().is_some_and(|old| !old.can_append(&stamp));
         // A quiet pass only needs the path's metadata. Before using
         // the cursor, check the file we actually opened.
         let mut input = None;
@@ -503,12 +503,17 @@ impl TurnRecord {
                         return self.unavailable();
                     }
                     replaced |= !head.starts_with(&self.head);
-                    if unknown || replaced || file.len() < self.read_to {
+                    // A same-size rewrite can change an ID beyond the
+                    // prefix while leaving the cursor at end of file.
+                    if unknown || replaced || restamped || file.len() < self.read_to {
                         match crate::conversations::codex_file_is(&opened, conversation, cwd) {
                             Ok(Some(true)) => {}
                             Ok(Some(false)) => return self.refuse(Some(quick_record::Stamp::of(&file))),
                             // (Its first line is being written: whose it is isn't known yet.)
-                            Ok(None) if unknown => return 0,
+                            // A new record can wait for its header. A
+                            // cursor carried across a daemon handoff
+                            // no longer describes an incomplete file.
+                            Ok(None) if unknown && self.read_to == 0 => return 0,
                             Ok(None) => return self.refuse(None),
                             Err(_) => return self.unavailable(),
                         }
@@ -1047,7 +1052,7 @@ pub enum CodexAccount {
 impl CodexAccount {
     /// The account's Codex `config.toml` in `codex_home`.
     pub fn of(codex_home: &Path) -> CodexAccount {
-        Self::from_file(std::fs::read_to_string(codex_home.join("config.toml")))
+        Self::from_file(config_text(&codex_home.join("config.toml")))
     }
 
     /// The same as a start reads it.
@@ -1075,7 +1080,7 @@ const CODEX_SYSTEM_CONFIG: &str = "/etc/codex/config.toml";
 
 /// A custom keymap can bind `2` to Accept before the picker sees the digit.
 pub(crate) fn codex_has_default_picker_keys(manifest: &AgentManifest, codex_home: &Path, account: Option<&CodexAccount>) -> bool {
-    codex_picker_keys_in(manifest, codex_home, account, Path::new(CODEX_SYSTEM_CONFIG), Path::is_file, |_, path| std::fs::read_to_string(path))
+    codex_picker_keys_in(manifest, codex_home, account, Path::new(CODEX_SYSTEM_CONFIG), Path::is_file, |_, path| config_text(path))
 }
 
 /// The same as a start reads each file, `codex_home` as its run is given it.
@@ -1558,22 +1563,23 @@ pub fn claude_project_key(cwd: &str) -> String {
 /// records is listed: that line says whose the record is.
 pub fn probe_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str) -> ConversationProbe {
     let mut probe = ConversationProbe { conversation_id: conversation_id.to_owned(), ..Default::default() };
-    let take = |probe: &mut ConversationProbe, p: PathBuf| {
+    let take = |probe: &mut ConversationProbe, record: RecordFile| {
+        let meta = record.metadata();
         probe.found = true;
-        probe.mtime_ms = file_mtime_ms(&p);
-        probe.bytes = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-        probe.transcript_path = Some(p);
+        probe.bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        probe.mtime_ms = file_mtime_ms(meta);
+        probe.transcript_path = Some(record.path);
     };
     match cli {
         CliKind::Claude => {
             let p = store.claude_transcript(cwd, conversation_id);
             if p.is_file() {
-                take(&mut probe, p);
+                take(&mut probe, RecordFile::named(p));
             }
         }
         CliKind::Codex => {
             if let Ok(Some(p)) = crate::conversations::codex_record_of(store, cwd, conversation_id) {
-                take(&mut probe, p.path);
+                take(&mut probe, p);
             }
         }
         CliKind::Antigravity => {
@@ -1582,16 +1588,16 @@ pub fn probe_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_i
             let log_bytes = fs::metadata(&log_path).map(|m| m.len()).unwrap_or(0);
             if db_path.is_file() {
                 let log = log_path.is_file();
-                take(&mut probe, if log { log_path.clone() } else { db_path.clone() });
-                probe.mtime_ms = file_mtime_ms(&db_path).max(file_mtime_ms(&log_path));
+                take(&mut probe, RecordFile::named(if log { log_path.clone() } else { db_path.clone() }));
+                probe.mtime_ms = file_mtime_ms(fs::metadata(&db_path)).max(file_mtime_ms(fs::metadata(&log_path)));
                 probe.bytes = fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0) + log_bytes;
             } else if log_path.is_file() {
-                take(&mut probe, log_path);
+                take(&mut probe, RecordFile::named(log_path));
             }
         }
         CliKind::Pi => {
             if let Some(path) = crate::conversations::pi_record(store, conversation_id) {
-                take(&mut probe, path);
+                take(&mut probe, RecordFile::named(path));
             }
         }
         CliKind::Command => {}
@@ -1609,7 +1615,7 @@ pub(crate) fn record_of(cli: CliKind, store: &Store, cwd: &str, id: &str) -> std
 pub(crate) fn record_and_bytes(cli: CliKind, store: &Store, cwd: &str, id: &str) -> std::io::Result<Option<(RecordFile, u64)>> {
     if cli == CliKind::Codex {
         let Some(record) = crate::conversations::codex_record_of(store, cwd, id)? else { return Ok(None) };
-        let bytes = record.open()?.metadata()?.len();
+        let bytes = record.metadata()?.len();
         return Ok(Some((record, bytes)));
     }
     let probe = probe_conversation(cli, store, cwd, id);
@@ -1679,26 +1685,47 @@ pub const BACKUPS_KEPT: usize = 2;
 /// [`BACKUP_COPY_MAX`], else none (said). The newest [`BACKUPS_KEPT`] of it are kept there;
 /// what was kept before (`backup_dir`'s own files, from older builds) is left as it is.
 pub fn backup_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_id: &str, backup_dir: &Path) -> std::io::Result<Backup> {
-    let probe = probe_conversation(cli, store, cwd, conversation_id);
-    let Some(src) = probe.transcript_path else { return Ok(Backup::Nothing) };
+    use std::io::{Read as _, Seek as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let Some(record) = record_of(cli, store, cwd, conversation_id)? else { return Ok(Backup::Nothing) };
+    let mut from = record.open()?;
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_RECORD_COPIED.with(|hook| hook.borrow_mut().take()) {
+        hook();
+    }
     let folder = backup_dir.join(format!("{}-{}", cli.as_str(), conversation_id));
     fs::create_dir_all(&folder)?;
     let mut at = now_ms();
-    while folder.join(format!("{at}.bak")).exists() {
-        at += 1;
-    }
-    let dst = folder.join(format!("{at}.bak"));
-    let made = match clone_file(&src, &dst) {
-        Ok(()) => Backup::Cloned(dst),
-        Err(_) => {
-            let _ = fs::remove_file(&dst);
-            let size = fs::metadata(&src)?.len();
+    let (dst, mut to) = loop {
+        let dst = folder.join(format!("{at}.bak"));
+        match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&dst) {
+            Ok(output) => break (dst, output),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => at += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let made = if clone_file(&from, &to).is_ok() {
+        Backup::Cloned(dst)
+    } else {
+        let copied = (|| -> std::io::Result<Backup> {
+            let size = from.metadata()?.len();
             if size > BACKUP_COPY_MAX {
                 return Ok(Backup::TooLarge(size));
             }
-            fs::copy(&src, &dst)?;
-            Backup::Copied(dst)
+            // Reading the Codex header advanced the verified file's cursor.
+            from.rewind()?;
+            if std::io::copy(&mut from.take(size), &mut to)? != size {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            Ok(Backup::Copied(dst.clone()))
+        })();
+        if !matches!(copied, Ok(Backup::Copied(_))) {
+            if one_file(to.metadata(), fs::symlink_metadata(&dst)) {
+                let _ = fs::remove_file(&dst);
+            }
+            return copied;
         }
+        copied?
     };
     let mut kept: Vec<PathBuf> = fs::read_dir(&folder)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "bak")).collect();
     // (By the time in their names: the newest last.)
@@ -1709,15 +1736,12 @@ pub fn backup_conversation(cli: CliKind, store: &Store, cwd: &str, conversation_
     Ok(made)
 }
 
-/// `dst` made as a clone of `src` (`FICLONE`): its blocks shared, nothing copied. Fails
-/// where the file system has no clones, or `src` and `dst` are on two.
-fn clone_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+/// Clone the open file's blocks with `FICLONE`. Both files must be on
+/// the same filesystem and it must support cloning.
+fn clone_file(from: &fs::File, to: &fs::File) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
     // (`_IOW(0x94, 9, int)`.)
     const FICLONE: libc::c_ulong = 0x4004_9409;
-    let from = crate::conversations::open_quietly(src)?;
-    let to = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dst)?;
     // SAFETY: both descriptors are open files of ours for the length of the call.
     if unsafe { libc::ioctl(to.as_raw_fd(), FICLONE as _, from.as_raw_fd()) } != 0 {
         return Err(std::io::Error::last_os_error());
@@ -1753,10 +1777,29 @@ thread_local! {
 /// goes and put there whole, by a name of its own made only if still free: a record of that id
 /// already there, another file, is refused and left as it is, never replaced.
 pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversation_id: &str, source_cwd: &str, target_cwd: &str) -> Result<Imported, String> {
+    import_tracked(cli, source_home, target, conversation_id, source_cwd, target_cwd, |_, _| {})
+}
+
+/// Report each file created by this import so a refused save can undo
+/// its own copies. A record already in place stays with its owner.
+pub(crate) fn import_tracked(
+    cli: CliKind,
+    source_home: &Path,
+    target: &Store,
+    conversation_id: &str,
+    source_cwd: &str,
+    target_cwd: &str,
+    mut created: impl FnMut(&Path, fs::Metadata),
+) -> Result<Imported, String> {
     let (src_home_s, dst_home_s) = (source_home.to_string_lossy(), target.home.to_string_lossy());
     let (src_home_s, dst_home_s) = (folder_named(&src_home_s), folder_named(&dst_home_s));
     let (source_cwd, target_cwd) = (folder_named(source_cwd), folder_named(target_cwd));
-    let rewrite = |line: &str| paths_moved(line, &[(source_cwd, target_cwd), (src_home_s, dst_home_s)]);
+    let moves = [(source_cwd, target_cwd), (src_home_s, dst_home_s)];
+    let encoded = moves.map(|(from, to)| (json_path(from), json_path(to)));
+    let plain = encoded.each_ref().map(|(from, to)| (from.as_str(), to.as_str()));
+    let escaped = plain.map(|(from, to)| (json_path(from), json_path(to)));
+    let nested = escaped.each_ref().map(|(from, to)| (from.as_str(), to.as_str()));
+    let rewrite = |line: &str| strings_moved(line, false, &plain, &nested);
     let moved = source_cwd != target_cwd || src_home_s != dst_home_s;
     let imported = |path: PathBuf, same_file: bool| Imported { conversation_id: conversation_id.to_owned(), transcript_path: path, same_file };
     let open = |path: &Path| crate::conversations::open_quietly(path).map_err(|e| e.to_string());
@@ -1770,7 +1813,7 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
             if same_file(&src_file, &dst_file) {
                 return if moved { Err(same_file_moved(&src_file)) } else { Ok(imported(dst_file, true)) };
             }
-            copy_rewritten(open(&src_file)?, &dst_file, rewrite, |_| Ok(()))?;
+            created(&dst_file, copy_rewritten(open(&src_file)?, &dst_file, rewrite, |_| Ok(()))?);
             Ok(imported(dst_file, false))
         }
         CliKind::Codex => {
@@ -1830,7 +1873,8 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
             let mut source = open(&src_file)?;
             says(&source)?.map_err(unlike)?;
             std::io::Seek::rewind(&mut source).map_err(|e| e.to_string())?;
-            copy_rewritten(source, &dst_file, rewrite, |first| resumed(crate::conversations::codex_line_says(first, conversation_id)))?;
+            let written = copy_rewritten(source, &dst_file, rewrite, |first| resumed(crate::conversations::codex_line_says(first, conversation_id)))?;
+            created(&dst_file, written);
             Ok(imported(dst_file, false))
         }
         CliKind::Antigravity => {
@@ -1839,9 +1883,16 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
                 return Err(format!("source Antigravity DB not found: {}", src_db.display()));
             }
             let dst_db = target.agy_db(conversation_id);
+            let incompatible = || format!("Antigravity’s record of {conversation_id} does not name {target_cwd}. Choose a folder the conversation used.");
             if same_file(&src_db, &dst_db) {
-                // (Its database names its folder within it: never rewritten in place.)
-                return if moved { Err(same_file_moved(&src_db)) } else { Ok(imported(dst_db, true)) };
+                if moved {
+                    return Err(same_file_moved(&src_db));
+                }
+                return match crate::conversations::owner(cli, target, target_cwd, conversation_id) {
+                    crate::conversations::Owner::Its => Ok(imported(dst_db, true)),
+                    crate::conversations::Owner::Unknown { why, .. } => Err(why),
+                    crate::conversations::Owner::Another { .. } => Err(incompatible()),
+                };
             }
             if dst_db.exists() {
                 return Err(already_there(&dst_db));
@@ -1849,34 +1900,51 @@ pub fn import_session(cli: CliKind, source_home: &Path, target: &Store, conversa
             let dst_dir = dst_db.parent().ok_or("no folder for its database")?;
             fs::create_dir_all(dst_dir).map_err(|e| e.to_string())?;
             let part = beside(&dst_db);
+            let opened = create_part(&part)?;
             // (A clean copy of the database, its WAL's pages in it, from a copy of the
             // source's: nothing of theirs is written, `read_agy_db`.)
             let copied = crate::conversations::read_agy_db(&src_db, &target.scratch, |src_conn| {
+                // The workspace is inside the database. Check the same
+                // snapshot we copy, including its WAL.
+                if !crate::conversations::agy_workspaces(src_conn)?.iter().any(|folder| crate::conversations::same_folder(folder, Path::new(target_cwd))) {
+                    return Ok(false);
+                }
                 let mut dst_conn = Connection::open(&part)?;
-                rusqlite::backup::Backup::new(src_conn, &mut dst_conn)?.run_to_completion(100, std::time::Duration::from_millis(5), None)
-            });
-            if let Err(why) = copied.and_then(|()| put_in_place(&part, &dst_db)) {
+                rusqlite::backup::Backup::new(src_conn, &mut dst_conn)?.run_to_completion(100, std::time::Duration::from_millis(5), None)?;
+                Ok(true)
+            })
+            .and_then(|compatible| compatible.then_some(()).ok_or_else(incompatible));
+            if let Err(why) = copied {
                 let _ = fs::remove_file(&part);
                 return Err(why);
             }
+            created(&dst_db, put_in_place(&part, &dst_db, opened)?);
             let src_log = source_home.join(".gemini/antigravity-cli/brain").join(conversation_id).join(".system_generated/logs/transcript.jsonl");
-            if src_log.is_file() {
-                let _ = open(&src_log).and_then(|log| copy_rewritten(log, &target.agy_log(conversation_id), |line: &str| line.to_owned(), |_| Ok(())));
+            let dst_log = target.agy_log(conversation_id);
+            if src_log.is_file()
+                && let Ok(written) = open(&src_log).and_then(|log| copy_rewritten(log, &dst_log, str::to_owned, |_| Ok(())))
+            {
+                created(&dst_log, written);
             }
             Ok(imported(dst_db, false))
         }
         CliKind::Pi => {
-            let src_roots = [source_home.join(".pi/agent/sessions"), source_home.join(".pi/sessions")];
-            let src_file = src_roots
-                .iter()
-                .find_map(|r| find_file_containing(r, conversation_id, "jsonl"))
-                .ok_or_else(|| format!("source Pi session `{conversation_id}` not found under {}", source_home.display()))?;
+            let source = Store::of(source_home, source_cwd, &Default::default(), &target.scratch);
+            let src_file = crate::conversations::pi_record(&source, conversation_id).ok_or_else(|| format!("source Pi session `{conversation_id}` not found under {}", source_home.display()))?;
             let fname = src_file.file_name().ok_or("invalid Pi session filename")?;
             let dst_file = target.pi_sessions().join(fname);
             if same_file(&src_file, &dst_file) {
                 return if moved { Err(same_file_moved(&src_file)) } else { Ok(imported(dst_file, true)) };
             }
-            copy_rewritten(open(&src_file)?, &dst_file, rewrite, |_| Ok(()))?;
+            let file =
+                crate::conversations::open_record(&src_file).map_err(|e| e.to_string())?.ok_or_else(|| format!("source Pi session `{conversation_id}` not found under {}", source_home.display()))?;
+            let written = copy_rewritten(file, &dst_file, rewrite, |line| {
+                if crate::conversations::pi_line(line).is_some_and(|(id, cwd)| id == conversation_id && crate::conversations::same_folder(&cwd, Path::new(target_cwd))) {
+                    return Ok(());
+                }
+                Err(format!("{} does not name Pi session `{conversation_id}` in {target_cwd}. Nothing was imported", src_file.display()))
+            })?;
+            created(&dst_file, written);
             Ok(imported(dst_file, false))
         }
         CliKind::Command => Err("session import not applicable to plain command".into()),
@@ -1900,17 +1968,17 @@ pub(crate) fn folder_named(path: &str) -> &str {
     if name.is_empty() && !path.is_empty() { "/" } else { name }
 }
 
-/// `line`, a line of JSON, with the folders of `moves`, each (from, to) as [`folder_named`] gives
-/// them, moved in its strings.
-fn paths_moved(line: &str, moves: &[(&str, &str)]) -> String {
-    strings_moved(line, false, moves)
+/// A path inside a JSON string. Tool arguments carry a second layer of escaping.
+fn json_path(path: &str) -> String {
+    let quoted = serde_json::to_string(path).expect("a path is a string");
+    quoted[1..quoted.len() - 1].to_owned()
 }
 
 /// The strings of `text` moved, each as what it is: one that is a path itself by that path's
 /// folders ([`path_moved`]), one that is JSON of its own (a tool's arguments) by its strings,
 /// and any other wherever a path stands in it ([`text_moved`]). `nested`: `text` is such JSON,
 /// its quotes escaped.
-fn strings_moved(text: &str, nested: bool, moves: &[(&str, &str)]) -> String {
+fn strings_moved(text: &str, nested: bool, moves: &[(&str, &str)], nested_moves: &[(&str, &str)]) -> String {
     let quote = if nested { "\\\"" } else { "\"" };
     let mut out = String::with_capacity(text.len());
     let (mut rest, mut inside, mut last, mut key) = (text, false, "", None);
@@ -1922,7 +1990,7 @@ fn strings_moved(text: &str, nested: bool, moves: &[(&str, &str)]) -> String {
         } else if let Some(moved) = path_moved(part, key, moves) {
             out.push_str(&moved);
         } else if !nested && part.trim_start().starts_with(['{', '[']) {
-            out.push_str(&strings_moved(part, true, moves));
+            out.push_str(&strings_moved(part, true, nested_moves, &[]));
         } else {
             out.push_str(&text_moved(part, moves));
         }
@@ -2085,20 +2153,25 @@ fn beside(dst: &Path) -> PathBuf {
     dst.with_file_name(format!(".{name}.olo-import-{}", new_id()))
 }
 
+fn create_part(path: &Path) -> Result<fs::File, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(|e| e.to_string())
+}
+
 /// `part` put at `dst` only where nothing is there (a link made only if `dst` is free), and
 /// its name beside it taken away.
-fn put_in_place(part: &Path, dst: &Path) -> Result<(), String> {
+fn put_in_place(part: &Path, dst: &Path, opened: fs::File) -> Result<fs::Metadata, String> {
     let linked = fs::hard_link(part, dst).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { already_there(dst) } else { e.to_string() });
     let _ = fs::remove_file(part);
-    linked
+    linked?;
+    opened.metadata().map_err(|e| e.to_string())
 }
 
 /// `src` written to `dst` line by line, each line as `rewrite` makes it (memory for one line
 /// at a time, whatever the record's size), synced, and put in place whole: never over a
 /// file there ([`put_in_place`]), nor where `first` refuses its first line as it is written.
-fn copy_rewritten(src: fs::File, dst: &Path, rewrite: impl Fn(&str) -> String, first: impl Fn(&[u8]) -> Result<(), String>) -> Result<(), String> {
+fn copy_rewritten(src: fs::File, dst: &Path, rewrite: impl Fn(&str) -> String, first: impl Fn(&[u8]) -> Result<(), String>) -> Result<fs::Metadata, String> {
     use std::io::{BufRead, Write};
-    use std::os::unix::fs::OpenOptionsExt;
     if dst.exists() {
         return Err(already_there(dst));
     }
@@ -2106,10 +2179,11 @@ fn copy_rewritten(src: fs::File, dst: &Path, rewrite: impl Fn(&str) -> String, f
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let part = beside(dst);
+    let opened = create_part(&part)?;
     let written = (|| {
         let said = |e: std::io::Error| e.to_string();
         let mut from = std::io::BufReader::new(src);
-        let mut to = std::io::BufWriter::new(fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&part).map_err(said)?);
+        let mut to = std::io::BufWriter::new(&opened);
         let mut line = Vec::new();
         for at in 0_u64.. {
             line.clear();
@@ -2130,7 +2204,7 @@ fn copy_rewritten(src: fs::File, dst: &Path, rewrite: impl Fn(&str) -> String, f
         let _ = fs::remove_file(&part);
         return Err(why);
     }
-    put_in_place(&part, dst)
+    put_in_place(&part, dst, opened)
 }
 
 /// Where a turn's words were read from: its harness's record of its turns.
@@ -3616,14 +3690,11 @@ fn tail_summary(text: &str, max_lines: usize) -> String {
     non_empty[start..].join(" | ")
 }
 
-fn file_mtime_ms(p: &Path) -> i64 {
-    fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0)
+fn file_mtime_ms(meta: std::io::Result<fs::Metadata>) -> i64 {
+    meta.and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-pub(crate) fn find_file_containing(root: &Path, needle: &str, ext: &str) -> Option<PathBuf> {
-    collect_files_with_ext(root, ext).into_iter().find(|p| p.file_name().and_then(|s| s.to_str()).is_some_and(|n| n.contains(needle)))
-}
-
+#[cfg(test)]
 pub(crate) fn collect_files_with_ext(root: &Path, ext: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if !root.is_dir() {
@@ -3647,6 +3718,41 @@ pub(crate) fn collect_files_with_ext(root: &Path, ext: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_config_fifo_cannot_hold_a_start_or_a_live_picker() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let home = crate::engine::tests::short_test_dir("picker");
+        let config = home.join("config.toml");
+        let at_start = || CodexAccount::in_start(&Held::open(&home).unwrap(), By::Run, Path::new("."));
+        assert!(matches!(at_start(), CodexAccount::NoFile));
+        let name = std::ffi::CString::new(config.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: name is a NUL-terminated path in this test's folder.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (send, got) = std::sync::mpsc::channel();
+        let completed = std::thread::scope(|scope| {
+            scope.spawn(|| send.send(matches!(at_start(), CodexAccount::Unreadable(_))).unwrap());
+            scope.spawn(|| send.send(matches!(CodexAccount::of(&home), CodexAccount::Unreadable(_))).unwrap());
+            scope.spawn(|| {
+                let mut agent = AgentManifest::minimal("site", "builder", CliKind::Codex, home.to_string_lossy());
+                // Stop before the system settings even on a broken reader.
+                agent.flags.push("--remote".into());
+                send.send(!codex_has_default_picker_keys(&agent, &home, None)).unwrap();
+            });
+            let before = (0..3).map(|_| got.recv_timeout(std::time::Duration::from_secs(5))).collect::<Result<Vec<_>, _>>();
+            // Release a blocked open on a regression, then remove the
+            // name before the scope joins any late reader.
+            let release = fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(&config).unwrap();
+            fs::remove_file(&config).unwrap();
+            drop(release);
+            before
+        });
+        assert_eq!(completed, Ok(vec![true; 3]));
+        fs::write(home.join("settings"), "model = \"test\"").unwrap();
+        std::os::unix::fs::symlink("settings", &config).unwrap();
+        assert!(matches!(at_start(), CodexAccount::Read(_)));
+        assert!(matches!(CodexAccount::of(&home), CodexAccount::Read(_)));
+    }
 
     #[test]
     fn codex_faster_model_guard_opens_only_its_config() {
@@ -3838,10 +3944,28 @@ mod tests {
         assert!(verify_resume_wrote(CliKind::Claude, &dst, dst_cwd, conv_id, size).is_ok());
     }
 
-    /// A backup before each resume keeps the newest two of a conversation, whole, however
-    /// many starts there are (a host's backups grew by a whole conversation a start, 478 MB
-    /// for the lead's); what was kept before, flat beside them, is the host's retention's to
-    /// remove, never this.
+    #[test]
+    fn a_backup_uses_the_codex_record_that_passed_the_resume_check() {
+        let base = crate::engine::tests::short_test_dir("backup-rename");
+        let cwd = "/home/sam/src";
+        let store = Store::of(&base.join("home"), cwd, &Default::default(), &base.join("reads"));
+        let record = store.codex_sessions().join("rollout-2026-12-22T13-00-00-expected.jsonl");
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let bytes = format!("{}\n", serde_json::json!({"type":"session_meta","payload":{"id":"expected","cwd":cwd}}));
+        fs::write(&record, &bytes).unwrap();
+        BEFORE_RECORD_COPIED.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || {
+                let other = record.with_extension("other");
+                fs::write(&other, "someone else's conversation").unwrap();
+                fs::rename(other, record).unwrap();
+            }));
+        });
+        let backup = backup_conversation(CliKind::Codex, &store, cwd, "expected", &base.join("backups")).unwrap();
+        let (Backup::Cloned(path) | Backup::Copied(path)) = backup else { panic!("{backup:?}") };
+        assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+    }
+
+    /// Resume keeps the newest two backups and leaves older flat backups alone.
     #[test]
     fn a_backup_keeps_the_newest_two_of_a_conversation_and_leaves_what_was_there() {
         let base = crate::engine::tests::short_test_dir("backup-test");
@@ -3940,10 +4064,11 @@ mod tests {
 
         let pi_src = src_home.join(".pi/agent/sessions");
         fs::create_dir_all(&pi_src).unwrap();
-        fs::write(pi_src.join("2026-12-03_pi-sess-42.jsonl"), format!("{{\"cwd\":\"{src_cwd}\"}}\n{{\"step\":2}}\n")).unwrap();
+        let session = |cwd| format!("{{\"type\":\"session\",\"id\":\"pi-sess-42\",\"cwd\":\"{cwd}\"}}\n{{\"step\":2}}\n");
+        fs::write(pi_src.join("2026-12-03_pi-sess-42.jsonl"), session(src_cwd)).unwrap();
         let dst = Store::of(&dst_home, dst_cwd, &Default::default(), &base.join("reads"));
         let pi = import_session(CliKind::Pi, &src_home, &dst, "pi-sess-42", src_cwd, dst_cwd).unwrap();
-        assert_eq!(fs::read_to_string(pi.transcript_path).unwrap(), format!("{{\"cwd\":\"{dst_cwd}\"}}\n{{\"step\":2}}\n"));
+        assert_eq!(fs::read_to_string(pi.transcript_path).unwrap(), session(dst_cwd));
 
         // A blank model is none: no harness is given `--model ""` (a manifest kept from
         // before blank was taken as none), and one named is given as named.
@@ -4763,6 +4888,28 @@ mod tests {
         fs::OpenOptions::new().append(true).open(&snapshot).unwrap().write_all(codex("task_complete", "one", Some("new")).as_bytes()).unwrap();
         for mut record in [shorter, older] {
             assert_eq!(drain(&mut record).1, [Some("new".to_owned())]);
+        }
+    }
+
+    #[test]
+    fn an_open_codex_turn_is_rechecked_after_a_handoff_with_an_incomplete_rollout() {
+        let dir = crate::engine::tests::short_test_dir("handoff-turn");
+        let path = dir.join("rollout.jsonl");
+        let header = serde_json::json!({"type":"session_meta", "payload":{"id":"one","cwd":"/work"}});
+        let turn = serde_json::json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"busy"}});
+        fs::write(&path, format!("{header}\n")).unwrap();
+        let mut record = TurnRecord::of(CliKind::Codex, path.clone()).unwrap().of_conversation("one", "/work");
+        record.read_on();
+        fs::write(&path, format!("{header}\n{turn}\n")).unwrap();
+        record.read_on();
+        let (cli, open) = record.open_turn().unwrap();
+        let saved = serde_json::to_vec(&open).unwrap();
+        for (contents, busy) in [(format!("{header}\n{turn}\n"), true), (String::new(), false), ("{\"type\":\"session_meta\"".into(), false)] {
+            fs::write(&path, contents).unwrap();
+            let turn: OpenTurn = serde_json::from_slice(&saved).unwrap();
+            let mut resumed = turn.resume(cli, path.clone()).unwrap().of_conversation("one", "/work");
+            resumed.read_on();
+            assert_eq!(resumed.under_way_now(), busy);
         }
     }
 

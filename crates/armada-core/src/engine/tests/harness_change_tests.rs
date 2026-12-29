@@ -812,6 +812,31 @@ fn harness_fix2_session_list_uses_exact_codex_ids() {
 }
 
 #[test]
+fn session_list_does_not_read_another_codex_sessions_words_from_a_historical_path() {
+    let (eng, dir) = test_engine();
+    let (work, sessions) = codex_agent(&eng, &dir);
+    let path = rollout(&sessions, 22, RECORDED, serde_json::json!({"id":RECORDED, "cwd":work}));
+    eng.db
+        .update_agent("site", "b-1", |agent| {
+            agent.lineage.left.push(olo_armada_proto::LeftConversation {
+                id: RECORDED.into(),
+                via: ConversationChange::Other,
+                at_ms: 1,
+                cli: Some(CliKind::Codex),
+                transcript_path: path.to_str().map(str::to_owned),
+                plain_copy: None,
+            });
+        })
+        .unwrap();
+    let previous = || listed(&eng).into_iter().find(|row| row.id == RECORDED).unwrap();
+    assert!(previous().there);
+    let foreign = rollout(&sessions, 22, RECORDED, serde_json::json!({"id":REPORTED, "cwd":work}));
+    tell(&foreign, &[serde_json::json!({"type":"response_item", "payload":{"type":"message", "role":"user", "content":[{"type":"input_text","text":"Another project"}]}})]);
+    let row = previous();
+    assert!(!row.there && row.first_words.is_none() && row.transcript_path.is_none(), "{row:?}");
+}
+
+#[test]
 fn harness_fix2_session_list_keeps_foreign_history_separate() {
     let (eng, dir) = test_engine();
     let work = with_fake_claude(&eng, &dir, "exec sleep 3600", Default::default(), vec![]);
@@ -3404,13 +3429,20 @@ fn harness_fix9_a_codex_import_publishes_only_a_record_its_next_start_resumes() 
 fn harness_fix9_an_import_from_another_home_keeps_the_folder_its_agent_works_in() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);
-    codex_agent(&eng, &dir);
+    let (_, sessions) = codex_agent(&eng, &dir);
     // (Its folder is in that home.)
     let home = dir.join("another-home");
     let work = home.join("src/site");
     std::fs::create_dir_all(&work).unwrap();
     eng.db.update_agent("site", "b-1", |agent| agent.manifest.cwd = work.to_string_lossy().into_owned()).unwrap();
-    rollout(&home.join(".codex/sessions"), 23, REPORTED, serde_json::json!({"id":REPORTED,"cwd":work}));
+    let source = rollout(&home.join(".codex/sessions"), 23, REPORTED, serde_json::json!({"id":REPORTED,"cwd":work}));
+    let original = std::fs::read(&source).unwrap();
+    refuse_saves(&eng);
+    let failed = import_codex_from(&eng, &home, &work.to_string_lossy());
+    allow_saves(eng.db.path());
+    assert_eq!(failed.error_code.as_deref(), Some("db_error"));
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    assert!(crate::conversations::codex_rollouts_of(&sessions, REPORTED).unwrap().is_empty(), "the failed import left a copy that blocks the next attempt");
     let imported = import_codex_from(&eng, &home, &work.to_string_lossy());
     assert_eq!((imported.error_code, next_start(&eng)), (None, followed()));
 }
@@ -3794,7 +3826,7 @@ fn harness_fix10_an_import_moves_each_path_once_and_no_other() {
     let whole = |path: &str| dir.join(path).to_string_lossy().into_owned();
     let mut outcomes = Vec::new();
     // The agent works in the folder that holds both homes; and in one whose name begins another's.
-    for (from, to) in [("", ""), ("sam/src", "kim/work")] {
+    for (from, to) in [("", ""), ("sam/src", "kim/work"), ("sam/source", r#"kim/weekly "notes"\archive"#)] {
         let (from, to) = if from.is_empty() { (dir.to_string_lossy().into_owned(), dir.to_string_lossy().into_owned()) } else { (whole(from), whole(to)) };
         let source = crate::harness::claude_transcript(&dir.join("sam"), &from, REPORTED);
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
@@ -3810,7 +3842,7 @@ fn harness_fix10_an_import_moves_each_path_once_and_no_other() {
         let told = format!("In {to} see {0}/notes, {0}/src-old/notes and {1}.", whole("kim"), whole("samuel/notes"));
         vec![to, whole("kim/notes"), whole("kim/src-old/notes"), whole("samuel/notes"), told]
     };
-    assert_eq!(outcomes, [moved(dir.to_string_lossy().into_owned()), moved(whole("kim/work"))]);
+    assert_eq!(outcomes, [moved(dir.to_string_lossy().into_owned()), moved(whole("kim/work")), moved(whole(r#"kim/weekly "notes"\archive"#))]);
 }
 
 #[test]
@@ -4032,6 +4064,10 @@ fn harness_fix10_the_watch_reads_nothing_put_in_a_records_place() {
         let _stop = StopFixture(&eng);
         let (work, mut record) = codex_at_its_prompt(&eng, &dir);
         if case == "in the place of one its /new began" {
+            // Finish the resumed turn before /new. A different ID on
+            // that first turn would correctly stop here at ResumeMismatch.
+            tell(&record, &a_turn("resumed", "Initial answer."));
+            until("the resumed turn ends before /new", 30, &|| words_told(&eng) == ["Initial answer."]);
             record = rollout(&eng.store_of(&eng.db.get_agent("site", "b-1").unwrap().manifest).codex_sessions(), 23, REPORTED, serde_json::json!({"id":REPORTED,"cwd":work}));
         }
         // The same words, and a model its run never named.
@@ -4472,6 +4508,25 @@ fn refuse_to_forget_the_path(eng: &ArmadaEngine) {
 }
 
 #[test]
+fn a_codex_header_changed_in_place_does_not_authorize_later_turns() {
+    use std::os::unix::fs::FileExt as _;
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (work, record) = codex_at_its_prompt(&eng, &dir);
+    let header = serde_json::json!({"description":"x".repeat(2048), "type":"session_meta", "payload":{"id":RECORDED,"cwd":work}}).to_string();
+    std::fs::write(&record, format!("{header}\n")).unwrap();
+    looked_at(&eng);
+    tell(&record, &a_turn("first", "First answer."));
+    until("original conversation answered", 30, &|| words_told(&eng) == ["First answer."]);
+    let file = std::fs::OpenOptions::new().write(true).open(&record).unwrap();
+    file.write_all_at(REPORTED.as_bytes(), header.find(RECORDED).unwrap() as u64).unwrap();
+    looked_at(&eng);
+    tell(&record, &a_turn("second", "Another conversation."));
+    looked_at(&eng);
+    assert_eq!(words_told(&eng), ["First answer."]);
+}
+
+#[test]
 fn harness_fix12_the_watch_reads_no_turn_of_another_conversations_rollout() {
     let mut outcomes = Vec::new();
     for case in ["another conversation's in its place", "another folder's in its place", "another conversation's written over it", "a copy of its own", "its own, put back"] {
@@ -4859,6 +4914,31 @@ fn harness_fix12_choosing_the_conversation_recorded_names_its_rollout_as_it_is_n
 }
 
 #[test]
+fn a_handover_reports_the_model_from_the_transcript_it_copied() {
+    use std::io::Write;
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (work, sessions) = codex_agent(&eng, &dir);
+    let record = rollout(&sessions, 22, RECORDED, serde_json::json!({"id":RECORDED,"cwd":work}));
+    let model = |id| serde_json::json!({"type":"turn_context", "payload":{"model":id}});
+    writeln!(std::fs::OpenOptions::new().append(true).open(&record).unwrap(), "{}", model("kept-model")).unwrap();
+    current(&eng, RECORDED);
+    crate::engine::change_harness::AFTER_HANDOVER_COPY.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            let other = record.with_extension("other");
+            std::fs::write(&other, format!("{}\n", model("foreign-model"))).unwrap();
+            std::fs::rename(other, record).unwrap();
+        }));
+    });
+    let changed = change_to_claude(&eng);
+    assert!(changed.ok, "{changed:?}");
+    let items = eng.db.list_inbox("site", "b-1", false).unwrap();
+    let words = &items.iter().find(|item| item.kind == InboxKind::HarnessHandover).unwrap().body;
+    assert!(words.contains("kept-model") && !words.contains("foreign-model"), "{words}");
+    assert!(!words.contains("Read the transcript in full"), "{words}");
+}
+
+#[test]
 fn harness_fix12_a_handover_names_no_path_that_text_cannot_say() {
     use std::os::unix::ffi::OsStringExt;
     let mut outcomes = Vec::new();
@@ -4964,6 +5044,8 @@ fn handover_unsure_a_choice_waits_for_the_handover_unless_a_start_would_ask() {
     for chosen in [Some(&*first), None] {
         assert_eq!(choose(&eng, "b-1", chosen).error_code.as_deref(), Some("handover_waiting"));
     }
+    claude_record(&eng, &work, REPORTED);
+    assert_eq!(import(&eng, "b-1", &work).error_code.as_deref(), Some("handover_waiting"));
     assert_eq!(eng.db.get_agent("site", "b-1").unwrap().lineage, before);
 
     // A start goes afresh, asking nothing, where the conversation it named never began.
@@ -5017,6 +5099,23 @@ fn handover_unsure_a_choice_is_refused_once_a_late_report_settles_the_conversati
         assert_eq!(eng.db.get_agent("site", "b-1").unwrap().lineage, settled);
         assert_eq!(waiting_handover(&eng), Some(handover));
     }
+}
+
+#[test]
+fn a_handover_waiting_on_a_refused_codex_record_can_start_afresh() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (work, sessions) = codex_agent(&eng, &dir);
+    current(&eng, RECORDED);
+    rollout(&sessions, 22, RECORDED, serde_json::json!({"id":RECORDED,"cwd":work}));
+    let handover = queue_handover(&eng, "site", "b-1");
+    assert_eq!(choose(&eng, "b-1", None).error_code.as_deref(), Some("handover_waiting"));
+    rollout(&sessions, 22, RECORDED, serde_json::json!({"id":REPORTED,"cwd":work}));
+    assert_eq!(start(&eng, "b-1").error_code.as_deref(), Some("not_its_conversation"));
+    let fresh = choose(&eng, "b-1", None);
+    assert!(fresh.ok, "{fresh:?}");
+    assert_eq!(waiting_handover(&eng), Some(handover));
+    assert!(eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id.is_none());
 }
 
 #[test]
@@ -5146,8 +5245,23 @@ fn handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing() {
     // Cut off before its first turn: Claude Code wrote only what it was begun from.
     let (cleared, begun) = (records.join(format!("{REPORTED}.jsonl")), format!("{}\n", serde_json::json!({"type":"derived-from","sessions":[{"id":RECORDED,"via":"clear"}]})));
     std::fs::write(&cleared, &begun).unwrap();
+    let personal = eng.home_dir.join(".claude/projects").join(crate::harness::claude_project_key(&work));
+    std::fs::create_dir_all(&personal).unwrap();
+    std::fs::write(personal.join("personal.jsonl"), &begun).unwrap();
+    let listed = || {
+        let reply = ask_of(Request::SessionList { tree_id: "t".into(), handle: "kim".into() });
+        let Some(ResponseData::Conversations(rows)) = reply.data else { panic!("{reply:?}") };
+        rows.into_iter().map(|row| row.id).collect::<Vec<_>>()
+    };
+    // Until the account worker verifies its generation, no folder
+    // can supply additional sessions.
+    assert_eq!(listed(), [RECORDED]);
     let asked = start();
     assert_eq!(asked.error_code.as_deref(), Some("conversation_to_choose"), "{asked:?}");
+    let sibling = records.join("another-managed.jsonl");
+    std::fs::write(&sibling, &begun).unwrap();
+    assert_eq!(listed(), [RECORDED, REPORTED, "another-managed"]);
+    std::fs::remove_file(sibling).unwrap();
 
     let before = lineage();
     let refused = choose(Some(REPORTED));

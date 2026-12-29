@@ -65,7 +65,7 @@ use olo_armada_proto::{
 use serde_json::{Value, json};
 
 use super::{ArmadaEngine, RunWork, process_below};
-use crate::conversations::{HeldConversation, MANAGED_UNVERIFIED, Owner, RecordFile, Store, claude_derived_from, claude_forked_from, head_objects, managed_record, path_kept};
+use crate::conversations::{HeldConversation, MANAGED_UNVERIFIED, Owner, RecordFile, Store, claude_derived_from, claude_forked_from, head_objects_of, managed_record, path_kept};
 use crate::db::{DbError, StoredAgent};
 use crate::harness::claude_project_key;
 
@@ -335,6 +335,10 @@ fn another_agents(id: &str, other: &str) -> (String, String) {
     ("not_its_conversation".into(), format!("{id} is {other}'s conversation now: two harnesses in one conversation write over each other"))
 }
 
+fn handover_first() -> Refusal {
+    ("handover_waiting".into(), "Start the agent and let it receive its handover before choosing a conversation.".into())
+}
+
 /// Whether the conversation `stored` names never began: the daemon named it as it started the
 /// agent last, and its harness has no record of it in `store`. A start begins afresh instead.
 pub(super) fn never_began(stored: &StoredAgent, store: &Store) -> bool {
@@ -430,12 +434,12 @@ fn ids_of<'a>(held: &[&'a HeldConversation]) -> Vec<&'a str> {
 
 /// The first words a person gave in a conversation, by its harness's record, one line, cut
 /// short: read at its head alone.
-fn first_words(cli: CliKind, record: &Path) -> Option<String> {
+fn first_words(cli: CliKind, record: std::fs::File) -> Option<String> {
     let skipped = |t: &str| {
         let t = t.trim_start();
         t.is_empty() || t.starts_with('<') || t.starts_with("Caveat:") || t.starts_with("# AGENTS.md")
     };
-    let text = head_objects(record, 64, 256 << 10).into_iter().find_map(|v| {
+    let text = head_objects_of(Some(record), 64, 256 << 10).find_map(|v| {
         let text = match cli {
             CliKind::Claude => {
                 if v.get("type").and_then(Value::as_str) != Some("user") || v.get("isMeta").and_then(Value::as_bool) == Some(true) {
@@ -1456,13 +1460,12 @@ impl ArmadaEngine {
         if let Some(sess) = self.ptys.get(tree_id, handle).filter(|s| s.is_alive()) {
             return Err(("running".into(), format!("`{handle}` is running (pid {}): stop it first to choose its conversation", sess.pid)));
         }
-        let handover_first = || ("handover_waiting".to_owned(), "Start the agent and let it receive its handover before choosing a conversation.".to_owned());
         let handover_waits = self.db.handover_pending(tree_id, handle).map_err(dbe)?;
         let stands_in = |agent: &StoredAgent| (agent.lineage.conversation_id.clone(), agent.lineage.conversation_since_ms);
-        // Why a start would ask for a choice though the record isn't marked unsure, each with
-        // the conversation the record named then: a report of the last run can't be checked, or
-        // the harness's records show a `/clear` the daemon didn't hear.
-        let (mut unread, mut unheard) = (None, None);
+        // A start can require a choice before the record is marked
+        // unsure. Save which conversation blocked it, then check the
+        // same one still stands when saving the choice.
+        let (mut unread, mut blocked) = (None, None);
         if handover_waits {
             let before = stands_in(&stored);
             // (What can be settled now is, as a start settles it. A report whose sender is
@@ -1478,12 +1481,25 @@ impl ArmadaEngine {
             stored = self.db.get_agent(tree_id, handle).map_err(dbe)?;
         }
         let store = self.store_of(&stored.manifest);
-        if handover_waits && !never_began(&stored, &store) && self.missed_clear(&stored).is_some() {
-            unheard = Some(stands_in(&stored));
+        // An unread report can settle while we wait. A refusal to
+        // verify the conversation it just saved is a new decision.
+        if handover_waits && unread.is_none() && !never_began(&stored, &store) {
+            let cwd = &stored.manifest.cwd;
+            let recorded = stored.lineage.conversation_id.as_deref().or(stored.manifest.conversation_id.as_deref());
+            let refused = recorded.is_some_and(|id| {
+                if self.managed_launch(cli) {
+                    !managed_record(cli, &store, cwd, id)
+                } else {
+                    matches!(cli, CliKind::Codex | CliKind::Antigravity) && matches!(crate::conversations::owner(cli, &store, cwd, id), Owner::Unknown { refused: true, .. })
+                }
+            });
+            if refused || self.missed_clear(&stored).is_some() {
+                blocked = Some(stands_in(&stored));
+            }
         }
         let would_ask = |now: &StoredAgent| {
             let stands = stands_in(now);
-            now.lineage.unsure.is_some() || unheard.as_ref() == Some(&stands) || unread.as_ref().is_some_and(|(stuck, before)| *before == stands && self.stuck_still(&held.key, stuck))
+            now.lineage.unsure.is_some() || blocked.as_ref() == Some(&stands) || unread.as_ref().is_some_and(|(stuck, before)| *before == stands && self.stuck_still(&held.key, stuck))
         };
         if handover_waits && !would_ask(&stored) {
             return Err(handover_first());
@@ -1652,7 +1668,25 @@ impl ArmadaEngine {
                     .map(PathBuf::from)
                     .or_else(|| (owner == cli).then(|| crate::harness::probe_conversation(owner, &store, cwd, id).transcript_path).flatten())
             };
-            let meta = path.as_deref().and_then(|p| std::fs::symlink_metadata(p).ok()).filter(|m| m.is_file());
+            // A previous session may have worked elsewhere. Its saved
+            // path can now name another session, so verify the ID on
+            // the file whose first words we are about to show.
+            let opened = path.as_deref().and_then(|p| crate::conversations::open_record(p).ok().flatten());
+            let (path, opened) = if owner == CliKind::Codex {
+                use std::io::Seek as _;
+                let checked = opened.and_then(|mut file| {
+                    let folder = crate::conversations::codex_file_says(&file, id).ok()?.ok()?;
+                    if (current || reported) && !crate::conversations::same_folder(&folder, Path::new(cwd)) {
+                        return None;
+                    }
+                    file.rewind().ok()?;
+                    Some(file)
+                });
+                (path.filter(|_| checked.is_some()), checked)
+            } else {
+                (path, opened)
+            };
+            let meta = opened.as_ref().and_then(|file| file.metadata().ok());
             let derived = path.as_deref().filter(|_| owner == cli && cli == CliKind::Claude && meta.is_some()).and_then(claude_derived_from);
             ConversationInfo {
                 id: id.to_owned(),
@@ -1665,7 +1699,7 @@ impl ArmadaEngine {
                 left_at_ms: left.map(|l| l.at_ms),
                 derived_from: derived.as_ref().map(|d| d.0.clone()),
                 derived_via: derived.map(|d| d.1),
-                first_words: path.as_deref().filter(|_| meta.is_some()).and_then(|p| first_words(owner, p)),
+                first_words: opened.and_then(|file| first_words(owner, file)),
                 last_written_ms: meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64),
                 bytes: meta.as_ref().map_or(0, std::fs::Metadata::len),
                 there: meta.is_some(),
@@ -1688,7 +1722,7 @@ impl ArmadaEngine {
         }
         if cli == CliKind::Claude {
             let known: Vec<String> = out.iter().filter(|i| i.cli == Some(cli)).map(|i| i.id.clone()).collect();
-            let project = store.home.join(".claude/projects").join(claude_project_key(cwd));
+            let project = store.claude_projects().join(claude_project_key(cwd));
             for (id, _, _) in begun_from(&project, &known, None) {
                 if !out.iter().any(|i| i.id == id && i.cli == Some(cli)) {
                     out.push(info(&id, false, false, None));
@@ -1737,6 +1771,9 @@ impl ArmadaEngine {
         {
             return Err(("import_failed".into(), format!("`{handle}` is a {} agent: a {} conversation isn't its", ag.manifest.cli.as_str(), cli.as_str())));
         }
+        if existing.is_some() && self.db.handover_pending(tree_id, handle).map_err(dbe)? {
+            return Err(handover_first());
+        }
         let mut target_manifest = existing.as_ref().map(|a| a.manifest.clone()).unwrap_or_else(|| AgentManifest::minimal(tree_id, handle, cli, &target_cwd));
         target_manifest.cwd.clone_from(&target_cwd);
         let target = self.store_of(&target_manifest);
@@ -1754,7 +1791,12 @@ impl ArmadaEngine {
                 hook();
             }
         });
-        let imported = crate::harness::import_session(cli, Path::new(source_home), &target, conversation_id, source_cwd, &target_cwd).map_err(|e| ("import_failed".into(), e))?;
+        use super::handover_copy::TranscriptStamp;
+        let mut copies = Vec::new();
+        let imported = crate::harness::import_tracked(cli, Path::new(source_home), &target, conversation_id, source_cwd, &target_cwd, |path, file| {
+            copies.push((path.to_owned(), TranscriptStamp::of(&file)));
+        })
+        .map_err(|e| ("import_failed".into(), e))?;
         let chosen = |manifest: &mut AgentManifest, lineage: &mut SessionLineage| {
             let at = now_ms().max(lineage.conversation_since_ms.unwrap_or_default().saturating_add(1));
             manifest.conversation_id = Some(conversation_id.to_owned());
@@ -1790,10 +1832,23 @@ impl ArmadaEngine {
             chosen(&mut target_manifest, &mut lineage);
             self.db.insert_agent_as(&target_manifest, lineage)
         };
-        let now = now.map_err(|e| match e {
-            DbError::Exists(_) => ("exists".to_owned(), format!("`{handle}` was made while the conversation was being copied, so nothing was imported into it")),
-            e => dbe(e),
-        })?;
+        let now = match now {
+            Ok(agent) => agent,
+            Err(e) => {
+                // Keep the claim on this conversation while removing
+                // untouched copies. Other conversations can start.
+                drop(starts);
+                for (path, stamp) in copies {
+                    if std::fs::symlink_metadata(&path).is_ok_and(|file| file.is_file() && TranscriptStamp::of(&file) == stamp) {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+                return Err(match e {
+                    DbError::Exists(_) => ("exists".to_owned(), format!("`{handle}` was made while the conversation was being copied, so nothing was imported into it")),
+                    e => dbe(e),
+                });
+            }
+        };
         self.wait_over(&held);
         self.heard_over(&held.key);
         let _ = self.db.record_audit(

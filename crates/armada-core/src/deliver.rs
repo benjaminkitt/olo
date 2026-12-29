@@ -748,12 +748,13 @@ impl Typed {
         (!self.taken && !self.fixed && !self.is_submitted()).then(|| self.ids.clone())
     }
 
-    pub(super) fn adopt(draft: CodexSubmission, human_input: u64, by_clock: Instant) -> Self {
+    pub(super) fn adopt(draft: CodexSubmission, sess: &olo_armada_pty::PtySession, by_clock: Instant) -> Self {
         let CodexSubmission::Draft { ids, field, input, supervised, rules } = draft else { unreachable!() };
         Self {
             submit: Submit::Adopted { field, input },
+            pty_id: sess.pty_id.clone(),
             supervised,
-            human_input,
+            human_input: sess.human_input(),
             at: Instant::now(),
             by_clock,
             ids,
@@ -771,6 +772,7 @@ impl Typed {
 /// What the typed road typed and waits to see taken.
 #[derive(Clone, Debug)]
 pub struct Typed {
+    pty_id: String,
     submit: Submit,
     /// At a quota stop every key for a supervisor needs the quota prompt check.
     supervised: bool,
@@ -1571,6 +1573,9 @@ impl ArmadaEngine {
         // (What it was typed for, where it was typed at an agent out of quota: that, whatever
         // its state is now.)
         let only = self.with_run(&key, |m| {
+            if let Some(only) = m.late_quota.take() {
+                return Some(only);
+            }
             m.typed.as_mut().filter(|t| t.fixed).and_then(|t| {
                 t.taken = true;
                 t.only.clone()
@@ -2041,6 +2046,7 @@ impl ArmadaEngine {
         };
         let supervised = !command && !supervisors.is_empty();
         let typed = Typed {
+            pty_id: sess.pty_id.clone(),
             at: Instant::now(),
             by_clock: self.clock_at(),
             human_input,
@@ -2191,6 +2197,7 @@ impl ArmadaEngine {
         let Some(brief) = self.take_brief(&key, &sess.pty_id) else { return false };
         let (text, rules) = self.with_rules_due(&key, stored, olo_armada_proto::quote_daemon_lines(&brief).into_owned());
         let typed = Typed {
+            pty_id: sess.pty_id.clone(),
             at: Instant::now(),
             by_clock: self.clock_at(),
             human_input,
@@ -2217,6 +2224,30 @@ impl ArmadaEngine {
         owned
     }
 
+    /// A handover is delivered alone. If the terminal ends with it
+    /// still in the composer, the next run must be able to claim it.
+    pub(super) fn return_stopped_handover(&self, key: &(String, String), sess: &olo_armada_pty::PtySession) {
+        let send = {
+            let runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(marks) = runs.get(key).filter(|m| m.typed.as_ref().is_some_and(|t| t.pty_id == sess.pty_id)) else { return };
+            marks.codex_send.clone()
+        };
+        // Let an in-flight Return finish before deciding this is a draft.
+        let _writer = send.lock().unwrap_or_else(|e| e.into_inner());
+        let id = {
+            let runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(typed) = runs.get(key).and_then(|m| m.typed.as_ref()) else { return };
+            if typed.pty_id != sess.pty_id || typed.human_input != sess.human_input() || !matches!(typed.submit, Submit::Drafted | Submit::Adopted { .. }) {
+                return;
+            }
+            let [id] = typed.ids.as_slice() else { return };
+            id.clone()
+        };
+        if let Err(why) = self.db.return_stopped_handover(&key.0, &key.1, &id) {
+            tracing::warn!(%why, "could not return an unsubmitted handover to the inbox");
+        }
+    }
+
     /// What the typed road typed, looked at again on `screen`: taken (its prompt hook's
     /// word, for the fixed line; for the message itself, work or a fresh refusal, or its field
     /// empty again on a screen drawn since what was typed reached it (`drawn_since`,
@@ -2241,8 +2272,7 @@ impl ArmadaEngine {
             self.with_run(&key, |m| {
                 let mine = m.typed.as_ref().is_some_and(|t| t.at == typed.at && t.submit == typed.submit);
                 if mine {
-                    m.typed = None;
-                    m.hook_silent |= silent;
+                    m.retire_typed(silent);
                 }
                 mine
             })
@@ -2339,8 +2369,7 @@ impl ArmadaEngine {
                 if refused {
                     t.submit = typed.submit;
                 } else if clear {
-                    m.hook_silent |= !t.taken;
-                    m.typed = None;
+                    m.retire_typed(true);
                 } else {
                     t.text.clone_from(&typed.text);
                     t.submit = Submit::Submitted;

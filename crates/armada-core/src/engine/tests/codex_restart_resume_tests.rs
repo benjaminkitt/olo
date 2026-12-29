@@ -388,7 +388,8 @@ fn starting_codex_with_pending_return_gets_continuation_and_unsent_draft_is_put_
             supervised: false,
             rules: false,
         };
-        let adopted = deliver::Typed::adopt(draft, 0, rig.eng.clock_at());
+        let session = rig.eng.ptys.get("site", "coder").unwrap();
+        let adopted = deliver::Typed::adopt(draft, &session, rig.eng.clock_at());
         rig.eng.with_run(&("site".into(), "coder".into()), |m| m.typed = Some(adopted));
         assert!(rig.eng.with_run(&("site".into(), "coder".into()), |m| m.typed.is_some()));
 

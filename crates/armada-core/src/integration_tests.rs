@@ -277,6 +277,25 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
     }
 
     #[test]
+    fn agent_paths_skip_a_codex_home_stripped_from_the_run() {
+        let (eng, dir) = test_engine_in(utf8_dir());
+        let mut manifest = AgentManifest::minimal("t", "writer", CliKind::Codex, dir.to_str().unwrap());
+        manifest.env.insert("CODEX_HOME".into(), "other".into());
+        manifest.env_strip.push("CODEX_HOME".into());
+        eng.db.upsert_agent(&manifest).unwrap();
+        for (home, expected) in [(dir.join("other"), false), (eng.home_dir.join(".codex"), true)] {
+            let id = new_id();
+            let record = serde_json::json!({"type":"session_meta", "payload":{"id":id, "cwd":manifest.cwd}});
+            let day = home.join("sessions/2026/12/23");
+            fs::create_dir_all(&day).unwrap();
+            fs::write(day.join(format!("rollout-2026-12-23T08-00-00-{id}.jsonl")), format!("{record}\n")).unwrap();
+            let choose = Request::SessionUse { tree_id: "t".into(), handle: "writer".into(), conversation_id: Some(id), conversation_cli: Some(CliKind::Codex) };
+            let answer = ask(&eng, &CallerContext::operator(), choose);
+            assert_eq!(answer.ok, expected, "{home:?}: {:?}", answer.error);
+        }
+    }
+
+    #[test]
     fn agent_paths_find_pi_sessions_only_in_the_folder_pi_uses() {
         let (eng, dir) = test_engine_in(utf8_dir());
         let mut manifest = AgentManifest::minimal("t", "writer", CliKind::Pi, dir.to_str().unwrap());
@@ -302,7 +321,8 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         let id = new_id();
         let file = format!("2026-12-23_{id}.jsonl");
         let record = serde_json::json!({"type":"session", "id":id, "cwd":manifest.cwd});
-        fs::write(records.join(&file), format!("{record}\n")).unwrap();
+        let longer = format!("2026-12-23_{id}0.jsonl");
+        let other = serde_json::json!({"type":"session", "id":new_id(), "cwd":manifest.cwd});
         let import = Request::SessionImport {
             tree_id: "t".into(),
             handle: "writer".into(),
@@ -312,6 +332,13 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
             source_cwd: manifest.cwd,
             target_cwd: None,
         };
+        for (name, header) in [(&longer, &record), (&file, &other)] {
+            fs::write(records.join(name), format!("{header}\n")).unwrap();
+            let answer = ask(&eng, &CallerContext::operator(), import.clone());
+            assert_eq!(answer.error_code.as_deref(), Some("import_failed"), "accepted {name} with header {header}");
+            fs::remove_file(records.join(name)).unwrap();
+        }
+        fs::write(records.join(&file), format!("{record}\n")).unwrap();
         let answer = ask(&eng, &CallerContext::operator(), import);
         assert!(answer.ok, "{:?}", answer.error);
         assert!(dir.join("selected/sessions").join(file).is_file());

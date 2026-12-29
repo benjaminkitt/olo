@@ -2430,19 +2430,19 @@ impl Db {
     /// The tree's agents as a list of what happened needs them: each one's handle, its lead,
     /// its role, its state, what it waits for, its last words; never its whole record.
     pub fn agents_now(&self, tree_id: &str) -> Result<Vec<AgentNow>, DbError> {
-        type Raw = (String, String, Option<String>, Option<String>, String, String, Option<String>, Option<i64>);
+        type Raw = (String, String, Option<String>, Option<String>, String, String, Option<String>, Option<i64>, Option<String>);
         let raw: Vec<Raw> = {
             let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             let mut stmt = c.prepare_cached(
                 "SELECT agent_id, handle, json_extract(manifest_json, '$.parent_handle'), json_extract(manifest_json, '$.role'), state_json, wait_state_json, last_message,
-                        json_extract(lineage_json, '$.unsure.at_ms')
+                        json_extract(lineage_json, '$.unsure.at_ms'), json_extract(lineage_json, '$.unsure.reported')
                  FROM agents WHERE tree_id = ?1 AND pruned = 0",
             )?;
-            stmt.query_map(params![tree_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?.collect::<Result<Vec<_>, _>>()?
+            stmt.query_map(params![tree_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)))?.collect::<Result<Vec<_>, _>>()?
         };
         Ok(raw
             .into_iter()
-            .map(|(agent_id, handle, parent, role, state, wait, last_message, unsure_at_ms)| AgentNow {
+            .map(|(agent_id, handle, parent, role, state, wait, last_message, unsure_at_ms, unsure_reported)| AgentNow {
                 agent_id,
                 handle,
                 parent,
@@ -2451,6 +2451,7 @@ impl Db {
                 wait_state: serde_json::from_str(&wait).unwrap_or_default(),
                 last_message,
                 unsure_at_ms,
+                unsure_reported,
             })
             .collect())
     }
@@ -3144,6 +3145,19 @@ impl Db {
     pub(super) fn handover_pending(&self, tree: &str, handle: &str) -> Result<bool, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         Ok(c.prepare_cached("SELECT 1 FROM inbox WHERE tree_id = ?1 AND agent_handle = ?2 AND kind = 'harness_handover' AND (delivered_at IS NULL OR handing = 1)")?.exists(params![tree, handle])?)
+    }
+
+    pub(super) fn return_stopped_handover(&self, tree: &str, handle: &str, id: &str) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if c.execute(
+            "UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0
+             WHERE tree_id = ?1 AND agent_handle = ?2 AND id = ?3 AND via = ?4 AND kind = 'harness_handover' AND handing = 1",
+            params![tree, handle, id, DeliveryRoad::Typed.as_str()],
+        )? != 0
+        {
+            self.bump_inbox_gen();
+        }
+        Ok(())
     }
 
     /// Record a road that passed over the queue without marking any message as given.
@@ -5329,6 +5343,7 @@ pub struct AgentNow {
     pub last_message: Option<String>,
     /// When its conversation was marked unsure, while it is (ARMADA-HOST-20).
     pub unsure_at_ms: Option<i64>,
+    pub unsure_reported: Option<String>,
 }
 
 fn init_tables(c: &Connection) -> Result<(), rusqlite::Error> {

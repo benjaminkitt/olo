@@ -7,7 +7,7 @@ use olo_armada_proto::{AgentState, CallerContext, CliKind, ConversationChange, I
 use serde_json::json;
 
 use super::{ArmadaEngine, RunHeld, RunWork, persons_terminal, settle_model};
-use crate::conversations::path_kept;
+use crate::conversations::{RecordFile, path_kept};
 use crate::db::StoredAgent;
 
 type Refusal = (String, String);
@@ -15,6 +15,7 @@ type Refusal = (String, String);
 #[cfg(test)]
 thread_local! {
     pub(super) static AFTER_HANDOVER_PATHS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_HANDOVER_COPY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 
 fn refused(code: &str, why: impl Into<String>) -> Refusal {
@@ -329,21 +330,24 @@ impl ArmadaEngine {
         let path_for = |id: &str| paths_by_id.get(id).cloned();
         let (record, stamp) = match cross {
             Some((_, Some(id))) => {
-                let (path, stamp) = Self::readable_transcript(&old, id, path_for(id)).map_err(stopped)?;
-                (Some((id.to_owned(), path)), Some(stamp))
+                let (source, stamp) = Self::readable_transcript(&old, id, path_for(id)).map_err(stopped)?;
+                (Some((id.to_owned(), source)), Some(stamp))
             }
             Some((_, None)) => (None, None),
             None => match self.handover_source(&old).map_err(stopped)? {
                 Some((id, path)) => {
-                    let (path, stamp) = Self::readable_transcript(&old, &id, Some(path)).map_err(stopped)?;
-                    (Some((id, path)), Some(stamp))
+                    let (source, stamp) = Self::readable_transcript(&old, &id, Some(path)).map_err(stopped)?;
+                    (Some((id, source)), Some(stamp))
                 }
                 None => (None, None),
             },
         };
+        // Read the model from the file we checked. The copy checks the
+        // stamp again before and after reading its contents.
+        let model = record.as_ref().and_then(|(_, source)| crate::harness::reported_model(cli, source));
         let copy = record
             .as_ref()
-            .map(|(_, path)| super::files::write_handover_copy(self, &old.agent_id, old.manifest.cli, path, stamp))
+            .map(|(_, source)| super::files::write_handover_copy(self, &old.agent_id, old.manifest.cli, &source.path, stamp))
             .transpose()
             .map_err(|e| stopped(refused("handover_copy", format!("Couldn’t write the readable transcript: {e}."))))?;
         // Older lineages often have only an ID. Recover their exact paths while
@@ -364,7 +368,15 @@ impl ArmadaEngine {
         for (left, path) in old.lineage.left.iter_mut().zip(&paths) {
             left.transcript_path.clone_from(path);
         }
-        let body = handover_words(&old, at, record.as_ref().map(|(_, path)| path), copy.as_ref(), cross.map(|(offered, _)| offered));
+        #[cfg(test)]
+        if let Some(hook) = AFTER_HANDOVER_COPY.with(|hook| hook.borrow_mut().take()) {
+            hook();
+        }
+        let native = record.as_ref().and_then(|(_, source)| {
+            let metadata = std::fs::symlink_metadata(&source.path).ok()?;
+            (Some(super::handover_copy::TranscriptStamp::of(&metadata)) == stamp).then_some(&source.path)
+        });
+        let body = handover_words(&old, at, native, model, copy.as_ref(), cross.map(|(offered, _)| offered));
         let mut lineage = old.lineage.clone();
         for left in &mut lineage.left {
             left.cli.get_or_insert(cli);
@@ -384,8 +396,8 @@ impl ArmadaEngine {
                 .chain(old.lineage.unsure.as_ref().and_then(|unsure| unsure.reported.as_deref()).map(|id| (id, false)));
             for (id, was_readable) in candidates {
                 if let Some(left) = lineage.left.iter_mut().find(|left| left.id == id && left.cli == Some(cli)) {
-                    let verified = record.as_ref().filter(|(selected, _)| selected == id).map(|(_, path)| path.clone());
-                    if let Ok(path) = verified.map_or_else(|| Self::readable_transcript(&old, id, path_for(id)).map(|(path, _)| path), Ok) {
+                    let verified = record.as_ref().filter(|(selected, _)| selected == id).map(|(_, source)| source.path.clone());
+                    if let Ok(path) = verified.map_or_else(|| Self::readable_transcript(&old, id, path_for(id)).map(|(source, _)| source.path), Ok) {
                         left.transcript_path = path_kept(&path);
                     }
                     continue;
@@ -400,13 +412,14 @@ impl ArmadaEngine {
             }
         } else {
             lineage.conversation_id = record.as_ref().map(|(id, _)| id.clone());
-            lineage.transcript_path = record.as_ref().and_then(|(_, path)| path_kept(path));
+            lineage.transcript_path = native.and_then(|path| path_kept(path));
             lineage.begin_afresh(change, at, cli);
         }
         if let (Some((id, _)), Some((path, _))) = (&record, &copy)
             && let Some(left) = lineage.left.iter_mut().find(|left| left.id == *id && left.cli == Some(cli))
         {
             left.plain_copy = Some(path.to_string_lossy().into_owned());
+            left.transcript_path = native.and_then(|path| path_kept(path));
         }
         // Complete the lineage change in the same order as follow notices and explicit choices.
         let starts = self.lock_conversation_starts();
@@ -454,7 +467,7 @@ impl ArmadaEngine {
         }
     }
 
-    fn readable_transcript(old: &StoredAgent, id: &str, path: Option<PathBuf>) -> Result<(PathBuf, super::handover_copy::TranscriptStamp), Refusal> {
+    fn readable_transcript(old: &StoredAgent, id: &str, path: Option<PathBuf>) -> Result<(RecordFile, super::handover_copy::TranscriptStamp), Refusal> {
         use std::os::unix::fs::OpenOptionsExt as _;
         let unavailable = || refused("handover_transcript", "A readable transcript for this conversation is unavailable.");
         let path = path.ok_or_else(unavailable)?;
@@ -472,7 +485,7 @@ impl ArmadaEngine {
         if !readable || super::handover_copy::TranscriptStamp::of(&file.metadata().map_err(|_| unavailable())?) != stamp {
             return Err(unavailable());
         }
-        Ok((path, stamp))
+        Ok((RecordFile::opened(path, file), stamp))
     }
 
     pub(super) fn handover_source(&self, old: &StoredAgent) -> Result<Option<(String, PathBuf)>, Refusal> {
@@ -585,28 +598,26 @@ fn restart_continuation_words(target: &HarnessSettings) -> String {
     format!("Armada restarted this Codex session with {model} ({effort}) while a turn was in progress. Review the interrupted turn above and continue your work.")
 }
 
-fn handover_words(old: &StoredAgent, at: i64, native: Option<&PathBuf>, copy: Option<&(PathBuf, u64)>, cross: Option<&HandoverPreview>) -> String {
+fn handover_words(old: &StoredAgent, at: i64, native: Option<&PathBuf>, model: Option<String>, copy: Option<&(PathBuf, u64)>, cross: Option<&HandoverPreview>) -> String {
     use std::fmt::Write as _;
 
     let manifest = &old.manifest;
     let handle = &manifest.handle;
     let cli = manifest.cli.display_name();
-    let model = native
-        .and_then(|path| crate::conversations::RecordFile::recorded(manifest.cli, path.clone()).ok().flatten())
-        .and_then(|record| crate::harness::reported_model(manifest.cli, &record))
+    let model = model
         .or_else(|| old.lineage.started_with.as_ref().and_then(|start| start.reported_model.clone()))
         .map(|model| format!(" ({model})"))
         .unwrap_or_else(|| manifest.model.as_deref().map(|model| format!(" (entry model {model})")).unwrap_or_default());
     let time = jiff::Timestamp::from_millisecond(at).map(|ts| ts.strftime("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_else(|_| at.to_string());
     let mut text = format!("You are taking over as {handle} from its {cli} run{model}, which ended by {time}.\n");
-    if let (Some(native), Some((copy, bytes))) = (native, copy) {
+    if let Some((copy, bytes)) = copy {
         // (Where text can't say its path, the nearest that can may name another file.)
-        let named = path_kept(native);
+        let named = native.and_then(|path| path_kept(path));
         if let Some(native) = &named {
             let _ = writeln!(text, "Native transcript ({bytes} bytes): {native}");
         }
         let _ = writeln!(text, "Plain-text copy: {}", copy.display());
-        if named.is_none() {
+        if native.is_some() && named.is_none() {
             text.push_str("The native transcript’s path isn’t valid text, so it can’t be given here.\n");
         }
         let which = if named.is_some() { "transcript" } else { "plain-text copy" };

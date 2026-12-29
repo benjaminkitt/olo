@@ -25,6 +25,7 @@ use olo_sync::Mutex;
 mod account_admission;
 #[path = "account_holds.rs"]
 mod account_holds;
+mod monitor;
 #[path = "status.rs"]
 pub mod status;
 #[path = "account_login.rs"]
@@ -1382,6 +1383,9 @@ struct RunMarks {
     /// A fixed line typed and its prompt hook said nothing of it: none is typed again until
     /// a hook of this run answers.
     hook_silent: bool,
+    /// A prompt hook can arrive after Claude's field was cleared and
+    /// its screen says Working. Keep the quota prompt's selection for it.
+    late_quota: Option<Vec<String>>,
     /// Its turn ended at its account's rate limit, by Claude Code's own word
     /// (`StopFailure`, `rate_limit`), while its screen still read working: a person's own
     /// messages alone are handed over by its hooks, till the first look that reads it
@@ -1469,6 +1473,18 @@ struct RunMarks {
 }
 
 impl RunMarks {
+    fn retire_typed(&mut self, silent: bool) {
+        if let Some(typed) = self.typed.take()
+            && silent
+            && !typed.taken
+        {
+            self.hook_silent = true;
+            if let Some(only) = typed.only {
+                self.late_quota.get_or_insert(only);
+            }
+        }
+    }
+
     /// A run just started.
     fn new() -> Self {
         RunMarks {
@@ -1497,6 +1513,7 @@ impl RunMarks {
             prompt: PromptProgress::default(),
             claude_prompt: None,
             hook_silent: false,
+            late_quota: None,
             limit_met: false,
             agy_error_id: None,
             draft_kept: None,
@@ -2783,7 +2800,7 @@ impl ArmadaEngine {
                     deliver::CodexSubmission::Confirm(_) => (),
                     draft @ deliver::CodexSubmission::Draft { .. } => {
                         if items.len() == draft.ids().len() {
-                            let typed = deliver::Typed::adopt(draft, session.human_input(), self.clock_at());
+                            let typed = deliver::Typed::adopt(draft, &session, self.clock_at());
                             self.with_run(&key, |m| m.typed = Some(typed));
                         }
                         continue;
@@ -3250,40 +3267,6 @@ impl ArmadaEngine {
             if let Some(engine) = weak.upgrade() {
                 let _ = engine.monitor_thread.set(std::thread::current());
             }
-            let mut last_reraise: HashMap<(String, String), Instant> = HashMap::new();
-            // (Since when each agent has stood idle with work left, by the engine's clock: Keep
-            // It Going's quiet.)
-            let mut idle_since: HashMap<(String, String), i64> = HashMap::new();
-            let mut compaction_latched: HashSet<String> = HashSet::new();
-            let mut stale_inbox_alerted: HashSet<String> = HashSet::new();
-            let mut broadcast_state = MonitorBroadcastState::default();
-            // Track agents whose screen turned Idle while the transcript's latest text was still
-            // a mid-turn `tool_use` progress message, so once the `end_turn` final line flushes
-            // we update `last_message` and emit an updated `AgentIdle` event even if screen stays Idle.
-            let mut awaiting_final_turn: HashMap<String, (TurnWait, Option<String>, u64)> = HashMap::new();
-            // Keep the submission count at a saved prompt or the screen
-            // that acknowledged Pause before its step could be saved.
-            let mut last_prompt: HashMap<String, PreviousTurn> = HashMap::new();
-            // (A turn's end seen on the screen before its last words were in its transcript:
-            // its state saved, its event held until they are, `TURN_WORDS_WAIT` at most.)
-            let mut held_turn_end: HashMap<String, TurnWait> = HashMap::new();
-            let mut earlier_turn: HashMap<String, EarlierTurn> = HashMap::new();
-            let mut unsent_idle: HashMap<String, ClaudeIdle> = HashMap::new();
-            // (An agent's end whose save the database refused, by agent: its run's terminal,
-            // said once a run.)
-            let mut end_unsaved: HashMap<(String, String), String> = HashMap::new();
-            // (A box first seen, by its screen key, while its hook's word may still be on
-            // its way.)
-            // (Each agent's box standing: its screen's key, when that was first seen, and the
-            // hook's request it was found to show, under this key or one before it.)
-            let mut box_first_seen: HashMap<(String, String), (String, Instant, Option<u64>)> = HashMap::new();
-            // (The box an allow rule last left for a person, by agent: said once a box.)
-            let mut rule_left: HashMap<(String, String), String> = HashMap::new();
-            // (A standing box read blank since: see `BOX_KEPT_BLANK`.)
-            let mut box_blank_since: HashMap<(String, String), Instant> = HashMap::new();
-            // (The words of a limit's line whose reset has passed, by agent, while it stands
-            // over its prompt: read idle still at the looks after. See below.)
-            let mut limit_passed: HashMap<(String, String), String> = HashMap::new();
             fn file_stat_sig(path: &std::path::Path) -> Option<(u64, u64, u64, u128)> {
                 use std::os::unix::fs::MetadataExt as _;
                 let m = std::fs::metadata(path).ok()?;
@@ -3311,59 +3294,88 @@ impl ArmadaEngine {
                 keep_going: bool,
                 last_full_look: Instant,
             }
-            let mut watch_memo: HashMap<(String, String), WatchMemo> = HashMap::new();
-            let mut seen_live_ptys: HashSet<String> = HashSet::new();
-            let mut last_proc_sample: Option<Instant> = None;
+            #[derive(Default)]
+            struct State {
+                owner: std::sync::Weak<ArmadaEngine>,
+                last_reraise: HashMap<(String, String), Instant>,
+                // (Since when each agent has stood idle with work left, by the engine's clock: Keep
+                // It Going's quiet.)
+                idle_since: HashMap<(String, String), i64>,
+                compaction_latched: HashSet<String>,
+                stale_inbox_alerted: HashSet<String>,
+                broadcast_state: MonitorBroadcastState,
+                // Track agents whose screen turned Idle while the transcript's latest text was still
+                // a mid-turn `tool_use` progress message, so once the `end_turn` final line flushes
+                // we update `last_message` and emit an updated `AgentIdle` event even if screen stays Idle.
+                awaiting_final_turn: HashMap<String, (TurnWait, Option<String>, u64)>,
+                // Keep the submission count at a saved prompt or the screen
+                // that acknowledged Pause before its step could be saved.
+                last_prompt: HashMap<String, PreviousTurn>,
+                // (A turn's end seen on the screen before its last words were in its transcript:
+                // its state saved, its event held until they are, `TURN_WORDS_WAIT` at most.)
+                held_turn_end: HashMap<String, TurnWait>,
+                earlier_turn: HashMap<String, EarlierTurn>,
+                unsent_idle: HashMap<String, ClaudeIdle>,
+                // (An agent's end whose save the database refused, by agent: its run's terminal,
+                // said once a run.)
+                end_unsaved: HashMap<(String, String), String>,
+                // (A box first seen, by its screen key, while its hook's word may still be on
+                // its way.)
+                // (Each agent's box standing: its screen's key, when that was first seen, and the
+                // hook's request it was found to show, under this key or one before it.)
+                box_first_seen: HashMap<(String, String), (String, Instant, Option<u64>)>,
+                // (The box an allow rule last left for a person, by agent: said once a box.)
+                rule_left: HashMap<(String, String), String>,
+                // (A standing box read blank since: see `BOX_KEPT_BLANK`.)
+                box_blank_since: HashMap<(String, String), Instant>,
+                // (The words of a limit's line whose reset has passed, by agent, while it stands
+                // over its prompt: read idle still at the looks after. See below.)
+                limit_passed: HashMap<(String, String), String>,
+                watch_memo: HashMap<(String, String), WatchMemo>,
+            }
 
-            while let Some(eng) = weak.upgrade() {
-                eng.monitor_heartbeat_ms.store(now_ms(), Ordering::Relaxed);
-                // (Auto Approve's allowances gathered in a window that has ended, told.)
-                eng.tell_allowed(false);
-                eng.monitor_at_rest.store(false, Ordering::Relaxed);
-                // (Read before the terminals are looked at: one that joins during the
-                // look is not slept through after it.)
-                let joined = eng.ptys.joined();
-                let mut saw_alive = false;
-                // (An end this look couldn't save, to be looked at again: never slept through.
-                // Nor a record's path that couldn't be taken out.)
-                let mut end_left = eng.take_out_left();
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let sessions = eng.ptys.all();
-                    // Sample `/proc` at most once every 2.4 s (4 monitor ticks) for steady live
-                    // agents, or immediately whenever a new live terminal appears, using the light
-                    // reader that skips `/proc/<pid>/cwd` and process `comm` allocations.
-                    // Track live PTY identities separately so personal terminals and retained
-                    // exited PTYs never defeat the 2.4 s gate.
-                    let live_ids: Vec<&str> = sessions.iter().filter(|s| s.is_alive()).map(|s| s.pty_id.as_str()).collect();
-                    let live_keys: HashMap<(String, String), &str> = sessions.iter().filter(|s| s.is_alive()).map(|s| ((s.tree_id.clone(), s.handle.clone()), s.pty_id.as_str())).collect();
-                    broadcast_state.retain_live(&live_keys, &mut watch_memo, |m| m.pty_id.as_str());
-                    let sample_procs_now = should_sample_procs(&live_ids, &mut seen_live_ptys, last_proc_sample, Instant::now()) || cfg!(test);
-                    // A new terminal can reuse the handle before the watch sees the old one exit.
-                    held_turn_end.retain(|pty, _| seen_live_ptys.contains(pty));
-                    unsent_idle.retain(|pty, _| seen_live_ptys.contains(pty));
-                    earlier_turn.retain(|pty, turn| {
-                        let live = seen_live_ptys.contains(pty);
-                        if !live && let Some(seq) = turn.announced {
+            impl State {
+                fn retire(&mut self) {
+                    self.held_turn_end.clear();
+                    self.unsent_idle.clear();
+                    self.last_prompt.clear();
+                    self.compaction_latched.clear();
+                    if let Some(eng) = self.owner.upgrade() {
+                        for (_, turn) in self.earlier_turn.drain() {
+                            if let Some(seq) = turn.announced {
+                                eng.forget_stood_in_seq(seq);
+                            }
+                        }
+                        for (_, (_, _, seq)) in self.awaiting_final_turn.drain() {
                             eng.forget_stood_in_seq(seq);
                         }
-                        live
-                    });
-                    awaiting_final_turn.retain(|pty, (_, _, seq)| {
-                        let live = seen_live_ptys.contains(pty);
-                        if !live {
-                            eng.forget_stood_in_seq(*seq);
-                        }
-                        live
-                    });
-                    last_prompt.retain(|pty, _| seen_live_ptys.contains(pty));
-                    compaction_latched.retain(|pty| seen_live_ptys.contains(pty));
-                    let mut procs: Option<ProcTable> = None;
-                    let current_inbox_gen = eng.db.inbox_gen();
-                    for sess in sessions {
+                    }
+                }
+            }
+
+            impl Drop for State {
+                fn drop(&mut self) {
+                    self.retire();
+                }
+            }
+
+            let mut workers = monitor::Pool::<State>::new(weak.clone(), |queue| {
+                while let Some(mut look) = queue.next() {
+                    if let Some(eng) = queue.engine.upgrade() {
+                        let sess = look.session.clone();
                         // (Before anything else is asked of it: a terminal that lives
                         // keeps the watch awake, whatever is known of its agent yet.)
                         let alive = sess.is_alive();
-                        saw_alive |= alive;
+                        look.finished = !alive;
+                        let state = look.state.as_deref_mut().unwrap();
+                        if !alive {
+                            state.retire();
+                        }
+                        state.owner = queue.engine.clone();
+                        let State { last_reraise, idle_since, compaction_latched, stale_inbox_alerted, broadcast_state, awaiting_final_turn, last_prompt, held_turn_end, earlier_turn, unsent_idle, end_unsaved, box_first_seen, rule_left, box_blank_since, limit_passed, watch_memo, .. } = state;
+                        let sample_procs_now = look.sample;
+                        let procs = &look.procs;
+                        let current_inbox_gen = eng.db.inbox_gen();
                         let key = (sess.tree_id.clone(), sess.handle.clone());
                         #[cfg(test)]
                         eng.look_hold.here(&key);
@@ -3374,10 +3386,7 @@ impl ArmadaEngine {
                         let (proc_alive, res_stats) = if !alive {
                             (false, olo_armada_proto::ResourceStats::default())
                         } else if sample_procs_now {
-                            let table = procs.get_or_insert_with(|| {
-                                last_proc_sample = Some(Instant::now());
-                                ProcTable::read_light()
-                            });
+                            let table = procs.get_or_init(ProcTable::read_light);
                             let (a, stats) = sess.sample_resources_light(table);
                             eng.set_live_resources(&key.0, &key.1, &sess.pty_id, stats.clone());
                             (a, stats)
@@ -3428,7 +3437,7 @@ impl ArmadaEngine {
                             // Publish meaningful CPU transitions (load ramp or return to idle)
                             // even while the agent's screen and state remain unchanged.
                             if sample_procs_now && cpu_should_publish(broadcast_state.last_cpu_for(&key, &sess.pty_id), res_stats.cpu_pct) {
-                                maybe_publish_fast_skip_cpu(&eng, &key, &sess.pty_id, &mut broadcast_state);
+                                maybe_publish_fast_skip_cpu(&eng, &key, &sess.pty_id, broadcast_state);
                             }
                             continue;
                         }
@@ -3542,7 +3551,7 @@ impl ArmadaEngine {
                                     stored.state = AgentState::Starting;
                                     let Some(saved) = eng.save_look(stored, &mut read) else {
                                         sess.unclaim_end();
-                                        end_left = true;
+                                        look.finished = false;
                                         continue;
                                     };
                                     stored = saved;
@@ -3581,7 +3590,7 @@ impl ArmadaEngine {
                                             tracing::warn!(tree = %sess.tree_id, handle = %sess.handle, code, error = %why, "an agent's end couldn't be saved: it is told once it is, here or by the daemon's next build");
                                         }
                                         sess.unclaim_end();
-                                        end_left = true;
+                                        look.finished = false;
                                         continue;
                                     }
                                 };
@@ -3658,7 +3667,9 @@ impl ArmadaEngine {
                         // Nothing is read of it until its record is of this run: a look between
                         // read a new agent's "stopped", saw a blank screen and told "idle" 10 ms
                         // after the start, 2026-12-08.)
-                        if matches!(stored.state, AgentState::Stopped | AgentState::Exited { .. }) {
+                        // A screen redraw can't confirm a mismatched
+                        // resume. Leave that decision to the operator.
+                        if matches!(stored.state, AgentState::Stopped | AgentState::Exited { .. } | AgentState::ResumeMismatch { .. }) {
                             continue;
                         }
 
@@ -3817,7 +3828,7 @@ impl ArmadaEngine {
                                 || (stored.manifest.cli == CliKind::Codex && matches!(prev_state, AgentState::Working) && matches!(next_state, AgentState::Idle)))
                         {
                             let descendants = descendant_pids_cache.get_or_insert_with(|| {
-                                let table = procs.get_or_insert_with(ProcTable::read_light);
+                                let table = procs.get_or_init(ProcTable::read_light);
                                 table.descendants(sess.pid)
                             });
                             match eng.look_for_conversation(&stored, sess.pid, descendants) {
@@ -4928,7 +4939,7 @@ impl ArmadaEngine {
                                 Finding::Unknowable("this Pi run wasn’t given a session ID".into())
                             } else {
                                 let descendants = descendant_pids_cache.get_or_insert_with(|| {
-                                    let table = procs.get_or_insert_with(ProcTable::read_light);
+                                    let table = procs.get_or_init(ProcTable::read_light);
                                     table.descendants(sess.pid)
                                 });
                                 eng.look_for_conversation(&stored, sess.pid, descendants)
@@ -4978,7 +4989,7 @@ impl ArmadaEngine {
                                 && let Some(run) = eng.report_run(&stored, sess.run).filter(|run| run.pty_id == sess.pty_id)
                             {
                                 let descendants = descendant_pids_cache.get_or_insert_with(|| {
-                                    let table = procs.get_or_insert_with(ProcTable::read_light);
+                                    let table = procs.get_or_init(ProcTable::read_light);
                                     table.descendants(sess.pid)
                                 });
                                 held = crate::conversations::held_now(stored.manifest.cli, &eng.store_of(&stored.manifest), &stored.manifest.cwd, descendants, stored.lineage.conversation_id.as_deref());
@@ -5535,8 +5546,30 @@ impl ArmadaEngine {
                         );
                         broadcast_state.publish_if_changed(&eng, &sess.pty_id, view, sig, sample_procs_now);
                     }
-                }));
-                if eng.retry_pin_writer() || saw_alive || end_left {
+                }
+            });
+
+            let mut seen_live_ptys = HashSet::new();
+            let mut last_proc_sample = None;
+            while let Some(eng) = weak.upgrade() {
+                eng.monitor_heartbeat_ms.store(now_ms(), Ordering::Relaxed);
+                eng.tell_allowed(false);
+                eng.monitor_at_rest.store(false, Ordering::Relaxed);
+                let joined = eng.ptys.joined();
+                let recheck_paths = !eng.left_named.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+                let sessions = eng.ptys.all();
+                let live_ids: Vec<_> = sessions.iter().filter(|s| s.is_alive()).map(|s| s.pty_id.as_str()).collect();
+                // One shared process snapshot every four ticks or as soon
+                // as another terminal joins. Readers fill it on demand.
+                let now = Instant::now();
+                let sample = should_sample_procs(&live_ids, &mut seen_live_ptys, last_proc_sample, now) || cfg!(test);
+                if sample && !live_ids.is_empty() {
+                    last_proc_sample = Some(now);
+                }
+                let outstanding = workers.dispatch(sessions, sample, joined, recheck_paths);
+                // A reader may have returned a path for retry while we
+                // were dispatching the last terminal.
+                if eng.retry_pin_writer() || outstanding || !eng.left_named.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
                     std::thread::park_timeout(Duration::from_millis(600));
                     continue;
                 }
@@ -9901,6 +9934,7 @@ impl ArmadaEngine {
         if !self.note_run_end(&key, sess) {
             return;
         }
+        self.return_stopped_handover(&key, sess);
         // (Half a `/branch` held: its other half will never come, unless it is among the
         // reports that wait. What can't be settled now the next start settles.)
         if matches!(self.heard_taken(&key), Ok(follow::Taken::All)) {
@@ -13454,12 +13488,6 @@ impl MonitorBroadcastState {
         if self.last_cpu.get(key).is_some_and(|(id, _)| id == pty_id) {
             self.last_cpu.remove(key);
         }
-    }
-
-    fn retain_live<M>(&mut self, live_keys: &HashMap<(String, String), &str>, watch_memo: &mut HashMap<(String, String), M>, memo_pty_id: impl Fn(&M) -> &str) {
-        watch_memo.retain(|k, m| live_keys.get(k).is_some_and(|id| *id == memo_pty_id(m)));
-        self.last_cpu.retain(|k, (id, _)| live_keys.get(k).is_some_and(|cur| *cur == id.as_str()));
-        self.last_sig.retain(|k, (id, _)| live_keys.get(k).is_some_and(|cur| *cur == id.as_str()));
     }
 
     fn publish_if_changed(&mut self, eng: &ArmadaEngine, pty_id: &str, view: AgentView, sig: String, sample_procs_now: bool) -> bool {
@@ -30381,12 +30409,15 @@ exec cat > "$PWD/keys""#;
     fn an_unanswered_claude_quota_paste_clears_only_the_fixed_line() {
         const HANG_GUARD_SECS: u64 = 30;
         let (eng, dir) = test_engine();
-        eng.hold_clock();
-        let (work, _, line, _) = at_limit_stand_in(&eng, &dir);
+        let (work, head, line, field) = at_limit_stand_in(&eng, &dir);
         let terminal = eng.ptys.get("site", "b-1").unwrap();
         let keys = || std::fs::read_to_string(work.join("keys")).unwrap_or_default();
         show(&work, 0, &line);
         until("Claude's limit", HANG_GUARD_SECS, &|| matches!(eng.db.get_agent("site", "b-1").unwrap().state, AgentState::QuotaExhausted { dialog: None, .. }));
+        let peer = agent_caller(&eng, "site", "b-2");
+        assert_eq!(send_b1(&eng, &peer, "Peer report").0, DeliveryStatus::StoredInInbox);
+        let waiting = kept_ids(&eng, "b-1");
+        eng.hold_clock();
         let sender = eng.clone();
         let sent = std::thread::spawn(move || send_from_lead(&sender, "b-1", "Check the proof"));
         until("the fixed line and Return", HANG_GUARD_SECS, &|| keys().ends_with('\r'));
@@ -30396,8 +30427,16 @@ exec cat > "$PWD/keys""#;
         until("the terminal reads Ctrl-U", HANG_GUARD_SECS, &|| keys().ends_with('\x15'));
         assert_eq!(keys(), format!("{}\r\x15", deliver::FIXED_LINE));
         until("the sender's receipt", HANG_GUARD_SECS, &|| sent.is_finished());
-        assert_eq!(kept_ids(&eng, "b-1"), [sent.join().unwrap().msg_id]);
+        let mut pending = waiting.clone();
+        pending.push(sent.join().unwrap().msg_id);
+        assert_eq!(kept_ids(&eng, "b-1"), pending);
+        // Claude can start the turn before its delayed prompt hook arrives.
+        show(&work, 2, &format!("{head}\n❯ {}\n\n✶ Thinking… (1s · esc to interrupt){field}", deliver::FIXED_LINE));
+        until("Claude working before its hook", HANG_GUARD_SECS, &|| eng.db.get_agent("site", "b-1").unwrap().state == AgentState::Working);
+        let got = hook(&eng, serde_json::json!({"hook_event_name":"UserPromptSubmit", "prompt":deliver::FIXED_LINE})).unwrap_or_default();
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false }).ok);
+        assert!(got.contains("Check the proof") && !got.contains("Peer report"), "{got}");
+        assert_eq!(kept_ids(&eng, "b-1"), waiting);
     }
 
     #[test]
@@ -33433,7 +33472,7 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn monitor_broadcast_state_resets_across_pty_restart_and_prunes_vanished_handles() {
+    fn monitor_broadcast_state_resets_across_pty_restart() {
         let (eng, _dir) = test_engine();
         let caller = CallerContext::operator();
         let tid = eng.db.create_project("site", "/", None).unwrap();
@@ -33446,7 +33485,6 @@ for line in sys.stdin:
             })
             .unwrap();
         let stored = eng.db.get_agent(&tid, "worker").unwrap();
-        let key = (tid.clone(), "worker".to_owned());
 
         let pushes = eng.subscribe_push();
         while pushes.try_recv().is_ok() {}
@@ -33472,28 +33510,5 @@ for line in sys.stdin:
         assert!(state.publish_if_changed(&eng, "pty-2", v2, sig1, true), "restarted PTY must publish its first valid look even when state, proc_count, and CPU match predecessor");
         let pushed2 = pushes.try_recv().expect("restarted PTY must emit AgentUpdated");
         assert!(matches!(pushed2, ServerPush::AgentUpdated(ref v) if v.pty_id.as_deref() == Some("pty-2")));
-
-        // Verify retain_live prunes stopped/vanished handles and stale replaced pty_id entries
-        // across watch_memo, last_cpu, and last_sig while preserving active handles.
-        let k_live = (tid.clone(), "live".to_owned());
-        let k_stopped = (tid.clone(), "stopped".to_owned());
-        let k_restarted = (tid.clone(), "restarted".to_owned());
-        let mut memos: HashMap<(String, String), String> = HashMap::from([(k_live.clone(), "pty-live".into()), (k_stopped.clone(), "pty-stopped".into()), (k_restarted.clone(), "pty-old".into())]);
-        state.last_sig.insert(k_live.clone(), ("pty-live".into(), "sig".into()));
-        state.last_cpu.insert(k_live.clone(), ("pty-live".into(), 1.0));
-        state.last_sig.insert(k_stopped.clone(), ("pty-stopped".into(), "sig".into()));
-        state.last_cpu.insert(k_stopped.clone(), ("pty-stopped".into(), 2.0));
-        state.last_sig.insert(k_restarted.clone(), ("pty-old".into(), "sig".into()));
-        state.last_cpu.insert(k_restarted.clone(), ("pty-old".into(), 3.0));
-
-        let live_keys: HashMap<(String, String), &str> = HashMap::from([(k_live.clone(), "pty-live"), (k_restarted.clone(), "pty-new"), (key.clone(), "pty-2")]);
-        state.retain_live(&live_keys, &mut memos, String::as_str);
-
-        assert_eq!(memos.get(&k_live).map(String::as_str), Some("pty-live"));
-        assert!(!memos.contains_key(&k_stopped), "stopped handle must be pruned from watch_memo");
-        assert!(!memos.contains_key(&k_restarted), "stale predecessor pty_id must be pruned from watch_memo");
-        assert!(state.last_sig.contains_key(&k_live) && state.last_cpu.contains_key(&k_live));
-        assert!(!state.last_sig.contains_key(&k_stopped) && !state.last_cpu.contains_key(&k_stopped));
-        assert!(!state.last_sig.contains_key(&k_restarted) && !state.last_cpu.contains_key(&k_restarted));
     }
 }

@@ -4467,7 +4467,9 @@ fn event_item(ev: &ArmadaEvent, now: &Now, words: bool) -> Option<ActivityItem> 
         EventKind::DaemonNotice if ev.payload.get("conversation_to_choose").and_then(|v| v.as_bool()) == Some(true) && ev.payload.get("passed_over").is_none() => {
             let handle = ev.handle.clone()?;
             let at_ms = ev.payload.get("at_ms").and_then(|v| v.as_i64());
-            let stands = at_ms.is_some() && now.agents.get(&handle).and_then(|a| a.unsure_at_ms) == at_ms;
+            let reported = ev.payload.get("reported").and_then(|v| v.as_str());
+            let stands = at_ms.is_some()
+                && now.agents.get(&handle).is_some_and(|a| ev.agent_id.as_deref().is_none_or(|id| id == a.agent_id) && a.unsure_at_ms == at_ms && a.unsure_reported.as_deref() == reported);
             let state = if stands { ActivityState::Open } else { ActivityState::Answered };
             let line = format!("{handle}’s conversation may have changed: choose the one it resumes");
             let target = ActivityTarget::Conversation { handle };
@@ -10748,6 +10750,28 @@ mod tests {
         assert_eq!(colours, [W::RemovedAccent { name: "Storefront".into() }, W::ChangedAccent { name: "Storefront".into(), accent: "teal".into() }]);
         assert_eq!(people("docs"), vec![did("ana", "made the project “Docs”, in ~/web".into(), ActivityTarget::Unknown)]);
         assert_eq!(people(OLD_TERMINALS), Vec::new(), "the daemon's own settle was said as a person's");
+    }
+
+    #[test]
+    fn only_the_current_conversation_report_is_open_when_two_share_a_millisecond() {
+        let (eng, _dir) = test_engine();
+        site(&eng);
+        let report = |id: &str| {
+            eng.db
+                .update_agent("site", "b-1", |agent| {
+                    agent.lineage.unsure = Some(olo_armada_proto::ConversationUnsure { reported: Some(id.into()), at_ms: 42, why: "unverified startup".into(), passed_over: false });
+                })
+                .unwrap();
+            event(&eng, "b-1", EventKind::DaemonNotice, "choose a conversation", serde_json::json!({ "conversation_to_choose": true, "reported": id, "at_ms": 42 }))
+        };
+        let first = report("fork-b");
+        let latest = report("fork-c");
+        // Activity lists only the latest request. A copied reference
+        // can still take someone to an earlier one.
+        let shown = ask(&eng, &person_now("ana"), Request::ActivityShow { tree_id: "site".into(), seqs: vec![first, latest] });
+        let Ok(ResponseData::ActivityShown(page)) = shown else { panic!("{shown:?}") };
+        let state = |seq| page.items.iter().find(|row| row.item.seq == seq).map(|row| row.item.state);
+        assert_eq!((state(first), state(latest)), (Some(ActivityState::Answered), Some(ActivityState::Open)), "{page:?}");
     }
 
     /// A person's choice of an agent's conversation is theirs, an item of People that leads

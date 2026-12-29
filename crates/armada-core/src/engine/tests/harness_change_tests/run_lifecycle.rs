@@ -437,6 +437,52 @@ fn a_codex_turn_between_idle_looks_survives_a_refused_save() {
 }
 
 #[test]
+fn watching_a_second_agent_continues_while_a_codex_record_is_held() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let (_, record) = codex_at_its_prompt(&eng, &dir);
+    let other = dir.join("other");
+    std::fs::create_dir(&other).unwrap();
+    neighbour(&eng, CliKind::Codex, &other);
+    show(&other, 0, CODEX_AT_REST);
+    assert!(start(&eng, "fork-one").ok);
+    let state = || eng.db.get_agent("site", "fork-one").unwrap().state;
+    until("the second agent's prompt", 30, &|| state() == AgentState::Idle);
+    // Pause b-1 at the transcript read. Only the other terminal redraws.
+    eng.record_hold.hold(key());
+    let held = Release(&eng.record_hold);
+    tell(&record, &a_turn("one", "First answer."));
+    assert!(eng.record_hold.reached(30));
+    show(&other, 1, CODEX_WORKING);
+    eng.look_hold.hold(("site".into(), "fork-one".into()));
+    let looking = Release(&eng.look_hold);
+    assert!(eng.look_hold.reached(10), "the blocked read held up another terminal");
+    drop(looking);
+    until("the second agent can work during a blocked read", 30, &|| state() == AgentState::Working);
+    drop(held);
+    until("the original agent's answer", 30, &|| words_told(&eng) == ["First answer."]);
+}
+
+#[test]
+fn stopping_codex_returns_an_unsubmitted_handover_to_the_queue() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let _ = codex_at_its_prompt(&eng, &dir);
+    let held = hold_look(&eng);
+    let handover = queue_handover(&eng, "site", BUILDER);
+    let claimed = eng.db.take_kept("site", BUILDER, olo_armada_proto::DeliveryRoad::Typed, |_| true).unwrap();
+    assert_eq!(claimed.len(), 1);
+    let session = eng.ptys.get("site", BUILDER).unwrap();
+    let agent = eng.db.get_agent("site", BUILDER).unwrap();
+    let draft = crate::engine::deliver::CodexSubmission::Draft { ids: vec![handover.clone()], field: [1; 32], input: [2; 32], supervised: false, rules: false };
+    eng.take_up_submissions([(session.pty_id.clone(), (agent.agent_id, session.run, draft))].into());
+    assert!(eng.codex_submissions().contains_key(&session.pty_id));
+    stop(&eng, BUILDER);
+    drop(held);
+    assert_eq!(waiting_handover(&eng), Some(handover));
+}
+
+#[test]
 fn a_codex_answer_from_working_survives_a_refused_save() {
     let (eng, dir) = test_engine();
     let _stop = StopFixture(&eng);
@@ -2975,15 +3021,21 @@ mod queued_restore {
         restore_with_a_draft(&eng);
         let scraped = after_scrape(&eng, held);
         stop(&eng, BUILDER);
+        // A replacement can now be read before its predecessor finishes.
+        // Hold its own first look while the old one is still in flight.
+        eng.look_hold.hold(key());
+        let replacement = Release(&eng.look_hold);
         assert!(start(&eng, BUILDER).ok);
         let new = eng.ptys.get("site", BUILDER).unwrap();
         assert_ne!(old.pty_id, new.pty_id);
+        assert!(eng.look_hold.reached(10), "the old terminal blocked its replacement");
         pi_answer(&eng, &work, &path);
-        eng.look_hold.hold(key());
-        let _next = Release(&eng.look_hold);
         drop(scraped);
-        assert!(eng.look_hold.reached(60));
         assert_eq!(turn_counts(&eng), before);
+        let _next = next_look(&eng, replacement);
+        // The new terminal announced its own prompt. It did not finish
+        // the old terminal's pending turn.
+        assert_eq!(turn_counts(&eng), (before.0, before.1 + 1));
         assert_eq!(eng.pending_stage2_verify.lock().unwrap()[&key()].pty_id, new.pty_id);
     }
 
@@ -3444,10 +3496,14 @@ fn a_paused_mismatch_waits_for_restore() {
     assert!(eng.pending_stage2_verify.lock().unwrap().contains_key(&key()));
     eng.persons_key(&eng.ptys.get("site", BUILDER).unwrap());
     eng.tree_restore(&caller, target(), Default::default(), None, None).unwrap();
-    let _done = next_look(&eng, held);
+    let resumed = next_look(&eng, held);
     assert!(eng.person_typing(eng.with_run(&key(), |m| m.person_typed_at)));
     let after = state_of(&eng);
     assert!(matches!(after, AgentState::ResumeMismatch { .. }), "{after:?}");
+    show(&work, 2, THINKING);
+    until("working screen after the mismatch", 30, &|| visible(&eng, "Thinking"));
+    let _done = next_look(&eng, resumed);
+    assert_eq!(state_of(&eng), after);
     assert_eq!(events_of(&eng, EventKind::ResumeMismatch).len(), 1);
     assert!(!eng.pending_stage2_verify.lock().unwrap().contains_key(&key()));
     assert_eq!(steps(), before + 1);
