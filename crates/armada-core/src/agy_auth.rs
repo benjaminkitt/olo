@@ -1993,9 +1993,10 @@ esac
     #[test]
     fn a_cancelled_sign_in_gets_no_link_after_its_end() {
         let root = crate::engine::tests::short_test_dir("ag");
-        gate(&root.join("gate"));
         let fake = root.join("fake-codex");
-        let script = "#!/bin/sh\nd=$(dirname \"$0\")\nexec 3<>\"$d/gate\"\nread -r x <&3\necho 'Open this link: https://auth.openai.com/codex/device'\necho 'Enter this one-time code: WXYZ-98765'\nread -r x <&3\n";
+        // The terminal buffers input even before the child starts reading.
+        // The old FIFO could have no reader when cancellation won the race.
+        let script = "#!/bin/sh\nread -r ready || exit 1\necho 'Open this link: https://auth.openai.com/codex/device'\necho 'Enter this one-time code: WXYZ-98765'\nread -r finish\n";
         std::fs::write(&fake, script).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let (state_dir, home_dir) = (root.join("state"), root.join("home"));
@@ -2014,16 +2015,16 @@ esac
             snap.state = AgyLoginState::Cancelled;
             snap.detail = Some(said.clone());
         }
-        release(&root.join("gate"));
         // (The link and the code on the program's screen, then the program's end: the driver
         // reads that screen at least once before it removes the staging.)
         let pty = active.pty.lock().unwrap().clone().unwrap();
+        pty.write_input(b"\n".to_vec()).unwrap();
         let guard = Instant::now() + Duration::from_secs(75);
         while !pty.plain_text(48).contains("WXYZ-98765") {
             assert!(Instant::now() < guard, "the program never printed its code");
             std::thread::sleep(Duration::from_millis(20));
         }
-        release(&root.join("gate"));
+        pty.write_input(b"\n".to_vec()).unwrap();
         while active.staging_dir.exists() {
             assert!(Instant::now() < guard, "the sign-in never ended");
             std::thread::sleep(Duration::from_millis(20));
