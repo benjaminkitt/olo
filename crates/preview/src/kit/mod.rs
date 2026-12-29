@@ -3126,6 +3126,21 @@ mod tests {
         assert_eq!(overflow, (false, true), "120 lines in a window 320 tall");
         assert_eq!(moved, wanted, "a text: Page Down, Down, End then Down, Up, Home");
 
+        // Read the first drawing after each jump. A later redraw could
+        // hide a frame of old lines at the new scroll position.
+        for (end, shown, hidden) in [(true, "line 120", "line 1"), (false, "line 1", "line 120")] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |v, cx| {
+                v.scroll_end(end, cx);
+                cx.after_flush(move |cx| {
+                    let lines = olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| !n.offscreen && n.role == "Label").filter_map(|n| n.name).collect::<Vec<_>>();
+                    let _ = tx.send(lines);
+                });
+            });
+            let lines = rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the first drawing after Home or End");
+            assert!(lines.iter().any(|s| s == shown) && !lines.iter().any(|s| s == hidden), "expected {shown} in {lines:?}");
+        }
+
         // A text that fits: nothing to scroll, and the keys leave it.
         ask(&window, |v, cx| {
             v.begin_pending(made_up("short.txt"), 2, cx);

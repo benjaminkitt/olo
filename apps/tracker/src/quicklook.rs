@@ -25,7 +25,7 @@ use olo_kit_base::{files::Identity, metrics as m};
 pub use olo_preview::edit::EditEvent;
 use olo_preview::{
     Body, Item,
-    edit::{Editor, Leaf, Op},
+    edit::{Editor, Leaf, Op, SaveWhy},
     kit::{PreviewEvent, PreviewView},
 };
 use olo_theme::mix;
@@ -62,6 +62,12 @@ fn item_at(e: &Entry, local_path: PathBuf) -> Item {
 
 fn item(e: &Entry) -> Item {
     item_at(e, e.path.clone())
+}
+
+fn save_error(path: &std::path::Path, reason: &str) -> String {
+    let name = olo_kit_base::files::display_basename(path.file_name().unwrap_or_default());
+    let title = olo_kit::tr!("“{}” couldn’t be saved.", name);
+    format!("{title} {}", style::one_line(reason))
 }
 
 /// What Quick Look's window is told.
@@ -125,16 +131,20 @@ fn is_editable_entry(entry: &Entry) -> bool {
     olo_preview::edit::save_format(&entry.path).is_some()
 }
 
-type OpenerSlot = Arc<(Mutex<(Option<(u64, Entry)>, bool)>, Condvar)>;
+type LookupSlot = Arc<(Mutex<(Option<(u64, Entry)>, bool)>, Condvar)>;
 
-/// One bounded single-slot worker per Quick Look window resolving `fs::opener_name`
-/// off the UI thread so rapid arrow stepping never accumulates threads.
-struct OpenerWorker {
-    inner: OpenerSlot,
+/// Opener labels and picture destinations each keep one pending lookup.
+/// Reading a picture must never wait for another file's Open With menu.
+struct LookupWorker {
+    inner: LookupSlot,
 }
 
-impl OpenerWorker {
-    fn new(to: Messenger<QuickMsg>) -> Self {
+impl LookupWorker {
+    fn opener(to: Messenger<QuickMsg>, lookup: impl Fn(&Entry) -> Option<String> + Send + 'static) -> Self {
+        Self::new(to, move |visit, entry| QuickMsg::OpenerReady(visit, lookup(entry)))
+    }
+
+    fn new(to: Messenger<QuickMsg>, lookup: impl Fn(u64, &Entry) -> QuickMsg + Send + 'static) -> Self {
         let inner = Arc::new((Mutex::new((None::<(u64, Entry)>, false)), Condvar::new()));
         let shared = inner.clone();
         std::thread::spawn(move || {
@@ -152,14 +162,7 @@ impl OpenerWorker {
                         st = cv.wait(st).unwrap_or_else(|e| e.into_inner());
                     }
                 };
-                if is_editable_entry(&job.1) {
-                    to.send(QuickMsg::Picture { visit: job.0, load: job.0, key: destination(&job.1.path) });
-                    if fast_opener_name(&job.1).is_some() {
-                        continue;
-                    }
-                }
-                let opener = fs::opener_name(&job.1);
-                to.send(QuickMsg::OpenerReady(job.0, opener));
+                to.send(lookup(job.0, &job.1));
             }
         });
         Self { inner }
@@ -189,7 +192,7 @@ impl OpenerWorker {
     }
 }
 
-impl Drop for OpenerWorker {
+impl Drop for LookupWorker {
     fn drop(&mut self) {
         self.shutdown();
     }
@@ -223,8 +226,7 @@ fn remote_listing_body(entries: Vec<Entry>) -> Body {
         entries.into_iter().map(|e| olo_preview::archive::Item { name: e.name, is_dir: e.is_dir, size: if e.is_dir { 0 } else { e.size }, mode: e.mode }).collect();
     items.sort_by_cached_key(|a| (!a.is_dir, a.name.to_lowercase()));
     items.truncate(MAX_ITEMS);
-    let note = format!("Folder, {total} item{}", if total == 1 { "" } else { "s" });
-    Body::Listing { items, note }
+    Body::Listing { items, note: olo_preview::archive::folder_note(total) }
 }
 
 /// A turn replaces the final name, even if it is a link. Follow only the
@@ -351,7 +353,8 @@ pub struct QuickLook {
     /// True while `opener_worker` is resolving the opener for `self.generation`
     /// (suppresses pop-out button jump during initial load and retarget).
     opener_pending: bool,
-    opener_worker: OpenerWorker,
+    opener_worker: LookupWorker,
+    picture_worker: Option<LookupWorker>,
     /// This visit's subscription to turns of this picture.
     picture: Option<Picture>,
     /// The last save this visit asked for, until it answers.
@@ -416,13 +419,6 @@ impl QuickLook {
                 })
             });
         });
-        let opener_worker = OpenerWorker::new(cx.messenger());
-        let opener = fast_opener_name(&entry);
-        let opener_pending = opener.is_none();
-        if opener_pending || editable {
-            opener_worker.request(generation, entry.clone());
-        }
-        let opener = opener.flatten();
         let focus = FocusHandle::new();
         focus.focus(cx);
         // (A field in the preview gives the keyboard back here.)
@@ -430,16 +426,17 @@ impl QuickLook {
             let focus = focus.clone();
             move |p, cx| p.keyboard_home(focus, cx)
         });
-        QuickLook {
+        let mut look = QuickLook {
             source,
             entry,
             generation,
             preview,
             remote_cancel,
             remote_wake,
-            opener,
-            opener_pending,
-            opener_worker,
+            opener: None,
+            opener_pending: false,
+            opener_worker: LookupWorker::opener(cx.messenger(), fs::opener_name),
+            picture_worker: None,
             picture: None,
             pending: None,
             load: u64::MAX,
@@ -450,6 +447,25 @@ impl QuickLook {
             awake: false,
             press: None,
             focus,
+        };
+        look.look_up(editable, cx);
+        look
+    }
+
+    fn look_up(&mut self, editable: bool, cx: &mut Cx<Self>) {
+        if editable {
+            let worker = self.picture_worker.get_or_insert_with(|| LookupWorker::new(cx.messenger(), |visit, entry| QuickMsg::Picture { visit, load: visit, key: destination(&entry.path) }));
+            worker.request(self.generation, self.entry.clone());
+        } else if let Some(worker) = &self.picture_worker {
+            worker.cancel_pending();
+        }
+        let opener = fast_opener_name(&self.entry);
+        self.opener_pending = opener.is_none();
+        self.opener = opener.flatten();
+        if self.opener_pending {
+            self.opener_worker.request(self.generation, self.entry.clone());
+        } else {
+            self.opener_worker.cancel_pending();
         }
     }
 
@@ -505,17 +521,10 @@ impl QuickLook {
                 Self::spawn_remote(src, generation, self.remote_cancel.clone(), self.remote_wake.clone(), cx);
             }
         }
-        let opener = fast_opener_name(&entry);
-        self.opener_pending = opener.is_none();
-        self.opener = opener.flatten();
-        if self.opener_pending || editable {
-            self.opener_worker.request(generation, entry.clone());
-        } else {
-            self.opener_worker.cancel_pending();
-        }
         self.failed = None;
         cx.set_window_title(window_title(&entry));
         self.entry = entry;
+        self.look_up(editable, cx);
         cx.invalidate();
     }
 
@@ -558,12 +567,15 @@ impl QuickLook {
         let visit = picture.visit;
         if turns.writer.as_ref().is_none_or(|(owner, _)| *owner != visit) {
             let key = picture.key.clone();
-            let send = move |event| match event {
+            let send = move |mut event| match event {
                 EditEvent::Saved { id, identity, .. } => {
                     reply(event);
                     Picture::finished(&key, visit, id, identity);
                 }
-                EditEvent::SaveFailed { id, .. } => {
+                EditEvent::SaveFailed { id, ref to, ref mut reason, ref why, .. } => {
+                    if let SaveWhy::Io(at, error) = why {
+                        *reason = olo_kit::widgets::FailureWords::file_error(to, at, error);
+                    }
                     // Clear the registry's pending save before the window
                     // decides whether this editor is still needed.
                     Picture::finished(&key, visit, id, None);
@@ -601,7 +613,7 @@ impl QuickLook {
                 self.pending = Some(id);
                 self.failed = None;
             }
-            Err(reason) => self.failed = Some(format!("“{}” couldn't be saved: {reason}", self.entry.path.file_name().unwrap_or_default().to_string_lossy())),
+            Err(reason) => self.failed = Some(save_error(&self.entry.path, &reason)),
         }
         drop(pictures);
         cx.invalidate();
@@ -625,9 +637,12 @@ impl QuickLook {
 
     /// Apply a current editor reply. True when the picture turned.
     fn edited(&mut self, event: EditEvent, cx: &mut Cx<Self>) -> bool {
-        if let EditEvent::Saved { id, .. } | EditEvent::SaveFailed { id, .. } = &event
-            && self.pending == Some(*id)
-        {
+        if let EditEvent::Saved { id, .. } | EditEvent::SaveFailed { id, .. } = &event {
+            // Each turn includes the ones before it. Only the latest
+            // write can say whether this picture still needs saving.
+            if self.pending != Some(*id) {
+                return false;
+            }
             self.pending = None;
             if matches!(event, EditEvent::SaveFailed { .. }) {
                 if let Some(picture) = self.picture.take() {
@@ -649,8 +664,13 @@ impl QuickLook {
                 true
             }
             EditEvent::Saved { .. } => false,
-            EditEvent::SaveFailed { to, reason, .. } => {
-                self.failed = Some(format!("“{}” couldn't be saved: {reason}", to.file_name().unwrap_or_default().to_string_lossy()));
+            EditEvent::SaveFailed { to, why, reason, .. } => {
+                let name = |path: &std::path::Path| olo_kit_base::files::display_basename(path.file_name().unwrap_or_default());
+                self.failed = Some(match why {
+                    SaveWhy::Changed => olo_kit::tr!("“{}” changed outside this window.", name(&to)),
+                    SaveWhy::NoSafeWay => olo_kit::tr!("New files can’t be saved in “{}” without the risk of replacing another file.", name(to.parent().unwrap_or(&to))),
+                    _ => save_error(&to, &reason),
+                });
                 false
             }
             EditEvent::Failed(why) => {
@@ -863,6 +883,7 @@ impl View for QuickLook {
         self.remote_cancel.store(true, Ordering::Release);
         self.remote_wake.wake();
         self.opener_worker.shutdown();
+        self.picture_worker = None;
         self.preview.update(cx, |p, cx| p.stop(cx));
         to_hub(ToHub::LookClosed);
     }
@@ -1441,17 +1462,35 @@ mod tests {
         let _lint = lint::Lint::new();
         let file = std::env::current_dir().unwrap().join("photo.png");
         image::RgbaImage::new(1024, 768).save(&file).unwrap();
+        let shown = Identity::at(&file).unwrap().unwrap();
         let picture = Entry { kind: Kind::Image, ..entry(file.to_str().unwrap(), "photo.png", false, 1) };
         lint::set_room_for_tests(Some(600.0 + FOOTER));
         let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, picture, 1, cx));
-        lint::until_drawn(&window, "the first picture", |q, cx| q.shown && !cx.resize_pending());
-        // Less room in points at the larger scales. The same 4:3 picture
-        // should still fill the space above the footer in both directions.
-        for (scale, width, height) in [(1.0, 800.0, 600.0), (1.5, 640.0, 480.0), (2.0, 480.0, 360.0), (1.0, 800.0, 600.0)] {
-            lint::set_room_for_tests(Some(height + FOOTER));
-            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
-            lint::until_drawn(&window, "Quick Look at the new scale", move |_, cx| cx.scale_factor() == scale && !cx.resize_pending());
-            assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), size(px(width), px(height + FOOTER)), "scale {scale}");
+        lint::until_drawn(&window, "the first picture", move |q, cx| q.shown && q.preview.read(cx).shown_file() == Some(shown));
+        lint::settle(&window);
+        // The 4:3 picture fills the space inside ImageView's margins.
+        // The available heights above the footer are 600, 480 and 360.
+        for (scale, width, height) in [(1.0, 768.0, 576.0), (1.5, 608.0, 456.0), (2.0, 448.0, 336.0), (1.0, 768.0, 576.0)] {
+            let margin = 2.0 * m::SPACING;
+            lint::drawn(&window, move |cx| {
+                lint::set_room_for_tests(Some(height + margin + FOOTER));
+                cx.set_headless_scale(scale);
+            });
+            lint::until_drawn(&window, "the current picture at the new scale", move |q, cx| cx.scale_factor() == scale && q.preview.read(cx).shown_file() == Some(shown));
+            // The Frame can receive the height limit before the picture's
+            // resize is applied. Read both sizes after all requests settle.
+            lint::settle(&window);
+            let (actual, file, viewport, (picture, view)) = lint::drawn(&window, |cx| {
+                cx.update_main_view(|q: &mut QuickLook, cx| {
+                    let p = q.preview.read(cx);
+                    (cx.scale_factor(), p.shown_file(), cx.viewport_size(), p.image_view().read(cx).picture_bounds().unwrap())
+                })
+                .unwrap()
+            });
+            assert_eq!((actual, file), (scale, Some(shown)));
+            assert_eq!(viewport, size(px(width + margin), px(height + margin + FOOTER)), "scale {scale}");
+            assert_eq!(picture.size, size(px(width), px(height)), "scale {scale}");
+            assert_eq!(picture.origin - view.origin, point(px(m::SPACING), px(m::SPACING)), "scale {scale}");
         }
         window.close();
     }
@@ -1660,7 +1699,7 @@ mod tests {
                 // The worker drops the last sender when its editor retires.
                 assert_eq!(written.recv_timeout(HANG_GUARD), Err(mpsc::RecvTimeoutError::Disconnected));
                 window.update(move |q, cx| {
-                    q.opener_worker = OpenerWorker { inner: Default::default() };
+                    q.picture_worker = Some(LookupWorker { inner: Default::default() });
                     q.retarget(1, back, 3, cx);
                     q.message(QuickMsg::Picture { visit: 3, load: 3, key }, cx);
                 });
@@ -1677,7 +1716,7 @@ mod tests {
                 let key = destination(&back.path);
                 let (sent, attempt) = mpsc::channel();
                 window.update(move |q, cx| {
-                    q.opener_worker = OpenerWorker { inner: Default::default() };
+                    q.picture_worker = Some(LookupWorker { inner: Default::default() });
                     q.retarget(1, back, 3, cx);
                     q.message(QuickMsg::Picture { visit: 3, load: 3, key }, cx);
                     assert!(!q.shown && q.preview.read(cx).is_image());
@@ -1800,22 +1839,102 @@ mod tests {
     }
 
     #[test]
-    fn quick_look_rotation_never_edits_a_replacement_before_the_first_turn() {
+    fn quick_look_shows_a_picture_while_the_previous_opener_is_still_pending() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("before.png");
-        let other = dir.path().join("after.png");
+        let folder = entry(dir.path().to_str().unwrap(), "Pictures", true, 0);
+        let first = dir.path().join("first.txt");
+        std::fs::write(&first, "Notes").unwrap();
+        let first = entry(first.to_str().unwrap(), "first.txt", false, 5);
+        let path = dir.path().join("second.png");
         image::RgbaImage::new(3, 2).save(&path).unwrap();
-        let mut picture = entry(path.to_str().unwrap(), "before.png", false, 1);
+        let mut picture = entry(path.to_str().unwrap(), "second.png", false, 1);
+        picture.kind = Kind::Image;
+        let (lookup, began) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| {
+            let mut q = QuickLook::new(1, folder, 1, cx);
+            q.opener_worker = LookupWorker::opener(cx.messenger(), move |file| {
+                if file.name == "first.txt" {
+                    lookup.send(()).unwrap();
+                    let _ = wait.recv_timeout(HANG_GUARD);
+                }
+                fs::opener_name(file)
+            });
+            q.retarget(1, first, 2, cx);
+            q
+        });
+        began.recv_timeout(HANG_GUARD).expect("the old opener lookup");
+        window.update(move |q, cx| q.retarget(1, picture, 3, cx));
+        olo_kit::lint::until_drawn(&window, "the next picture before the old opener returns", |q, cx| q.shown && matches!(q.preview.read(cx).body(), Some(Body::Image { .. })));
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "the new opener", |q, _| !q.opener_pending);
+        window.close();
+    }
+
+    #[test]
+    fn quick_look_shows_the_last_turn_after_an_earlier_write_failed() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Pictures");
+        let away = dir.path().join("Away");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("turn.png");
+        let pixels = image::RgbaImage::from_fn(3, 2, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        pixels.save(&path).unwrap();
+        let mut picture = entry(path.to_str().unwrap(), "turn.png", false, 1);
         picture.kind = Kind::Image;
         let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, picture, 1, cx));
-        olo_kit::lint::until_drawn(&window, "old picture", |q, cx| q.preview.read(cx).shown_file().is_some());
-        image::RgbaImage::new(5, 4).save(&other).unwrap();
-        std::fs::rename(other, &path).unwrap();
-        window.update(|q, cx| q.rotate(true, cx));
-        olo_kit::lint::until_drawn(&window, "turn answered", |q, _| !q.busy());
+        olo_kit::lint::until_drawn(&window, "the picture", |q, cx| q.shown && q.preview.read(cx).shown_file().is_some());
+        let (saved, results) = std::sync::mpsc::channel();
+        window.update(move |q, cx| {
+            let to = cx.messenger();
+            q.turn(true, cx, move |event| {
+                // The first write loses its destination. The second can
+                // reach the same picture again and includes both turns.
+                match &event {
+                    EditEvent::Shown { steps: 1, .. } => std::fs::rename(&folder, &away).unwrap(),
+                    EditEvent::SaveFailed { .. } => {
+                        std::fs::rename(&away, &folder).unwrap();
+                        saved.send(false).unwrap();
+                    }
+                    EditEvent::Saved { .. } => saved.send(true).unwrap(),
+                    _ => {}
+                }
+                to.send(QuickMsg::Edited(1, event));
+            });
+            q.rotate(true, cx);
+        });
+        assert!(!results.recv_timeout(HANG_GUARD).unwrap());
+        assert!(results.recv_timeout(HANG_GUARD).unwrap());
+        olo_kit::lint::until_drawn(&window, "both rotations", |q, _| !q.busy());
+        let labels = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Label").filter_map(|n| n.name).collect::<Vec<_>>();
         window.close();
-        assert_eq!(image::image_dimensions(path).unwrap(), (5, 4));
+        assert_eq!(image::open(path).unwrap().to_rgba8(), image::imageops::rotate180(&pixels));
+        assert!(labels.iter().any(|s| s.contains("3 × 2")), "the picture footer still reports the first failure: {labels:?}");
+    }
+
+    #[test]
+    fn quick_look_rotation_never_edits_a_replacement_before_the_first_turn() {
+        crate::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("before.png");
+            let other = dir.path().join("after.png");
+            image::RgbaImage::new(3, 2).save(&path).unwrap();
+            let mut picture = entry(path.to_str().unwrap(), "before.png", false, 1);
+            picture.kind = Kind::Image;
+            let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, picture, 1, cx));
+            olo_kit::lint::until_drawn(&window, "old picture", |q, cx| q.preview.read(cx).shown_file().is_some());
+            image::RgbaImage::new(5, 4).save(&other).unwrap();
+            std::fs::rename(other, &path).unwrap();
+            window.update(|q, cx| q.rotate(true, cx));
+            olo_kit::lint::until_drawn(&window, "turn answered", |q, _| !q.busy());
+            let labels = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Label").filter_map(|n| n.name).collect::<Vec<_>>();
+            window.close();
+            assert_eq!(image::image_dimensions(path).unwrap(), (5, 4));
+            assert!(labels.iter().any(|s| s == "„before.png“ wurde außerhalb dieses Fensters geändert."), "the name or explanation is missing: {labels:?}");
+        });
     }
 
     #[test]
@@ -2028,25 +2147,38 @@ mod tests {
 
     #[test]
     fn remote_folder_listing_sorts_dirs_first_and_formats_count() {
-        let mut exec = entry("rex://dev-box/home/dev/deploy.sh", "deploy.sh", false, 100);
-        exec.mode = 0o755;
-        let Body::Listing { items, note } = remote_listing_body(vec![
-            exec,
-            entry("rex://dev-box/home/dev/src", "src", true, 0),
-            entry("rex://dev-box/home/dev/Alpha.md", "Alpha.md", false, 42),
-            entry("rex://dev-box/home/dev/docs", "docs", true, 0),
-        ]) else {
-            panic!("expected Body::Listing");
-        };
-        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["docs", "src", "Alpha.md", "deploy.sh"]);
-        assert_eq!(items[3].mode, 0o755);
-        assert_eq!(note, "Folder, 4 items");
+        crate::test_language::in_language("de", || {
+            let mut exec = entry("rex://dev-box/home/dev/deploy.sh", "deploy.sh", false, 100);
+            exec.mode = 0o755;
+            let Body::Listing { items, note } = remote_listing_body(vec![
+                exec,
+                entry("rex://dev-box/home/dev/src", "src", true, 0),
+                entry("rex://dev-box/home/dev/Alpha.md", "Alpha.md", false, 42),
+                entry("rex://dev-box/home/dev/docs", "docs", true, 0),
+            ]) else {
+                panic!("expected Body::Listing");
+            };
+            let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+            assert_eq!(names, ["docs", "src", "Alpha.md", "deploy.sh"]);
+            assert_eq!(items[3].mode, 0o755);
+            assert_eq!(note, "Ordner, 4 Objekte");
 
-        let Body::Listing { note: one, .. } = remote_listing_body(vec![entry("rex://dev-box/a", "a", false, 1)]) else {
-            panic!("expected Body::Listing");
-        };
-        assert_eq!(one, "Folder, 1 item");
+            let Body::Listing { note: one, .. } = remote_listing_body(vec![entry("rex://dev-box/a", "a", false, 1)]) else {
+                panic!("expected Body::Listing");
+            };
+            assert_eq!(one, "Ordner, 1 Objekt");
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("Notes.txt"), "Notes").unwrap();
+            let Body::Listing { note: local, .. } = olo_preview::archive::folder(dir.path(), &Arc::new(AtomicBool::new(false))).unwrap() else {
+                panic!("expected a local folder");
+            };
+            assert_eq!(one, local);
+            let summary = olo_preview::load::summary(&Item::stat(dir.path()).unwrap());
+            assert_eq!(summary, "Ordner");
+            let mut image = entry("rex://dev-box/lake.png", "lake.png", false, 128);
+            image.kind = Kind::Image;
+            assert!(olo_preview::load::summary(&item(&image)).starts_with("Bild, "));
+        });
     }
 
     #[test]

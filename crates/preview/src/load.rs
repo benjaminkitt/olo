@@ -167,7 +167,7 @@ pub fn load(entry: &Item, want: Want, cancel: &Arc<AtomicBool>, send: Send) {
                 }
                 match open_text(&entry.path) {
                     Ok(Some(reader)) => return text::load_from(&entry.path, reader, cancel, send),
-                    Ok(None) => Ok(Update::Body(Body::Card { note: entry.kind.name().into() })),
+                    Ok(None) => Ok(Update::Body(Body::Card { note: entry.kind.display_name().into() })),
                     Err(why) => Err(why),
                 }
             }
@@ -590,7 +590,7 @@ fn font(path: &Path) -> Result<Update, String> {
 
 /// Facts about an item for its footer when nothing else says more.
 pub fn summary(e: &Item) -> String {
-    if e.is_dir { e.kind.name().into() } else { format!("{}, {}", e.kind.name(), fs::format_size(e.size)) }
+    if e.is_dir { e.kind.display_name().into() } else { format!("{}, {}", e.kind.display_name(), fs::format_size(e.size)) }
 }
 
 #[cfg(test)]
