@@ -466,6 +466,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 तिजोरी के एक आइटम में 100 तक अटैचमेंट हो सकते हैं।
 
+The item list exceeds 64 MB. Nothing was imported.
+आइटम की सूची 64 MB से बड़ी है। कोई आइटम आयात नहीं हुआ।
+
 A Vault item’s attachments can hold up to 64 MB in all.
 तिजोरी के एक आइटम के अटैचमेंट कुल मिलाकर 64 MB तक हो सकते हैं।
 

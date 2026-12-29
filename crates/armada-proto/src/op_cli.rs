@@ -475,20 +475,28 @@ fn tags(item: &serde_json::Value) -> Vec<String> {
 
 /// List items available in the operator's local Olo Passwords or 1Password (`op item list --format json`).
 pub fn list_items(vault: Option<&str>) -> Result<Vec<crate::OpItemOverview>, OpError> {
-    let op = find_op_binary().ok_or(OpError::NotInstalled)?;
-    let mut cmd = op_command(op);
-    cmd.args(["item", "list", "--format", "json"]);
+    list_items_until(vault, &|| false).map(Option::unwrap_or_default)
+}
+
+/// Stop waiting for the password store when the import window closes.
+pub fn list_items_until(vault: Option<&str>, stopped: &dyn Fn() -> bool) -> Result<Option<Vec<crate::OpItemOverview>>, OpError> {
+    let mut args = vec!["item", "list", "--format", "json"];
     if let Some(v) = vault.filter(|s| !s.trim().is_empty()) {
-        cmd.args(["--vault", v]);
+        args.extend(["--vault", v]);
     }
-    let out = cmd.output().map_err(|e| OpError::CommandFailed(e.to_string()))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(OpError::CommandFailed(if err.is_empty() { format!("exit {}", out.status) } else { err }));
+    // The store lists metadata here. An overlong reply can still start
+    // with valid JSON, so reject it before parsing any part of the list.
+    const LIST_BYTES: usize = 64 << 20;
+    let Some(out) = printed(&args, 64 << 10, LIST_BYTES, stopped)? else { return Ok(None) };
+    if out.status.is_none() {
+        return Err(OpError::Refused(/* words */ "The item list exceeds 64 MB. Nothing was imported.".into()));
     }
-    let arr: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).map_err(|e| OpError::CommandFailed(e.to_string()))?;
+    let arr: Vec<serde_json::Value> = serde_json::from_slice(&out.whole()?).map_err(|e| OpError::CommandFailed(e.to_string()))?;
     let mut items = Vec::with_capacity(arr.len());
     for v in arr {
+        if stopped() {
+            return Ok(None);
+        }
         let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_owned();
         let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_owned();
         if id.is_empty() && title.is_empty() {
@@ -508,7 +516,7 @@ pub fn list_items(vault: Option<&str>) -> Result<Vec<crate::OpItemOverview>, OpE
             .map(ToOwned::to_owned);
         items.push(crate::OpItemOverview { tags: tags(&v), id, title, vault_name, category, username, url });
     }
-    Ok(items)
+    Ok(Some(items))
 }
 
 /// Fetch a full credential item from local Olo Passwords / 1Password via `op item get --format json`.

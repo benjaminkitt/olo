@@ -466,6 +466,9 @@ Ein Tresor gehört zu einem Projekt: Starten Sie einen Leitagenten, um das erste
 A Vault item can have up to 100 attachments.
 Ein Objekt im Tresor kann bis zu 100 Anhänge haben.
 
+The item list exceeds 64 MB. Nothing was imported.
+Die Liste der Objekte ist größer als 64 MB. Es wurde nichts importiert.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 Die Anhänge eines Objekts im Tresor können zusammen bis zu 64 MB groß sein.
 

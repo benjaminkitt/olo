@@ -472,6 +472,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 У элемента сейфа может быть не более 100 вложений.
 
+The item list exceeds 64 MB. Nothing was imported.
+Список элементов превышает 64 МБ. Ничего не импортировано.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 Вложения одного элемента сейфа могут занимать в сумме не более 64 МБ.
 

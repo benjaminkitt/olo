@@ -466,6 +466,9 @@ Una cassaforte appartiene a un progetto: avvia un agente principale per creare i
 A Vault item can have up to 100 attachments.
 Un elemento della cassaforte può avere fino a 100 allegati.
 
+The item list exceeds 64 MB. Nothing was imported.
+L’elenco degli elementi supera i 64 MB. Nessun elemento è stato importato.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 Gli allegati di un elemento della cassaforte possono occupare fino a 64 MB in totale.
 

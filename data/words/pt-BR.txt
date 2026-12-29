@@ -466,6 +466,9 @@ Um Cofre é de um projeto: inicie um agente líder para criar o primeiro projeto
 A Vault item can have up to 100 attachments.
 Um item do cofre pode ter até 100 anexos.
 
+The item list exceeds 64 MB. Nothing was imported.
+A lista de itens excede 64 MB. Nenhum item foi importado.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 Os anexos de um item do cofre podem ocupar até 64 MB no total.
 

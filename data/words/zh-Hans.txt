@@ -463,6 +463,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 一个保险库项目最多可有 100 个附件。
 
+The item list exceeds 64 MB. Nothing was imported.
+项目列表超过 64 MB。未导入任何项目。
+
 A Vault item’s attachments can hold up to 64 MB in all.
 一个保险库项目的附件总共不能超过 64 MB。
 

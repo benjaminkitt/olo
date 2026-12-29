@@ -152,6 +152,7 @@ A Token Manager of the host’s own: agents there use its accounts, with this co
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 A Vault item can have up to 100 attachments.
+The item list exceeds 64 MB. Nothing was imported.
 A Vault item’s attachments can hold up to 64 MB in all.
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 A backup reads one file at a time, and leaves what it read out of memory: it never takes much of either.

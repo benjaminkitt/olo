@@ -463,6 +463,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 금고 항목 하나에는 첨부 항목을 100개까지 넣을 수 있습니다.
 
+The item list exceeds 64 MB. Nothing was imported.
+항목 목록이 64 MB를 초과합니다. 항목을 가져오지 않았습니다.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 금고 항목 하나의 첨부 항목은 모두 합쳐 64 MB까지입니다.
 

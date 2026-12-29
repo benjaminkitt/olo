@@ -466,6 +466,9 @@ Een kluis hoort bij een project: start een hoofdagent om het eerste project van 
 A Vault item can have up to 100 attachments.
 Een kluisonderdeel kan maximaal 100 bijlagen hebben.
 
+The item list exceeds 64 MB. Nothing was imported.
+De lijst met onderdelen is groter dan 64 MB. Er is niets geïmporteerd.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 De bijlagen van een kluisonderdeel kunnen samen maximaal 64 MB groot zijn.
 

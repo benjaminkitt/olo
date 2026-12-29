@@ -466,6 +466,9 @@ Un coffre appartient à un projet : lancez un agent principal pour créer le p
 A Vault item can have up to 100 attachments.
 Un élément du coffre peut avoir jusqu’à 100 pièces jointes.
 
+The item list exceeds 64 MB. Nothing was imported.
+La liste des éléments dépasse 64 Mo. Aucun élément n’a été importé.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 Les pièces jointes d’un élément du coffre peuvent occuper jusqu’à 64 Mo au total.
 

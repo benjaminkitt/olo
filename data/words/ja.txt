@@ -463,6 +463,9 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 A Vault item can have up to 100 attachments.
 保管庫の 1 項目に付けられる添付項目は 100 個までです。
 
+The item list exceeds 64 MB. Nothing was imported.
+項目のリストが 64 MB を超えています。何もインポートされませんでした。
+
 A Vault item’s attachments can hold up to 64 MB in all.
 保管庫の 1 項目の添付項目は、合計 64 MB までです。
 

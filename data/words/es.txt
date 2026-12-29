@@ -466,6 +466,9 @@ Una bóveda es de un proyecto: inicia un agente líder para crear el primer proy
 A Vault item can have up to 100 attachments.
 Un elemento de la bóveda puede tener hasta 100 adjuntos.
 
+The item list exceeds 64 MB. Nothing was imported.
+La lista de elementos supera los 64 MB. No se importó nada.
+
 A Vault item’s attachments can hold up to 64 MB in all.
 Los adjuntos de un elemento de la bóveda pueden ocupar hasta 64 MB en total.
 
