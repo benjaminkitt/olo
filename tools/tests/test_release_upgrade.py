@@ -11,6 +11,36 @@ UPGRADE = TOOLS / "dev/release-upgrade"
 
 
 class UpgradeTest(unittest.TestCase):
+    def test_release_guests_check_zstd_after_installing_their_dependencies(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        harness = r"""
+sudo() { "$@"; }
+dnf() {
+    case " $* " in
+        *" install "*) case " $* " in *" zstd "*) installed=1 ;; esac ;;
+        *" upgrade zstd libzstd "*) [ "$CASE" != ready ] || exit 9; [ "$CASE" = broken ] || compatible=1 ;;
+        *) exit 9 ;;
+    esac
+}
+zstd() {
+    [ "$1" = --version ] || exit 8
+    [ "$installed" = 1 ] && [ "$compatible" = 1 ] && echo ready
+}
+installed=0
+compatible=0
+if [ "$CASE" = ready ]; then compatible=1; fi
+"""
+        for start, end in (("sudo dnf -y install podman", ". ~/olo-prepare/"), ("dnf -y -q install libinput", "mkdir -p /x")):
+            pos = script.index(start)
+            setup = script[pos:script.index(end, pos)].replace("/tmp/dnf.log", "dnf.log")
+            for case in ("ready", "repair", "broken"):
+                with self.subTest(recipe=start, case=case), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+                    # Only shell functions and builtins are available to the two recipes.
+                    env = dict(PATH=tmp, TMPDIR=tmp, HOME=tmp, CASE=case)
+                    result = subprocess.run(["/bin/sh", "-eu", "-c", harness + setup], cwd=tmp, env=env, timeout=5, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, case != "broken", result.stderr)
+                    self.assertEqual(result.stdout.strip(), "ready" if case != "broken" else "")
+
     def test_host_uses_the_helpers_this_release_embedded_after_the_guest_stops(self):
         script = (TOOLS / "publish-release.sh").read_text()
         stage = script[script.index('step "3b.'):script.index('step "4.')]

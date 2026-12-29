@@ -700,7 +700,13 @@ cat > "$WORK/machine-prepare.sh" <<'EOF'
 set -eu
 key=$1 uid=$2 gid=$3 files=$4 most=$5 queued=$6 filemax=$7
 shift 7
-sudo dnf -y install podman "$@"
+sudo dnf -y install podman zstd "$@"
+# Installing the build dependencies can update libzstd alone. Check the
+# command before saving an image that later releases will reuse.
+if ! zstd --version; then
+    sudo dnf -y upgrade zstd libzstd
+    zstd --version
+fi
 . ~/olo-prepare/release-image/platform.sh
 id=$(image_build podman --build-arg UID="$uid" --build-arg GID="$gid" -t olo-fedora44-build ~/olo-prepare/release-image)
 # (The image's layers as the release's containers see them, this user's own
@@ -1225,6 +1231,10 @@ set -e
 # (What dnf says when it can't is said: thrown away, a mirror it couldn't
 # reach ended the publish with no word of why.)
 dnf -y -q install libinput libseat libdisplay-info libxkbcommon mesa-libgbm mesa-libEGL libdrm pixman freetype harfbuzz fontconfig pipewire-libs pulseaudio-libs elfutils-libelf pam vulkan-loader sqlite-libs openssl-libs kmod-libs zstd tar > /tmp/dnf.log 2>&1 || { echo "couldn't install the libraries to check against: $(tail -2 /tmp/dnf.log | tr '\n' ' ')"; exit 3; }
+if ! zstd --version; then
+    dnf -y -q upgrade zstd libzstd
+    zstd --version
+fi
 mkdir -p /x && cd /x && zstd -dc /dist/$ARCHIVE | tar -xf -
 n=0; for b in olo/bin/*; do out=$(ldd "$b" 2>&1 | grep "not found" || true); if [ -n "$out" ]; then echo "$b: $out"; n=$((n+1)); fi; done
 total=$(ls olo/bin | wc -l)
