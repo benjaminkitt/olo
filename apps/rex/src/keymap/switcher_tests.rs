@@ -84,10 +84,39 @@ fn the_standard_switchers_keep_their_original_scope() {
 
 #[test]
 fn a_filter_keeps_the_selected_target_as_earlier_matches_disappear() {
-    assert_eq!(selected_after_filter(Some(7), &[1, 7, 10]), Some(1));
-    assert_eq!(selected_after_filter(Some(7), &[7, 10]), Some(0));
-    assert_eq!(selected_after_filter(Some(7), &[10]), Some(0));
-    assert_eq!(selected_after_filter(Some(7), &[]), None);
+    let rows = rows(Scope::Panes);
+    let selected = |visible| selected_after_filter(&rows, Some(2), visible, "log");
+    assert_eq!(selected(&[0, 2, 3]), Some(1));
+    assert_eq!(selected(&[2, 3]), Some(0));
+    assert_eq!(selected(&[3]), Some(0));
+    assert_eq!(selected(&[]), None);
+    assert_eq!(selected_after_filter(&rows, Some(2), &[0, 2, 3], ""), Some(1));
+}
+
+#[test]
+fn a_session_name_beats_a_number_in_another_sessions_id() {
+    let item = |host: &str, id: &str, name: &str| {
+        let address = Address { host: host.into(), session: Some(id.into()), tab: None, pane: None };
+        Row::new(address, name.into(), host.into(), String::new())
+    };
+    let rows = [
+        item("local", "session:21", "Profile 1"),
+        item("local", "session:22", "Profile 2"),
+        item("shared", "session:23", "PROFILE 2"),
+        item("shared", "session:24", "session:21"),
+        item("shared", "session:25", "Équipe 2"),
+        item("local", "session:26", "Équipe 20"),
+    ];
+    let picked = |keep, query| {
+        let visible = rows.iter().enumerate().filter_map(|(i, row)| row.matches(query).then_some(i)).collect::<Vec<_>>();
+        selected_after_filter(&rows, Some(keep), &visible, query).map(|i| visible[i])
+    };
+    assert!(rows[0].matches("profile 2"));
+    assert_eq!(picked(0, "profile 2"), Some(1));
+    assert_eq!(picked(2, "profile 2"), Some(2));
+    assert_eq!(picked(1, "profile 2 shared"), Some(2));
+    assert_eq!(picked(3, "session:21"), Some(0));
+    assert_eq!(picked(5, "équipe 2"), Some(4));
 }
 
 #[test]

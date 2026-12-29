@@ -56,6 +56,8 @@ Use --client-case reload-hosts with olo-session to reload the desktop
 with one active port forward and a second host left disconnected.
 Use --client-case menu-languages to switch the running desktop through
 all installed languages and operate Status from the native View menu.
+Use --client-case profile-upgrade with olo-preferences to open each saved
+format, inspect it with the keyboard, make one change and reopen the same tab.
 Use --client-case server-restart-host with a second host selected. The
 local restart must leave that host's client and program running.
 Use --client-case server-restart alone to cancel and retry a restart on a
@@ -4907,6 +4909,11 @@ def workspace(args):
         session.env.pop("OLO_HEADLESS_SRGB_ONLY", None)
         session.appearance(args.theme)
         session.env["OLO_REX_MANAGE_SOCK"] = session.desktop()["OLO_REX_MANAGE_SOCK"]
+        if args.client_case == ["profile-upgrade"]:
+            profiles = runpy.run_path(str(Path(__file__).with_name("otalk-rex-profile-upgrade")))
+            profiles["exercise"](session, title, sample, intent, connected, check=check, wait_for=wait_for,
+                                 rpc=rpc, save_report=save_report)
+            return
         if quick:
             driver = runpy.run_path(str(Path(__file__).with_name("otalk-rex-quick")))
             driver["exercise_quick"](session, title, intent, check=check, wait_for=wait_for, save_report=save_report,
@@ -5321,6 +5328,7 @@ def exercise():
 # Each case lists only the extra drivers mounted in the test desktop.
 # The default workspace run uses the drivers for commands, files and activity.
 STANDALONE = {
+    "profile-upgrade": ("profile-upgrade",),
     "menu-languages": (),
     "reload-hosts": ("hosts", "open-url", "reload-hosts"),
     "browser-keys": ("browser-keys",),
@@ -5612,7 +5620,8 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
                 programs.append("olo-portal")
             if args.client_case == ["quick-look"]:
                 programs.append("olo-viewer")
-            if args.client_case in (["hosts"], ["host-states"], ["restart"], ["quick"], ["setup"], ["open-url"], ["program-panels"]):
+            if args.client_case in (["hosts"], ["host-states"], ["restart"], ["quick"], ["setup"], ["open-url"],
+                                    ["profile-upgrade"], ["program-panels"]):
                 programs.append("olo-preferences")
             if "reload" in (args.client_case or ()) or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"], ["reload-hosts"]):
                 programs.append("olo-session")

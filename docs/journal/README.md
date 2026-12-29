@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-28
 
+### Rex selects the session with the full name
+
+*19:52*
+
+Typing “Profile 2” selects the second row. Return brings back its tab and the shell that was running when the window closed.
+
+![Rex selects the session with the full name](2026-12-28/195230-rex-selects-the-session-with-the-full-name.png)
+
+### Before the fix, Profile 2 selected Profile 1
+
+*19:52*
+
+The digit 2 occurred in Profile 1’s session ID. Rex kept that row selected and Return opened the wrong shell.
+
+![Before the fix, Profile 2 selected Profile 1](2026-12-28/195230-before-the-fix-profile-2-selected-profile-1.png)
+
+### Rex selects Switch Sessions by name
+
+*19:52*
+
+Type “Switch Sessions” and press Return to open the session picker. The Workspace page stays one Up arrow away.
+
+![Rex selects Switch Sessions by name](2026-12-28/195230-rex-selects-switch-sessions-by-name.png)
+
+### Before the fix, Switch Sessions selected Workspace
+
+*19:52*
+
+Rex matched the words “Switch” and “Sessions” in the Workspace page’s keywords. Return opened that page even though the next row matched the command by name.
+
+![Before the fix, Switch Sessions selected Workspace](2026-12-28/195230-before-the-fix-switch-sessions-selected-workspac.png)
+
 ### Rex keeps View commands together in every language
 
 *19:13*

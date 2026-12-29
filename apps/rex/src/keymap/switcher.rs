@@ -299,8 +299,22 @@ enum Msg {
     Submit,
 }
 
-fn selected_after_filter(keep: Option<usize>, visible: &[usize]) -> Option<usize> {
-    keep.and_then(|old| visible.iter().position(|&row| row == old)).or_else(|| (!visible.is_empty()).then_some(0))
+fn selected_after_filter(rows: &[Row], keep: Option<usize>, visible: &[usize], query: &str) -> Option<usize> {
+    if query.is_empty() {
+        return keep.and_then(|old| visible.iter().position(|&row| row == old)).or_else(|| (!visible.is_empty()).then_some(0));
+    }
+    // A word can also occur in the host, program or ID. Prefer a whole
+    // destination ID, then a complete name. Keep the selection among ties.
+    visible
+        .iter()
+        .enumerate()
+        .min_by_key(|&(_, &i)| {
+            let row = &rows[i];
+            let a = &row.address;
+            let id = a.pane.as_ref().or(a.tab.as_ref()).or(a.session.as_ref()).unwrap_or(&a.host);
+            (!super::exact_name(id, query), !super::exact_name(&row.name, query), keep != Some(i))
+        })
+        .map(|(index, _)| index)
 }
 
 struct Picker {
@@ -352,7 +366,9 @@ impl Picker {
             }
         }
         self.list = ListModel::new(false);
-        if let Some(index) = selected_after_filter(keep, &self.visible) {
+        if let Some(choices) = &self.choices
+            && let Some(index) = selected_after_filter(&choices.rows, keep, &self.visible, &self.query)
+        {
             self.list.select_row(index);
             if index > 0 {
                 self.list.scroll().reveal_span(px(index as f32 * m::LIST_ROW), px((index + 1) as f32 * m::LIST_ROW));

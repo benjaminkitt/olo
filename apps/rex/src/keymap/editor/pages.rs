@@ -98,6 +98,23 @@ struct Matches {
     actions: Vec<usize>,
 }
 
+impl Matches {
+    // A page can match solely on keywords. Keep it available, but let
+    // Return run a command the user named in full. A page with that
+    // title or a live destination keeps its usual place in navigation.
+    fn named_command(&self, children: &[CommandPage], rows: &[Row], query: &str, live_count: usize) -> Option<usize> {
+        if query.is_empty() || self.links.is_empty() || live_count != 0 {
+            return None;
+        }
+        let named = |title: &str| super::super::exact_name(title.trim_end_matches('…'), query.trim_end_matches('…'));
+        if self.links.iter().any(|&i| named(&children[i].title)) {
+            return None;
+        }
+        let index = self.actions.iter().position(|&i| !rows[i].server && !rows[i].forwarded && named(&rows[i].title))?;
+        Some(self.links.len() + index)
+    }
+}
+
 fn matches(browser: &CommandBrowser, page: Option<&CommandPage>, rows: &[Row], layer: &KeymapLayer, query: &str) -> Matches {
     let tokens: Vec<_> = query.split_whitespace().collect();
     let children = page.map_or(&browser.pages, |p| &p.children);
@@ -275,6 +292,8 @@ impl Editor {
         }
         let results = matches(&self.browser, page, &self.rows, &self.stored.layer, &self.query);
         self.history.choices.search(&self.query, page.is_none(), results.exact_command);
+        let children = page.map_or(&self.browser.pages, |p| &p.children);
+        let named = results.named_command(children, &self.rows, &self.query, self.history.choices.count());
         self.list.cancel_pending_open();
         self.list = ListModel::new(false);
         self.history.links = results.links;
@@ -282,7 +301,7 @@ impl Editor {
         let (selected, offset) = previous.as_ref().map_or_else(
             || {
                 let current = if self.query.is_empty() { self.history.choices.current() } else { None };
-                (current.map(|n| self.history.links.len() + n).or_else(|| (self.total() != 0).then_some(0)), 0.)
+                (current.map(|n| self.history.links.len() + n).or(named).or_else(|| (self.total() != 0).then_some(0)), 0.)
             },
             |visit| self.history.restore(&self.browser, &self.rows, &self.visible, visit),
         );

@@ -38,6 +38,12 @@ pub use overrides::{load_shortcuts, overrides};
 pub(crate) use switcher::{WorkspaceChoice, workspace_choice};
 pub use workspace::{WorkspaceKey, set_workspace_keys};
 
+// Both pickers trim and lowercase the query when the search field changes.
+fn exact_name(name: &str, query: &str) -> bool {
+    let name = name.trim();
+    if name.is_ascii() { name.eq_ignore_ascii_case(query) } else { name.to_lowercase() == query }
+}
+
 /// Inventory for comparing the running client with Rex's action list.
 /// Commands include disabled definitions. Only registration goes over
 /// the wire, with the fields understood by that connection.

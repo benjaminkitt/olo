@@ -45,6 +45,26 @@ Rex window. To give Activity more room in the sidebar, drag the sidebar’s
 right edge. The small preview that appears when you hover over a row
 stays beside that row.
 
+## Open the profile settings
+
+Choose **View ▸ Command Palette**, type **Olo Rex Client Preferences**
+and press Return. On the Mac keyboard profile, Shift+Command+P opens
+the palette. Command+comma opens the desktop’s shared Rex preferences.
+
+On first launch, the OTalk client copies the native client’s settings
+into its own profile. You can change the text size or move the tabs in
+OTalk without changing the native client’s file. Both clients still
+use the desktop’s host list and permissions.
+
+## Return to a session with the keyboard
+
+On the Mac keyboard profile, Shift+Command+W closes the workspace
+window. The shell keeps running. Open Rex again and press Shift+Command+P.
+Type **Switch Sessions** and press Return. Enter the session’s full name,
+check the highlighted row and press Return again. If two hosts have a
+session with that name, include the host name in the search or use the
+arrow keys to choose a row.
+
 ## Sidebar text size
 
 Session and tab titles in the sidebar follow **Preferences ▸ Appearance ▸
@@ -308,6 +328,7 @@ Undo history and runs on its own.
 | `menu-languages` | Switch one running window through every desktop language. Check that Activity Window, Tabs and Status share the View menu, toggle Status twice and compare the local computer’s name in the sidebar and agent inventory. |
 | `key-owners` | Palette ownership in two workspaces, modes in separate clients and competing shortcut edits |
 | `settings` | All 88 reference settings and the local Undo Close limit, reset and revert, a new client process and changes to the rendered terminal |
+| `profile-upgrade` | Open native settings and OTalk versions 1, 2 and 3. Use the keyboard to inspect Preferences, enlarge text, close the window and find the same shell by name in a new process. Check that an unknown version stays untouched. |
 | `appearance` | Exercise font keys, temporary controls, full screen, gestures and themes across two windows. |
 | `appearance-restart` | Check both grids at the maximum font size, eight corner clicks, the sidebar, a saved palette and tinted bars across four launches. |
 | `effects` | Measure cursor periods, motion, selection, scrolling, Find and application mouse reports in an isolated terminal. |
@@ -328,7 +349,7 @@ Undo history and runs on its own.
 
 The driver lists the cases that need a fresh desktop in `STANDALONE`.
 Run each of those by itself. Include `olo-tracker` for drag and remote-drag,
-`olo-preferences` for hosts, quick, setup or restart and `olo-session` for sessions,
+`olo-preferences` for hosts, quick, setup, profile-upgrade or restart and `olo-session` for sessions,
 tab-return, quick-reload, reload-hosts or reload. The remote-files case needs `olo-pbcopy`. The notifications
 case needs `olo-notifications` and `olo-fakesound`.
 The SSH case uses the OpenSSH test tools in an isolated network
