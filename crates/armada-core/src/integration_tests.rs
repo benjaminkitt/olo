@@ -168,6 +168,7 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         let home = dir.join("home");
         fs::create_dir_all(&home).unwrap();
         let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("rpc"), home, "olo-agent-armada".into(), dir.join("run")).unwrap();
+        eng.keep_test_dir(&dir);
         (eng, dir)
     }
 
@@ -1700,6 +1701,5 @@ printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"%s"}]}}\n' "$DEMO"
         for handle in ["ag", "pi"] {
             assert!(ask(&eng, &who, Request::AgentStop { tree_id: "site".into(), handle: handle.into(), tree_subtree: false }).ok);
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 }

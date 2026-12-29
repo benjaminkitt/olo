@@ -401,6 +401,58 @@ fn a_reminder_given_speaks_for_the_messages_it_names_alone() {
     assert_eq!(stood_in(&eng), [("The fee is 2.4 %.".to_owned(), fee, false, None)]);
 }
 
+#[test]
+fn retiring_another_turn_does_not_wait_for_a_reply_correction_to_commit() {
+    let (eng, dir) = test_engine();
+    with_fake_claude(&eng, &dir, "exec cat", Default::default(), Vec::new());
+    let left = |text: &str, preview: &str| {
+        let id = send_to(&eng, "b-1", text).msg_id;
+        given(&eng);
+        turn_ends_told(&eng, "Noted.");
+        given(&eng);
+        (id, turn_ends_told(&eng, preview))
+    };
+    let (first, writing) = left("Do the tests pass?", "Checking.");
+    let (second, expired) = left("Which build?", "Build 41.");
+    let mut agent = eng.db.get_agent("site", "b-1").unwrap();
+    agent.last_message = Some("They pass.".into());
+
+    // Hold the correction in SQLite while the monitor retires the
+    // other turn. Let the write finish even if retirement blocks.
+    let (started, in_sql) = std::sync::mpsc::channel();
+    let (retired, wait) = std::sync::mpsc::channel();
+    let (observed, outcome) = std::sync::mpsc::channel();
+    let mut hold = Some((started, wait, observed));
+    eng.db.with_conn(|c| {
+        c.progress_handler(
+            1,
+            Some(move || {
+                if std::thread::current().name() == Some("reply-write")
+                    && let Some((started, wait, observed)) = hold.take()
+                {
+                    let _ = started.send(());
+                    let _ = observed.send(wait.recv_timeout(Duration::from_secs(5)).is_ok());
+                }
+                false
+            }),
+        )
+        .unwrap()
+    });
+    let correcting = Arc::clone(&eng);
+    let writer = std::thread::Builder::new().name("reply-write".into()).spawn(move || correcting.last_words_came(&agent, writing)).unwrap();
+    in_sql.recv_timeout(Duration::from_secs(15)).expect("the first correction did not reach SQLite");
+    eng.forget_stood_in_seq(expired);
+    let _ = retired.send(());
+    writer.join().unwrap();
+    eng.db.with_conn(|c| c.progress_handler(0, None::<fn() -> bool>).unwrap());
+    assert!(outcome.recv_timeout(Duration::from_secs(5)).unwrap(), "retirement waited on the database writer");
+
+    words_come(&eng, expired, "Too late.");
+    let replies = stood_in(&eng);
+    assert!(replies.iter().any(|(text, id, ..)| id == &first && text == "They pass."));
+    assert!(replies.iter().any(|(text, id, ..)| id == &second && text == "Build 41."));
+}
+
 /// Last words that come after the turn's end was told take the place of what stood there, or
 /// stand there where nothing did. A reply that came first stays alone, what the person wrote
 /// meanwhile stays after them, and the words of a later turn change nothing; nor do any, once

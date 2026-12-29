@@ -947,7 +947,7 @@ mod tests {
         }
         let dir = PathBuf::from("/dev/shm").join(format!("olo-armada-temp-{what}-{}", olo_armada_proto::new_id()));
         std::fs::create_dir(&dir).ok()?;
-        Some(crate::engine::tests::TestDir(dir))
+        Some(crate::engine::tests::TestDir::at(dir))
     }
 
     /// An emptied folder goes by when something was last put in it or taken out, never by

@@ -1951,6 +1951,9 @@ Approved by you
 Approving without asking: {} left (until {})
 बिना पूछे मंज़ूरी चालू: {} शेष ({} तक)
 
+Apps Allowed
+अनुमत ऐप
+
 Apps Allowed…
 अनुमत ऐप…
 
@@ -5561,6 +5564,15 @@ Discard the changes to “{}”?
 
 Discard the new item?
 नया आइटम छोड़ें?
+
+Discard your unsaved changes before logging out?
+लॉग आउट करने से पहले बिना सहेजे गए बदलाव हटा दें?
+
+Discard your unsaved changes before restarting?
+फिर से शुरू करने से पहले बिना सहेजे गए बदलाव हटा दें?
+
+Discard your unsaved changes before shutting down?
+कंप्यूटर बंद करने से पहले बिना सहेजे गए बदलाव हटा दें?
 
 Disconnect
 डिस्कनेक्ट करें
@@ -18443,6 +18455,24 @@ Stop Process
 Stop Recording
 रिकॉर्डिंग बंद करें
 
+Sharing your screen
+आपकी स्क्रीन साझा की जा रही है
+
+Sharing your screen with {}
+{} के साथ आपकी स्क्रीन साझा की जा रही है
+
+Sharing {}
+{} साझा किया जा रहा है
+
+Sharing {} with {}
+{1} के साथ {0} साझा किया जा रहा है
+
+{} sees {} and controls your {}
+{} को {} दिख रहा है और यह आपके {} को नियंत्रित कर रहा है
+
+{} is controlling your {}
+{} आपके {} को नियंत्रित कर रहा है
+
 Stop Remote Control
 रिमोट नियंत्रण रोकें
 
@@ -22071,6 +22101,114 @@ VT इंजन:
 Valid until
 इस तारीख तक मान्य
 
+Add Folder
+फ़ोल्डर जोड़ें
+
+Remove Folder
+फ़ोल्डर हटाएँ
+
+Back Up a Folder
+फ़ोल्डर का बैकअप लें
+
+Leave Out
+बाहर रखें
+
+Patterns
+पैटर्न
+
+Back Up Automatically
+अपने आप बैकअप लें
+
+Back Up Only When Asked
+केवल कहने पर बैकअप लें
+
+Back Up Every
+बैकअप का अंतराल
+
+Also on Battery
+बैटरी पर भी
+
+Only on Ethernet
+केवल ईथरनेट पर
+
+Show in Deskbar
+Deskbar में दिखाएँ
+
+Validate
+जाँचें
+
+Validate {}
+{} की जाँच करें
+
+Restore to:
+यहाँ बहाल करें:
+
+Start Service
+सेवा शुरू करें
+
+Update Service
+सेवा अपडेट करें
+
+Back up {}
+{} का बैकअप लें
+
+Google account:
+Google खाता:
+
+Backup Service
+बैकअप सेवा
+
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+सेवा सीधे {} पर चल रही है (olo-backup.service)। इस कंप्यूटर के बंद होने पर भी बैकअप जारी रहता है।
+
+Running on {}. An updated backup service is ready to install.
+सेवा {} पर चल रही है। बैकअप सेवा का अपडेट इंस्टॉल करने के लिए तैयार है।
+
+The backup service on {} is stopped.
+{} पर बैकअप सेवा बंद है।
+
+This build of Olo doesn’t carry the backup service for Linux hosts.
+Olo के इस संस्करण में Linux होस्ट के लिए बैकअप सेवा नहीं है।
+
+Start the backup service on {} to resume scheduled backups.
+तय समय पर बैकअप फिर से लेने के लिए {} पर बैकअप सेवा शुरू करें।
+
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+पहले वरीयताएँ ▸ एकीकरण ▸ Google में Google खाता जोड़ें और Google Drive के इस्तेमाल की अनुमति दें। खाता यहाँ अपने आप दिखने लगेगा।
+
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+एक जुड़े Google खाते में Google Drive की अनुमति नहीं मिली। एकीकरण में दोबारा साइन इन करके अनुमति दें।
+
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+जुड़े Google खातों में Google Drive की अनुमति नहीं मिली। एकीकरण में दोबारा साइन इन करके अनुमति दें।
+
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+{} एन्क्रिप्ट किए गए बैकअप सीधे आपके Google Drive के “{}” फ़ोल्डर में अपलोड करता है, भले ही यह कंप्यूटर बंद हो।
+
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+DiskBackup, {} की फ़ाइलें संपीड़ित और एन्क्रिप्ट करके सीधे आपके क्लाउड स्टोरेज में कॉपी करता है। पुराने संस्करण भी रखता है ताकि आप कोई भी फ़ाइल बहाल कर सकें।
+
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+{} पर आपके होम फ़ोल्डर का हर घंटे बैकअप लिया जाता है। दोबारा डाउनलोड या बनाई जा सकने वाली फ़ाइलें छोड़ दी जाती हैं। सेटअप के बाद आप ये सेटिंग बदल सकते हैं।
+
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+{} से भेजने से पहले बैकअप एन्क्रिप्ट किए जाते हैं। कुंजी अभी Passwords में नहीं है। इसे वहाँ सहेजें ताकि आप किसी भी कंप्यूटर पर बैकअप बहाल कर सकें।
+
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+{} से भेजने से पहले बैकअप एन्क्रिप्ट किए जाते हैं। Passwords में सहेजी “DiskBackup Key” से आप उन्हें किसी भी कंप्यूटर पर बहाल कर सकते हैं।
+
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+क्या {} को Google Drive ({}) से डिस्कनेक्ट करें? बैकअप रुक जाएँगे और {} से साइन इन की जानकारी हटा दी जाएगी। Drive में बैकअप बने रहेंगे। बैकअप जारी रखने या बहाल करने के लिए फिर से कनेक्ट करें।
+
+Backup service isn’t running
+बैकअप सेवा नहीं चल रही है
+
+Restore To
+यहाँ बहाल करें
+
+Connect Google Drive
+Google Drive से जुड़ें
+
 Validate Fully…
 पूरी जाँच करें…
 
@@ -22995,6 +23133,54 @@ Writes {}/.config/systemd/user/olo-armadad.service alongside (never touching) Ol
 
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
 {}/.local/bin/olo-armadad लिखता है, जो OLO_ARMADA_QUIC_BIND="{}:0" सेट करता है (कभी 0.0.0.0 नहीं; होस्ट का अपना एनवायरनमेंट जो बाइंड सेट करे वह रखा जाता है) और {} को exec करता है।
+
+{}, more than the last backup’s {}
+{}, पिछली बार के {} से ज़्यादा
+
+{} of about {}
+लगभग {1} में से {0}
+
+{} gone through, more than the last backup’s {}
+{} की जाँच हुई, पिछली बार के {} से ज़्यादा
+
+{} of about {} gone through
+लगभग {1} में से {0} की जाँच हुई
+
+{} of {} gone through
+{1} में से {0} की जाँच हुई
+
+Waiting for the network: it goes on by itself once it’s back
+नेटवर्क का इंतज़ार है। कनेक्शन लौटने पर बैकअप अपने आप जारी रहेगा
+
+Getting ready to back up {}: counting what’s there
+{} के बैकअप के लिए फ़ाइलें गिनी जा रही हैं
+
+{} and {} found so far
+अब तक मिले: {}, {}
+
+Finishing the backup: writing its lists
+बैकअप पूरा करने के लिए सूचियाँ लिखी जा रही हैं
+
+Validating the backup just made
+नए बैकअप की जाँच हो रही है
+
+Stopping: finishing sending a pack, {} of {}
+रुकने से पहले पैकेट का भेजना पूरा हो रहा है, {1} में से {0}
+
+Then what’s done is kept, so the next backup goes on from there
+अगला बैकअप यहीं से जारी रखने के लिए अब तक का काम सहेजा जाएगा
+
+Stopping: keeping what’s done, so the next goes on from there
+रुकने से पहले अगले बैकअप के लिए अब तक का काम सहेजा जा रहा है
+
+Resuming the backup of {}
+{} का बैकअप फिर से शुरू हो रहा है
+
+{} new to the backup · {} sent
+बैकअप में {} नया · {} भेजा गया
+
+{} ({}) done so far: Back Up Now goes on
+अब तक {} ({}) का बैकअप हुआ। जारी रखने के लिए “अभी बैकअप लें” चुनें
 
 Writing the backup’s lists…
 बैकअप की सूचियाँ लिखी जा रही हैं…

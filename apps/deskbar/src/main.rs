@@ -3098,11 +3098,11 @@ fn without_icons(mut menu: Menu) -> Menu {
     menu
 }
 
-/// Each share, said, with Stop Sharing under it.
 /// DiskBackup's menu, as it is now (its state read as it opens: what it's
 /// doing and did, then Back Up Now or Stop, Pause or Resume, Restore
 /// Files…, the app).
 fn backup_menu(clock: &olo_protocol::ClockSettings) -> Menu {
+    use olo_kit::diskbackup;
     use olo_protocol::diskbackup::{Doing, Settings, State};
     let (s, st) = (Settings::load(), State::load());
     let now = now_secs() as i64;
@@ -3117,30 +3117,19 @@ fn backup_menu(clock: &olo_protocol::ClockSettings) -> Menu {
             d => olo_kit::words::count((-d) as u64, "in 1 day", "in {n} days"),
         }
     };
-    let count = |n: u64| {
-        let digits = n.to_string();
-        let mut grouped = String::new();
-        for (i, ch) in digits.chars().enumerate() {
-            if i > 0 && (digits.len() - i).is_multiple_of(3) {
-                grouped.push(',');
-            }
-            grouped.push(ch);
-        }
-        if n == 1 { "1 file".to_owned() } else { format!("{grouped} files") }
-    };
     let mut said: Vec<String> = Vec::new();
     match &st.doing {
         // What, how far through how much, how long, files, what's new
         // and sent: DiskBackup's own words (its window says the same).
-        Doing::BackingUp => said.extend(st.progress.clone().unwrap_or_default().lines(&s, now)),
+        Doing::BackingUp => said.extend(diskbackup::progress_lines(st.progress.as_ref().unwrap_or(&Default::default()), &s, now)),
         Doing::Pruning => said.push(olo_kit::words::tr("Tidying: letting go of old snapshots").into()),
-        Doing::Restoring => said.push("Restoring".into()),
+        Doing::Restoring => said.push(olo_kit::words::tr("Restoring").into()),
         Doing::Erasing => said.push(olo_kit::words::tr("Erasing every backup, to start fresh").into()),
         Doing::Validating => said.push(olo_kit::words::tr("Validating backups: reading them back").into()),
         Doing::Deleting { what } => {
             let p = st.progress.clone().unwrap_or_default();
             let what = olo_kit::words::of_said(what);
-            said.push(if p.total_files > 0 { olo_kit::tr!("Deleting {}: {} of {}", what, count(p.files), count(p.total_files)) } else { olo_kit::tr!("Deleting {}", what) });
+            said.push(if p.total_files > 0 { olo_kit::tr!("Deleting {}: {} of {}", what, diskbackup::files(p.files), diskbackup::files(p.total_files)) } else { olo_kit::tr!("Deleting {}", what) });
         }
         Doing::Waiting { why } => said.push(olo_kit::tr!("Waiting: {}", olo_kit::words::of_said(why))),
         Doing::Idle if st.pid == 0 => said.push(olo_kit::words::tr("The DiskBackup service isn’t running").into()),
@@ -3152,7 +3141,7 @@ fn backup_menu(clock: &olo_protocol::ClockSettings) -> Menu {
             said.push(olo_kit::tr!("You stopped the backup {}", when(l.time)));
             if let Some(u) = &st.unfinished {
                 said.push(if u.files > 0 {
-                    format!("{} ({}) done so far: Back Up Now goes on", olo_protocol::diskbackup::words::plural(u.files, "file"), olo_protocol::diskbackup::words::size(u.bytes))
+                    olo_kit::tr!("{} ({}) done so far: Back Up Now goes on", diskbackup::files(u.files), diskbackup::size(u.bytes))
                 } else {
                     olo_kit::words::tr("Back Up Now goes on from where it got to").into()
                 });
@@ -3272,6 +3261,38 @@ fn remote_desktop_menu(device: &olo_protocol::remote_desktop::Connected) -> Menu
         .item("Remote Desktop Preferences…", "remote-desktop:preferences")
 }
 
+/// Describe the portal's devices in the desktop language. Screen and app
+/// names come from the share, even when a name matches a menu command.
+fn sharing_description(share: &olo_protocol::sharing::Share) -> String {
+    use olo_kit::words::{grouped_count, mid_sentence, tr};
+    let screens = match share.screens.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        many => Some(grouped_count(many.len() as u64, "1 screen", "{n} screens")),
+    };
+    let app = share.app.as_str();
+    let Some((last, rest)) = share.control.split_last() else {
+        return match (screens, app.is_empty()) {
+            (None, true) => tr("Sharing your screen").into(),
+            (None, false) => olo_kit::tr!("Sharing your screen with {}", app),
+            (Some(names), true) => olo_kit::tr!("Sharing {}", names),
+            (Some(names), false) => olo_kit::tr!("Sharing {} with {}", names, app),
+        };
+    };
+    let who = if app.is_empty() { tr("An app") } else { app };
+    let device = |name: &String| match name.as_str() {
+        "keyboard" => mid_sentence(tr("Keyboard")),
+        "pointer" => mid_sentence(tr("Pointer")),
+        "touch screen" => mid_sentence(tr("Touch screen")),
+        _ => name.clone(),
+    };
+    let control = if rest.is_empty() { device(last) } else { olo_kit::tr!("{} and {}", rest.iter().map(device).collect::<Vec<_>>().join(", "), device(last)) };
+    match screens {
+        Some(names) => olo_kit::tr!("{} sees {} and controls your {}", who, names, control),
+        None => olo_kit::tr!("{} is controlling your {}", who, control),
+    }
+}
+
 fn sharing_menu(shares: &[olo_protocol::sharing::Share]) -> Menu {
     let mut m = Menu::new("Sharing");
     for (i, s) in shares.iter().enumerate() {
@@ -3280,7 +3301,7 @@ fn sharing_menu(shares: &[olo_protocol::sharing::Share]) -> Menu {
         }
         // (A program controlling the computer: the RemoteDesktop portal.)
         let stop = if s.control.is_empty() { olo_kit::en!("Stop Sharing") } else { olo_kit::en!("Stop Remote Control") };
-        m = m.item(olo_protocol::SharingState::said(s), "").enabled(false).item(stop, format!("share:{}", s.session));
+        m = m.item(sharing_description(s), "").enabled(false).item(stop, format!("share:{}", s.session));
     }
     if shares.len() > 1 {
         m = m.separator().item("Stop All", "share:all");
@@ -5197,7 +5218,7 @@ impl Deskbar {
         // A screen being shared: what, with whom, and Stop.
         if !st.sharing.is_empty() {
             let tip_text = match st.sharing.as_slice() {
-                [one] => olo_kit::tr!("{}. Click to stop.", olo_protocol::SharingState::said(one)),
+                [one] => olo_kit::tr!("{}. Click to stop.", sharing_description(one)),
                 many if many.iter().any(|s| !s.control.is_empty()) => {
                     olo_kit::words::count(many.len() as u64, "1 share, with control. Click to stop it.", "{n} shares, control among them. Click to stop them.")
                 }
@@ -7980,7 +8001,12 @@ mod tests {
     fn a_shares_menu_ends_it_in_the_persons_language() {
         test_language::in_language("de", || {
             let share = |session: &str, control: &[&str]| olo_protocol::sharing::Share { session: session.into(), control: control.iter().map(|c| (*c).into()).collect(), ..Default::default() };
-            let menu = commands(&sharing_menu(&[share("screen", &[]), share("desk", &["keyboard"])]));
+            let mut desk = share("desk", &["keyboard", "pointer"]);
+            desk.app = "Cancel".into();
+            desk.screens = vec!["Studio".into(), "Projector".into()];
+            let menu = commands(&sharing_menu(&[share("screen", &[]), desk]));
+            assert!(menu.iter().any(|(line, _)| line == "Cancel sieht 2 Bildschirme und steuert Tastatur und Zeiger"), "{menu:?}");
+            assert!(menu.iter().any(|(line, _)| line == "Ihr Bildschirm wird geteilt"), "{menu:?}");
             for (label, ends) in [("Teilen beenden", "share:screen"), ("Fernsteuerung beenden", "share:desk"), ("Alle stoppen", "share:all")] {
                 assert!(menu.contains(&(label.to_owned(), ends.to_owned())), "{label}: {menu:?}");
             }
@@ -7992,10 +8018,10 @@ mod tests {
     /// reads DiskBackup's state where this account keeps it.)
     #[test]
     fn the_backup_menu_is_in_the_persons_language() {
-        use olo_protocol::diskbackup::{Doing, Last, STOPPED, State};
+        use olo_protocol::diskbackup::{Doing, Last, Progress, STOPPED, Settings, Stage, State};
         let dir = test_dir::new("backup-menu-");
         let ran = olo_kit::lint::own_program_with("tests::the_backup_menu_is_in_the_persons_language", |program| {
-            program.env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("XDG_CONFIG_HOME", dir.path()).env("OLO_LANGUAGE", "de");
+            program.env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("XDG_CONFIG_HOME", dir.path()).env("OLO_DISKBACKUP_DIR", dir.path()).env("OLO_LANGUAGE", "de");
         });
         if ran.is_some() {
             return;
@@ -8013,6 +8039,13 @@ mod tests {
         }
         let idle = menu(Doing::Idle);
         assert!(idle.iter().any(|(line, _)| line.starts_with("Nächste Sicherung ") && line.contains(" um ")), "{idle:?}");
+        Settings { paths: vec!["~/Cancel".into()], ..Default::default() }.save().unwrap();
+        let progress = Progress { stage: Stage::Reading, started: now_secs() as i64, files: 1234, total_files: 4567, bytes: 1_600_000_000, total_bytes: 8_000_000_000, ..Default::default() };
+        State { pid: std::process::id(), doing: Doing::BackingUp, progress: Some(progress), ..Default::default() }.save().unwrap();
+        let lines = commands(&backup_menu(&Default::default()));
+        for part in ["Sichert ~/Cancel", "1.234 von 4.567 Dateien", "1,60 GB von 8,00 GB", "20\u{a0}%"] {
+            assert!(lines.iter().any(|(line, _)| line.contains(part)), "{part}: {lines:?}");
+        }
         // Where the sentence has the time's particle, the time hasn't one of its own.
         let last = Last { time: now_secs() as i64, error: Some(STOPPED.into()), ..Default::default() };
         State { pid: std::process::id(), last: Some(last), ..Default::default() }.save().unwrap();

@@ -1942,6 +1942,9 @@ Approved by you
 Approving without asking: {} left (until {})
 自動承認中：残り{}（{}まで）
 
+Apps Allowed
+許可したアプリ
+
 Apps Allowed…
 許可したアプリ…
 
@@ -5526,6 +5529,15 @@ Discard the changes to “{}”?
 
 Discard the new item?
 新規項目を破棄しますか？
+
+Discard your unsaved changes before logging out?
+ログアウトする前に、保存していない変更を破棄しますか？
+
+Discard your unsaved changes before restarting?
+再起動する前に、保存していない変更を破棄しますか？
+
+Discard your unsaved changes before shutting down?
+システム終了の前に、保存していない変更を破棄しますか？
 
 Disconnect
 切断
@@ -18352,6 +18364,24 @@ Stop Process
 Stop Recording
 録画を停止
 
+Sharing your screen
+画面を共有中
+
+Sharing your screen with {}
+{} と画面を共有中
+
+Sharing {}
+{} を共有中
+
+Sharing {} with {}
+{1} と {0} を共有中
+
+{} sees {} and controls your {}
+{} が {} を表示し、{} を操作中
+
+{} is controlling your {}
+{} が {} を操作中
+
 Stop Remote Control
 リモート操作を停止
 
@@ -21961,6 +21991,114 @@ VTエンジン:
 Valid until
 有効期限
 
+Add Folder
+フォルダを追加
+
+Remove Folder
+フォルダを除外
+
+Back Up a Folder
+フォルダをバックアップ
+
+Leave Out
+除外
+
+Patterns
+パターン
+
+Back Up Automatically
+自動でバックアップ
+
+Back Up Only When Asked
+手動でのみバックアップ
+
+Back Up Every
+バックアップの間隔
+
+Also on Battery
+バッテリー使用中も実行
+
+Only on Ethernet
+Ethernet 接続時のみ
+
+Show in Deskbar
+Deskbar に表示
+
+Validate
+検証
+
+Validate {}
+{} 件を検証
+
+Restore to:
+復元先：
+
+Start Service
+サービスを開始
+
+Update Service
+サービスを更新
+
+Back up {}
+{} をバックアップ
+
+Google account:
+Google アカウント：
+
+Backup Service
+バックアップサービス
+
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+{} で直接実行中です（olo-backup.service）。このコンピューターの電源が切れていてもバックアップは実行されます。
+
+Running on {}. An updated backup service is ready to install.
+{} で実行中です。バックアップサービスの更新をインストールできます。
+
+The backup service on {} is stopped.
+{} のバックアップサービスは停止しています。
+
+This build of Olo doesn’t carry the backup service for Linux hosts.
+このビルドの Olo には Linux ホスト用のバックアップサービスが含まれていません。
+
+Start the backup service on {} to resume scheduled backups.
+定期バックアップを再開するには、{} でバックアップサービスを開始してください。
+
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+先に環境設定 ▸ 連携 ▸ Google で Google アカウントを接続し、Google Drive へのアクセスを許可してください。アカウントがここに自動で表示されます。
+
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+接続中の Google アカウントのうち 1 件で Google Drive へのアクセスが許可されていません。「連携」でログインし直し、アクセスを許可してください。
+
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+接続中の Google アカウントで Google Drive へのアクセスが許可されていません。「連携」でログインし直し、アクセスを許可してください。
+
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+このコンピューターの電源が切れていても、{} は暗号化したバックアップを Google Drive の「{}」フォルダに直接アップロードします。
+
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+DiskBackup は {} のファイルを圧縮、暗号化してクラウドストレージに直接コピーします。どのファイルでも復元できるように古いバージョンも残します。
+
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+{} のホームフォルダを 1 時間ごとにバックアップします。再ダウンロードや再ビルドが可能なファイルは除外します。設定は後から変更できます。
+
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+バックアップは {} から送信される前に暗号化されます。鍵はまだ Passwords に保存されていません。どのコンピューターでも復元できるよう保存してください。
+
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+バックアップは {} から送信される前に暗号化されます。Passwords に保存した「DiskBackup Key」を使えば、どのコンピューターでも復元できます。
+
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+{} を Google Drive（{}）から切断しますか？ バックアップを停止し、{} からログイン情報を削除します。Drive 上のバックアップは残ります。再接続するとバックアップを再開したり復元したりできます。
+
+Backup service isn’t running
+バックアップサービスが実行されていません
+
+Restore To
+復元先
+
+Connect Google Drive
+Google Driveを接続
+
 Validate Fully…
 完全に検証…
 
@@ -22884,6 +23022,54 @@ Writes {}/.config/systemd/user/olo-armadad.service alongside (never touching) Ol
 
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
 {}/.local/bin/olo-armadad を書き込みます。これは OLO_ARMADA_QUIC_BIND="{}:0" を設定し（0.0.0.0 にはしません。ホスト自身の環境が設定したバインドはそのまま使います）、{} を exec します。
+
+{}, more than the last backup’s {}
+{}、前回のバックアップの {} より多くなりました
+
+{} of about {}
+約{1}のうち{0}
+
+{} gone through, more than the last backup’s {}
+{} を確認済み、前回のバックアップの {} を超えました
+
+{} of about {} gone through
+約{1}のうち{0}を確認済み
+
+{} of {} gone through
+{1}のうち{0}を確認済み
+
+Waiting for the network: it goes on by itself once it’s back
+ネットワークの復旧を待っています。復旧後に自動でバックアップを再開します
+
+Getting ready to back up {}: counting what’s there
+{} のバックアップを準備中。ファイルを数えています
+
+{} and {} found so far
+これまでに {}、{} を検出
+
+Finishing the backup: writing its lists
+バックアップの完了に向けてリストを書き込み中
+
+Validating the backup just made
+作成したバックアップを検証中
+
+Stopping: finishing sending a pack, {} of {}
+停止前にパックを送信中、{1}のうち{0}
+
+Then what’s done is kept, so the next backup goes on from there
+進捗を保存し、次回のバックアップはここから再開します
+
+Stopping: keeping what’s done, so the next goes on from there
+停止中。次回のバックアップをここから再開できるよう進捗を保存しています
+
+Resuming the backup of {}
+{} のバックアップを再開中
+
+{} new to the backup · {} sent
+新規バックアップ {} · 送信済み {}
+
+{} ({}) done so far: Back Up Now goes on
+{}（{}）を保存済み。「今すぐバックアップ」で続行できます
 
 Writing the backup’s lists…
 バックアップの一覧を書き込み中…

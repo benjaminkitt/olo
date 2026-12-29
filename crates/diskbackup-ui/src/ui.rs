@@ -137,7 +137,7 @@ pub fn welcome_host(
 
     let mut drive_box =
         BBox::new("Google Drive").child(div().flex().flex_row().items_start().gap(px(m::SPACING)).child(picture(cloud_icon, 32.0)).child(div().flex_1().min_w_0().child(dim(olo_kit::tr!(
-            "{} uploads encrypted backups directly to the folder “{}” in your Google Drive — even while this computer is off.",
+            "{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.",
             host_name,
             olo_diskbackup::drive::FOLDER
         )))));
@@ -271,6 +271,8 @@ pub fn header(s: &Settings, st: &State, mode: &BackupMode, compact: bool, on_act
 /// Live progress bar and transfer statistics for an in-flight backup, tidy,
 /// delete, validate, or erase.
 pub fn progress(s: &Settings, st: &State, pr: &Progress, home: &str) -> Element {
+    use olo_kit::diskbackup;
+    let percent = |fraction: f32| style::percent(f64::from(fraction * 100.), 0);
     let dim = |t: String| StringView::new(t).wrap(true).dim(true);
     let line = |t: String| StringView::new(t).wrap(true);
     let bar_color = style::neutral_bar(&theme::palette());
@@ -283,7 +285,7 @@ pub fn progress(s: &Settings, st: &State, pr: &Progress, home: &str) -> Element 
         (Doing::BackingUp | Doing::Validating, Stage::Checking) | (Doing::Validating, _) => {
             let done = if pr.total_bytes == 0 { 0.0 } else { (pr.bytes as f32 / pr.total_bytes as f32).min(1.0) };
             let label = if pr.total_bytes == 0 { olo_kit::words::tr("Looking at what’s there").to_owned() } else { olo_kit::tr!("{} of {} read back", size(pr.bytes), size(pr.total_bytes)) };
-            col = col.child(StatusBar::new(done).color(bar_color).label(label).trailing(format!("{:.0}%", done * 100.0)));
+            col = col.child(StatusBar::new(done).color(bar_color).label(label).trailing(percent(done)));
             col = col.child(line(if pr.current.is_empty() { olo_kit::words::tr("Looking at what’s there…").into() } else { format!("{}…", olo_kit::words::of_said(&pr.current)) }));
         }
         (Doing::BackingUp, Stage::Stopping) => {
@@ -291,22 +293,26 @@ pub fn progress(s: &Settings, st: &State, pr: &Progress, home: &str) -> Element 
                 Some((done, left)) => (
                     done as f32 / pr.sending as f32,
                     olo_kit::tr!("Finishing sending a pack: {} of {}", size(done), size(pr.sending)),
-                    format!("Then what’s done is kept, so the next backup goes on from there{}.", left.map(|l| format!(" ({})", olo_protocol::diskbackup::words::left(l))).unwrap_or_default()),
+                    match left {
+                        Some(seconds) => olo_kit::tr!("{}.", olo_kit::tr!("{} ({})", diskbackup::keeping_progress(), diskbackup::left(seconds))),
+                        None => olo_kit::tr!("{}.", diskbackup::keeping_progress()),
+                    },
                 ),
                 None => (1.0, olo_kit::words::tr("Keeping what’s done…").to_owned(), olo_kit::words::tr("So the next backup goes on from there.").to_owned()),
             };
-            col = col.child(StatusBar::new(bar.min(1.0)).color(bar_color).label(label).trailing(format!("{:.0}%", bar.min(1.0) * 100.0)));
-            col = col.child(line(olo_kit::tr!("{}, {} new to the backup, {} sent so far.", pr.of_files(), size(pr.new_bytes), size(pr.uploaded))));
+            col = col.child(StatusBar::new(bar.min(1.0)).color(bar_color).label(label).trailing(percent(bar.min(1.0))));
+            col = col.child(line(olo_kit::tr!("{}, {} new to the backup, {} sent so far.", diskbackup::of_files(pr), size(pr.new_bytes), size(pr.uploaded))));
             col = col.child(dim(then));
         }
         (Doing::BackingUp, stage) => {
             let (done, left) = pr.how_far(now());
             let saving = stage == Stage::Saving;
-            let label = if saving { olo_kit::words::tr("Writing the backup’s lists…").to_owned() } else { pr.gone_through() };
-            col = col.child(StatusBar::new(if saving { 1.0 } else { done }).color(bar_color).label(label).trailing(format!("{:.0}%", if saving { 100.0 } else { done * 100.0 })));
-            let mut words = pr.of_files();
+            let label = if saving { olo_kit::words::tr("Writing the backup’s lists…").to_owned() } else { diskbackup::gone_through(pr) };
+            let fraction = if saving { 1.0 } else { done };
+            col = col.child(StatusBar::new(fraction).color(bar_color).label(label).trailing(percent(fraction)));
+            let mut words = diskbackup::of_files(pr);
             if let Some(l) = left.filter(|_| !saving) {
-                words.push_str(&format!(" · {}", olo_protocol::diskbackup::words::left(l)));
+                words = olo_kit::tr!("{} · {}", words, diskbackup::left(l));
             }
             col = col.child(line(words));
             let spent = (now() - pr.started).max(1) as f64;
@@ -327,17 +333,17 @@ pub fn progress(s: &Settings, st: &State, pr: &Progress, home: &str) -> Element 
                         _ => format!("○ {name}"),
                     })
                     .collect();
-                col = col.child(dim(format!("Folders: {}", marks.join("   "))));
+                col = col.child(dim(olo_kit::tr!("{}: {}", olo_kit::words::tr("Folders"), marks.join("   "))));
             }
         }
         (Doing::Erasing, _) => {
             let done = if pr.total_files == 0 { 0.0 } else { pr.files as f32 / pr.total_files as f32 };
             let label = if pr.total_files == 0 {
-                format!("{}…", if pr.current.is_empty() { "Getting ready" } else { &pr.current })
+                format!("{}…", if pr.current.is_empty() { olo_kit::words::tr("Getting ready") } else { &pr.current })
             } else {
                 olo_kit::tr!("Deleting {} of {}", count(pr.files), count(pr.total_files))
             };
-            col = col.child(StatusBar::new(done).color(bar_color).label(label).trailing(format!("{:.0}%", done * 100.0)));
+            col = col.child(StatusBar::new(done).color(bar_color).label(label).trailing(percent(done)));
         }
         (Doing::Pruning | Doing::Deleting { .. }, _) => {
             let what = if pr.current.is_empty() { olo_kit::words::tr("Getting ready").to_owned() } else { pr.current.clone() };
@@ -345,10 +351,10 @@ pub fn progress(s: &Settings, st: &State, pr: &Progress, home: &str) -> Element 
             let label = match (pr.total_files, pr.files) {
                 (0, 0) => format!("{what}…"),
                 (0, n) => format!("{what}: {}", count(n)),
-                (t, n) => format!("{what}: {} of {}", count(n), count(t)),
+                (t, n) => olo_kit::tr!("{}: {}", what, olo_kit::tr!("{} of {}", count(n), count(t))),
             };
-            col = col.child(StatusBar::new(done).color(bar_color).label(label).trailing(if pr.total_files == 0 { String::new() } else { format!("{:.0}%", done * 100.0) }));
-            let step = if pr.steps > 0 { olo_kit::tr!("Step {} of {}", pr.step.max(1), pr.steps) } else { "Starting".into() };
+            col = col.child(StatusBar::new(done).color(bar_color).label(label).trailing(if pr.total_files == 0 { String::new() } else { percent(done) }));
+            let step = if pr.steps > 0 { olo_kit::tr!("Step {} of {}", pr.step.max(1), pr.steps) } else { olo_kit::words::tr("Starting").into() };
             let freed = if pr.total_bytes > 0 { format!(" · {}", olo_kit::tr!("{} of {} freed", size(pr.bytes), size(pr.total_bytes))) } else { String::new() };
             let spent = took((now() - pr.started).max(0) as f64);
             col = col.child(dim(olo_kit::tr!("{}{} · {} so far", step, freed, spent)));
@@ -666,7 +672,7 @@ pub fn backups<V: olo_kit::View>(
     let can_check = !chosen.is_empty() && !running;
     let on_del = on_act.clone();
     let to_delete = chosen.clone();
-    let delete_btn = Button::new(if n > 1 { olo_kit::tr!("Delete {} Backups…", n) } else { "Delete…".into() })
+    let delete_btn = Button::new(if n > 1 { olo_kit::tr!("Delete {} Backups…", style::integer(n as u64)) } else { olo_kit::words::tr("Delete…").into() })
         .enabled(n > 0 && !running)
         .on_click(move |_: &ClickEvent, cx| on_del(&BackupAct::AskDelete { snapshots: to_delete.clone(), unfinished: unfinished_chosen }, cx));
 
@@ -674,7 +680,7 @@ pub fn backups<V: olo_kit::View>(
     let to_val = chosen.clone();
     let validate_btn = tip::on(
         div().child(
-            Button::new(if chosen.len() > 1 { format!("Validate {}", chosen.len()) } else { "Validate".into() })
+            Button::new(if chosen.len() > 1 { olo_kit::tr!("Validate {}", style::integer(chosen.len() as u64)) } else { olo_kit::words::tr("Validate").into() })
                 .enabled(can_check)
                 .on_click(move |_: &ClickEvent, cx| on_val(&BackupAct::Validate { snapshots: to_val.clone(), full: false }, cx)),
         ),

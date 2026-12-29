@@ -645,6 +645,7 @@ Approve requests without asking, for a while
 Approved
 Approved by you
 Approving without asking: {} left (until {})
+Apps Allowed
 Apps Allowed…
 Apps That Always Float
 Apps With Their Own Workspace
@@ -1840,6 +1841,9 @@ Discard
 Discard Recording
 Discard the changes to “{}”?
 Discard the new item?
+Discard your unsaved changes before logging out?
+Discard your unsaved changes before restarting?
+Discard your unsaved changes before shutting down?
 Disconnect
 Disconnect Google Drive
 Disconnect Google Drive ({})? DiskBackup stops backing up there, and forgets its sign-in on this computer. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
@@ -6115,6 +6119,12 @@ Stop Deleting
 Stop Ignoring
 Stop Process
 Stop Recording
+Sharing your screen
+Sharing your screen with {}
+Sharing {}
+Sharing {} with {}
+{} sees {} and controls your {}
+{} is controlling your {}
 Stop Remote Control
 Stop Saving
 Stop Scanning
@@ -7318,6 +7328,42 @@ Usual round trip
 VPN
 VT engine:
 Valid until
+Add Folder
+Remove Folder
+Back Up a Folder
+Leave Out
+Patterns
+Back Up Automatically
+Back Up Only When Asked
+Back Up Every
+Also on Battery
+Only on Ethernet
+Show in Deskbar
+Validate
+Validate {}
+Restore to:
+Start Service
+Update Service
+Back up {}
+Google account:
+Backup Service
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+Running on {}. An updated backup service is ready to install.
+The backup service on {} is stopped.
+This build of Olo doesn’t carry the backup service for Linux hosts.
+Start the backup service on {} to resume scheduled backups.
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+Backup service isn’t running
+Restore To
+Connect Google Drive
 Validate Fully…
 Validate fully? Every byte {}{} is read back from {} and checked, as a restore would: it can take a while, at the download limit. The usual Validate compares checksums and reads only a sample back.
 Validated
@@ -7626,6 +7672,22 @@ Writeback
 Writes
 Writes {}/.config/systemd/user/olo-armadad.service alongside (never touching) Olo Rex.
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
+{}, more than the last backup’s {}
+{} of about {}
+{} gone through, more than the last backup’s {}
+{} of about {} gone through
+{} of {} gone through
+Waiting for the network: it goes on by itself once it’s back
+Getting ready to back up {}: counting what’s there
+{} and {} found so far
+Finishing the backup: writing its lists
+Validating the backup just made
+Stopping: finishing sending a pack, {} of {}
+Then what’s done is kept, so the next backup goes on from there
+Stopping: keeping what’s done, so the next goes on from there
+Resuming the backup of {}
+{} new to the backup · {} sent
+{} ({}) done so far: Back Up Now goes on
 Writing the backup’s lists…
 Writing to disk
 Written

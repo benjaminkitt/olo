@@ -480,7 +480,7 @@ pub fn leaf_name(path: &Path) -> String {
 pub fn starts_with_dir(path: &Path, ancestor: &Path) -> bool {
     match (rex_path(path), rex_path(ancestor)) {
         (Some(p), Some(a)) => {
-            if !p.host.eq_ignore_ascii_case(&a.host) {
+            if !p.same_host(&a) {
                 return false;
             }
             if p.path == a.path {
@@ -500,7 +500,7 @@ pub fn starts_with_dir(path: &Path, ancestor: &Path) -> bool {
 pub fn relative_segments(path: &Path, ancestor: &Path) -> Option<Vec<String>> {
     match (rex_path(path), rex_path(ancestor)) {
         (Some(p), Some(a)) => {
-            if !p.host.eq_ignore_ascii_case(&a.host) {
+            if !p.same_host(&a) {
                 return None;
             }
             if p.path == a.path {
@@ -721,8 +721,8 @@ pub fn list_counting(dir: &Path, hidden: bool, count: &std::sync::atomic::Atomic
         let entries: Vec<Entry> = hosts
             .into_iter()
             .map(|h| Entry {
-                path: RexPath::new(&h.label, "/").to_path_buf(),
-                name: h.label,
+                path: RexPath::new(&h.authority, "/").to_path_buf(),
+                name: if h.authority == h.label { h.label } else { format!("{} ({})", h.label, h.authority) },
                 is_dir: true,
                 is_link: false,
                 broken: false,
@@ -1595,6 +1595,10 @@ pub(crate) mod tests {
         let home = PathBuf::from("rex://dev-box/~");
         assert!(starts_with_dir(Path::new("rex://dev-box/~/src/olo"), &home));
         assert_eq!(relative_segments(Path::new("rex://dev-box/~/src/olo"), &home), Some(vec!["src".to_owned(), "olo".to_owned()]));
+        for elsewhere in ["rex://Dev-box/~/src", "armada://dev-box/~/src"] {
+            assert!(!starts_with_dir(Path::new(elsewhere), &home));
+            assert_eq!(relative_segments(Path::new(elsewhere), &home), None);
+        }
         // Escaping `~` via `..` must NOT match `starts_with_dir` or produce traversal segments.
         assert!(!starts_with_dir(Path::new("rex://dev-box/~/../shared"), &home));
         assert_eq!(relative_segments(Path::new("rex://dev-box/~/../shared"), &home), None);

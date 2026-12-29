@@ -1969,6 +1969,9 @@ Approved by you
 Approving without asking: {} left (until {})
 Запросы одобряются автоматически: осталось {} (до {})
 
+Apps Allowed
+Приложения с доступом
+
 Apps Allowed…
 Приложения с доступом…
 
@@ -5631,6 +5634,15 @@ Discard the changes to “{}”?
 
 Discard the new item?
 Отбросить новую запись?
+
+Discard your unsaved changes before logging out?
+Отбросить несохранённые изменения перед выходом из системы?
+
+Discard your unsaved changes before restarting?
+Отбросить несохранённые изменения перед перезагрузкой?
+
+Discard your unsaved changes before shutting down?
+Отбросить несохранённые изменения перед выключением?
 
 Disconnect
 Отключиться
@@ -18625,6 +18637,24 @@ Stop Process
 Stop Recording
 Остановить запись
 
+Sharing your screen
+Идёт показ вашего экрана
+
+Sharing your screen with {}
+Вы показываете экран приложению {}
+
+Sharing {}
+Показ экрана: {}
+
+Sharing {} with {}
+{1} видит {0}
+
+{} sees {} and controls your {}
+{} видит {} и управляет устройствами: {}
+
+{} is controlling your {}
+{} управляет устройствами: {}
+
 Stop Remote Control
 Прекратить удалённое управление
 
@@ -22291,6 +22321,114 @@ VT engine:
 Valid until
 Действителен до
 
+Add Folder
+Добавить папку
+
+Remove Folder
+Убрать папку
+
+Back Up a Folder
+Создать копию папки
+
+Leave Out
+Исключить
+
+Patterns
+Шаблоны
+
+Back Up Automatically
+Автоматическое копирование
+
+Back Up Only When Asked
+Копировать только по запросу
+
+Back Up Every
+Интервал копирования
+
+Also on Battery
+Также при работе от батареи
+
+Only on Ethernet
+Только по Ethernet
+
+Show in Deskbar
+Показывать в Deskbar
+
+Validate
+Проверить
+
+Validate {}
+Проверить {}
+
+Restore to:
+Восстановить в:
+
+Start Service
+Запустить службу
+
+Update Service
+Обновить службу
+
+Back up {}
+Создать копию {}
+
+Google account:
+Аккаунт Google:
+
+Backup Service
+Служба резервного копирования
+
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+Служба работает на {} (olo-backup.service). Копирование продолжается, даже когда этот компьютер выключен.
+
+Running on {}. An updated backup service is ready to install.
+Служба резервного копирования работает на {}. Обновление готово к установке.
+
+The backup service on {} is stopped.
+Служба резервного копирования на {} остановлена.
+
+This build of Olo doesn’t carry the backup service for Linux hosts.
+В этой сборке Olo нет службы резервного копирования для узлов Linux.
+
+Start the backup service on {} to resume scheduled backups.
+Чтобы возобновить копирование по расписанию, запустите службу резервного копирования на {}.
+
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+Подключите аккаунт Google в разделе Настройки ▸ Интеграции ▸ Google и разрешите доступ к Google Drive. Аккаунт появится здесь автоматически.
+
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+Для одного из подключённых аккаунтов Google нет доступа к Google Drive. Войдите снова в разделе «Интеграции» и разрешите доступ.
+
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+У подключённых аккаунтов Google нет доступа к Google Drive. Войдите снова в разделе «Интеграции» и разрешите доступ.
+
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+{} загружает зашифрованные резервные копии прямо в папку «{}» на Google Drive, даже когда этот компьютер выключен.
+
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+DiskBackup сжимает и шифрует файлы с {} и копирует их прямо в облако. Старые версии сохраняются, чтобы можно было восстановить любой файл.
+
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+Каждый час создаётся копия вашей домашней папки на {}, кроме файлов, которые можно скачать или собрать заново. Позже эти настройки можно изменить.
+
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Копии шифруются перед отправкой с {}. Ключ ещё не сохранён в Passwords. Сохраните его там, чтобы восстанавливать файлы на любом компьютере.
+
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+Копии шифруются перед отправкой с {}. Ключ «DiskBackup Key» сохранён в Passwords. С ним можно восстановить файлы на любом компьютере.
+
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+Отключить {} от Google Drive ({})? Копирование остановится, а данные для входа на {} будут удалены. Копии на Google Drive останутся. Подключитесь снова, чтобы продолжить копирование или восстановить файлы.
+
+Backup service isn’t running
+Служба резервного копирования не запущена
+
+Restore To
+Восстановить в
+
+Connect Google Drive
+Подключить Google Drive
+
 Validate Fully…
 Полная проверка…
 
@@ -23217,6 +23355,54 @@ Writes {}/.config/systemd/user/olo-armadad.service alongside (never touching) Ol
 
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
 Записывает {}/.local/bin/olo-armadad, который задаёт OLO_ARMADA_QUIC_BIND="{}:0" (никогда 0.0.0.0; привязка, заданная собственным окружением хоста, сохраняется) и запускает {}.
+
+{}, more than the last backup’s {}
+{}, больше, чем в прошлой копии ({})
+
+{} of about {}
+{} из примерно {}
+
+{} gone through, more than the last backup’s {}
+Проверено {}, больше, чем в прошлой копии ({})
+
+{} of about {} gone through
+Проверено {} из примерно {}
+
+{} of {} gone through
+Проверено {} из {}
+
+Waiting for the network: it goes on by itself once it’s back
+Когда сеть снова появится, копирование продолжится автоматически
+
+Getting ready to back up {}: counting what’s there
+Подготовка к копированию. Подсчёт файлов в {}
+
+{} and {} found so far
+Уже найдено: {}, {}
+
+Finishing the backup: writing its lists
+Завершение копирования. Запись списков
+
+Validating the backup just made
+Проверка созданной резервной копии
+
+Stopping: finishing sending a pack, {} of {}
+Остановка после отправки пакета, {} из {}
+
+Then what’s done is kept, so the next backup goes on from there
+Ход работы сохранится. Следующее копирование продолжится с этого места
+
+Stopping: keeping what’s done, so the next goes on from there
+Остановка. Ход работы сохраняется для следующего копирования
+
+Resuming the backup of {}
+Продолжается копирование {}
+
+{} new to the backup · {} sent
+Добавлено {} · отправлено {}
+
+{} ({}) done so far: Back Up Now goes on
+Скопировано: {} ({}). Чтобы продолжить, нажмите «Создать копию»
 
 Writing the backup’s lists…
 Запись списков резервной копии…

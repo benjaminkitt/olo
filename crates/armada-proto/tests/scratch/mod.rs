@@ -3,6 +3,8 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) const RANDOM_BYTES: usize = 12;
 
@@ -12,9 +14,24 @@ pub(crate) const RANDOM_BYTES: usize = 12;
 mod disk;
 pub(crate) use disk::root;
 
-pub(crate) struct TestDir(pub(crate) PathBuf);
+pub(crate) struct TestDir(Arc<Folder>);
+
+struct Folder {
+    path: PathBuf,
+    keep: AtomicBool,
+}
 
 impl TestDir {
+    pub(crate) fn at(path: PathBuf) -> Self {
+        Self(Arc::new(Folder { path, keep: AtomicBool::new(false) }))
+    }
+
+    /// Keep the folder for a worker. Existing calls to clone() copy only the path.
+    #[allow(dead_code)] // Only Armada Core shares its guard with an engine.
+    pub(crate) fn hold(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+
     /// Reserve room for sockets before creating the directory. The caller
     /// gives the longest path the directory itself can have, in bytes.
     pub(crate) fn make(prefix: &str, tag: &str, limit: usize, parent: Option<OsString>) -> Self {
@@ -35,29 +52,35 @@ impl TestDir {
         let dir = disk::create(&base, &format!("{prefix}{tag}"), RANDOM_BYTES);
         assert!(dir.path().as_os_str().len() <= limit, "too long for sockets: {}", dir.path().display());
         // TestDir owns cleanup, including the option to keep a failed test's files.
-        Self(dir.keep())
+        Self::at(dir.keep())
     }
 }
 
 impl std::ops::Deref for TestDir {
     type Target = PathBuf;
     fn deref(&self) -> &PathBuf {
-        &self.0
+        &self.0.path
     }
 }
 
 impl AsRef<Path> for TestDir {
     fn as_ref(&self) -> &Path {
-        &self.0
+        &self.0.path
     }
 }
 
 impl Drop for TestDir {
     fn drop(&mut self) {
-        if std::thread::panicking() && std::env::var_os("OLO_KEEP_TEST_DIRS").is_some_and(|v| v == "1") {
-            eprintln!("kept {} (OLO_KEEP_TEST_DIRS=1)", self.0.display());
-            return;
+        if std::thread::panicking() && std::env::var_os("OLO_KEEP_TEST_DIRS").is_some_and(|v| v == "1") && !self.0.keep.swap(true, Ordering::Relaxed) {
+            eprintln!("kept {} (OLO_KEEP_TEST_DIRS=1)", self.display());
         }
-        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if !self.keep.load(Ordering::Relaxed) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }

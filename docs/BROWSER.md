@@ -39,8 +39,12 @@ A website cannot open a local file. The Hub refuses its links, scripts,
 forms, redirects, frames and new windows. The app also ignores a `file:`
 address that a page supplies. Reload can reopen a local page after its
 process stops. It also looks again for a file that was missing, unless the
-address has a `#` section. History, Bookmarks and saved tabs leave local
-pages out.
+address has a `#` section.
+
+You can bookmark local pages and reopen them from History or a saved
+window. In Clear History, choose On this computer to remove visits to
+local files. Your bookmarks stay in place. Browser saves the address
+and reads the file again when you reopen it.
 
 Browser is optional. Installing it leaves the current handler for links
 alone. A missing engine still lets you read your list of tabs. For an
@@ -351,6 +355,9 @@ address stays put. Then a website tries to reach the file through a link,
 a new tab, a script, a new window, a form, a redirect, a timed refresh, a
 frame and `fetch()`. The file asks the site for an address whenever it
 runs. That request must not come until the check opens the file itself.
+The check also restarts Browser with two local pages in a tab’s history.
+It checks Back and Forward, clears the local visits and opens the
+bookmark again. A private window leaves no record of its visit.
 
 ### Check a failed request in a short tile
 
@@ -815,8 +822,10 @@ You can still open saved pages. Browser disables bookmark and history
 edits, and tab changes last only in the open window. If the library
 needs a newer Browser, use that version to reopen it.
 
-The address filter in [session.rs](../apps/browser/src/session.rs) leaves out local
-files, queries, fragments and paths that look like sign-in links.
+The [address filter](../apps/browser/src/session.rs) applies to local
+HTML files and websites. It leaves out addresses with queries,
+fragments or paths that look like sign-in links. A `#` or `?` in
+a filename stays part of its name when encoded as `%23` or `%3F`.
 A private window has a separate Hub and a temporary profile. It writes
 no library records and doesn't come back after an upgrade.
 

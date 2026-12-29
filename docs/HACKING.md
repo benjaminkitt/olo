@@ -65,6 +65,13 @@ for prose in code, catalogs, docs and messages. Apply the
 before review. Check the finished text against the source so facts,
 commands and names stay accurate. The lead reads the prose during review.
 
+Translate the graphical interface. Commands, flags, help, command-line
+output and diagnostics stay in English regardless of the desktop
+language. Keep filenames, account names and other user data intact.
+When the same operation serves a window and a command, pass structured
+results to both and translate the message in the window. Backup's
+`--only` accepts the same part names in every language.
+
 The project carries [humanizer 4.0.0](https://github.com/blader/humanizer/tree/a32f24407364c74c812b43c15926d638bee1e072)
 under the MIT license. Claude Code reads it from `.claude/skills`.
 Codex reaches the same file through `.agents/skills`.
@@ -40416,6 +40423,12 @@ the test's processes.
 
 ## DiskBackup (crates/diskbackup, `olo-diskbackup`)
 
+The desktop and host backup windows use `olo_kit::diskbackup` to show
+file counts, decimal sizes and remaining time. Deskbar's menu calls
+`progress_lines` on the same `Progress` and `Settings`. Both preserve
+paths and format figures in the desktop language. Service messages
+and command output stay in English.
+
 Backups of the disk to the cloud (Google Drive first), continuous, in the
 background, versioned, deduplicated, compressed and encrypted. Being built
 in layers; done so far, **the engine** (crates/diskbackup):
@@ -42956,13 +42969,21 @@ missing or unreadable while a key is pending, the vault still opens
 and shows a line asking for review at the next sync. A matching edit
 and archive state on both sides count as sent.
 
+**1Password approval.** While Passwords is unlocked, each account
+reuses one desktop client for automatic sync, review and Apply. Lock
+revokes all those clients. Removing an account revokes its client.
+A request already sent can finish, but its reply can’t start another
+request or renew access. If a prompt is still open when you lock,
+the worker releases any approval that arrives later. The desktop app
+can still expire an approval itself.
+
 **Several accounts.** The setup ticks any of the 1Password app's accounts
 (`Settings::accounts`, `Linked { id, label }`; the first takes items made
 here; an id is the UUID, or a name typed by hand, which the app also
 answers to and which is kept). The store keeps which account each vault is
 in (`Data::vault_account`); `Vault::snapshot(account, home)` holds only that
 account's vaults (and, for the first, the local vault), so one account
-never sees another's vaults as gone. `Job::Sync { accounts }` plans each
+never sees another's vaults as gone. `Job::Sync { accounts, access }` plans each
 in turn into one `Plan` of per-account parts, one review: with more than
 one account a vault is named "Personal (Work)" there, in problems, the
 editor and the item's header, and the sidebar lists each account's vaults
@@ -43253,6 +43274,14 @@ gets no control socket, approval or vault data. A new executable must
 check the launcher again. A retained agent can watch for a repair
 while its old supervisor is still running. It must verify the installed
 supervisor before accepting a new control.
+
+**Ending the session with a draft.** Log Out, Restart and Shut Down
+ask Passwords before closing it. The store checks for an encrypted
+draft after earlier saves and locks finish. The question never names
+an item. Keep Editing cancels the request. Discard agrees to end the
+session and leaves the edit intact in case another program cancels.
+A later edit withdraws that agreement. The last session check can
+reuse the answer only for the same store and edit.
 
 **Updating Passwords in place.** Olo-session coordinates the window
 server and the running copy of Passwords on their private control

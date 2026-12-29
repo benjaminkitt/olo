@@ -25,6 +25,7 @@ mod edit;
 mod generator;
 mod launch;
 mod lock;
+mod logout;
 mod merge;
 mod merge_dialog;
 #[cfg(test)]
@@ -723,6 +724,7 @@ pub struct Passwords {
     revealed: HashSet<(String, String)>,
     pub editor: Option<Editor>,
     discarding: Option<Discarding>,
+    logout: logout::Logout,
     /// Where the person goes once the editor's Save is answered, and when
     /// they are asked if it still isn't.
     going: Option<(Then, Instant)>,
@@ -874,6 +876,7 @@ impl Passwords {
     /// it shows again), and what's next due is looked at on the app's
     /// looper.
     pub fn changed(&self) {
+        self.check_logout_agreement();
         if let Some(w) = &self.main {
             w.messenger().send(MainMsg::Refresh);
         }
@@ -1394,7 +1397,10 @@ impl Passwords {
         }
         self.sync_asked = Some(Instant::now());
         self.sync_due = None;
-        self.store.send(Job::Sync { accounts });
+        // Account removal must see the request even before the
+        // store worker reports that it has started.
+        self.sync = Some(SyncState::Running);
+        self.store.sync(accounts);
     }
 
     /// Sync now because the person asked: its changes open for review.
@@ -1580,8 +1586,12 @@ impl Passwords {
     }
 
     fn link_accounts(&mut self, removed: Vec<Linked>, keep: Vec<Linked>) {
+        if !removed.is_empty() && self.sync == Some(SyncState::Running) {
+            self.show_error(olo_kit::words::tr("Wait for the sync to finish, then remove the account.").into());
+            return;
+        }
         for l in &removed {
-            self.store.send(Job::RemoveAccount { account: l.id.clone() });
+            self.store.remove_account(l.id.clone());
         }
         let first = self.settings.accounts.is_empty() && !self.settings.local_only;
         self.settings.accounts = keep;
@@ -2400,6 +2410,7 @@ impl Passwords {
     /// Retire the questions before closing their windows. A callback
     /// may already be queued on another looper.
     fn close_questions(&mut self) {
+        self.logout.questions_closed();
         self.questions.retire();
         self.discarding = None;
         self.lock.cancel();
@@ -3378,6 +3389,9 @@ impl Passwords {
     /// The review's Apply or Cancel.
     pub fn answer_review(&mut self, apply: bool) {
         let Some(plan) = self.review.as_ref().map(|r| r.plan) else { return };
+        if apply {
+            self.sync = Some(SyncState::Running);
+        }
         self.store.send(if apply { Job::Approve { plan } } else { Job::Decline });
         self.end_review();
     }
@@ -3681,6 +3695,9 @@ impl Passwords {
 
     /// Ask about unsaved changes before closing the windows.
     pub fn close_requested(&mut self) -> bool {
+        if self.logout.pending() {
+            return false;
+        }
         if self.draft_unfinished() {
             self.leave_editor(Then::Close);
             return false;
@@ -4373,6 +4390,10 @@ impl Passwords {
             }
             Err(m) => m,
         };
+        let msg = match msg.downcast::<store::DraftCheck>() {
+            Ok(checked) => return self.draft_checked(*checked),
+            Err(m) => m,
+        };
         let msg = match msg.downcast::<FromStore>() {
             Ok(m) => {
                 if m.generation == self.store.generation {
@@ -4944,6 +4965,7 @@ fn main() {
             revealed: HashSet::new(),
             editor: None,
             discarding: None,
+            logout: Default::default(),
             going: None,
             focus_title: false,
             focus_field: None,
@@ -5008,6 +5030,7 @@ fn main() {
         if APP.set(Mutex::new(app)).is_err() {
             return;
         }
+        olo_kit::on_session_ending(cx, |_, event| crate::app().session_event(event));
         {
             let mut app = crate::app();
             if show {

@@ -23,6 +23,7 @@
 //! overwritten, and waits for the next review).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use onepassword::{Client, Item, ItemCategory, ItemCreateParams, ItemFieldType, ItemListFilter, ItemListFilterByState, ItemState, VaultCreateParams, VaultUpdateParams, fields, individual_items};
 
@@ -180,6 +181,7 @@ pub struct Plan {
 /// One account's share of a plan.
 struct Part {
     account: String,
+    registration: Registration,
     label: String,
     rows: Vec<Row>,
     problems: Vec<Problem>,
@@ -278,7 +280,7 @@ fn has_unread(item: &Item) -> bool {
 /// valid-from that reads as a month and year becomes one (`MonthYear`,
 /// "MM/YYYY", as 1Password's own app shows it), any other keeps its
 /// value as it came. Those it can't resolve stay as they were.
-fn resolve_unread<'a>(c: &Client, vault: &str, items: impl Iterator<Item = &'a mut Item>) {
+fn resolve_unread<'a>(registration: &Registration, vault: &str, items: impl Iterator<Item = &'a mut Item>) {
     let mut asked: Vec<(&'a mut Item, Vec<usize>)> = items
         .filter_map(|item| {
             let at: Vec<usize> = item.fields.iter().enumerate().filter(|(_, f)| f.field_type == ItemFieldType::Unsupported && f.value.is_empty()).map(|(i, _)| i).collect();
@@ -289,11 +291,12 @@ fn resolve_unread<'a>(c: &Client, vault: &str, items: impl Iterator<Item = &'a m
         return;
     }
     let refs: Vec<String> = asked.iter().flat_map(|(item, at)| at.iter().map(|&i| format!("op://{vault}/{}/{}", item.id, item.fields[i].id))).collect();
+    let Ok(c) = registration.client() else { return };
     let answers: Vec<Option<String>> = match c.secrets().resolve_all(&refs) {
         Ok(mut r) => refs.iter().map(|k| r.individual_responses.remove(k).and_then(|r| r.content).map(|c| c.secret)).collect(),
         Err(e) => {
             tracing::info!("sync: resolving {} fields at once failed ({e}); one at a time", refs.len());
-            refs.iter().map(|r| c.secrets().resolve(r).ok()).collect()
+            refs.iter().map(|r| registration.client().ok()?.secrets().resolve(r).ok()).collect()
         }
     };
     let mut answers = answers.into_iter();
@@ -314,8 +317,93 @@ fn resolve_unread<'a>(c: &Client, vault: &str, items: impl Iterator<Item = &'a m
     }
 }
 
-fn client(account: &str, socket: &str) -> Result<Client, String> {
-    Client::builder().desktop_app_integration(account).integration_info("Olo Passwords", env!("CARGO_PKG_VERSION")).desktop_socket(socket).build().map_err(|e| describe(&e))
+/// One store owns its 1Password approvals until it locks. A plan can
+/// use an approval only while the store keeps that account registered.
+#[derive(Default)]
+pub struct Clients(Access);
+
+pub type Access = HashMap<String, Registration>;
+
+#[derive(Clone)]
+pub struct Registration {
+    socket: String,
+    state: Arc<Mutex<Approval>>,
+}
+
+enum Approval {
+    Needed,
+    Granted(Client),
+    Revoked,
+}
+
+impl Clients {
+    pub fn for_sync<'a>(&mut self, socket: &str, accounts: impl Iterator<Item = &'a str>) -> Access {
+        if self.0.values().any(|r| r.socket != socket) {
+            self.clear();
+        }
+        accounts
+            .map(|id| {
+                let registration = self.0.entry(id.into()).or_insert_with(|| Registration { socket: socket.into(), state: Arc::new(Mutex::new(Approval::Needed)) });
+                (id.into(), registration.clone())
+            })
+            .collect()
+    }
+
+    pub fn remove(&mut self, account: &str) {
+        Self::revoke(self.0.remove(account).into_iter());
+    }
+
+    pub fn clear(&mut self) {
+        Self::revoke(self.0.drain().map(|(_, r)| r));
+    }
+
+    fn revoke(registrations: impl Iterator<Item = Registration>) {
+        let mut released = Vec::new();
+        for r in registrations {
+            let mut state = r.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Approval::Granted(c) = std::mem::replace(&mut *state, Approval::Revoked) {
+                c.revoke();
+                released.push(c);
+            }
+        }
+        // The last Client sends release_client over the desktop socket.
+        if !released.is_empty() {
+            std::thread::Builder::new().name("onepassword-release".into()).spawn(move || drop(released)).expect("thread");
+        }
+    }
+}
+
+impl Registration {
+    fn client(&self) -> Result<Client, String> {
+        match &*self.state.lock().unwrap_or_else(|e| e.into_inner()) {
+            Approval::Granted(c) => Ok(c.clone()),
+            _ => Err(olo_kit::words::tr("Cancelled").into()),
+        }
+    }
+
+    /// The store runs one sync at a time. 1Password may wait for a
+    /// person, so leave the slot free for Lock or Remove Account.
+    fn connect(&self, account: &str) -> Result<Vec<onepassword::VaultOverview>, String> {
+        if matches!(*self.state.lock().unwrap_or_else(|e| e.into_inner()), Approval::Needed) {
+            let c = Client::builder().desktop_app_integration(account).integration_info("Olo Passwords", env!("CARGO_PKG_VERSION")).desktop_socket(&self.socket).build().map_err(|e| describe(&e))?;
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(*state, Approval::Needed) {
+                *state = Approval::Granted(c);
+            }
+        }
+        // The SDK already registers again if the session expired. A
+        // refused request must never prompt again in this sync.
+        let c = self.client()?;
+        c.vaults().list(None).map_err(|e| {
+            if matches!(e, onepassword::Error::DesktopAppUnavailable | onepassword::Error::ConnectionDropped | onepassword::Error::DesktopSessionExpired(_)) {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(*state, Approval::Granted(_)) {
+                    *state = Approval::Needed;
+                }
+            }
+            describe(&e)
+        })
+    }
 }
 
 /// The parts of an item that differ between `old` and `new`, named as
@@ -363,14 +451,15 @@ fn changed(parts: &[String]) -> String {
 }
 
 /// Work out what syncing each account (a snapshot each, the first
-/// account first) through the 1Password app's `socket` would change, as
+/// account first) through the 1Password app would change, as
 /// one plan. Reads only. An account that can't be reached is a problem;
 /// Err: none could be.
-pub fn plan(snaps: &[Snapshot], socket: &str) -> Result<Plan, String> {
+pub fn plan(snaps: &[Snapshot], access: &Access) -> Result<Plan, String> {
     let mut plan = Plan { id: 0, rows: Vec::new(), problems: Vec::new(), parts: Vec::new() };
     let mut failed = None;
     for snap in snaps {
-        match plan_account(snap, socket) {
+        let registration = access.get(&snap.account).ok_or_else(|| olo_kit::words::tr("Cancelled").to_string())?;
+        match plan_account(snap, registration) {
             Ok(mut part) => {
                 plan.rows.append(&mut part.rows);
                 plan.problems.append(&mut part.problems);
@@ -412,11 +501,37 @@ fn received(e: &Entry, item: &Item, state: ItemState) -> bool {
         && fields::for_core(&local.fields) == fields::for_core(&item.fields)
 }
 
+/// A batch reply distinguishes a missing item from a refusal. Only
+/// confirmed absence lets the store forget a pending deletion.
+fn deletion_target(c: &Client, tomb: &Tombstone) -> onepassword::Result<Option<Item>> {
+    use onepassword::{Error, ItemsGetAllError};
+    let mut replies = c.items().get_all(&tomb.vault, std::slice::from_ref(&tomb.id))?.individual_responses;
+    if let Some(reply) = replies.pop()
+        && replies.is_empty()
+    {
+        match (reply.content, reply.error) {
+            (Some(item), None) if item.id == tomb.id && item.vault_id == tomb.vault => return Ok(Some(item)),
+            (None, Some(ItemsGetAllError::ItemNotFound)) => return Ok(None),
+            (None, Some(ItemsGetAllError::Internal(message))) if !message.is_empty() => return Err(Error::Core(message)),
+            _ => {}
+        }
+    }
+    Err(Error::Core(olo_kit::words::tr("Couldn’t read this item’s fields").into()))
+}
+
 /// [`plan`] for one account.
-fn plan_account(snap: &Snapshot, socket: &str) -> Result<Part, String> {
-    let c = client(&snap.account, socket)?;
-    let vaults = c.vaults().list(None).map_err(|e| describe(&e))?;
-    let mut p = Part { account: snap.account.clone(), label: snap.label.clone(), rows: Vec::new(), problems: Vec::new(), down: Vec::new(), up: Vec::new(), titles: HashMap::new() };
+fn plan_account(snap: &Snapshot, registration: &Registration) -> Result<Part, String> {
+    let vaults = registration.connect(&snap.account)?;
+    let mut p = Part {
+        account: snap.account.clone(),
+        registration: registration.clone(),
+        label: snap.label.clone(),
+        rows: Vec::new(),
+        problems: Vec::new(),
+        down: Vec::new(),
+        up: Vec::new(),
+        titles: HashMap::new(),
+    };
     // With several accounts, a vault is named with its account's.
     let name = |v: &onepassword::VaultOverview| if snap.label.is_empty() { v.title.clone() } else { format!("{} ({})", v.title, snap.label) };
     let title_of = |id: &str| -> String { vaults.iter().chain(&snap.vaults).find(|v| v.id == id).map(name).unwrap_or_default() };
@@ -496,7 +611,7 @@ fn plan_account(snap: &Snapshot, socket: &str) -> Result<Part, String> {
         if snap.synced.get(&v.id) == Some(&v.content_version) && !again {
             continue;
         }
-        let list = match c.items().list(&v.id, &all) {
+        let list = match registration.client()?.items().list(&v.id, &all) {
             Ok(l) => l,
             Err(e) => {
                 p.problems.push(Problem::error(&title_of(&v.id), None, olo_kit::tr!("Couldn’t list its items. {}", reason(&e))));
@@ -538,19 +653,19 @@ fn plan_account(snap: &Snapshot, socket: &str) -> Result<Part, String> {
         }
         let titles: HashMap<&str, &str> = list.iter().map(|o| (o.id.as_str(), o.title.as_str())).collect();
         for ids in stale.chunks(BATCH) {
-            let mut got = match c.items().get_all(&v.id, ids) {
+            let mut got = match registration.client()?.items().get_all(&v.id, ids) {
                 Ok(resp) => individual_items(resp),
                 Err(e) => {
                     tracing::info!("sync: reading {} at once failed ({e}); one at a time", ids.len());
                     HashMap::new()
                 }
             };
-            resolve_unread(&c, &v.id, got.values_mut());
+            resolve_unread(registration, &v.id, got.values_mut());
             // Any the batch didn't bring, one by one: only a bad one is lost.
             for id in ids.iter().filter(|id| !got.contains_key(*id)).cloned().collect::<Vec<_>>() {
-                match c.items().get(&v.id, &id) {
+                match registration.client()?.items().get(&v.id, &id) {
                     Ok(mut item) => {
-                        resolve_unread(&c, &v.id, std::iter::once(&mut item));
+                        resolve_unread(registration, &v.id, std::iter::once(&mut item));
                         got.insert(id, item);
                     }
                     Err(e) => {
@@ -614,10 +729,10 @@ fn plan_account(snap: &Snapshot, socket: &str) -> Result<Part, String> {
     }
     for (vault, ids) in by_vault {
         for ids in ids.chunks(BATCH) {
-            match c.items().get_all(vault, ids) {
+            match registration.client()?.items().get_all(vault, ids) {
                 Ok(resp) => {
                     let mut got = individual_items(resp);
-                    resolve_unread(&c, vault, got.values_mut());
+                    resolve_unread(registration, vault, got.values_mut());
                     theirs.extend(got);
                 }
                 // Those missing are reported below, item by item.
@@ -651,9 +766,9 @@ fn plan_account(snap: &Snapshot, socket: &str) -> Result<Part, String> {
             Some(seen) => {
                 let there = match theirs.remove(&e.item.id) {
                     Some(there) => there,
-                    None => match c.items().get(&e.item.vault_id, &e.item.id) {
+                    None => match registration.client()?.items().get(&e.item.vault_id, &e.item.id) {
                         Ok(mut there) => {
-                            resolve_unread(&c, &e.item.vault_id, std::iter::once(&mut there));
+                            resolve_unread(registration, &e.item.vault_id, std::iter::once(&mut there));
                             there
                         }
                         Err(err) => {
@@ -687,13 +802,13 @@ fn plan_account(snap: &Snapshot, socket: &str) -> Result<Part, String> {
     }
 
     for t in &snap.tombstones {
-        match c.items().get(&t.vault, &t.id) {
-            Ok(item) => {
+        match deletion_target(&registration.client()?, t) {
+            Ok(Some(item)) => {
                 p.rows.push(row(false, What::Delete, &item, String::new()));
                 p.up.push(Up::Delete { tomb: t.clone(), version: item.version, title: item.title });
             }
-            // Already gone there (or its vault is): nothing to do.
-            Err(_) => p.down.push(Change::Buried(t.clone())),
+            Ok(None) => p.down.push(Change::Buried(t.clone())),
+            Err(err) => p.problems.push(Problem::error(&title_of(&t.vault), None, olo_kit::tr!("Couldn’t delete it in 1Password. {}", reason(&err)))),
         }
     }
     // Files attached to items (and Document items' files), kept here,
@@ -720,11 +835,12 @@ fn plan_account(snap: &Snapshot, socket: &str) -> Result<Part, String> {
             tracing::info!("not keeping file {} ({} bytes): larger than {MAX_FILE}", attrs.id, attrs.size);
             continue;
         }
-        match c.items().files().read(&vault, &item, &attrs) {
+        match registration.client()?.items().files().read(&vault, &item, &attrs) {
             Ok(content) => p.down.push(Change::FileKept { id: attrs.id.clone(), content: crate::vault::Kept(zeroize::Zeroizing::new(content)) }),
             Err(e) => p.problems.push(Problem::error(&title_of(&vault), None, olo_kit::tr!("Couldn’t fetch the file “{}”. {}", attrs.name, reason(&e)))),
         }
     }
+    registration.client()?;
     Ok(p)
 }
 
@@ -749,14 +865,12 @@ pub fn apply(plan: Plan, socket: &str) -> Result<Report, String> {
         if part.up.is_empty() {
             continue;
         }
-        let c = match client(&part.account, socket) {
-            Ok(c) => c,
-            Err(message) => {
-                let name = if part.label.is_empty() { part.account.clone() } else { part.label.clone() };
-                r.problems.push(Problem::error(&format!("{name} (account)"), None, olo_kit::tr!("Couldn’t send this account’s changes. {}", message)));
-                continue;
-            }
-        };
+        let registration = part.registration;
+        if registration.socket != socket || registration.client().is_err() {
+            let name = if part.label.is_empty() { part.account.clone() } else { part.label.clone() };
+            r.problems.push(Problem::error(&format!("{name} (account)"), None, olo_kit::tr!("Couldn’t send this account’s changes. {}", olo_kit::words::tr("Cancelled"))));
+            continue;
+        }
         let titles = part.titles;
         let title_of = |id: &str| titles.get(id).cloned().unwrap_or_default();
         // Vaults made here, made first: their items go into them.
@@ -764,11 +878,12 @@ pub fn apply(plan: Plan, socket: &str) -> Result<Report, String> {
         let mut unmade: HashSet<String> = HashSet::new();
         let (vault_ups, item_ups): (Vec<Up>, Vec<Up>) = part.up.into_iter().partition(|u| matches!(u, Up::MakeVault { .. }));
         for up in vault_ups {
+            let Ok(c) = registration.client() else { break };
             let Up::MakeVault { local, title, description } = up else { continue };
             let params = VaultCreateParams { title: title.clone(), description: (!description.is_empty()).then(|| description.clone()), allow_admins_access: None };
             match c.vaults().create(&params) {
                 Ok(made) => {
-                    let overview = c.vaults().get_overview(&made.id).unwrap_or_else(|_| onepassword::VaultOverview {
+                    let overview = registration.client().ok().and_then(|c| c.vaults().get_overview(&made.id).ok()).unwrap_or_else(|| onepassword::VaultOverview {
                         id: made.id.clone(),
                         title: made.title.clone(),
                         description: made.description.clone(),
@@ -790,6 +905,7 @@ pub fn apply(plan: Plan, socket: &str) -> Result<Report, String> {
             }
         }
         for up in item_ups {
+            let Ok(c) = registration.client() else { break };
             match up {
                 Up::MakeVault { .. } => {}
                 Up::EditVault { id, title, description } => {
@@ -837,7 +953,7 @@ pub fn apply(plan: Plan, socket: &str) -> Result<Report, String> {
                         }
                     };
                     let mut state = ItemState::Active;
-                    if archive {
+                    if archive && let Ok(c) = registration.client() {
                         match c.items().archive(&sent.vault_id, &sent.id) {
                             Ok(()) => state = ItemState::Archived,
                             Err(err) => r.problems.push(Problem::error(&title_of(&vault), Some(&item.title), olo_kit::tr!("Couldn’t archive it. {}", reason(&err)))),
@@ -847,19 +963,23 @@ pub fn apply(plan: Plan, socket: &str) -> Result<Report, String> {
                     r.sent += 1;
                 }
                 Up::Delete { tomb, version, title } => {
-                    match c.items().get(&tomb.vault, &tomb.id) {
-                        Ok(now) if now.version != version => {
+                    match deletion_target(&c, &tomb) {
+                        Ok(Some(now)) if now.version != version => {
                             r.problems.push(Problem::error(&title_of(&tomb.vault), Some(&title), "Changed in 1Password after you reviewed it, so it wasn’t deleted there. Sync again to review it."));
                             continue;
                         }
-                        Ok(_) => {
+                        Ok(Some(_)) => {
+                            let Ok(c) = registration.client() else { break };
                             if let Err(err) = c.items().delete(&tomb.vault, &tomb.id) {
                                 r.problems.push(Problem::error(&title_of(&tomb.vault), Some(&title), olo_kit::tr!("Couldn’t delete it in 1Password. {}", reason(&err))));
                                 continue;
                             }
                         }
-                        // Gone already.
-                        Err(_) => {}
+                        Ok(None) => {}
+                        Err(err) => {
+                            r.problems.push(Problem::error(&title_of(&tomb.vault), Some(&title), olo_kit::tr!("Couldn’t delete it in 1Password. {}", reason(&err))));
+                            continue;
+                        }
                     }
                     r.changes.push(Change::Buried(tomb));
                     r.sent += 1;
@@ -882,6 +1002,7 @@ mod tests {
     const ACCOUNT: &str = "Sync Test";
 
     struct World {
+        clients: super::Clients,
         _fake: Fake,
         socket: String,
         client: Client,
@@ -899,7 +1020,7 @@ mod tests {
         let client = Client::builder().desktop_app_integration(ACCOUNT).integration_info("test", "1").desktop_socket(&socket).build().unwrap();
         let dir = crate::test_dir::TestDir::new(&format!("sync-test-{name}"));
         let vault = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
-        World { _fake: fake, socket, client, vault, _dir: dir }
+        World { clients: super::Clients::default(), _fake: fake, socket, client, vault, _dir: dir }
     }
 
     impl World {
@@ -912,9 +1033,14 @@ mod tests {
             (r.received, r.sent)
         }
 
-        fn plan(&self) -> super::Plan {
+        fn plan_for(&mut self, snaps: &[crate::vault::Snapshot]) -> Result<super::Plan, String> {
+            let access = self.clients.for_sync(&self.socket, snaps.iter().map(|s| s.account.as_str()));
+            super::plan(snaps, &access)
+        }
+
+        fn plan(&mut self) -> super::Plan {
             let snap = self.vault.snapshot(ACCOUNT, true);
-            let plan = super::plan(&[snap], &self.socket).unwrap();
+            let plan = self.plan_for(&[snap]).unwrap();
             assert!(plan.problems.is_empty(), "{:?}", plan.problems);
             plan
         }
@@ -940,6 +1066,161 @@ mod tests {
             out.sort_by(|a, b| a.0.cmp(&b.0));
             out
         }
+    }
+
+    #[test]
+    fn syncs_register_with_the_app_once() {
+        use std::sync::atomic::Ordering;
+        let mut w = world("once");
+        let before = w._fake.registrations.load(Ordering::Relaxed);
+        for _ in 0..3 {
+            w.sync();
+        }
+        assert_eq!(w._fake.registrations.load(Ordering::Relaxed) - before, 1, "one registration for all three syncs");
+    }
+
+    #[test]
+    fn sync_approval_ends_at_lock_or_account_removal() {
+        use crate::{Conn, Linked, app, store::SyncState, test_app};
+        use olo_kit::lint;
+        use onepassword::fake::ClientEvent;
+        use std::{sync::atomic::Ordering, time::Duration};
+
+        const NAME: &str = "sync::tests::sync_approval_ends_at_lock_or_account_removal";
+        let Some(main) = test_app::start_under_password(NAME, [1000, 700]) else { return };
+        let socket = std::env::var("OLO_1PASSWORD_SOCKET").unwrap();
+        assert_eq!(std::path::Path::new(&socket), std::path::Path::new(&std::env::var_os("HOME").unwrap()).join("absent"));
+        let fake = Fake::start(&socket, sample(ACCOUNT)).unwrap();
+        let events = fake.watch_clients();
+        let next = || events.recv_timeout(Duration::from_secs(5)).expect("the fake 1Password app received no client request");
+        let prompt = || match next() {
+            ClientEvent::Register(reply) => reply,
+            _ => panic!("expected an approval prompt"),
+        };
+        let released = || assert!(matches!(next(), ClientEvent::Released), "expected the approval to be released");
+        let linked = vec![Linked { id: ACCOUNT.into(), label: ACCOUNT.into() }];
+        {
+            let mut a = app();
+            a.security.auto_sync = false;
+            a.settings.accounts = linked.clone();
+            a.settings.local_only = false;
+            a.sync_now();
+            // Before the worker can tell the app it has started.
+            a.link_accounts(linked.clone(), Vec::new());
+            assert_eq!(a.settings.accounts, linked);
+        }
+        let first = prompt();
+        lint::settle(&main);
+        let warning = test_app::everywhere(|n| [&n.name, &n.value].into_iter().flatten().any(|t| t == "Wait for the sync to finish, then remove the account."));
+        assert!(!warning.is_empty());
+        {
+            let mut a = app();
+            a.do_lock();
+            test_app::unlock(&mut a);
+        }
+        lint::until_drawn(&main, "the store open again", |_, _| app().conn == Conn::Ready);
+        app().sync_now();
+        prompt().send(true).unwrap();
+        lint::until_drawn(&main, "the sync review", |_, _| matches!(app().sync, Some(SyncState::Review { .. })));
+        // Approval from the previous unlock arrives last.
+        first.send(true).unwrap();
+        released();
+        app().answer_review(true);
+        lint::until_drawn(&main, "the approved changes", |_, _| matches!(app().sync, Some(SyncState::Done { .. })));
+        app().sync_now();
+        lint::until_drawn(&main, "a sync without another prompt", |_, _| matches!(app().sync, Some(SyncState::Done { .. })));
+        assert!(events.try_recv().is_err());
+        {
+            let mut a = app();
+            a.link_accounts(linked.clone(), Vec::new());
+            released();
+            a.link_accounts(Vec::new(), linked);
+        }
+        prompt().send(true).unwrap();
+        lint::until_drawn(&main, "the reconnected account", |_, _| matches!(app().sync, Some(SyncState::Review { .. } | SyncState::Done { .. })));
+        fake.expire_next.store(true, Ordering::Release);
+        app().sync_now();
+        let ClientEvent::Expired(reply) = next() else { panic!("expected an expired session") };
+        reply.send(()).unwrap();
+        prompt().send(false).unwrap();
+        lint::until_drawn(&main, "the refusal", |_, _| matches!(app().sync, Some(SyncState::Failed { .. })));
+        app().do_lock();
+        released();
+        assert!(events.try_recv().is_err(), "repeated a refused approval");
+    }
+
+    #[test]
+    fn locking_before_the_expired_reply_suppresses_a_new_prompt() {
+        expire_during_send(false);
+    }
+
+    #[test]
+    fn removing_an_account_during_renewal_cancels_the_retry() {
+        expire_during_send(true);
+    }
+
+    #[test]
+    fn a_refused_read_keeps_a_pending_deletion() {
+        let mut w = world("delete-denied");
+        w.sync();
+        let item = w.local("Example Mail").unwrap();
+        w.vault.delete(&item.vault_id, &item.id).unwrap();
+        let plan = w.plan();
+        let account = w._fake.account.clone();
+        let deny_read = |deny| account.lock().unwrap().vaults.iter_mut().find(|v| v.vault.id == item.vault_id).unwrap().no_access = deny;
+        deny_read(true);
+        // Lost permission after review and still refused on the next sync.
+        let report = super::apply(plan, &w.socket).unwrap();
+        w.vault.apply(report.changes).unwrap();
+        assert_eq!((report.sent, w.vault.pending()), (0, 1));
+        assert!(!report.problems.is_empty());
+        let snap = w.vault.snapshot(ACCOUNT, true);
+        let report = super::apply(w.plan_for(&[snap]).unwrap(), &w.socket).unwrap();
+        w.vault.apply(report.changes).unwrap();
+        assert!(!report.problems.is_empty());
+        assert_eq!(w.vault.pending(), 1);
+        deny_read(false);
+        let plan = w.plan();
+        // A deletion confirmed between review and approval needs no retry.
+        w.client.items().delete(&item.vault_id, &item.id).unwrap();
+        let report = super::apply(plan, &w.socket).unwrap();
+        assert!(report.problems.is_empty());
+        w.vault.apply(report.changes).unwrap();
+        assert_eq!(w.vault.pending(), 0);
+    }
+
+    fn expire_during_send(prompt_open: bool) {
+        use onepassword::fake::ClientEvent;
+        use std::{
+            sync::{atomic::Ordering, mpsc},
+            time::Duration,
+        };
+
+        let mut w = world(if prompt_open { "renew" } else { "expire" });
+        w.sync();
+        w.vault.create_vault("Unsent", "").unwrap();
+        let plan = w.plan();
+        let socket = w.socket.clone();
+        let events = w._fake.watch_clients();
+        let next = || events.recv_timeout(Duration::from_secs(5)).expect("expected a client request");
+        w._fake.expire_next.store(true, Ordering::Release);
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(super::apply(plan, &socket).unwrap().sent);
+        });
+        let ClientEvent::Expired(reply) = next() else { panic!("expected an expired session") };
+        if prompt_open {
+            reply.send(()).unwrap();
+            let ClientEvent::Register(answer) = next() else { panic!("expected a renewal prompt") };
+            w.clients.remove(ACCOUNT);
+            answer.send(true).unwrap();
+        } else {
+            w.clients.clear();
+            reply.send(()).unwrap();
+        }
+        assert!(matches!(next(), ClientEvent::Released), "tried to renew after locking");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
+        assert!(!w.client.vaults().list(None).unwrap().iter().any(|v| v.title == "Unsent"));
     }
 
     /// A file attached to an item in 1Password is kept here at the next
@@ -1149,7 +1430,7 @@ mod tests {
         tagged.tags = vec!["café".into()];
         w.vault.put(&tagged).unwrap();
         let snap = w.vault.snapshot(ACCOUNT, true);
-        let plan = super::plan(&[snap], &w.socket).unwrap();
+        let plan = w.plan_for(&[snap]).unwrap();
         assert!(!plan.rows.iter().any(|r| r.title == "Build box"), "not offered");
         assert!(plan.problems.iter().any(|e| e.item.as_deref() == Some("Build box") && e.reason.contains("tags in plain letters")), "{:?}", plan.problems);
         let r = super::apply(plan, &w.socket).unwrap();
@@ -1211,9 +1492,10 @@ mod tests {
 
     #[test]
     fn an_unreachable_1password_changes_nothing() {
-        let w = world("down");
+        let mut w = world("down");
         let snap = w.vault.snapshot(ACCOUNT, true);
-        assert!(super::plan(&[snap], "olo-passwords-sync-nobody-here").is_err());
+        let access = w.clients.for_sync("olo-passwords-sync-nobody-here", std::iter::once(ACCOUNT));
+        assert!(super::plan(&[snap], &access).is_err());
         assert!(w.vault.data.entries.is_empty());
     }
 
@@ -1288,7 +1570,7 @@ mod tests {
         w.client.items().archive(&personal, &made[30].id).unwrap();
 
         let snap = w.vault.snapshot(ACCOUNT, true);
-        let plan = super::plan(&[snap], &w.socket).unwrap();
+        let plan = w.plan_for(&[snap]).unwrap();
         let problems: Vec<(&str, Option<&str>, bool)> = plan.problems.iter().map(|p| (p.vault.as_str(), p.item.as_deref(), p.note)).collect();
         assert_eq!(problems.len(), 2, "{:?}", plan.problems);
         assert!(problems.contains(&("Personal", None, true)), "{problems:?}");
@@ -1302,7 +1584,7 @@ mod tests {
         // Archived there after syncing: archived here too, from the list.
         w.client.items().archive(&personal, &made[5].id).unwrap();
         let snap = w.vault.snapshot(ACCOUNT, true);
-        let plan = super::plan(&[snap], &w.socket).unwrap();
+        let plan = w.plan_for(&[snap]).unwrap();
         let rows: Vec<(bool, What, &str)> = plan.rows.iter().map(|r| (r.here, r.what, r.title.as_str())).collect();
         assert_eq!(rows, vec![(true, What::Archive, "Note 05")]);
         let r = super::apply(plan, &w.socket).unwrap();
@@ -1341,7 +1623,7 @@ mod tests {
                 .collect()
         };
         let both = [(ACCOUNT, "Home"), ("Work", "Work")];
-        let plan = super::plan(&snaps(&w, &both), &w.socket).unwrap();
+        let plan = w.plan_for(&snaps(&w, &both)).unwrap();
         assert!(plan.problems.is_empty(), "{:?}", plan.problems);
         assert!(plan.rows.iter().any(|r| r.vault == "Personal (Home)"));
         assert!(plan.rows.iter().any(|r| r.vault == "Personal (Work)"));
@@ -1349,13 +1631,13 @@ mod tests {
         w.vault.apply(r.changes).unwrap();
         let home = w.remote().len();
         assert_eq!(w.vault.data.entries.len(), home * 2, "both accounts' items");
-        assert!(super::plan(&snaps(&w, &both), &w.socket).unwrap().rows.is_empty(), "nothing more");
+        assert!(w.plan_for(&snaps(&w, &both)).unwrap().rows.is_empty(), "nothing more");
 
         // An edit to a Work item goes to Work, not to the first account.
         let mut item = w.vault.data.entries.iter().find(|e| e.item.vault_id.starts_with('w') && e.item.title == "GitHub").unwrap().item.clone();
         item.title = "GitHub at work".into();
         w.vault.put(&item).unwrap();
-        let r = super::apply(super::plan(&snaps(&w, &both), &w.socket).unwrap(), &w.socket).unwrap();
+        let r = super::apply(w.plan_for(&snaps(&w, &both)).unwrap(), &w.socket).unwrap();
         assert!(r.problems.is_empty(), "{:?}", r.problems);
         w.vault.apply(r.changes).unwrap();
         let work = Client::builder().desktop_app_integration("Work").integration_info("test", "1").desktop_socket(&w.socket).build().unwrap();
@@ -1363,7 +1645,7 @@ mod tests {
         assert!(!w.remote().iter().any(|(t, _)| t == "GitHub at work"), "not in the first account");
 
         // One account unreachable: the rest still syncs.
-        let plan = super::plan(&snaps(&w, &[(ACCOUNT, "Home"), ("Nobody", "Club")]), &w.socket).unwrap();
+        let plan = w.plan_for(&snaps(&w, &[(ACCOUNT, "Home"), ("Nobody", "Club")])).unwrap();
         assert_eq!(plan.problems.len(), 1);
         assert_eq!(plan.problems[0].vault, "Club (account)");
     }

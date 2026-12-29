@@ -804,7 +804,7 @@ pub struct ArmadaEngine {
     /// What each agent's recent turn ends put in the place of its replies, by the agent's id
     /// and the turn-end event's sequence, for words of that turn that come later
     /// ([`Self::last_words_came`]).
-    stood_in: Mutex<HashMap<String, Vec<(u64, Vec<crate::db::replies::StoodIn>)>>>,
+    stood_in: Mutex<HashMap<String, Vec<(u64, replies::Correction)>>>,
     /// The pins (project, name) whose questions the ask limits held from the person, each
     /// waited for on a thread of its own till they may be told
     /// ([`Self::pin_tell_held_later`]).
@@ -888,6 +888,9 @@ pub struct ArmadaEngine {
     tell_hold: deliver::AgentHold,
     #[cfg(test)]
     exit_view_hold: deliver::AgentHold,
+    // Drop the fixture last, after the database, endpoints and terminal manager.
+    #[cfg(test)]
+    test_dir: OnceLock<scratch::TestDir>,
 }
 
 #[cfg(test)]
@@ -2132,6 +2135,11 @@ impl Drop for ArmadaEngine {
 }
 
 impl ArmadaEngine {
+    #[cfg(test)]
+    fn keep_test_dir(&self, dir: &scratch::TestDir) {
+        assert!(self.test_dir.set(dir.hold()).is_ok());
+    }
+
     /// The daemon's engine; its agents' root `handed_root` where the build before handed it
     /// over (as its plan vouches), else found ([`crate::screens::agents_root`]); its
     /// temporary folder `temp`, as the daemon found it before anything ran; Token Manager
@@ -2340,6 +2348,8 @@ impl ArmadaEngine {
             tell_hold: deliver::AgentHold::default(),
             #[cfg(test)]
             exit_view_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            test_dir: OnceLock::new(),
             runs: Mutex::new(HashMap::new()),
             live_resources: Mutex::new(HashMap::new()),
             agent_pty_tx: Mutex::new(None),
@@ -14031,7 +14041,7 @@ for i in range(0, len(args), 2):
     #[test]
     fn a_handed_over_supervisor_is_asked_nothing_more() {
         use std::io::Read as _;
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         let ep = eng.endpoints.open(&eng, "website", "lead", "agent-1", true).unwrap();
         let theirs = std::os::unix::net::UnixStream::from(ep.take_supervised().unwrap().try_clone().unwrap());
         theirs.set_nonblocking(true).unwrap();
@@ -14046,7 +14056,6 @@ for i in range(0, len(args), 2):
         let _ = ask();
         assert!((&theirs).read(&mut got).is_ok_and(|n| n > 0), "the channel wasn't this build's again once the hand-over was undone");
         ep.close();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A run's sockets removed are made again where they were, by the watch on their folder,
@@ -14112,7 +14121,6 @@ for i in range(0, len(args), 2):
         let again = eng.endpoints.open(&eng, "t", "a", &id, false).unwrap();
         assert_eq!(activity_of_tree(&eng, "t"), vec![(cut.0, cut.1, olo_armada_proto::activity::ActivityState::RunningAgain)]);
         again.close();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Tree `tree`'s Activity, as a person is shown it: each item's kind, line and state.
@@ -14167,7 +14175,6 @@ for i in range(0, len(args), 2):
         for ep in eps {
             ep.close();
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Whether this is test `name` (of this module) run again in a process of its own; where
@@ -14203,7 +14210,7 @@ for i in range(0, len(args), 2):
         if !alone("a_watch_of_the_runs_that_couldnt_be_made_is_made_at_the_next_runs_start") {
             return;
         }
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         let mut ids = Vec::new();
         for handle in ["a", "b"] {
             let m = AgentManifest::minimal("t", handle, CliKind::Command, "/srv/t");
@@ -14255,7 +14262,6 @@ for i in range(0, len(args), 2):
         assert!(std::os::unix::net::UnixStream::connect(a.daemon_socket()).is_ok(), "run a's socket made again isn't listened on");
         a.close();
         b.close();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A watch of the runs' folders made late looks at every run open then, once, as a queue
@@ -14342,7 +14348,6 @@ for i in range(0, len(args), 2):
         for ep in [a, b, c] {
             ep.close();
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An engine's watch of its runs' folders goes with it, its inotify instance closed. (Kept
@@ -14357,7 +14362,7 @@ for i in range(0, len(args), 2):
         // (This process's inotify instances: run in a process of its own, no other test's.)
         let instances = || std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|e| std::fs::read_link(e.ok()?.path()).ok()).filter(|l| l.as_os_str() == "anon_inode:inotify").count();
         let before = instances();
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         let m = AgentManifest::minimal("t", "a", CliKind::Command, "/srv/t");
         assert!(eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: m, start_now: false } }).ok);
         let id = eng.db.get_agent("t", "a").unwrap().agent_id;
@@ -14367,7 +14372,6 @@ for i in range(0, len(args), 2):
         drop(ep);
         ended(eng);
         until("its watch closed with it", 10, &|| instances() == before);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A command, a person's terminal among them, is given none of the providers' keys the
@@ -14406,7 +14410,6 @@ for i in range(0, len(args), 2):
         let screen = sess.plain_text(20);
         assert!(screen.contains("keys:[|sk-its-own]"), "a command was given the daemon's provider keys:\n{screen}");
         sess.terminate(Duration::from_millis(300));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An agent whose folder has gone doesn't start, and the refusal names the folder: nothing
@@ -14480,6 +14483,7 @@ for i in range(0, len(args), 2):
         std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&run).unwrap();
         let temp = crate::temp::AccountTemp::find(&home, &state, None);
         let eng = ArmadaEngine::open_with(state, dir.join("daemon.sock"), home, "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(dir.join("pool.sock"))).unwrap();
+        eng.keep_test_dir(&dir);
         project(&eng, "t");
         let script = r#"#!/bin/sh
 if [ "$2" = --version ]; then
@@ -14833,7 +14837,6 @@ exec cat
         assert_eq!(run("own", &|m| { m.env.insert("CONTAINER_HOST".into(), "unix:///its/own.sock".into()); }).0, "unix:///its/own.sock");
         let job = eng.db.get_agent("website", "after").unwrap();
         assert_eq!(eng.job_env(&job).get("CONTAINER_HOST").map(|v| v.as_os_str()), Some(std::ffi::OsStr::new(&host)), "not given to an agent's job");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A name is an agent's own, for its life alone: one that reads as something else
@@ -14894,7 +14897,6 @@ exec cat
         made_shell.handle = "h".into();
         assert_eq!(upsert(made_shell).error_code.as_deref(), Some("use_harness_change"));
         assert!(!eng.db.get_agent("website", "h").unwrap().lineage.opened_by_person, "a harness became a person's terminal as its manifest changed");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A test's folder, removed when it is let go: when the test ends, by a panic too.
@@ -15467,7 +15469,6 @@ exec cat
         eng.endpoints.retire("website", "b-1");
         let refused = asked(&ended);
         assert!(!refused.ok && refused.error.as_deref().is_some_and(|e| e.contains("has ended")), "{:?}", refused.error);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A lead's screen is started for an agent of its own tree only: one named with another
@@ -15489,7 +15490,6 @@ exec cat
             request: Request::ScreenCreate { name: "web".into(), width: 1280, height: 800, assign_agent: Some("billing/lead".into()), initial_command: None },
         });
         assert!(!asked.ok && asked.error_code.as_deref() == Some("forbidden"), "{:?} {:?}", asked.error_code, asked.error);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A message an agent sends by a session's id reaches only an agent of its own tree:
@@ -15528,7 +15528,6 @@ exec cat
         });
         assert!(!told.ok && told.error_code.as_deref() == Some("forbidden"), "{:?} {:?}", told.error_code, told.error);
         assert!(eng.db.list_inbox("billing", "lead", false).unwrap().is_empty(), "another tree's lead was told");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Two projects, `website` and `billing`, each with its lead (`lead`, `boss`) and a
@@ -15745,7 +15744,6 @@ exec cat
         assert_eq!(eng.db.get_agent("website", "b-3").unwrap().manifest.policy.deny_tools, ["Agent"], "a tool its maker is denied was given to what it made");
 
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "website".into(), handle: "b-2".into(), tree_subtree: false });
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// `oa project list` to a lead names every project with the lead it may write to,
@@ -15819,7 +15817,6 @@ exec cat
             })
             .collect();
         assert_ne!(twice[0], twice[1], "two forks made at once were given one name");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An agent can't have the daemon read a password reference (with the account's `op`,
@@ -15837,7 +15834,6 @@ exec cat
             request: Request::ScreenPasteSecret { tree_id: "website".into(), handle: "lead".into(), screen_id: "web".into(), op_ref: "op://Private/bank/password".into(), secret_value: None },
         });
         assert!(!asked.ok && asked.error.as_deref().is_some_and(|e| e.contains("filled from its project’s Vault")), "{:?}", asked.error);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A run handed over by a build that didn't say its run (its entry has no `run`:
@@ -15876,7 +15872,6 @@ exec cat
         let mut answer = String::new();
         let _ = std::io::BufReader::new(&conn).read_line(&mut answer);
         started.terminate(Duration::from_millis(300));
-        let _ = std::fs::remove_dir_all(dir);
         assert!(answer.contains("\"id\":1") && !answer.contains("not_yours"), "its own socket didn't answer a run handed over with no number: {answer:?}");
     }
 
@@ -15936,7 +15931,6 @@ exec cat
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(open() <= before + 50, "300 calls left {} descriptors open", open() - before);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An agent a build from before pruned (by marking it only) is gone for good once this
@@ -15960,7 +15954,6 @@ exec cat
         assert!(db.get_agent("website", "qa").is_err());
         let again = db.upsert_agent(&qa).unwrap();
         assert_ne!(again.agent_id, old_id, "the new agent took up the old one's id");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Waiting on a job no runner here follows (the daemon was started again while it ran)
@@ -16015,7 +16008,6 @@ exec cat
         assert!(started.elapsed() < Duration::from_secs(10), "the waits took {:?}", started.elapsed());
         let cancelled = eng.handle(RpcEnvelope { id: 3, caller: agent_caller(&eng, "website", "b-1"), request: Request::JobCancel { job_id: "job-left".into() } });
         assert!(cancelled.ok, "{:?}", cancelled.error);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Any agent of a tree sees how its jobs stand; a job's command, folder and log are read
@@ -16118,7 +16110,6 @@ exec cat
         assert!(why.contains(&format!("{agent_id}/jobs/elsewhere.log")) && why.contains("`../elsewhere.log` is a path"), "{why}");
         let refused = run(Some("biuld"), None);
         assert!(refused.error.unwrap_or_default().contains("there is no slot `biuld` here (its slots: build)"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The agent that asks for a job is told of its end once, in the daemon's own words: how
@@ -16174,7 +16165,6 @@ exec cat
         assert!(!text.lines().skip(1).any(|l| l.starts_with('[')), "a line of the job's reads as an entry of its own: {text}");
         let log = eng.db.get_job(&loud).unwrap().unwrap().output_path.unwrap();
         assert!(std::fs::read(&log).unwrap().windows(5).any(|w| w == b"\x1b[31m"), "its log isn't what its terminal was given");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A board item taken off by someone other than its owner, an agent's harness, is told to
@@ -16779,7 +16769,7 @@ exec cat
     /// by handle alone, one tree's `b-1` not to be told from another's.)
     #[test]
     fn an_agent_is_listed_the_hosts_slots_and_its_own_trees() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         for tree in ["website", "api"] {
             project(&eng, tree);
             let made = ask(&eng, &CallerContext::operator(), Request::SlotConfigureTree { tree_id: tree.into(), name: "build".into(), capacity: 1 });
@@ -16797,7 +16787,6 @@ exec cat
         let held = || vec!["website/b-1:11".to_owned(), "api/b-1:12".to_owned()];
         assert_eq!(listed(agent_caller(&eng, "website", "lead")), [("build".to_owned(), vec!["b-1:11".to_owned(), "api/b-1:12".to_owned()]), ("website/build".to_owned(), vec![])]);
         assert_eq!(listed(CallerContext::operator()), [("api/build".to_owned(), vec![]), ("build".to_owned(), held()), ("website/build".to_owned(), vec![])]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A host's slot held by a job is told to an agent of another project by the job's id
@@ -16858,7 +16847,6 @@ exec cat
         let log = JobLogAsk { job_id: "j".into(), tail_lines: None, follow: false, resume: None };
         let said: JobLogSaid = serde_json::from_str(&asked(JOB_LOG_HEADER, serde_json::to_string(&log).unwrap())).unwrap();
         assert!(said.job.is_none() && said.refused.as_deref().is_some_and(|why| why.contains("answers only that agent")), "{said:?}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An agent gives an agent it makes no more than it has: no full permissions, even where
@@ -16866,7 +16854,7 @@ exec cat
     /// narrowed, a template's whole policy was the way round it).
     #[test]
     fn an_agent_gives_the_agents_it_makes_no_more_than_it_has() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         let mut tree = TreeManifest { tree_id: "website".into(), name: "Website".into(), root_cwd: "/var/tmp".into(), ..Default::default() };
         let mut wide = olo_armada_proto::KindTemplate { name: "wide".into(), ..Default::default() };
         wide.policy = Some(olo_armada_proto::AgentPolicy { full_permissions: true, ..Default::default() });
@@ -16879,7 +16867,6 @@ exec cat
         let asked = eng.handle(RpcEnvelope { id: 2, caller: agent_caller(&eng, "website", "lead"), request: Request::AgentUpsert { manifest: m, start_now: false } });
         assert!(asked.ok, "{:?}", asked.error);
         assert!(!eng.db.get_agent("website", "b-1").unwrap().manifest.policy.full_permissions, "the kind's template gave full permissions its maker hasn't");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Token Manager eligibility for agents a lead creates or edits follows each agent's own
@@ -16967,8 +16954,6 @@ exec cat
         let reply = ask(&eng, &agent_caller(&eng, "docs", "lead"), Request::AgentUpsert { manifest: worker, start_now: false });
         assert!(reply.ok, "{:?}", reply.error);
         assert!(eng.db.get_agent("docs", "worker").unwrap().manifest.policy.allow_token_pool, "a Codex lead with Token Manager off stripped Token Manager from a new child");
-
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A Codex agent's sandbox is a person's choice, as having none is (codex-no-sandbox): an
@@ -17100,7 +17085,7 @@ exec cat
     /// an older app's request that still names `allow_sudo` is understood.
     #[test]
     fn folders_an_agent_is_kept_from_are_refused_and_those_stored_named() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         let limits = olo_armada_proto::PathAcl { allow_write: vec!["/var/tmp/proj".into()], ..Default::default() };
         let refused = |asked: RpcReply, what: &str| {
             let error = asked.error.unwrap_or_default();
@@ -17166,14 +17151,13 @@ exec cat
         let asked: RpcEnvelope = serde_json::from_str(older_app).expect("an older app's request wasn't understood");
         let asked = eng.handle(RpcEnvelope { caller: CallerContext::operator(), ..asked });
         assert!(asked.ok && eng.db.get_agent("website", "old").unwrap().manifest.policy.keep_going, "{:?}", asked.error);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What an agent reads of its tree holds no kind's environment (a provider's key may be
     /// there) and no other agent's brief: the daemon gives each what it is to have.
     #[test]
     fn an_agent_reads_no_kinds_secrets_and_no_others_brief() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         let mut tree = TreeManifest { tree_id: "website".into(), name: "Website".into(), root_cwd: "/var/tmp".into(), ..Default::default() };
         let mut kind = olo_armada_proto::KindTemplate { name: "reviewer".into(), ..Default::default() };
         kind.env.insert("PROVIDER_KEY".into(), "sk-kind-secret".into());
@@ -17189,7 +17173,6 @@ exec cat
             let said = serde_json::to_string(&read.data).unwrap();
             assert!(read.ok && !said.contains("sk-kind-secret") && !said.contains("qa's private brief"), "{said}");
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Where agents' own temporary folders can't be made (the daemon's folder a file, a
@@ -17215,7 +17198,6 @@ exec cat
         }
         assert!(eng.temp.agent_folder(id).is_some_and(|own| own.starts_with(&runs)), "its own, once it can be made");
         assert_eq!(eng.daemon_status().temp_agents_refused, None, "and no longer said");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     pub(crate) use super::scratch::TestDir;
@@ -17230,7 +17212,7 @@ exec cat
     #[test]
     fn elevation_rpc_is_refused_to_agents_and_the_people_need_a_dedicated_system_host() {
         let id = new_id();
-        let dir = TestDir(std::env::temp_dir().join(format!("ole-{}", &id[id.len() - 12..])));
+        let dir = TestDir::at(std::env::temp_dir().join(format!("ole-{}", &id[id.len() - 12..])));
         let run = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
         let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "dana".into(), run).unwrap();
@@ -17249,12 +17231,26 @@ exec cat
         test_engine_in(short_test_dir("et"))
     }
 
+    #[test]
+    fn a_test_engine_keeps_its_files_until_the_last_user_leaves() {
+        let (engine, dir) = test_engine();
+        let path = dir.as_path().to_owned();
+        let worker = Arc::clone(&engine);
+        drop(engine);
+        drop(dir);
+        assert!(path.join("state/armada.db").is_file(), "the worker lost its database");
+        project(&worker, "still-running");
+        drop(worker);
+        until("the engine's private directory to be removed", 30, &|| !path.exists());
+    }
+
     pub(super) fn test_engine_in(dir: TestDir) -> (Arc<ArmadaEngine>, TestDir) {
         // (A runtime folder of its own: its agents' sockets and screens in none of the
         // account's.)
         let run = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
         let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
+        eng.keep_test_dir(&dir);
         assert_eq!(eng.screens.prefix(), dir.join("home/.local/share/olo/desktop"));
         // (Every agent and terminal is in a project: tests add theirs to `t`.)
         project(&eng, "t");
@@ -19573,7 +19569,7 @@ esac
     /// "UNIQUE constraint failed". The app's importer adds a selection one after another.)
     #[test]
     fn passwords_added_in_the_same_minute_are_all_kept() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         project(&eng, "website");
         let mut lead = AgentManifest::minimal("website", "lead", CliKind::Command, "/srv/website");
         lead.role = Some("lead".into());
@@ -19609,7 +19605,6 @@ esac
         listed.sort();
         ids.sort();
         assert_eq!(listed, ids);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An agent's pin: made with a view and data, its data set again (whole, and by its
@@ -19688,7 +19683,6 @@ esac
         assert!(pressed.ok, "{:?}", pressed.error);
         let given: Vec<String> = eng.db.list_undelivered_inbox("website", "b-1").unwrap().into_iter().map(|i| i.body).collect();
         assert!(given.len() == 1 && given[0].contains("“refresh” was pressed") && given[0].contains("ship it"), "{given:?}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What becomes of a pin's press, and what a pin asks of the person (ARMADA-HOST-3 B1).
@@ -19846,7 +19840,6 @@ esac
         let full = ask(as_agent("b-1"), "p6", Some("Pick before the 3 pm call"));
         assert_eq!(full.error_code.as_deref(), Some("pin_asks_full"), "{:?}", full.error);
         assert!(pin_of("p6").attention.is_none());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An agent's asks are bounded as its pins' are: a pin removed and set again asks anew,
@@ -20494,7 +20487,6 @@ esac
         let read = eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentRead { tree_id: "t".into(), handle: "broken".into(), lines: 10, raw: true } });
         let Some(ResponseData::ReadOutput { text, .. }) = read.data else { panic!("its screen wasn't read: {:?}", read.error) };
         assert!(text.contains("its shell could not be started"), "its screen doesn't say why:\n{text}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Two people at one terminal (Ben, 2026-12-06: "when ssh needs a key, ask the Olo
@@ -20639,7 +20631,6 @@ esac
             sess.terminate(Duration::from_millis(300));
         }
         eng.keys.close_all();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// An agent is who its socket says, whatever it claims (a person's name, another
@@ -20741,7 +20732,6 @@ esac
         if let Some(sess) = eng.ptys.get("website", "term") {
             sess.terminate(Duration::from_millis(300));
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A message sent to an agent is typed into its terminal once. (The daemon's watch
@@ -20791,7 +20781,6 @@ esac
         let read: Vec<&str> = screen.lines().filter(|l| l.starts_with("got<")).collect();
         assert!(read.iter().all(|l| l.starts_with("got<message-")), "the program read more than the words:\n{screen}");
         sess.terminate(Duration::from_millis(300));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A message two of its agent's typed road read as kept at once (its send's own try and
@@ -20910,7 +20899,6 @@ esac
         let ended = || matches!(eng.db.get_agent("website", "brief").map(|agent| agent.state), Ok(AgentState::Exited { .. } | AgentState::Done));
         assert!(until(&ended), "the agent's end was not seen: the watch slept through its start");
         assert!(until(&at_rest), "nothing lives again, and the watch is asleep again");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A pause, its acknowledgement, the restore and a stop each reach the desktops as they
@@ -20977,7 +20965,6 @@ esac
         assert!(ask(Request::AgentStop { tree_id: "website".into(), handle: "b-api".into(), tree_subtree: false }).contains(&"stopped".to_owned()));
         eng.unsubscribe_push(sub);
         let _ = reader.join();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A look of the watch that read an agent before a request changed it doesn't undo
@@ -21021,7 +21008,6 @@ esac
         assert_eq!(now.last_message.as_deref(), Some("Done with the invoices."), "what the look found wasn't saved");
         eng.look_hold.let_go();
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "website".into(), handle: "b-api".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A look of the watch that saw an agent's program end, as a stop's ^C ends it, doesn't
@@ -21042,7 +21028,6 @@ esac
         let _ = eng.save_look(look, &mut read);
 
         assert_eq!(eng.db.get_agent("big", "w29").unwrap().state, AgentState::Stopped);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A look of the watch that read an agent before a start was saved (the new run's
@@ -21074,7 +21059,6 @@ esac
         assert!(saved.lineage.fresh_unconfirmed, "the new conversation taken for begun");
         assert_eq!(saved.last_message.as_deref(), Some("Done."), "what the look saw of the screen is still saved");
         stop();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A folder of the host's is listed for the operator (its folders by name, hidden ones
@@ -21139,7 +21123,6 @@ esac
         let as_agent = agent_caller(&eng, "t", "b-1");
         let refused = eng.handle(RpcEnvelope { id: 3, caller: as_agent, request: Request::FsList { path: None, show_hidden: false, with_files: false } });
         assert_eq!(refused.error_code.as_deref(), Some("forbidden"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -21325,8 +21308,6 @@ esac
         let verb = eng.handle(RpcEnvelope { id: 18, caller, request: Request::VerbSetEffort { tree_id: "proj".into(), handle: "tool".into(), effort: Effort::Max } });
         let Some(ResponseData::Verb(v)) = verb.data else { panic!("{:?}", verb.error) };
         assert!(!v.supported);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -21334,9 +21315,12 @@ esac
         let (eng, dir) = test_engine();
         two_projects_with_leads(&eng, dir.to_str().unwrap());
         eng.db.update_tree("website", |t| t.owner_role_handle = Some("lead".into())).unwrap();
-        let list = |tree: &str| serde_json::from_value::<Request>(serde_json::json!({
-            "method":"mcp", "params":{"tree_id":tree, "scope":"project", "change":{"action":"list"}}
-        })).unwrap();
+        let list = |tree: &str| {
+            serde_json::from_value::<Request>(serde_json::json!({
+                "method":"mcp", "params":{"tree_id":tree, "scope":"project", "change":{"action":"list"}}
+            }))
+            .unwrap()
+        };
         let lead = agent_caller(&eng, "website", "lead");
         assert!(ask(&eng, &lead, list("website")).ok);
         assert!(!ask(&eng, &lead, list("billing")).ok);
@@ -21414,7 +21398,7 @@ esac
     #[test]
     fn every_agent_of_a_project_uses_its_vault_and_another_projects_agent_none() {
         use crate::agent_keys::{FAILURE, REQUEST_IDENTITIES, SIGN_REQUEST, SIGN_RESPONSE, put};
-        let (eng, dir) = two_projects();
+        let (eng, _dir) = two_projects();
         let operator = CallerContext::operator();
         let (qa, b2, clerk) = (agent_caller(&eng, "website", "qa"), agent_caller(&eng, "website", "b-2"), agent_caller(&eng, "shop", "clerk"));
         let _ = agent_caller(&eng, "website", "lead");
@@ -21477,7 +21461,6 @@ esac
         assert!(crate::agent_keys::listed(&ssh(&[REQUEST_IDENTITIES])).unwrap().is_empty());
         drop(ssh);
         drop(theirs);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Any agent of a project adds to its Vault, and every other reads what it added; an
@@ -21486,7 +21469,7 @@ esac
     /// item came from is a person's to say.
     #[test]
     fn an_agent_adds_to_its_projects_vault_and_only_it_or_a_person_removes_that() {
-        let (eng, dir) = two_projects();
+        let (eng, _dir) = two_projects();
         let (qa, b2) = (agent_caller(&eng, "website", "qa"), agent_caller(&eng, "website", "b-2"));
         let item = vault_add(&eng, &qa, "website", "Staging admin", vec![vault_field("password", "made-by-qa")]).unwrap();
         let read = eng.handle(RpcEnvelope {
@@ -21537,7 +21520,6 @@ esac
             },
         });
         assert_eq!(claimed.error_code.as_deref(), Some("vault_forbidden"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -21634,7 +21616,7 @@ esac
     #[test]
     fn an_older_app_adds_nothing_to_the_vault_and_its_shares_are_answered_in_words() {
         use std::io::{BufRead as _, Write as _};
-        let (eng, dir) = two_projects();
+        let (eng, _dir) = two_projects();
         let lead = FromItsRun::start(&eng, "website", "lead");
         let call = |request: &Request, wire: Option<u32>| -> RpcReply {
             let mut conn = lead.daemon();
@@ -21677,7 +21659,6 @@ esac
         }
         assert!(call(&Request::VaultRemove { tree_id: "website".into(), item_id: item.item_id }, None).ok);
         drop(lead);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A host whose Vault was its lead's, with shares, comes up with every item every agent's
@@ -21749,7 +21730,6 @@ esac
         // program for good, every database in it waiting (the lead's run, 2026-12-10).)
         ended(again);
         ended(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a lead’s review of the engine found, each kept from coming back:
@@ -21760,7 +21740,7 @@ esac
     /// - Antigravity `"No capacity available for model"` classifies as ProviderCapacity.
     #[test]
     fn review_regressions_subagent_rbac_boxes_and_slow_menu() {
-        let (eng, dir) = test_engine();
+        let (eng, _dir) = test_engine();
         let op = CallerContext::operator();
         let mut tree = TreeManifest { tree_id: "su".into(), name: "Website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: Some("lead".into()), ..Default::default() };
         let lead = AgentManifest::minimal("su", "lead", CliKind::Command, "/var/tmp");
@@ -21929,8 +21909,6 @@ esac
         // Antigravity exact capacity phrase detected on error line, while old log output 20 lines up is ignored!
         let (st_agy, _) = classify_screen(CliKind::Antigravity, "Error: No capacity available for model gemini-3-pro", &AgentState::Working);
         assert!(matches!(st_agy, AgentState::ProviderCapacity { .. }));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A person, as their connection says who they are.
@@ -22058,7 +22036,6 @@ esac
             }
             std::fs::write(&quit, "").unwrap();
             until("its runs' end", 10, &|| beating().is_empty());
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -22223,7 +22200,6 @@ esac
         assert_eq!(reopened.get_pin("site", "release").unwrap().expect("the pin").presses, kept("release"), "what became of its presses wasn't kept");
         drop(reopened);
         let _ = eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A press on an item, a checklist's tick or a decision table's row, ends for good at
@@ -22319,7 +22295,6 @@ esac
         assert_eq!((kept("launch"), kept("settings")), (Some(ticked), Some(chosen)), "that its item was acted on wasn't kept");
         drop(reopened);
         let _ = eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What `b-1`'s hook is answered for `report`, sent on its own socket.
@@ -22384,7 +22359,6 @@ esac
         }
         assert_eq!(eng.db.get_agent("site", "b-1").unwrap().updated_at, before.updated_at, "a report that changes nothing wrote");
         assert_eq!(eng.db.list_events_since("site", 0, &[], 1000).unwrap().len(), events, "a report that changes nothing raised an event");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Whose keys made a prompt, told to the agent by its prompt hook, from the connections
@@ -22429,7 +22403,6 @@ esac
         assert!(lead_keys.ok, "{:?}", lead_keys.error);
         assert_eq!(context(prompt()).as_deref(), Some("[Typed in your terminal by the agent lead, through Olo Agent Armada]"));
         let _ = eng.handle(RpcEnvelope { id: 4, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What auto mode's check refused an agent (Claude Code's `PermissionDenied`, its report
@@ -22570,7 +22543,6 @@ esac
         assert_eq!(eng.db.get_agent("site", "b-1").unwrap().refused.map(|r| r.count), Some(1), "a reminder given again put its refusals away");
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false } });
         assert_eq!(refused_now(), None, "refusals were said of a run that has ended");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Each harness is told its rules as it starts, its own way, with no turn spent on them.
@@ -22866,7 +22838,6 @@ done
             assert!(typed(handle, "third").starts_with(opens), "{handle} wasn't given its rules in a run started again");
             stop(handle);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Claude Code is given the daemon's hooks in the one `--settings` it starts with, its
@@ -22938,7 +22909,6 @@ done
         std::fs::write(projects.join(format!("{renamed}.jsonl")), "{\"type\":\"user\"}\n").unwrap();
         let third = start();
         assert_eq!(id_after(&third, "--resume").as_deref(), Some(renamed.as_str()), "{third:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The daemon says yes to a folder's trust only where all it trusts is the agent's own:
@@ -23236,7 +23206,6 @@ done"#;
         for handle in ["b-own", "b-beside", "b-moved"] {
             let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: handle.into(), tree_subtree: false } });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A run taken up from an earlier daemon (an update in place) still has its conversation
@@ -23303,7 +23272,6 @@ exec sleep 60
         }
         assert_eq!(recorded().as_deref(), Some("conv-taken-up"), "not found after the hand-over");
         let _ = next.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A turn begun and ended between two looks, its screen at its prompt at both, is told
@@ -23404,7 +23372,6 @@ exec sleep 60
         for mode in ["late", "stuck", "stays"] {
             let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: mode.into(), tree_subtree: false } });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A trust dialog read as the person's is the person's for the rest of its run, and so
@@ -23418,7 +23385,7 @@ exec sleep 60
     /// hold, in the lead's review.)
     #[test]
     fn a_trust_read_as_the_persons_stays_so_for_its_run() {
-        let (eng, dir, folder) = trust_agents(&["narrows", "blanks", "again"]);
+        let (eng, _dir, folder) = trust_agents(&["narrows", "blanks", "again"]);
         let keys = |mode: &str| std::fs::read_to_string(folder.join(mode).join("keys.log")).unwrap_or_default();
         let raised = |mode: &str| events_of(&eng, EventKind::ApprovalNeeded).iter().filter(|e| e.handle.as_deref() == Some(mode)).count();
         show_trust_again(&eng, &folder, "again");
@@ -23439,7 +23406,6 @@ exec sleep 60
             assert!(matches!(eng.db.get_agent("site", mode).unwrap().state, AgentState::WaitingApproval(_)), "{mode} isn't standing");
             let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: mode.into(), tree_subtree: false } });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The daemon types for an agent only on a look that reads its prompt: never because no
@@ -23456,7 +23422,7 @@ exec sleep 60
     /// typed as well.)
     #[test]
     fn a_kept_message_is_typed_only_on_a_look_that_reads_its_prompt() {
-        let (eng, dir, folder) = trust_agents_with(&["again-blank"], &["--bare"]);
+        let (eng, _dir, folder) = trust_agents_with(&["again-blank"], &["--bare"]);
         let at = |name: &str| folder.join("again-blank").join(name);
         let keys = || std::fs::read_to_string(at("keys.log")).unwrap_or_default();
         let told = |kind: EventKind| events_of(&eng, kind).iter().filter(|e| e.handle.as_deref() == Some("again-blank")).count();
@@ -23538,7 +23504,6 @@ exec sleep 60
         wait("not typed once its prompt was drawn again", &|| typed().len() >= 2 && kept() == 0);
         assert!(typed()[1].contains("third, on half a frame") && kept() == 0, "{:?}", keys());
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "again-blank".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A Full Permissions agent's first start, its folder trusted: Claude Code's own warning
@@ -23548,7 +23513,7 @@ exec sleep 60
     /// then, in the lead's review, a lead agent's Down and Return reached it.)
     #[test]
     fn a_full_permissions_warning_is_a_persons() {
-        let (eng, dir, folder) = trust_agents(&["warns-auto"]);
+        let (eng, _dir, folder) = trust_agents(&["warns-auto"]);
         let state = || eng.db.get_agent("site", "warns-auto").unwrap().state;
         until("Full Permissions warning raised", WATCH_HANG_GUARD_SECS, &|| matches!(state(), AgentState::WaitingQuestion(_)));
         let AgentState::WaitingQuestion(asked) = state() else { panic!("warning disappeared") };
@@ -23569,7 +23534,6 @@ exec sleep 60
         assert_eq!(std::fs::read_to_string(folder.join("warns-auto/keys.log")).unwrap_or_default(), keys_before, "a key reached it");
         assert!(matches!(eng.db.get_agent("site", "warns-auto").unwrap().state, AgentState::WaitingQuestion(q) if q.question_id == asked.question_id), "it isn't standing");
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "warns-auto".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A message sent as an agent starts, before its folder's trust is drawn and while it
@@ -23580,8 +23544,9 @@ exec sleep 60
     /// Code with no hooks (`--bare`): the typed road types the messages themselves.
     #[test]
     fn a_message_at_a_start_waits_for_its_prompt() {
-        let (eng, dir, folder) = trust_agents_with(&["slow"], &["--bare"]);
-        let human = MessageEnvelope::Human { user: UserIdentity { handle: "sam".into(), email: String::new(), display_name: "Sam".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } }, place: None };
+        let (eng, _dir, folder) = trust_agents_with(&["slow"], &["--bare"]);
+        let human =
+            MessageEnvelope::Human { user: UserIdentity { handle: "sam".into(), email: String::new(), display_name: "Sam".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } }, place: None };
         let send = |text: &str| {
             let sent = eng.handle(RpcEnvelope {
                 id: 8,
@@ -23635,7 +23600,6 @@ exec sleep 60
         assert!(both.find("first, before its dialog").is_some_and(|a| both.find("second, while its dialog stands").is_some_and(|b| a < b)) && lines.len() == 3, "{log:?}");
         assert!(eng.db.list_undelivered_inbox("site", "slow").unwrap().is_empty(), "kept as still to be typed");
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "slow".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A folder's trust that stands is one the daemon would not give itself: its yes is a
@@ -23715,7 +23679,6 @@ exec sleep 60
         for handle in ["other", "other-2", "stuck"] {
             let _ = eng.handle(RpcEnvelope { id: 6, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: handle.into(), tree_subtree: false } });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// While a run's hooks are alive, the screen's Auto Approve says yes only to a box its
@@ -23776,7 +23739,6 @@ exec cat > "$PWD/$OLO_ARMADA_AGENT.keys""#;
             assert!(standing(handle), "{handle}: {:?}", eng.db.get_agent("site", handle).unwrap().state);
             let _ = eng.handle(RpcEnvelope { id: 4, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: handle.into(), tree_subtree: false } });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Auto Approve's allowances gathered in a window that has ended, not told yet, are
@@ -23803,7 +23765,6 @@ exec cat > "$PWD/$OLO_ARMADA_AGENT.keys""#;
         assert_eq!(told.len(), 3, "{told:?}");
         assert!(told[1].contains("auto-approved 1 more") && told[1].contains("cargo test"), "{told:?}");
         assert!(told[2].contains("once: Bash: cargo doc"), "{told:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A watch asked from past a tree's last event answers that event's number as its
@@ -23832,7 +23793,6 @@ exec cat > "$PWD/$OLO_ARMADA_AGENT.keys""#;
         say("two");
         let (_, events) = watch(cursor);
         assert_eq!(events.iter().map(|e| e.summary.as_str()).collect::<Vec<_>>(), ["two"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A turn's end is told once, with its last words from its transcript, though the
@@ -23955,7 +23915,6 @@ exec cat"#;
         assert!(of_messages.len() == 1 && of_messages[0].contains(asked.borrow().as_str()) && !of_messages[0].contains("Which card?"), "{of_messages:?}");
         assert!(of_presses.len() == 1 && of_presses[0].contains("“ship”") && !of_presses[0].contains("“hold”"), "{of_presses:?}");
         let _ = eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A terminal that has just started is never told "idle" before its prompt: not while
@@ -23981,7 +23940,6 @@ exec cat"#;
         assert_eq!(eng.db.get_agent("site", "b-1").unwrap().state, AgentState::Starting, "nothing drawn yet");
         assert!(events_of(&eng, EventKind::AgentIdle).is_empty());
         let _ = eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A tree "website" with a lead and, below it, `b-1` running `cli` (not started).
@@ -24105,7 +24063,6 @@ exec cat"#;
         assert!(ask(&eng, &zoe, edit(&bens, "Never push to main without READY.")).ok);
         assert!(ask(&eng, &zoe, remove(&bens)).ok);
         assert!(listed().is_empty());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A reminder given while its agent stands on a box waits until the box is answered,
@@ -24155,7 +24112,6 @@ exec cat"#;
         let screen = sess.plain_text(200);
         assert_eq!(screen.lines().filter(|l| l.starts_with("got<remember-the-gate")).count(), 1, "not given once:\n{screen}");
         sess.terminate(Duration::from_millis(300));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A compaction gives an agent's reminders again, once: Claude Code's by its own hook's
@@ -24247,7 +24203,6 @@ exec cat"#;
             assert!(kept.iter().any(|r| r.pinned && r.last_given_at.is_some()), "{handle}: {kept:?}");
             sess.terminate(Duration::from_millis(300));
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A person's one line beginning with "/" goes to a harness as its own command; an
@@ -24292,7 +24247,6 @@ exec cat"#;
         let typed = held.iter().find(|i| i.id == item.id).map(deliver::entry_text).expect("held");
         assert!(typed.starts_with(olo_armada_proto::OPENS_REMINDER) && typed.ends_with("\n/clear"), "{typed}");
         assert_eq!(receipt.kept_because, Some(olo_armada_proto::KeptBecause::NotRunning), "{receipt:?}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Keep It Going's line says whose words it gives, as the daemon recorded them from the
@@ -24374,7 +24328,6 @@ exec cat"#;
         assert_eq!(said(), format!("[Keep It Going, in the words of agent website/lead{gist}\nKeep at it."), "words unchanged changed hands");
         set(&zoe, "");
         assert_eq!(said(), format!("[Keep It Going{gist}\n{}", olo_armada_proto::KEEP_GOING_DEFAULT));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[path = "../../../../../tools/dev/test_child.rs"]
@@ -25523,7 +25476,6 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         if let Some(sess) = eng.ptys.get("website", "b-2") {
             sess.terminate(Duration::from_millis(300));
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     // ---- ARMADA-HOST-1 D: a message by its harness's own roads ----
@@ -25730,7 +25682,6 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         assert_eq!(hook(&eng, serde_json::json!({ "hook_event_name": "Stop" })), None);
         eng.request_answered(true);
         assert_eq!(kept_ids(&eng, "b-1").len(), 2);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a hook hands over keeps within what Claude Code gives its model whole, counted
@@ -25801,7 +25752,6 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         for other in [dir.join("secret.txt").to_string_lossy().into_owned(), dotted.to_string_lossy().into_owned(), path.with_file_name(".olo-message-x.txt").to_string_lossy().into_owned()] {
             assert_eq!(read(&other), None, "{other} allowed");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a Claude Code reads of its own folder is allowed by the daemon, though it has no
@@ -25947,7 +25897,6 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         // (Two engines on one database: each ended whole before the other.)
         ended(next);
         ended(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// At a turn's end what is kept holds the stop, its reason the messages, and the turn
@@ -25976,7 +25925,6 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         let _ = hook(&eng, serde_json::json!({ "hook_event_name": "UserPromptSubmit", "prompt": "next" }));
         assert!(stop().is_some_and(|held| unasked(held["hookSpecificOutput"]["additionalContext"].as_str().unwrap()).ends_with("one more")), "a new turn not counted afresh");
         assert_eq!(events_of(&eng, EventKind::MessageGiven).iter().filter(|e| e.payload["via"] == "turn_end").count(), 9);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The hook publishes its slot before checking the inbox. If we send during that
@@ -26082,7 +26030,6 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
         eng.endpoints.retire("site", "b-1");
         assert_eq!(fifth.join().unwrap(), None, "its run's end didn't end it");
         assert_eq!(events_of(&eng, EventKind::MessageGiven).iter().filter(|e| e.payload["via"] == "idle_wake").count(), 5);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A fake Claude Code at its prompt: its own hint drawn faint, as 2.1.339 draws it (one
@@ -26241,7 +26188,7 @@ done"#;
     /// answers again; answered, the hook gives the message with it.
     #[test]
     fn the_typed_road_types_only_into_an_empty_field_and_never_a_second_line_unanswered() {
-        let (eng, dir, work) = roads_agents(&[("bare", vec!["--bare".into()]), ("hooked", Vec::new())]);
+        let (eng, _dir, work) = roads_agents(&[("bare", vec!["--bare".into()]), ("hooked", Vec::new())]);
         let log = |h: &str| std::fs::read_to_string(work.join(format!("{h}.log"))).unwrap_or_default();
         let idle = |h: &str| matches!(eng.db.get_agent("site", h).unwrap().state, AgentState::Idle);
         until("both prompts", WATCH_HANG_GUARD_SECS, &|| idle("bare") && idle("hooked"));
@@ -26361,7 +26308,6 @@ done"#;
         for h in ["bare", "hooked"] {
             let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: h.into(), tree_subtree: false } });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Nothing is typed for what no road can give: a message too long for a hooked Claude
@@ -26372,7 +26318,7 @@ done"#;
     #[test]
     fn what_no_road_can_give_types_nothing_and_is_said_once() {
         use std::os::unix::fs::PermissionsExt as _;
-        let (eng, dir, work) = roads_agents(&[("hooked", Vec::new())]);
+        let (eng, _dir, work) = roads_agents(&[("hooked", Vec::new())]);
         let log = || std::fs::read_to_string(work.join("hooked.log")).unwrap_or_default();
         until("not at its prompt", 20, &|| matches!(eng.db.get_agent("site", "hooked").unwrap().state, AgentState::Idle));
         // (At rest past the moment the typed road leaves to its hooks' own roads.)
@@ -26383,7 +26329,6 @@ done"#;
         if std::fs::write(folder.join(".probe"), "").is_ok() {
             eprintln!("what_no_road_can_give_types_nothing_and_is_said_once: run as root, its folder can't be made unwritable; passed untried");
             let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "hooked".into(), tree_subtree: false } });
-            let _ = std::fs::remove_dir_all(&dir);
             return;
         }
         let r = send_to(&eng, "hooked", &"x".repeat(deliver::HOOK_CONTEXT_MAX + 100));
@@ -26405,7 +26350,6 @@ done"#;
         assert!(given.contains(&r.msg_id) && given.contains("[Olo Agent Armada: this message is"), "{given}");
         assert!(kept_ids(&eng, "hooked").is_empty());
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "hooked".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `names` written into `handle`'s own folder (two bytes a name's length): what each
@@ -26462,7 +26406,6 @@ done"#;
         assert!(kept_ids(&eng, "b-1").is_empty());
         let r = send_with(&eng, &person("sam"), "b-1", &["notes.txt"]);
         assert!(r.ok, "{r:?}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A person's press of a pin carries the files they attached to its `attach` blocks to
@@ -26540,8 +26483,10 @@ done"#;
         assert!(r.ok, "{r:?}");
         let given = eng.db.list_undelivered_inbox("site", "b-1").unwrap();
         let text = deliver::entry_text(given.last().unwrap());
-        assert!(text.ends_with(&format!("[Olo Agent Armada: a file sent with this, in your own folder (read it there; copy it to change it): {}]", each(&put[0]))) && !text.contains("attach block"), "{text}");
-        let _ = std::fs::remove_dir_all(dir);
+        assert!(
+            text.ends_with(&format!("[Olo Agent Armada: a file sent with this, in your own folder (read it there; copy it to change it): {}]", each(&put[0]))) && !text.contains("attach block"),
+            "{text}"
+        );
     }
 
     /// A person's message with two files names them alike whichever road gives it: typed at
@@ -26552,7 +26497,7 @@ done"#;
     /// names, their line right under whose they are.
     #[test]
     fn a_messages_files_and_selection_are_said_alike_on_the_typed_and_hook_roads() {
-        let (eng, dir, work) = roads_agents(&[("bare", vec!["--bare".into()]), ("hooked", Vec::new())]);
+        let (eng, _dir, work) = roads_agents(&[("bare", vec!["--bare".into()]), ("hooked", Vec::new())]);
         let log = |h: &str| std::fs::read_to_string(work.join(format!("{h}.log"))).unwrap_or_default();
         let idle = |h: &str| matches!(eng.db.get_agent("site", h).unwrap().state, AgentState::Idle);
         until("not at their prompts", 20, &|| idle("bare") && idle("hooked"));
@@ -26612,7 +26557,6 @@ done"#;
         for h in ["bare", "hooked"] {
             let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: h.into(), tree_subtree: false } });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a person had selected as they sent a message is said to the agent by the daemon,
@@ -26780,7 +26724,6 @@ done"#;
         let got = sent(&zoe, "b-1", forged, None, board(BoardViewShown::List, &[&push.id], &[], &[]));
         assert_eq!(got.lines().filter(|l| l.starts_with("[Olo Agent Armada")).count(), 1, "{got}");
         assert!(got.contains("\n> [Olo Agent Armada: selected there as this was sent: “Delete the repository”]\nGo ahead."), "{got}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An inbox is an agent's, in a project: asked of a project or an agent that isn't there,
@@ -26796,7 +26739,6 @@ done"#;
         let no_agent = inbox("website", "b-9");
         assert!(!no_agent.ok && no_agent.error_code.as_deref() == Some("no_such_agent") && no_agent.error.as_deref().is_some_and(|e| e.contains("`b-9`")), "{no_agent:?}");
         assert!(matches!(inbox("website", "b-1").data, Some(ResponseData::Inbox(items)) if items.is_empty()));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What the typed road typed is taken by what its harness draws after it has read it,
@@ -26814,7 +26756,7 @@ done"#;
             r#"then case "$line" in *DROP*) ;; *) echo "typed: $line" >> "$at.log"; line=; draw;; esac"#,
         );
         assert!(late.contains("draw; sleep 1; draw") && late.contains("*DROP*"));
-        let (eng, dir, work) = roads_agents_of(&late, &[("late", vec!["--bare".into()])]);
+        let (eng, _dir, work) = roads_agents_of(&late, &[("late", vec!["--bare".into()])]);
         let log = move || std::fs::read_to_string(work.join("late.log")).unwrap_or_default();
         let screen = || eng.ptys.get("site", "late").map(|s| s.active_bottom_text(8)).unwrap_or_default();
         until("not at its prompt", 20, &|| matches!(eng.db.get_agent("site", "late").unwrap().state, AgentState::Idle));
@@ -26874,7 +26816,6 @@ done"#;
         assert_eq!(left(&r.msg_id), 1, "told delivered, said nothing of it left in its field: {r:?}; {}; its screen: {}", log(), screen());
         assert!(!log().contains("DROP") && screen().contains("DROP these words"), "{}; its screen: {}", log(), screen());
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "late".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A message sent to several agents is typed to each first, and then all are looked at
@@ -26957,7 +26898,6 @@ done"#;
         for h in &handles {
             let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: h.clone(), tree_subtree: false } });
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A command agent is a program reading its input, not a model: each message reaches it
@@ -26983,7 +26923,6 @@ done"#;
         three_looks(&eng);
         assert!(!events_of(&eng, EventKind::DaemonNotice).iter().any(|e| e.handle.as_deref() == Some("cmd")), "a notice of what was typed");
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "cmd".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Keep It Going's nudge is an entry in its queue like a message, taken by its roads with
@@ -26992,7 +26931,7 @@ done"#;
     /// told as given; never a second while one is kept.
     #[test]
     fn keep_it_goings_nudge_is_an_entry_in_the_queue() {
-        let (eng, dir, work) = roads_agents(&[("kg", vec!["--bare".into()])]);
+        let (eng, _dir, work) = roads_agents(&[("kg", vec!["--bare".into()])]);
         let log = || std::fs::read_to_string(work.join("kg.log")).unwrap_or_default();
         until("not at its prompt", 20, &|| matches!(eng.db.get_agent("site", "kg").unwrap().state, AgentState::Idle));
         let on = eng.handle(RpcEnvelope {
@@ -27022,14 +26961,13 @@ done"#;
         let given = events_of(&eng, EventKind::MessageGiven);
         assert!(given.iter().any(|e| e.payload["kinds"] == serde_json::json!(["keep_going"]) && e.summary == "kg was given Keep It Going's nudge, typed at its prompt: Go on with the list."), "{given:?}");
         let _ = eng.handle(RpcEnvelope { id: 4, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "kg".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A brief blank frame during a redraw must keep the approval's ID.
     /// If the screen stays blank, the agent goes idle.
     #[test]
     fn a_box_stands_over_a_blank_moment_and_is_gone_after_one() {
-        let (eng, dir, work) = roads_agents_of(SHOWS, &[("boxed", vec!["--bare".into()])]);
+        let (eng, _dir, work) = roads_agents_of(SHOWS, &[("boxed", vec!["--bare".into()])]);
         eng.hold_clock();
         let state = || eng.db.get_agent("site", "boxed").unwrap().state;
         let screen = || eng.ptys.get("site", "boxed").unwrap().active_bottom_text(40);
@@ -27054,7 +26992,6 @@ done"#;
         show(&work, 4, "");
         turned_until(&eng, "a box blank for good still stood", &|| idle() > idle_before);
         let _ = eng.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "boxed".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The account's MCP connectors are a person's switch alone: none of them by default,
@@ -27165,7 +27102,6 @@ done"#;
         assert!(argv.iter().rposition(|a| a == "mcp_servers.plain.enabled=true") < argv.iter().rposition(|a| *a == servers), "its own flag after the daemon's: {argv:?}");
         assert_eq!(std::fs::read_to_string(codex_home.join("config.toml")).unwrap().lines().count(), 5, "the account's config written");
         let _ = eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "cx".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A fake harness of `cli` for `eng`'s starts: `ROADS_FAKE`, which keeps each start's
@@ -27628,7 +27564,6 @@ done"#;
         // (Claude Code's hook from a Codex agent's run: nothing.)
         assert!(matches!(eng.handle(RpcEnvelope { id: 9, caller: agent_caller(&eng, "site", "cx"), request: Request::AgentHook { harness: CliKind::Claude, report: serde_json::json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "ls" } }) } }).data, Some(ResponseData::HookAnswer { stdout: None })));
         drop(stop);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A stand-in Codex in `dir` that answers the probe as `probe` says (`yes`, `refuses`), and
@@ -28429,7 +28364,6 @@ while chunk := os.read(0, 4096):
             let none = ask(caller, handle, id);
             assert!(!none.ok && none.error.as_deref() == Some("no such message for you"), "{handle} {id}: {none:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What an agent reads of a person, in its tree's events and in its inbox: that the
@@ -28514,7 +28448,6 @@ while chunk := os.read(0, 4096):
                 assert!(!said.contains(address), "a person read {address}: {said}");
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A stand-in Claude Code that draws `show0`, `show1`, … in turn as each is written,
@@ -28687,7 +28620,6 @@ exec cat > "$PWD/keys""#;
         assert_eq!(fifth.join().unwrap(), None, "a request held over a person's key was allowed");
         assert!(view().auto_answer.is_none());
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A view the daemon pushes after a list was read, for the same save, is the newer of
@@ -29020,7 +28952,6 @@ exec cat > "$PWD/keys""#;
         assert_eq!(third.join().unwrap(), None, "the hook answered a box answered from its card");
         assert!(view().auto_answer.is_none());
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Auto Approve leaves Codex's Command Center for a person.
@@ -29060,7 +28991,6 @@ exec cat > "$PWD/keys""#;
         assert_eq!(row.line, format!("cx asks: {prompt}"), "the watcher lost the question in Activity");
         assert!(matches!(row.wording.as_deref(), Some(olo_armada_proto::activity::ActivityWording::Question { prompt: text, dialog: Some(id) }) if text == &prompt && id == dialog));
         let _ = eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "cx".into(), tree_subtree: false } });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Auto Approve answers a Codex box only where Codex's own hook reported it (the lead,
@@ -30528,8 +30458,6 @@ exec cat > "$PWD/keys""#;
             assert_eq!(lines_typed(), 3, "typed another line after delivery");
         }
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The stand-in of limit-menu's tests, started hooked as Claude Code is, with an agent
@@ -31279,7 +31207,6 @@ exec cat > "$PWD/keys""#;
         assert!(view().auto_answer.is_none());
         assert_eq!(keys().len(), keys_before, "a key typed into a box it couldn't answer");
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A box Claude Code still shows after its own hook answered allow for that call is one
@@ -31476,7 +31403,6 @@ exec cat > "$PWD/keys""#;
         let said = events_of(&eng, EventKind::DaemonNotice).into_iter().rev().find(|e| e.summary.starts_with("Auto Approve left b-1's box for a person")).unwrap();
         assert!(said.summary.contains("it was stopped after its"), "{}", said.summary);
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An allow rule never presses a box its harness kept after its hook's allow (the lead's
@@ -31536,7 +31462,6 @@ exec cat > "$PWD/keys""#;
         watch_starts(&eng, 5);
         assert_eq!((&keys()[before..], left().len(), pressed()), ("", 1, 0), "typed at, or said again");
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Keep It Going as Rex's: an agent idle with work left is nudged after its wait (2
@@ -31548,7 +31473,7 @@ exec cat > "$PWD/keys""#;
     /// has seen of it is never raced.)
     #[test]
     fn keep_it_going_rests_after_its_most_in_a_row_until_told_something_new() {
-        let (eng, dir, work) = roads_agents(&[("kg", vec!["--bare".into()])]);
+        let (eng, _dir, work) = roads_agents(&[("kg", vec!["--bare".into()])]);
         let view = || eng.view_of(&eng.db.get_agent("site", "kg").unwrap());
         until("not at its prompt", 20, &|| matches!(view().state, AgentState::Idle));
         let on = ask(
@@ -31612,7 +31537,6 @@ exec cat > "$PWD/keys""#;
         assert_eq!(nudges(), 3, "nudged at once after a message: its quiet is from the message");
         turned_until("nudged again", &|| nudges() == 4);
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "kg".into(), tree_subtree: false });
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A key the app names beside its bytes is put as the program in the terminal asked
@@ -31753,7 +31677,6 @@ exec cat > "$PWD/keys""#;
                 sess.terminate(Duration::from_millis(300));
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What a program copies (OSC 52) is kept by the daemon in one place a terminal, the
@@ -31845,7 +31768,6 @@ exec cat > "$PWD/keys""#;
         sess.terminate(Duration::from_millis(300));
         until("the terminal didn't end", 5, &|| !sess.is_alive());
         until("a copy outlived its terminal", 5, &|| take(person("zoe"), last).error_code.as_deref() == Some("copy_gone"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Request 56. An app can receive pushes on both sides of the snapshot before
@@ -31999,7 +31921,6 @@ exec cat > "$PWD/keys""#;
             assert_eq!(copy.size(), (cols, rows), "attach {point}: its copy isn't the host's size");
             assert!(copy.format(olo_rex_vt::FormatKind::Plain, false, true).unwrap_or_default() == host, "attach {point} (at change {seq}): its copy isn't the host's screen");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Message bar history (`Request::MessageHistory`): each of the three bars (Agent per
@@ -32165,7 +32086,6 @@ exec cat > "$PWD/keys""#;
         assert_eq!(hist(&eng2, &dana, MessageBarPlace::Pins, None).into_iter().map(|m| m.text).collect::<Vec<_>>(), vec!["pins note".to_owned()]);
         assert_eq!(hist(&eng2, &kim, MessageBarPlace::Agent, Some("b-1")).into_iter().map(|m| m.text).collect::<Vec<_>>(), vec!["kim private prompt".to_owned()]);
         drop(eng2);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Stand-in Antigravity CLI script for boundary PTY tests of feedback-survey dismissal,
@@ -32397,7 +32317,6 @@ while True:
         assert!(activity_of_tree(&eng, "site").is_empty());
 
         drop(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -32525,7 +32444,6 @@ while True:
         assert!(notices.is_empty(), "quoting answer was falsely dismissed: {notices:?}");
 
         drop(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An unrecognized screen holding kept messages raises one event (and one daemon message
@@ -32753,7 +32671,6 @@ while True:
         );
 
         drop(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Pi, Codex, and Claude Code prompt screens (including Claude Code with its own feedback
@@ -32850,7 +32767,6 @@ while True:
         assert!(unwanted.is_empty(), "non-Antigravity prompt triggered survey or stall notice: {unwanted:?}");
 
         drop(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A message sent to an Antigravity agent showing its background task box under an empty
@@ -32904,7 +32820,6 @@ while True:
         assert!(!std::fs::read_to_string(work.join("ag-task-typed")).unwrap_or_default().contains("must wait behind draft"));
 
         drop(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Hang guard shared by the scoped/compact PTY and eviction boundary tests: bounds a broken
@@ -33089,7 +33004,6 @@ while True:
         scoped.close();
         legacy.close();
         drop(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Walking A -> B -> A quickly sends `PtyDetach` and `PtyAttach` on separate connections,
@@ -33196,7 +33110,6 @@ while True:
 
         scoped.close();
         drop(eng);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Channel `conn` attached to run `pty_id` of agent `handle` of tree `t`, which has no

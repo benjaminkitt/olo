@@ -1951,6 +1951,9 @@ Door u goedgekeurd
 Approving without asking: {} left (until {})
 Automatisch goedkeuren: nog {} (tot {})
 
+Apps Allowed
+Toegestane apps
+
 Apps Allowed…
 Toegestane apps…
 
@@ -5561,6 +5564,15 @@ Wijzigingen in ‘{}’ verwerpen?
 
 Discard the new item?
 Het nieuwe onderdeel verwerpen?
+
+Discard your unsaved changes before logging out?
+Niet-opgeslagen wijzigingen verwerpen vóór het afmelden?
+
+Discard your unsaved changes before restarting?
+Niet-opgeslagen wijzigingen verwerpen vóór het opnieuw opstarten?
+
+Discard your unsaved changes before shutting down?
+Niet-opgeslagen wijzigingen verwerpen vóór het afsluiten?
 
 Disconnect
 Verbinding verbreken
@@ -18443,6 +18455,24 @@ Proces stoppen
 Stop Recording
 Opname stoppen
 
+Sharing your screen
+Uw scherm wordt gedeeld
+
+Sharing your screen with {}
+Uw scherm wordt gedeeld met {}
+
+Sharing {}
+Gedeeld: {}
+
+Sharing {} with {}
+{} gedeeld met {}
+
+{} sees {} and controls your {}
+{} ziet {} en bedient uw {}
+
+{} is controlling your {}
+{} bedient uw {}
+
 Stop Remote Control
 Bediening op afstand stoppen
 
@@ -22071,6 +22101,114 @@ VT-engine:
 Valid until
 Geldig tot
 
+Add Folder
+Map toevoegen
+
+Remove Folder
+Map verwijderen
+
+Back Up a Folder
+Back-up van map maken
+
+Leave Out
+Uitsluiten
+
+Patterns
+Patronen
+
+Back Up Automatically
+Automatisch back-ups maken
+
+Back Up Only When Asked
+Alleen op verzoek een back-up maken
+
+Back Up Every
+Back-upinterval
+
+Also on Battery
+Ook op de accu
+
+Only on Ethernet
+Alleen via ethernet
+
+Show in Deskbar
+In Deskbar tonen
+
+Validate
+Controleren
+
+Validate {}
+{} controleren
+
+Restore to:
+Herstellen naar:
+
+Start Service
+Dienst starten
+
+Update Service
+Dienst bijwerken
+
+Back up {}
+Back-up van {} maken
+
+Google account:
+Google-account:
+
+Backup Service
+Back-updienst
+
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+De dienst draait op {} (olo-backup.service). Ook als deze computer uitstaat, gaan de back-ups door.
+
+Running on {}. An updated backup service is ready to install.
+De back-updienst draait op {}. Er staat een update klaar om te installeren.
+
+The backup service on {} is stopped.
+De back-updienst op {} is gestopt.
+
+This build of Olo doesn’t carry the backup service for Linux hosts.
+Deze versie van Olo bevat geen back-updienst voor Linux-hosts.
+
+Start the backup service on {} to resume scheduled backups.
+Start de back-updienst op {} om de geplande back-ups te hervatten.
+
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+Koppel eerst een Google-account via Voorkeuren ▸ Integraties ▸ Google en geef toegang tot Google Drive. Het account verschijnt hier automatisch.
+
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+Voor één gekoppeld Google-account ontbreekt de toegang tot Google Drive. Meld u opnieuw aan via Integraties en geef toegang.
+
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+Voor uw gekoppelde Google-accounts ontbreekt de toegang tot Google Drive. Meld u opnieuw aan via Integraties en geef toegang.
+
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+{} uploadt versleutelde back-ups rechtstreeks naar de map ‘{}’ in uw Google Drive, ook als deze computer uitstaat.
+
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+DiskBackup comprimeert en versleutelt de bestanden van {} en kopieert ze rechtstreeks naar uw cloudopslag. Oudere versies blijven beschikbaar om elk bestand te kunnen herstellen.
+
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+Elk uur wordt er een back-up van uw persoonlijke map op {} gemaakt. Bestanden die u opnieuw kunt downloaden of bouwen worden overgeslagen. Na de configuratie kunt u dit aanpassen.
+
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+De back-ups worden versleuteld voordat ze {} verlaten. De sleutel staat nog niet in Passwords. Bewaar de sleutel daar om de back-ups op elke computer te kunnen herstellen.
+
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+De back-ups worden versleuteld voordat ze {} verlaten. Met ‘DiskBackup Key’ in Passwords kunt u ze op elke computer herstellen.
+
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+{} loskoppelen van Google Drive ({})? De back-ups stoppen en de aanmelding wordt verwijderd van {}. De back-ups in Drive blijven bewaard. Maak opnieuw verbinding om door te gaan of te herstellen.
+
+Backup service isn’t running
+De back-updienst is niet actief
+
+Restore To
+Herstellen naar
+
+Connect Google Drive
+Google Drive koppelen
+
 Validate Fully…
 Volledig controleren…
 
@@ -22995,6 +23133,54 @@ Schrijft {}/.config/systemd/user/olo-armadad.service naast Olo Rex (zonder het 
 
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
 Schrijft {}/.local/bin/olo-armadad, dat OLO_ARMADA_QUIC_BIND="{}:0" instelt (nooit 0.0.0.0; een bind die de eigen omgeving van de host instelt, blijft behouden) en {} met exec start.
+
+{}, more than the last backup’s {}
+{}, meer dan bij de vorige back-up ({})
+
+{} of about {}
+{} van ongeveer {}
+
+{} gone through, more than the last backup’s {}
+{} doorlopen, meer dan bij de vorige back-up ({})
+
+{} of about {} gone through
+{} van ongeveer {} doorlopen
+
+{} of {} gone through
+{} van {} doorlopen
+
+Waiting for the network: it goes on by itself once it’s back
+De back-up gaat vanzelf verder zodra het netwerk terug is
+
+Getting ready to back up {}: counting what’s there
+Bestanden van {} tellen voor de back-up
+
+{} and {} found so far
+Tot nu toe gevonden: {}, {}
+
+Finishing the backup: writing its lists
+De back-up wordt afgerond. De lijsten worden geschreven
+
+Validating the backup just made
+De nieuwe back-up wordt gecontroleerd
+
+Stopping: finishing sending a pack, {} of {}
+Stoppen na dit pakket, {} van {} verzonden
+
+Then what’s done is kept, so the next backup goes on from there
+De voortgang wordt bewaard zodat de volgende back-up hier verdergaat
+
+Stopping: keeping what’s done, so the next goes on from there
+De back-up stopt. De voortgang wordt bewaard voor de volgende keer
+
+Resuming the backup of {}
+De back-up van {} wordt hervat
+
+{} new to the backup · {} sent
+{} nieuw in de back-up · {} verzonden
+
+{} ({}) done so far: Back Up Now goes on
+Al bewaard: {} ({}). Met ‘Nu back-up maken’ gaat u verder
 
 Writing the backup’s lists…
 Back-uplijsten schrijven…

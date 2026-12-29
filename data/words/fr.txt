@@ -1951,6 +1951,9 @@ Approuvé par vous
 Approving without asking: {} left (until {})
 Approbation sans demander : encore {} (jusqu’à {})
 
+Apps Allowed
+Apps autorisées
+
 Apps Allowed…
 Apps autorisées…
 
@@ -5561,6 +5564,15 @@ Abandonner les modifications de « {} » ?
 
 Discard the new item?
 Abandonner le nouvel élément ?
+
+Discard your unsaved changes before logging out?
+Abandonner les modifications non enregistrées avant de fermer la session ?
+
+Discard your unsaved changes before restarting?
+Abandonner les modifications non enregistrées avant de redémarrer ?
+
+Discard your unsaved changes before shutting down?
+Abandonner les modifications non enregistrées avant d’éteindre l’ordinateur ?
 
 Disconnect
 Déconnecter
@@ -18443,6 +18455,24 @@ Arrêter le processus
 Stop Recording
 Arrêter l’enregistrement
 
+Sharing your screen
+Votre écran est partagé
+
+Sharing your screen with {}
+Votre écran est partagé avec {}
+
+Sharing {}
+Partage de {}
+
+Sharing {} with {}
+Partage de {} avec {}
+
+{} sees {} and controls your {}
+{} voit {} et contrôle vos périphériques : {}
+
+{} is controlling your {}
+{} contrôle vos périphériques : {}
+
 Stop Remote Control
 Arrêter le contrôle à distance
 
@@ -22071,6 +22101,114 @@ Moteur VT :
 Valid until
 Valable jusqu’au
 
+Add Folder
+Ajouter un dossier
+
+Remove Folder
+Retirer le dossier
+
+Back Up a Folder
+Sauvegarder un dossier
+
+Leave Out
+Exclure
+
+Patterns
+Motifs
+
+Back Up Automatically
+Sauvegarder automatiquement
+
+Back Up Only When Asked
+Sauvegarder uniquement sur demande
+
+Back Up Every
+Fréquence de sauvegarde
+
+Also on Battery
+Aussi sur batterie
+
+Only on Ethernet
+Uniquement sur Ethernet
+
+Show in Deskbar
+Afficher dans Deskbar
+
+Validate
+Valider
+
+Validate {}
+Valider {}
+
+Restore to:
+Restaurer vers :
+
+Start Service
+Démarrer le service
+
+Update Service
+Mettre à jour le service
+
+Back up {}
+Sauvegarder {}
+
+Google account:
+Compte Google :
+
+Backup Service
+Service de sauvegarde
+
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+Le service s’exécute sur {} (olo-backup.service). Les sauvegardes continuent même quand cet ordinateur est éteint.
+
+Running on {}. An updated backup service is ready to install.
+Le service de sauvegarde s’exécute sur {}. Une mise à jour est prête à être installée.
+
+The backup service on {} is stopped.
+Le service de sauvegarde est arrêté sur {}.
+
+This build of Olo doesn’t carry the backup service for Linux hosts.
+Cette version d’Olo ne contient pas le service de sauvegarde pour les hôtes Linux.
+
+Start the backup service on {} to resume scheduled backups.
+Démarrez le service de sauvegarde sur {} pour reprendre les sauvegardes planifiées.
+
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+Connectez d’abord un compte Google dans Préférences ▸ Intégrations ▸ Google et autorisez l’accès à Google Drive. Le compte apparaîtra ici automatiquement.
+
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+Un compte Google connecté n’autorise pas l’accès à Google Drive. Reconnectez-vous dans Intégrations et autorisez cet accès.
+
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+Vos comptes Google connectés n’autorisent pas l’accès à Google Drive. Reconnectez-vous dans Intégrations et autorisez cet accès.
+
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+{} envoie les sauvegardes chiffrées directement dans le dossier « {} » de votre Google Drive, même quand cet ordinateur est éteint.
+
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+DiskBackup compresse et chiffre les fichiers de {} et les copie directement dans votre stockage en ligne. Les anciennes versions restent disponibles pour la restauration.
+
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+Votre dossier personnel sur {} est sauvegardé toutes les heures, sauf ce qui peut être téléchargé ou généré à nouveau. Vous pourrez modifier ces réglages après la configuration.
+
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Les sauvegardes sont chiffrées avant de quitter {}. Leur clé n’est pas encore dans Passwords. Enregistrez-la pour restaurer les sauvegardes sur tout ordinateur.
+
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+Les sauvegardes sont chiffrées avant de quitter {}. La clé « DiskBackup Key » conservée dans Passwords permet de les restaurer sur tout ordinateur.
+
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+Déconnecter {} de Google Drive ({}) ? Les sauvegardes s’arrêtent et les données de connexion sont effacées sur {}. Les sauvegardes dans Drive restent intactes. Reconnectez-vous pour les poursuivre ou les restaurer.
+
+Backup service isn’t running
+Le service de sauvegarde n’est pas en cours d’exécution
+
+Restore To
+Restaurer vers
+
+Connect Google Drive
+Connecter Google Drive
+
 Validate Fully…
 Valider entièrement…
 
@@ -22995,6 +23133,54 @@ Writes {}/.config/systemd/user/olo-armadad.service alongside (never touching) Ol
 
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
 Écrit {}/.local/bin/olo-armadad, qui définit OLO_ARMADA_QUIC_BIND="{}:0" (jamais 0.0.0.0 ; un bind défini par l’environnement propre à l’hôte est conservé) et lance {} par exec.
+
+{}, more than the last backup’s {}
+{}, plus que lors de la dernière sauvegarde ({})
+
+{} of about {}
+{} sur environ {}
+
+{} gone through, more than the last backup’s {}
+{} parcourus, plus que lors de la dernière sauvegarde ({})
+
+{} of about {} gone through
+{} sur environ {} parcourus
+
+{} of {} gone through
+{} sur {} parcourus
+
+Waiting for the network: it goes on by itself once it’s back
+La sauvegarde reprendra automatiquement au retour du réseau
+
+Getting ready to back up {}: counting what’s there
+Préparation de la sauvegarde de {} : comptage des fichiers
+
+{} and {} found so far
+Trouvés jusqu’ici : {}, {}
+
+Finishing the backup: writing its lists
+Fin de la sauvegarde : écriture des listes
+
+Validating the backup just made
+Vérification de la sauvegarde qui vient d’être créée
+
+Stopping: finishing sending a pack, {} of {}
+Arrêt en cours. Fin de l’envoi d’un paquet, {} sur {}
+
+Then what’s done is kept, so the next backup goes on from there
+La progression sera conservée pour reprendre ici à la prochaine sauvegarde
+
+Stopping: keeping what’s done, so the next goes on from there
+Arrêt en cours. La progression est conservée pour la prochaine sauvegarde
+
+Resuming the backup of {}
+Reprise de la sauvegarde de {}
+
+{} new to the backup · {} sent
+{} ajoutés à la sauvegarde · {} envoyés
+
+{} ({}) done so far: Back Up Now goes on
+Déjà sauvegardés : {} ({}). « Sauvegarder maintenant » reprend ici
 
 Writing the backup’s lists…
 Écriture des listes de la sauvegarde…

@@ -526,7 +526,7 @@ impl Browser {
         };
         if let Question::Forget { sites, site, range } = &p.question {
             let mut options = vec![tr("All sites").into()];
-            options.extend(sites.iter().cloned().map(Into::into));
+            options.extend(sites.iter().map(|site| if site == crate::session::LOCAL_HISTORY { tr("On this computer").into() } else { site.clone().into() }));
             let token = p.token;
             let width = (f32::from(cx.viewport_size().width) - 2. * m::TIGHT).min(482.) - 2. * if narrow { m::TIGHT } else { m::WINDOW_INSET };
             let origins = MenuField::new("history-sites", options, *site).label("Site").label_shown_open().width(width).on_change(cx.listener(move |v, i: &usize, cx| {

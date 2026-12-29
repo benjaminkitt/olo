@@ -98,6 +98,12 @@ impl RexPath {
         self.scheme == RemoteScheme::Rex && self.host.eq_ignore_ascii_case(LOCAL_HOST)
     }
 
+    /// Rex resolves the exact label or id first. Two hosts can differ
+    /// only in case, so a transfer must keep both the service and spelling.
+    pub fn same_host(&self, other: &Self) -> bool {
+        self.scheme == other.scheme && self.host == other.host
+    }
+
     /// Resolve a `rex://local/…` URI to its local filesystem path on this desktop.
     pub fn local_path(&self) -> Option<PathBuf> {
         if !self.is_local() {

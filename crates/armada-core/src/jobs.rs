@@ -3416,7 +3416,7 @@ mod tests {
         const HANG_GUARD_SECS: u64 = 75;
         let path = std::env::temp_dir().join(new_id());
         std::fs::create_dir(&path).unwrap();
-        let dir = crate::engine::tests::TestDir(path);
+        let dir = crate::engine::tests::TestDir::at(path);
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         let mut handed = AgentChildren::new();
         for name in ["pid", "start", "gone"] {
@@ -3458,7 +3458,7 @@ mod tests {
         const HANG_GUARD_SECS: u64 = 75;
         let path = std::env::temp_dir().join(new_id());
         std::fs::create_dir(&path).unwrap();
-        let dir = crate::engine::tests::TestDir(path);
+        let dir = crate::engine::tests::TestDir::at(path);
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         // The runner reaps the child by PID, as it does after exec.
         let (input, gate) = pipe().unwrap();

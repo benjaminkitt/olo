@@ -546,7 +546,10 @@ fn entry_at_path_from_json(host: &str, full_path: &str, v: &Value) -> Option<Ent
 
 pub fn hosts() -> Result<Vec<HostInfo>, String> {
     if demo_mode() {
-        return Ok(vec![HostInfo { label: "dev-box".into(), state: HostState::Connected }, HostInfo { label: "build-gpu".into(), state: HostState::Disconnected }]);
+        return Ok(vec![
+            HostInfo { label: "dev-box".into(), authority: "dev-box".into(), state: HostState::Connected },
+            HostInfo { label: "build-gpu".into(), authority: "build-gpu".into(), state: HostState::Disconnected },
+        ]);
     }
     let val = call(json!({ "op": "hosts" }))?;
     let list = val
@@ -556,9 +559,11 @@ pub fn hosts() -> Result<Vec<HostInfo>, String> {
             arr.iter()
                 .filter_map(|h| {
                     let label = h.get("label")?.as_str()?.to_owned();
+                    // Older Rex versions only returned the label.
+                    let authority = h.get("authority").and_then(Value::as_str).unwrap_or(&label).to_owned();
                     let st = h.get("state").and_then(Value::as_str).unwrap_or("disconnected");
                     let err = h.get("error").and_then(Value::as_str).map(str::to_owned);
-                    Some(HostInfo { label, state: HostState::from_wire(st, err) })
+                    Some(HostInfo { label, authority, state: HostState::from_wire(st, err) })
                 })
                 .collect()
         })
@@ -753,7 +758,7 @@ pub fn mkdir(rex: &RexPath, unique: bool) -> Result<(RexPath, Option<Entry>), St
 }
 
 pub fn rename(from: &RexPath, to: &RexPath, unique: bool) -> Result<RexPath, String> {
-    if !from.host.eq_ignore_ascii_case(&to.host) {
+    if !from.same_host(to) {
         return Err("Can’t rename across different hosts.".into());
     }
     let val = call(json!({ "op": "rename", "host": from.host, "from": from.path, "to": to.path, "unique": unique }))?;
@@ -763,7 +768,7 @@ pub fn rename(from: &RexPath, to: &RexPath, unique: bool) -> Result<RexPath, Str
 }
 
 pub fn copy_remote(from: &RexPath, to: &RexPath, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>) -> io::Result<RexPath> {
-    if !from.host.eq_ignore_ascii_case(&to.host) {
+    if !from.same_host(to) {
         return Err(io::Error::other("Can’t copy directly across different hosts."));
     }
     let sock = olo_kit_base::tracker::rex_files_socket();

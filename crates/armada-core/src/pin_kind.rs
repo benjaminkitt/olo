@@ -684,6 +684,5 @@ mod tests {
         eng.turn_clock(60_000);
         super::super::tests::until("f's held question told", 20, &|| told().len() == 5);
         assert_eq!(told()[4].payload["why"], "f?");
-        let _ = std::fs::remove_dir_all(dir);
     }
 }
