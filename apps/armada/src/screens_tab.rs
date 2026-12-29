@@ -847,12 +847,7 @@ impl ScreensPane {
         self.shown = None;
         self.shown_source = None;
         self.caps = Arc::new(HostProtocolCache::new());
-        if let Some(install) = self.install.take() {
-            install.stop.cancel();
-            if let Some(tick) = install.tick {
-                cx.cancel(tick);
-            }
-        }
+        self.cancel_install(cx);
         self.failed = None;
         self.held_by.clear();
         self.requesting_update = false;
@@ -899,7 +894,17 @@ impl ScreensPane {
         feed
     }
 
+    fn cancel_install(&mut self, cx: &mut Cx<ArmadaApp>) {
+        if let Some(install) = self.install.take() {
+            install.stop.cancel();
+            if let Some(tick) = install.tick {
+                cx.cancel(tick);
+            }
+        }
+    }
+
     pub(super) fn stop_all(&mut self, cx: &mut Cx<ArmadaApp>) {
+        self.cancel_install(cx);
         if let Some(pane) = self.pane.take() {
             pane.update(cx, |p, cx| p.stop_all(cx));
         }
@@ -2580,16 +2585,17 @@ impl ArmadaApp {
                     // what it lacked may be there, and what its helper can do follows what
                     // was put (stopping a screen, taking control need Olo's release there).)
                     self.screens_ask_again(cx);
-                    if self.screens_pane.failed.is_none()
-                        && self.screens_pane.held_by.is_empty()
-                        && let Some(conn) = self.conn.clone()
-                    {
-                        cx.work(
-                            move || {
-                                let _ = conn.call(Request::HostSyncRetry);
-                            },
-                            |()| Msg::HostSyncRetried,
-                        );
+                    if self.screens_pane.failed.is_none() && self.screens_pane.held_by.is_empty() && !install.stop.is_stopped() {
+                        if let Some(conn) = self.conn.clone().filter(|_| self.connected_host_id.as_deref() == Some(host.as_str())) {
+                            cx.work(
+                                move || {
+                                    let _ = conn.call(Request::HostSyncRetry);
+                                },
+                                |()| Msg::HostSyncRetried,
+                            );
+                        } else {
+                            self.connections.refresh_after_local_setup(&host);
+                        }
                     }
                     cx.invalidate();
                 }
@@ -7159,6 +7165,38 @@ mod tests {
     }
 
     #[test]
+    fn a_local_setup_completed_while_disconnected_refreshes_the_host_on_reconnect() {
+        use crate::heard_while_listed::{Seen, local, observed_host, window_of};
+        use crate::projects::test_host::WAIT;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("screen-setup-offline");
+        let sock = dir.join("d.sock");
+        let (events, heard) = std::sync::mpsc::channel();
+        let _host = observed_host(&sock, true, Vec::new(), Vec::new(), Vec::new(), Some(events));
+        let window = window_of(vec![local("box", &sock)]);
+        let deadline = Instant::now() + WAIT;
+        while !screen_tree_ask(&window, |app, _| app.conn.is_some() && app.connected_host_id.as_deref() == Some("box")) {
+            assert!(Instant::now() < deadline, "the host did not connect");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        screen_tree_ask(&window, |app, cx| {
+            // Deliver the worker's receipt before the reconnect timer can run.
+            let id = NEXT_INSTALL_ID.fetch_add(1, Ordering::Relaxed);
+            app.screens_pane.install =
+                Some(Install { id, doing: String::new(), fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: Arc::new(FollowStop::default()), tick: None, phase: 0.0 });
+            let generation = app.connections.generation("box").unwrap();
+            app.lost("box", generation, "connection lost during local setup", cx);
+            assert!(app.conn.is_none());
+            app.screens_message(ScreensMsg::SetUpEnded("box".into(), id, Ok(())), cx);
+            assert!(app.screens_pane.install.is_none());
+        });
+        let deadline = Instant::now() + WAIT;
+        let refreshed = std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry);
+        window.close();
+        assert!(refreshed, "the successful setup never refreshed the host");
+    }
+
+    #[test]
     fn issue209_disconnect_retires_setup_and_ignores_old_completion() {
         use crate::heard_while_listed::{Seen, local, observed_host, window_of};
         use crate::projects::test_host::WAIT;
@@ -7170,13 +7208,14 @@ mod tests {
         let (started, starts) = std::sync::mpsc::channel();
         let (release_first, first) = tokio::sync::oneshot::channel();
         let (release_second, second) = tokio::sync::oneshot::channel();
-        let gates = std::sync::Mutex::new(std::collections::VecDeque::from([first, second]));
+        let (release_third, third) = tokio::sync::oneshot::channel();
+        let gates = std::sync::Mutex::new(std::collections::VecDeque::from([first, second, third]));
         crate::transport::test_roads::shell_follow_answers(
             &sock,
             |_| (false, String::new()),
             move |command| {
                 let gate = command.contains(" screen 'install'").then(|| {
-                    let gate = gates.lock().unwrap().pop_front().expect("only two installs should start");
+                    let gate = gates.lock().unwrap().pop_front().expect("unexpected extra install");
                     let _ = started.send(());
                     gate
                 });
@@ -7257,7 +7296,18 @@ mod tests {
             !std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry),
             "a retired install also requested HostSyncRetry"
         );
+        let stop = screen_tree_ask(&window, |app, cx| {
+            app.screens_message(ScreensMsg::SetUp, cx);
+            app.screens_pane.install.as_ref().unwrap().stop.clone()
+        });
+        starts.recv_timeout(WAIT).expect("the last setup did not start");
+        screen_tree_ask(&window, |app, cx| app.window_closing(cx));
+        let deadline = Instant::now() + WAIT;
+        while stop.is_stopped() && !release_third.is_closed() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         window.close();
+        assert!(stop.is_stopped() && release_third.is_closed(), "closing Armada left the silent setup running");
     }
 
     #[test]

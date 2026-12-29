@@ -145,6 +145,17 @@ impl ProjectTerminals {
 }
 
 impl Connections {
+    /// A local installation can finish while the daemon is reconnecting.
+    /// Its next accepted connection will ask for a fresh inventory.
+    pub(super) fn refresh_after_local_setup(&mut self, id: &str) {
+        if let Some(host) = self.hosts.get_mut(id)
+            && host.entry.is_local()
+            && matches!(host.state, State::Waiting(..) | State::Queued | State::Dialing | State::Failed(_))
+        {
+            host.retry_host_sync = true;
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn watch_counts(&self, id: &str) -> (usize, usize) {
         let State::Live(live) = &self.hosts[id].state else { panic!("host disconnected") };
