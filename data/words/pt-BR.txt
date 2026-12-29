@@ -19914,6 +19914,9 @@ Não foi possível salvar a imagem.
 The picture couldn’t be saved to attach it ({}).
 Não foi possível salvar a imagem para anexá-la ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+O pin não mostra mais os arquivos que você anexou. Nada foi enviado.
+
 The pin stays as it is, and {} can set a command again.
 O pin fica como está, e {} pode definir um comando de novo.
 

@@ -6602,6 +6602,7 @@ The phone’s messages stopped ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
+The pin no longer shows the files you attached. Nothing was sent.
 The pin stays as it is, and {} can set a command again.
 The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
 The place search answered {}.

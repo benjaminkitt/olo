@@ -19813,6 +19813,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 첨부할 그림을 저장할 수 없었습니다({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+핀에 첨부한 파일이 더 이상 표시되지 않습니다. 아무것도 보내지 않았습니다.
+
 The pin stays as it is, and {} can set a command again.
 핀은 그대로 남고, {}은(는) 다시 명령을 설정할 수 있습니다.
 

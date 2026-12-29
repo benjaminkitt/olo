@@ -19914,6 +19914,9 @@ Impossible d’enregistrer l’image.
 The picture couldn’t be saved to attach it ({}).
 Impossible d’enregistrer l’image pour la joindre ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+L’épingle n’affiche plus les fichiers que vous avez joints. Rien n’a été envoyé.
+
 The pin stays as it is, and {} can set a command again.
 L’épingle reste telle quelle, et {} peut de nouveau définir une commande.
 

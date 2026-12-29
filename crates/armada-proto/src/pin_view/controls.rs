@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::links::{Folded, Stands};
-use super::{Blocks, CELL_BLOCKS, GRID_COLUMNS, GRID_ROWS, MOST_BLOCKS, blank_cell, kind_of, left_out, lookup, path_alone, prop_flag, said, section_fold};
+use super::{AttachBlock, Blocks, CELL_BLOCKS, GRID_COLUMNS, GRID_ROWS, MOST_BLOCKS, blank_cell, kind_of, left_out, lookup, path_alone, prop_flag, said, section_fold};
 
 /// The most blocks read of all a pin's folded sections: as many as its view and its data
 /// hold, of 16 bytes at the least, so that only grids that read the same rows over and over
@@ -24,6 +24,8 @@ pub struct Controls {
     /// Each field, and whether its words stay once a press sends them (`"keep": true`).
     pub fields: BTreeMap<String, bool>,
     pub checks: BTreeSet<String>,
+    /// File controls in the order they appear on the pin.
+    pub attachments: Vec<AttachBlock>,
     /// Each select's options, as a press says them.
     pub selects: BTreeMap<String, Arc<BTreeSet<String>>>,
     /// Several fields can use one list from this pin's data.
@@ -62,6 +64,11 @@ impl Controls {
         match kind {
             "field" => _ = self.fields.insert(id(), prop_flag(block, "keep")),
             "checkbox" => _ = self.checks.insert(id()),
+            "attach" => {
+                if let Some(attach) = AttachBlock::of(block) {
+                    self.attachments.push(attach);
+                }
+            }
             "select" => {
                 let Some((options, bound)) = list(block, data, "options") else { return };
                 if options.is_empty() {
@@ -98,15 +105,21 @@ impl Controls {
     /// Those of `block`, where it `stands`.
     fn add_all(&mut self, block: &Value, data: Option<&Value>, stands: Stands, folded: Folded, pressed: RowPress, grids: GridFolds) {
         let blocks = Blocks::after(stands.before, MOST_READ - self.read);
-        let mut walk = Walk { folded, pressed, grids, blocks, path: stands.path.to_vec(), cell: stands.cell, in_row: false, found: std::mem::take(self) };
-        walk.visit(block, data, stands.depth);
-        *self = Controls { read: MOST_READ - walk.blocks.left, ..walk.found };
+        let mut add = |block: &Value, _: &[Value], data: Option<&Value>, grid: bool| {
+            if !grid || kind_of(block) != "attach" {
+                self.add(block, data);
+            }
+        };
+        let mut walk = Walk { folded, pressed, grids, blocks, path: stands.path.to_vec(), cell: stands.cell, in_row: false, take: &mut add };
+        walk.visit(block, &[], data, stands.depth);
+        let read = MOST_READ - walk.blocks.left;
+        self.read = read;
     }
 
     /// Check a press against the current view. Its fields, select options
     /// and button rows can change before the window draws it again.
     pub fn keep_those_of(&mut self, pin: &crate::PinInfo, folded: Folded, pressed: RowPress, grids: GridFolds) {
-        if self.fields.is_empty() && self.checks.is_empty() && self.selects.is_empty() {
+        if self.fields.is_empty() && self.checks.is_empty() && self.selects.is_empty() && self.attachments.is_empty() {
             return;
         }
         let mut now = Controls::default();
@@ -114,9 +127,25 @@ impl Controls {
         now.add_all(&pin.view, Some(&pin.data), stands, folded, pressed, grids);
         now.fields.retain(|id, _| self.fields.contains_key(id));
         now.checks.retain(|id| self.checks.contains(id));
+        let ids = self.attachments.iter().map(|a| a.id.as_str()).collect::<std::collections::HashSet<_>>();
+        now.attachments.retain(|a| ids.contains(a.id.as_str()));
         now.selects.retain(|id, _| self.selects.contains_key(id));
         *self = now;
     }
+}
+
+/// A control, its following siblings, its bindings and whether it's in a grid.
+type Take<'a> = &'a mut dyn FnMut(&Value, &[Value], Option<&Value>, bool);
+
+/// A folded section leaves room after it and a stacked grid omits
+/// blank cells. A sender checks its own window's layout as well.
+pub(super) fn possible(view: &Value, data: Option<&Value>, take: Take<'_>) {
+    walk(view, data, &|_, _| true, &|_| None, &|_| true, take);
+}
+
+pub(super) fn walk(view: &Value, data: Option<&Value>, folded: Folded, pressed: RowPress, grids: GridFolds, take: Take<'_>) {
+    let mut walk = Walk { folded, pressed, grids, blocks: Blocks::after(0, MOST_READ), path: Vec::new(), cell: false, in_row: false, take };
+    walk.visit(view, &[], data, 0);
 }
 
 /// A pin's blocks on the way through them, counted as an app draws them.
@@ -130,12 +159,12 @@ struct Walk<'a> {
     path: Vec<usize>,
     cell: bool,
     in_row: bool,
-    found: Controls,
+    take: Take<'a>,
 }
 
 impl Walk<'_> {
     /// `block`, `depth` deep, and what is in it.
-    fn visit(&mut self, block: &Value, data: Option<&Value>, depth: usize) {
+    fn visit(&mut self, block: &Value, after: &[Value], data: Option<&Value>, depth: usize) {
         if self.blocks.count >= MOST_BLOCKS || !self.blocks.one(depth) {
             return;
         }
@@ -148,14 +177,14 @@ impl Walk<'_> {
                 self.blocks.leave(was);
             }
             "grid" => self.cells(block, data, depth),
-            _ => self.found.add(block, data),
+            _ => (self.take)(block, after, data, self.cell),
         }
     }
 
     fn children(&mut self, block: &Value, data: Option<&Value>, depth: usize) {
         let kind = kind_of(block);
-        let children = block.get("children").and_then(Value::as_array).into_iter().flatten().enumerate();
-        let (nths, drawn): (Vec<usize>, Vec<&Value>) = children.filter(|(_, child)| kind == "section" || !left_out(child, data)).unzip();
+        let children = block.get("children").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let (nths, drawn): (Vec<usize>, Vec<&Value>) = children.iter().enumerate().filter(|(_, child)| kind == "section" || !left_out(child, data)).unzip();
         let outer = self.in_row;
         if kind == "row" {
             let press = if self.cell || self.in_row { None } else { (self.pressed)(&drawn) };
@@ -166,7 +195,7 @@ impl Walk<'_> {
         }
         for (nth, child) in nths.into_iter().zip(drawn) {
             self.path.push(nth);
-            self.visit(child, data, depth + 1);
+            self.visit(child, &children[nth + 1..], data, depth + 1);
             self.path.pop();
         }
         self.in_row = outer;
@@ -192,7 +221,7 @@ impl Walk<'_> {
                 // (Bare words are no block, and aren't counted as one.)
                 for (nth, block) in blocks.iter().take(CELL_BLOCKS).enumerate().filter(|(_, block)| block.is_object() || cell.is_array()) {
                     self.path.extend([at, column, nth]);
-                    self.visit(block, from, depth + 1);
+                    self.visit(block, &[], from, depth + 1);
                     self.path.truncate(self.path.len() - 3);
                 }
             }

@@ -19813,6 +19813,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 无法保存图片以作为附件（{}）。
 
+The pin no longer shows the files you attached. Nothing was sent.
+固定项不再显示您附加的文件。未发送任何内容。
+
 The pin stays as it is, and {} can set a command again.
 固定项保持原样，{} 可以再次设置命令。
 

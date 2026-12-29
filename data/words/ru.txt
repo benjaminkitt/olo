@@ -20116,6 +20116,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 Не удалось сохранить изображение, чтобы прикрепить его ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+В пине больше не видны прикреплённые вами файлы. Ничего не отправлено.
+
 The pin stays as it is, and {} can set a command again.
 Пин остаётся как есть, и {} может снова задать команду.
 

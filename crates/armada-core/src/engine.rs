@@ -8091,7 +8091,7 @@ impl ArmadaEngine {
             | Request::PinAttention { .. }
             | Request::PinDrawn { .. }) => self.pins_request(caller, req),
             req @ (Request::PinBands { .. } | Request::PinResolve { .. } | Request::PinComment { .. } | Request::PinComments { .. }) => self.pin_board_request(caller, req),
-            Request::PinSource { tree_id, name, ask } => self.pin_source_request(caller, tree_id, name, ask),
+            Request::PinSource { tree_id, name, ask, expected_created_at, expected_set_at } => self.pin_source_request(caller, tree_id, name, ask, expected_created_at, expected_set_at),
             Request::PinFileRemove { tree_id, name, keys } => files::pin_files::remove(self, caller, &tree_id, &name, &keys),
 
             // --- Tree Status Board ---
@@ -8585,6 +8585,9 @@ impl ArmadaEngine {
                 };
                 // (A kind's pin, its data or its kind given: its view made again, the data
                 // refused whole where it hasn't the kind's shape, the pin as it was.)
+                if view_given && let Some(why) = olo_armada_proto::pin_view::answer_ids_wrong(&pin) {
+                    return Err(("invalid_request".into(), why));
+                }
                 if pin.kind.is_some() && (data_given || kind_given) {
                     pin_kind::made(&mut pin).map_err(|why| ("pin_kind_data".to_owned(), why))?;
                 }
@@ -9139,7 +9142,7 @@ impl ArmadaEngine {
                 Ok(ResponseData::Pins(pins))
             }
 
-            Request::PinAttention { tree_id, name, why } => {
+            Request::PinAttention { tree_id, name, why, expected_created_at, expected_ask_id } => {
                 let asking = self.resolve_caller_agent(caller)?;
                 let by = self.actor_of(caller, asking.as_ref());
                 let held = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
@@ -9147,6 +9150,9 @@ impl ArmadaEngine {
                     return Err(("no_such_pin".into(), format!("project `{tree_id}` has no pin `{name}`")));
                 };
                 let mut asked = None;
+                if why.is_none() && (expected_created_at.is_some_and(|at| at != pin.created_at) || expected_ask_id.is_some_and(|id| pin.attention.as_ref().is_none_or(|ask| ask.ask_id != id))) {
+                    return Err(("pin_changed".into(), "The pin changed. Check it before sending your answer.".into()));
+                }
                 match (&asking, why) {
                     // (An ask is the agents'; a person deals with it: Got It.)
                     (None, Some(_)) => return Err(("pin_forbidden".into(), "a pin asks for the person by its agent: a person says Got It".into())),
@@ -11553,7 +11559,7 @@ impl ArmadaEngine {
         if given > files::MESSAGE_FILES_MAX {
             return refuse("too_many_files", format!("a press carries at most {} files ({given} given)", files::MESSAGE_FILES_MAX));
         }
-        let blocks = olo_armada_proto::pin_view::attach_blocks(&pin.view);
+        let blocks = olo_armada_proto::pin_view::pin_attach_blocks(pin);
         if let Some(id) = attached.files.iter().filter(|(_, names)| !names.is_empty()).map(|(id, _)| id).find(|id| !blocks.iter().any(|b| b.id == **id)) {
             let id = if olo_armada_proto::pin_picture_key_ok(id) { id.as_str() } else { "(not an id)" };
             return refuse("invalid_request", format!("pin `{name}` has no attach block “{id}” now"));
@@ -18738,8 +18744,14 @@ esac
             },
         );
         assert!(made.ok, "{:?}", made.error);
-        let fails = olo_armada_proto::pin_source::SourceAsk::Set { command: vec!["sh".into(), "-c".into(), "echo 'echo ran-by-a-shell' >&2; exit 3".into()], cwd: None, every_secs: 60, merge: false, always: false };
-        let set = ask(&eng, &sh, Request::PinSource { tree_id: "t".into(), name: "ci".into(), ask: fails });
+        let fails = olo_armada_proto::pin_source::SourceAsk::Set {
+            command: vec!["sh".into(), "-c".into(), "echo 'echo ran-by-a-shell' >&2; exit 3".into()],
+            cwd: None,
+            every_secs: 60,
+            merge: false,
+            always: false,
+        };
+        let set = ask(&eng, &sh, Request::PinSource { expected_created_at: None, expected_set_at: None, tree_id: "t".into(), name: "ci".into(), ask: fails });
         assert!(set.ok, "{:?}", set.error);
         let user = olo_armada_proto::UserIdentity { handle: "sam".into(), email: String::new(), display_name: "sam".into(), auth_level: AuthLevel::LocalPeer { uid: 1000 } };
         let mut sams = Present::open(&eng, &user, None, None);
@@ -19720,14 +19732,23 @@ esac
         }
         let pin_of = |name: &str| eng.db.get_pin("website", name).unwrap().expect("the pin");
         let press = |name: &str| {
-            let request = Request::PinAction { tree_id: "website".into(), name: name.into(), action: "note".into(), values: serde_json::json!({ "note": "ship it" }), attached: None, grid: None, ticked: None };
+            let request =
+                Request::PinAction { tree_id: "website".into(), name: name.into(), action: "note".into(), values: serde_json::json!({ "note": "ship it" }), attached: None, grid: None, ticked: None };
             eng.handle(RpcEnvelope { id: 2, caller: person.clone(), request })
         };
         let answer = |caller: CallerContext, text: &str| {
-            eng.handle(RpcEnvelope { id: 3, caller, request: Request::PinAnswer { tree_id: "website".into(), name: "standup".into(), text: text.into(), press: None, working: false, done: None, of: None } })
+            eng.handle(RpcEnvelope {
+                id: 3,
+                caller,
+                request: Request::PinAnswer { tree_id: "website".into(), name: "standup".into(), text: text.into(), press: None, working: false, done: None, of: None },
+            })
         };
         let ask = |caller: CallerContext, name: &str, why: Option<&str>| {
-            eng.handle(RpcEnvelope { id: 4, caller, request: Request::PinAttention { tree_id: "website".into(), name: name.into(), why: why.map(str::to_owned) } })
+            eng.handle(RpcEnvelope {
+                id: 4,
+                caller,
+                request: Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "website".into(), name: name.into(), why: why.map(str::to_owned) },
+            })
         };
         let wants = || -> Vec<ActivityItem> {
             let request = Request::ActivityList { tree_id: "website".into(), kinds: Vec::new(), archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0, counts: false };
@@ -19781,6 +19802,7 @@ esac
             .ok
         );
         assert!(pin_of("standup").attention.is_some(), "seen ended the ask");
+        let previous = pin_of("standup");
         // Ended by a press: answered, by the person who pressed.
         assert!(press("standup").ok);
         assert!(pin_of("standup").attention.is_none());
@@ -19790,8 +19812,26 @@ esac
         assert_eq!(ask(as_agent("b-1"), "standup", Some("again")).error_code.as_deref(), Some("pin_asked_lately"));
         eng.turn_clock(olo_armada_proto::PIN_ASK_EVERY_MS);
         assert!(ask(as_agent("b-1"), "standup", Some("Again: v2 waits")).ok);
+        let current = pin_of("standup");
+        let got_it = |pin: &olo_armada_proto::PinInfo| {
+            let request = serde_json::from_value(serde_json::json!({
+                "method":"pin_attention", "params": {
+                    "tree_id":"website", "name":"standup",
+                    "expected_created_at":pin.created_at,
+                    "expected_ask_id":pin.attention.as_ref().unwrap().ask_id,
+                }
+            }))
+            .unwrap();
+            eng.handle(RpcEnvelope { id: 6, caller: person.clone(), request })
+        };
+        for stale in [previous, olo_armada_proto::PinInfo { created_at: current.created_at - 1, ..current.clone() }] {
+            assert_eq!(got_it(&stale).error_code.as_deref(), Some("pin_changed"));
+            assert_eq!(pin_of("standup").attention, current.attention);
+            assert_eq!(wants()[0].state, ActivityState::Open);
+        }
         // Got It ends it, the person's.
-        assert!(ask(person.clone(), "standup", None).ok);
+        assert!(got_it(&current).ok);
+        assert!(ask(person.clone(), "standup", None).ok, "an older client can still acknowledge a pin");
         assert!(pin_of("standup").attention.is_none());
         let newest = wants().into_iter().next().expect("the second ask");
         assert_eq!((newest.state, newest.answered_by.map(|by| by.name)), (ActivityState::Answered, Some("sam".to_owned())));
@@ -19862,7 +19902,8 @@ esac
             };
             let made = eng.handle(RpcEnvelope { id: 1, caller: agent_caller(&eng, "website", "b-1"), request: set });
             assert!(made.ok, "{:?}", made.error);
-            let request = Request::PinAttention { tree_id: "website".into(), name: "release".into(), why: Some(format!("Release v2 waits for your Go ({n})")) };
+            let request =
+                Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "website".into(), name: "release".into(), why: Some(format!("Release v2 waits for your Go ({n})")) };
             let asked = eng.handle(RpcEnvelope { id: 2, caller: agent_caller(&eng, "website", "b-1"), request });
             let removed = eng.handle(RpcEnvelope { id: 3, caller: agent_caller(&eng, "website", "b-1"), request: Request::PinRemove { tree_id: "website".into(), name: "release".into() } });
             assert!(removed.ok, "{:?}", removed.error);
@@ -19907,7 +19948,8 @@ esac
             };
             let made = eng.handle(RpcEnvelope { id: 1, caller: agent_caller(&eng, "website", "b-1"), request: set });
             assert!(made.ok, "{:?}", made.error);
-            let request = Request::PinAttention { tree_id: "website".into(), name: "release".into(), why: Some(format!("Release v2 waits for your Go ({n})")) };
+            let request =
+                Request::PinAttention { expected_created_at: None, expected_ask_id: None, tree_id: "website".into(), name: "release".into(), why: Some(format!("Release v2 waits for your Go ({n})")) };
             let asked = eng.handle(RpcEnvelope { id: 2, caller: agent_caller(&eng, "website", "b-1"), request });
             let removed = eng.handle(RpcEnvelope { id: 3, caller: agent_caller(&eng, "website", "b-1"), request: Request::PinRemove { tree_id: "website".into(), name: "release".into() } });
             assert!(removed.ok, "{:?}", removed.error);
@@ -20060,6 +20102,29 @@ esac
         assert!(eng.db.get_pin("website", "standup").unwrap().is_none(), "a refused view set nothing");
         let set = set_pin(&eng, b1, serde_json::json!({ "type": "column", "children": [{ "type": "attach" }, attach("shot-2.png".into())] }), serde_json::json!({}), false);
         assert!(set.ok, "{:?}", set.error);
+    }
+
+    #[test]
+    fn pin_set_rejects_conflicting_answer_keys_but_allows_selects_that_share_a_choice() {
+        let (eng, dir) = test_engine();
+        pin_tree(&eng, &dir);
+        let caller = agent_caller(&eng, "website", "b-1");
+        let set = |children| set_pin(&eng, caller.clone(), serde_json::json!({"type": "column", "children": children}), serde_json::json!({}), false);
+        let field = serde_json::json!({"type": "field", "id":"choice"});
+        let select = serde_json::json!({"type": "select", "id":"choice", "options":["Production"]});
+        for blocks in [
+            vec![field.clone(), serde_json::json!({"type":"section","id":"more","children":[field]})],
+            vec![field.clone(), select.clone()],
+            vec![select.clone(), serde_json::json!({"type":"checkbox","id":"choice"})],
+            vec![serde_json::json!({"type":"field","id":"row"})],
+            vec![serde_json::json!({"type":"grid","columns":["Target"],"rows":[[{"type":"select","id":"row","options":["Canary"]}]]})],
+        ] {
+            let reply = set(blocks);
+            assert_eq!(reply.error_code.as_deref(), Some("invalid_request"), "the view could overwrite part of an answer");
+            assert!(eng.db.get_pin("website", "standup").unwrap().is_none());
+        }
+        let reply = set(vec![select, serde_json::json!({"type":"select","id":"choice","options":["Canary"]})]);
+        assert!(reply.ok, "{:?}", reply.error);
     }
 
     #[test]

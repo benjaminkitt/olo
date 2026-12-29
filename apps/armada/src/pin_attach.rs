@@ -34,7 +34,7 @@
 //! either way the files are back on their blocks, and why is said there.
 
 use olo_armada_proto::PinAttached;
-use olo_armada_proto::pin_view::{AttachBlock, attach_blocks};
+use olo_armada_proto::pin_view::{AttachBlock, pin_attach_blocks};
 use olo_kit::ExternalPaths;
 use olo_kit::file_panel::{FilePanel, Filter, PanelResult};
 
@@ -98,14 +98,16 @@ impl PinsPane {
         if !olo_armada_proto::pin_picture_key_ok(&attach.id) {
             return note("(An attach block’s \"id\" is letters, digits, '-', '_' and '.', at most 64 of them.)".into());
         }
+        self.asks.controls.attachments.push(attach.clone());
         let data = self.binding(pin);
-        let slot = PinSlot { of: self.of(pin), block: attach.id.clone() };
+        let agent_id = self.pin_attach_target.as_ref().and_then(|r| r.as_ref().ok()).cloned().unwrap_or_default();
+        let slot = PinSlot { of: self.of(pin), block: attach.id.clone(), agent_id };
         let files: Vec<Attached> = self.attached.get(&slot).filter(|held| held.owner == pin.owner).map(|held| held.files.files().to_vec()).unwrap_or_default();
         // (Drawn for its agent: as set, never why it is off here, nor what a press of the
         // person's is doing with it; but a program's, which no press gives files, said as one.)
         let person = self.decided.is_none();
         let why = match self.decided {
-            None => self.attach_why.clone(),
+            None => self.pin_attach_target.as_ref().and_then(|r| r.as_ref().err()).cloned(),
             Some(_) => self.owners.get(&pin.owner).filter(|(cli, _)| *cli == CliKind::Command).map(|_| olo_kit::tr!("{} is a program: a press gives it words alone, never files.", pin.owner)),
         };
         let going = person.then(|| self.attach_progress.get(&slot).cloned()).flatten();
@@ -169,23 +171,23 @@ fn takes_said(most: usize) -> String {
 }
 
 impl ArmadaApp {
-    /// Why pin `pin`'s attach blocks can't take files now, in a line; none where they can.
-    pub(super) fn attach_why(&self, pin: &PinInfo) -> Option<String> {
+    /// The current agent on this pin, or why it can't take files.
+    pub(super) fn pin_attach_target(&self, pin: &PinInfo) -> Result<&str, String> {
         if self.conn.is_none() {
-            return Some(olo_kit::words::tr("Not connected to olo-armadad.").to_owned());
+            return Err(olo_kit::words::tr("Not connected to olo-armadad.").to_owned());
         }
         // (In the words the tab has for a host older: a fed pin's menu, Full Width.)
         if !self.status.as_ref().is_some_and(|s| s.pin_attach >= 1) {
-            return Some(match self.connection_name() {
+            return Err(match self.connection_name() {
                 crate::HostName::Here => olo_kit::tr!("Update Olo on this computer to attach files to a pin.").to_owned(),
                 crate::HostName::Named(host) => olo_kit::tr!("Update Olo on {} to attach files to a pin.", host),
                 crate::HostName::Unknown => olo_kit::tr!("Update Olo on the host to attach files to a pin.").to_owned(),
             });
         }
-        match self.agents.iter().find(|a| self.active_tree.as_deref() == Some(a.tree_id.as_str()) && a.handle == pin.owner) {
-            None => Some(olo_kit::tr!("{} is no longer in this project: nothing can be sent to it.", pin.owner)),
-            Some(agent) if agent.cli == CliKind::Command => Some(olo_kit::tr!("{} is a program: it is given your words alone, never files.", pin.owner)),
-            Some(_) => None,
+        match self.agents.iter().find(|a| a.tree_id == pin.tree_id && a.handle == pin.owner && !a.agent_id.is_empty()) {
+            None => Err(olo_kit::tr!("{} is no longer in this project: nothing can be sent to it.", pin.owner)),
+            Some(agent) if agent.cli == CliKind::Command => Err(olo_kit::tr!("{} is a program: it is given your words alone, never files.", pin.owner)),
+            Some(agent) => Ok(&agent.agent_id),
         }
     }
 
@@ -193,7 +195,7 @@ impl ArmadaApp {
     /// project).
     fn attach_shown(&self, slot: &PinSlot) -> Option<(&PinInfo, AttachBlock)> {
         let pin = self.pin_here(&slot.of)?;
-        let attach = attach_blocks(&pin.view).into_iter().find(|a| a.id == slot.block)?;
+        let attach = pin_attach_blocks(pin).into_iter().find(|a| a.id == slot.block)?;
         Some((pin, attach))
     }
 
@@ -201,7 +203,7 @@ impl ArmadaApp {
         let slot = self.pins_pane.attach_keyboard.as_ref()?;
         let (pin, attach) = self.attach_shown(slot)?;
         let used = self.pins_pane.attached.get(slot).filter(|held| held.owner == pin.owner).map_or(0, |held| held.files.files().len()) + self.pins_pane.going(slot);
-        (used < attach.most && self.attach_why(pin).is_none() && self.pins_pane.sending_on(pin).is_none()).then(|| AttachFor::Pin(slot.clone()))
+        (used < attach.most && self.pin_attach_target(pin).is_ok_and(|id| id == slot.agent_id) && self.pins_pane.sending_on(pin).is_none()).then(|| AttachFor::Pin(slot.clone()))
     }
 
     /// A pin's attach block's messages (the bar's are `attachments.rs`'s).
@@ -209,6 +211,9 @@ impl ArmadaApp {
         match msg {
             AttachMsg::Choose(AttachFor::Pin(slot)) => {
                 let Some((pin, attach)) = self.attach_shown(&slot) else { return };
+                if !self.pin_attach_target(pin).is_ok_and(|id| id == slot.agent_id) {
+                    return;
+                }
                 let owner = pin.owner.clone();
                 let held = self.pins_pane.attached.get(&slot).map_or(0, |held| held.files.files().len());
                 let mut panel = FilePanel::open(std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()));
@@ -289,11 +294,11 @@ impl ArmadaApp {
             return;
         };
         let (title, now) = (pin.title.clone(), pin.owner.clone());
-        if let Some(why) = self.attach_why(pin) {
-            self.say(why, true, cx);
-            return;
-        }
-        if now != owner {
+        let agent = match self.pin_attach_target(pin) {
+            Ok(agent) => agent,
+            Err(why) => return self.say(why, true, cx),
+        };
+        if now != owner || agent != slot.agent_id {
             self.say(olo_kit::tr!("Nothing was attached: “{}” is {}’s now.", title, now), true, cx);
             return;
         }
@@ -338,10 +343,12 @@ impl ArmadaApp {
             }
             let said = match pins.iter().find(|p| self.pins_pane.is_of(&slot.of, p)) {
                 None => olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: the pin was removed.", held.title),
-                Some(pin) if !attach_blocks(&pin.view).iter().any(|a| a.id == slot.block) => {
+                Some(pin) if !pin_attach_blocks(pin).iter().any(|a| a.id == slot.block) => {
                     olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: it no longer asks for files.", pin.title)
                 }
-                Some(pin) if pin.owner != held.owner => olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: it is {}’s now.", pin.title, pin.owner),
+                Some(pin) if pin.owner != held.owner || self.pin_attach_target(pin).is_ok_and(|id| id != slot.agent_id) => {
+                    olo_kit::tr!("What you attached to “{}” was taken off and sent to nobody: it is {}’s now.", pin.title, pin.owner)
+                }
                 Some(pin) => {
                     held.title.clone_from(&pin.title);
                     return true;
@@ -371,13 +378,13 @@ impl ArmadaApp {
     /// taken out of the blocks while it goes ([`Self::files_pressed`]). Err where the pin
     /// can't take them now (a host older, its owner a program or gone): said on each block, and
     /// nothing of the press sent.
-    pub(super) fn press_files(&mut self, of: &PinOf, cx: &mut Cx<Self>) -> Result<Vec<(PinSlot, Held)>, ()> {
+    pub(super) fn press_files(&mut self, of: &PinOf, visible: &[AttachBlock], cx: &mut Cx<Self>) -> Result<Vec<(PinSlot, Held)>, ()> {
         self.attached_kept(cx);
         let mut slots: Vec<PinSlot> = self.pins_pane.attached.keys().filter(|slot| slot.of == *of).cloned().collect();
         if slots.is_empty() {
             return Ok(Vec::new());
         }
-        let why = self.pin_here(of).and_then(|p| self.attach_why(p));
+        let why = self.pin_here(of).and_then(|p| self.pin_attach_target(p).err());
         if let Some(why) = why {
             for slot in slots {
                 self.pins_pane.attach_said.insert(slot, why.clone());
@@ -385,9 +392,14 @@ impl ArmadaApp {
             cx.invalidate();
             return Err(());
         }
-        // (In the order its view has them.)
-        let order: Vec<String> = self.pin_here(of).map(|p| attach_blocks(&p.view).into_iter().map(|a| a.id).collect()).unwrap_or_default();
-        slots.sort_by_key(|slot| order.iter().position(|id| *id == slot.block));
+        // A grid can put Attach past the last block this window draws.
+        // Keep the files in case the person folds the grid's section.
+        let order: HashMap<_, _> = visible.iter().enumerate().map(|(i, a)| (a.id.as_str(), i)).collect();
+        if slots.iter().any(|slot| !order.contains_key(slot.block.as_str())) {
+            self.say(olo_kit::words::tr("The pin no longer shows the files you attached. Nothing was sent.").to_owned(), true, cx);
+            return Err(());
+        }
+        slots.sort_by_key(|slot| order[slot.block.as_str()]);
         let mut out = Vec::new();
         for slot in slots {
             let Some(held) = self.pins_pane.attached.remove(&slot) else { continue };
@@ -564,12 +576,12 @@ mod tests {
 
     /// Deploy's block, as the app keys it (no host's entry: none connected by one).
     fn shot() -> AttachFor {
-        slot_of(1)
+        slot_of(1, "b-x")
     }
 
     /// That of the pin of its name made at `made`.
-    fn slot_of(made: i64) -> AttachFor {
-        AttachFor::Pin(PinSlot { of: PinOf { host: String::new(), tree: "t".into(), name: "deploy".into(), made }, block: "shot".into() })
+    fn slot_of(made: i64, agent_id: &str) -> AttachFor {
+        AttachFor::Pin(PinSlot { of: PinOf { host: String::new(), tree: "t".into(), name: "deploy".into(), made }, block: "shot".into(), agent_id: agent_id.into() })
     }
 
     /// Files of `dir`, each named and of as many bytes as said.
@@ -614,7 +626,7 @@ mod tests {
         assert!(says(&nodes, "For b-x, sent with this pin’s next press"), "it names who gets it");
         let choose = |owner: &str, paths: Vec<PathBuf>| {
             let owner = owner.to_owned();
-            ask(&window, move |app, cx| app.attach_message(AttachMsg::Chosen(shot(), owner, paths), cx));
+            ask(&window, move |app, cx| app.attach_message(AttachMsg::Chosen(slot_of(1, &owner), owner, paths), cx));
         };
 
         // (A folder chosen: said, not attached. Three files, of a block that takes two: two
@@ -725,7 +737,7 @@ mod tests {
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_attach_pins(vec![asking("b-x", 2, 1)], conn.clone(), cx));
         let choose = |made: i64, owner: &'static str, nth: usize| {
             let path = paths[nth].clone();
-            ask(&window, move |app, cx| app.attach_message(AttachMsg::Chosen(slot_of(made), owner.into(), vec![path]), cx));
+            ask(&window, move |app, cx| app.attach_message(AttachMsg::Chosen(slot_of(made, owner), owner.into(), vec![path]), cx));
         };
         let go = || {
             ask(&window, |app, cx| {
@@ -806,6 +818,92 @@ mod tests {
         });
         assert_eq!(went.collect::<Vec<_>>(), ["b-x: first.png", "b-x: second.png", "b-x: third.png", "b-2: fourth.png", "b-x: fifth.png", "b-x: sixth.png"]);
         window.close();
+    }
+
+    #[test]
+    fn a_replacement_agent_with_the_same_handle_receives_no_staged_or_pending_files() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pin-owner-reused");
+        let sock = dir.join("host.sock");
+        let (_asked, fetched) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let paths = files_in(&dir, &[("early.png", 3), ("late.png", 5)]);
+        let window = olo_kit::open_window(WindowOptions::new("Armada", 1060.0, 760.0), move |cx| on_attach_pins(vec![asking("b-x", 3, 1)], conn, cx));
+        let late = AttachMsg::Chosen(shot(), "b-x".into(), vec![paths[1].clone()]);
+        let paste = AttachMsg::Pasted(shot(), "b-x".into(), Clipboard::Picture { mime: "image/png".into(), bytes: vec![1, 2] });
+        ask(&window, move |app, cx| {
+            app.attach_message(AttachMsg::Chosen(shot(), "b-x".into(), vec![paths[0].clone()]), cx);
+            app.pins_came(vec![asking("b-x", 3, 2)], cx);
+        });
+        assert_eq!(attached(&window), ["early.png"], "a refresh lost the same agent’s file");
+        ask(&window, move |app, cx| {
+            app.agents[0].agent_id = "successor".into();
+            app.pins_came(vec![asking("b-x", 3, 3)], cx);
+            app.attach_message(late, cx);
+            app.attach_message(paste, cx);
+        });
+        let held = attached(&window);
+        press(&window);
+        window.close();
+        let uploads = fetched.try_iter().collect::<Vec<_>>();
+        assert!(held.is_empty() && uploads.is_empty(), "files on the replacement’s pin {held:?}, put on the host {uploads:?}");
+    }
+
+    #[test]
+    fn a_grid_expanding_before_attach_cannot_send_files_for_an_unseen_block() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pin-grid-attach");
+        let sock = dir.join("host.sock");
+        let (_asked, fetched) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let paths = files_in(&dir, &[("staged.png", 3)]);
+        let window = olo_kit::open_window(WindowOptions::new("Armada", 1060.0, 760.0), move |cx| on_attach_pins(vec![asking("b-x", 1, 1)], conn, cx));
+        ask(&window, move |app, cx| {
+            app.attach_message(AttachMsg::Chosen(shot(), "b-x".into(), paths), cx);
+            let mut next = asking("b-x", 1, 2);
+            let children = next.view["children"].as_array_mut().unwrap();
+            let attach = children.remove(0);
+            children.extend(vec![serde_json::json!({"type":"divider"}); MOST_BLOCKS - 4]);
+            children.push(serde_json::json!({"type":"grid","columns":["Target"],"rows":"{{sites}}"}));
+            children.push(attach);
+            next.data = serde_json::json!({"sites":[[{"type":"text","text":"Production"}]]});
+            app.pins_came(vec![next], cx);
+            cx.invalidate();
+        });
+        let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        assert!(!named(&nodes, "Button", "Deploy").is_empty());
+        let visible = !named(&nodes, "Button", &olo_kit::tr!("Remove {}", "staged.png")).is_empty();
+        press(&window);
+        assert_eq!((visible, fetched.try_iter().collect::<Vec<_>>()), (false, Vec::<String>::new()), "block 401 received a file");
+
+        // Here folding one section brings Attach back into reach. Keep
+        // the file, but don't upload it until the user can see it again.
+        let path = dir.join("staged.png");
+        let mut long = asking("b-x", 1, 4);
+        let children = long.view["children"].as_array_mut().unwrap();
+        let attach = children.remove(0);
+        children.push(serde_json::json!({"type":"section", "id":"more", "title":"More", "children":vec![serde_json::json!({"type":"divider"}); MOST_BLOCKS]}));
+        children.push(attach);
+        let open = long.clone();
+        ask(&window, move |app, cx| {
+            app.pins_came(vec![asking("b-x", 1, 3)], cx);
+            app.attach_message(AttachMsg::Chosen(shot(), "b-x".into(), vec![path]), cx);
+            app.pins_came(vec![open], cx);
+            cx.invalidate();
+        });
+        press(&window);
+        assert_eq!(said(&window).as_deref(), Some(olo_kit::words::tr("The pin no longer shows the files you attached. Nothing was sent.")));
+        assert!(fetched.try_iter().next().is_none());
+        long.folds.insert("more".into(), true);
+        ask(&window, move |app, cx| {
+            app.pins_came(vec![long], cx);
+            cx.invalidate();
+        });
+        let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        assert!(!named(&nodes, "Button", &olo_kit::tr!("Remove {}", "staged.png")).is_empty());
+        press(&window);
+        window.close();
+        assert_eq!(fetched.try_iter().collect::<Vec<_>>(), ["put b-x/staged.png"]);
     }
 
     /// Files chosen, or read from the clipboard, for a pin that was removed and made again

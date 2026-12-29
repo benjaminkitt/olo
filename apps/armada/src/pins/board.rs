@@ -275,7 +275,7 @@ impl ArmadaApp {
     /// Pin `pin` in its box, `width` across, held as the tab holds each: in the focus scope
     /// its keys go to, its menu on a right press, and brought into view where it was asked.
     fn held_pin(&mut self, cx: &mut Cx<Self>, pin: &PinInfo, width: f32, folds: bool, folded: bool) -> Element {
-        self.pins_pane.attach_why = self.attach_why(pin);
+        self.pins_pane.pin_attach_target = Some(self.pin_attach_target(pin).map(str::to_owned));
         let scope = olo_kit::FocusHandle::new();
         self.pins_pane.keys.push(PinKeys { name: pin.name.clone(), scope: scope.clone(), ..Default::default() });
         let boxed = self.pins_pane.pin_box(cx, pin, width, folds, folded);

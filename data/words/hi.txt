@@ -19914,6 +19914,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 चित्र को संलग्न करने के लिए सहेजा नहीं जा सका ({})।
 
+The pin no longer shows the files you attached. Nothing was sent.
+आपने जो फ़ाइलें संलग्न की थीं, वे अब पिन में नहीं दिखतीं। कुछ भी नहीं भेजा गया।
+
 The pin stays as it is, and {} can set a command again.
 पिन जैसा है वैसा रहता है, और {} फिर से कमांड सेट कर सकता है।
 

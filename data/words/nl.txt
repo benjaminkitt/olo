@@ -19914,6 +19914,9 @@ De afbeelding kon niet worden bewaard.
 The picture couldn’t be saved to attach it ({}).
 De afbeelding kon niet worden bewaard om bij te voegen ({}).
 
+The pin no longer shows the files you attached. Nothing was sent.
+De pin toont de bestanden die u hebt bijgevoegd niet meer. Er is niets verzonden.
+
 The pin stays as it is, and {} can set a command again.
 De pin blijft zoals hij is, en {} kan opnieuw een opdracht instellen.
 

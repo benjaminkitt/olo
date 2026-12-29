@@ -19813,6 +19813,9 @@ The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 添付するための画像を保存できませんでした（{}）。
 
+The pin no longer shows the files you attached. Nothing was sent.
+添付したファイルがピンに表示されなくなりました。何も送信されていません。
+
 The pin stays as it is, and {} can set a command again.
 ピンはそのまま残り、{}はもう一度コマンドを設定できます。
 

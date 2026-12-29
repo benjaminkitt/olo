@@ -158,7 +158,7 @@ pub struct PinsPane {
     /// in a pin drawn for its agent, which names them.
     pub(crate) me: Option<String>,
     /// Pins whose Update Now is on its way: their foot says so, until the daemon answers.
-    updating: HashSet<PinOf>,
+    updating: HashSet<(PinOf, i64)>,
     /// Stop Updating's alert, while it is open: its serial, the pin, its window; and, for
     /// the tests, what it says.
     stopping: Option<Stopping>,
@@ -280,9 +280,9 @@ pub struct PinsPane {
     pub(crate) attach_keyboard: Option<crate::attachments::PinSlot>,
     /// The host the pins are of (the app's key for it).
     host: String,
-    /// Why the attach blocks of the pin being drawn can't take files, where they can't (the
-    /// app's, as it draws each pin; none in a pin drawn for its agent).
-    attach_why: Option<String>,
+    /// Which agent would receive this pin's files, or why it can't take
+    /// files. An offscreen pin has no recipient.
+    pin_attach_target: Option<Result<String, String>>,
     /// What goes with a press on its way, by its serial, and by block: taken out of the block
     /// while it goes, as the bar's files are, and back on it where the press doesn't go.
     pressing: HashMap<u64, pin_attach::PressedFiles>,
@@ -332,6 +332,7 @@ struct Landing {
 pub(crate) struct Stopping {
     serial: u64,
     pin: PinOf,
+    set_at: i64,
     window: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
     #[cfg(test)]
     said: String,
@@ -793,7 +794,7 @@ impl PinsPane {
 
     /// Whether `pin`'s Update Now is on its way.
     fn is_updating(&self, pin: &PinInfo) -> bool {
-        self.updating.contains(&self.of(pin))
+        pin.source.as_ref().is_some_and(|s| self.updating.contains(&(self.of(pin), s.set_at)))
     }
 }
 
@@ -804,6 +805,7 @@ pub struct SourceAsked {
     from: std::sync::Weak<crate::transport::ArmadaConn>,
     project: u64,
     at: u64,
+    set_at: i64,
 }
 
 #[derive(Clone)]
@@ -1017,7 +1019,7 @@ impl ArmadaApp {
                 if !self.page_default() || self.pins_pane.sending_on(info).is_some() {
                     return;
                 }
-                let action = olo_armada_proto::pin_view::field_actions(info).remove(&id).flatten();
+                let action = self.pins_pane.field_action(info, &id);
                 if let Some(action) = action
                     && let Some(buttons) = self.pins_pane.buttons.get(&pin)
                     && let Some(press) = buttons.iter().find(|msg| matches!(msg, PinsMsg::Press { action: a, .. } if *a == action))
@@ -1090,7 +1092,7 @@ impl ArmadaApp {
                     }
                     // (What is attached to its blocks goes with it, checked again against the
                     // pin as it is shown now: what was held for another owner goes to nobody.)
-                    let Ok(held) = self.press_files(&of, cx) else { return };
+                    let Ok(held) = self.press_files(&of, &controls.attachments, cx) else { return };
                     let serial = self.pins_pane.local_press(&info, &action, None, button, None, empties);
                     let files = self.files_pressed(serial, held);
                     let told = cx.messenger();
@@ -1287,6 +1289,7 @@ impl ArmadaApp {
                 let folded = self.pins_pane.folded(shown);
                 let resolved = shown.resolved.is_some();
                 let paused = shown.source.as_ref().is_some_and(|s| s.paused_by.is_some());
+                let set_at = shown.source.as_ref().map(|s| s.set_at);
                 olo_kit::menu::context_menu(cx, self.pin_menu(&pin), at, move |command, wcx| {
                     let msg = match command {
                         "comment" => PinsMsg::ShowComments(Some(pin.clone()), true),
@@ -1303,9 +1306,11 @@ impl ArmadaApp {
                     };
                     let of = of.clone();
                     view.update(wcx, move |app, cx| {
-                        if app.pin_here(&of).is_some() {
-                            app.message(Msg::Pins(msg), cx);
+                        let Some(pin) = app.pin_here(&of) else { return };
+                        if matches!(msg, PinsMsg::Source(..) | PinsMsg::StopUpdating(_)) && pin.source.as_ref().map(|s| s.set_at) != set_at {
+                            return;
                         }
+                        app.message(Msg::Pins(msg), cx);
                     });
                 });
             }
@@ -1359,7 +1364,7 @@ impl ArmadaApp {
             PinsMsg::StopUpdating(pin) => self.stop_updating_alert(pin, cx),
             PinsMsg::StopAnswered(serial, stop) => {
                 let Some(open) = self.pins_pane.stopping.take_if(|open| open.serial == serial) else { return };
-                if stop && self.pin_here(&open.pin).is_some() {
+                if stop && self.pin_here(&open.pin).and_then(|p| p.source.as_ref()).is_some_and(|s| s.set_at == open.set_at) {
                     self.ask_source(open.pin.name, SourceAsk::Off, cx);
                 }
             }
@@ -1433,20 +1438,22 @@ impl ArmadaApp {
         if !self.pins_confirmed() {
             return;
         }
-        let Some(of) = self.pins.iter().find(|p| p.name == pin).map(|p| self.pins_pane.of(p)) else { return };
+        let Some(info) = self.pins.iter().find(|p| p.name == pin) else { return };
+        let Some(set_at) = info.source.as_ref().map(|s| s.set_at) else { return };
+        let of = self.pins_pane.of(info);
         let Some(conn) = self.conn.clone() else {
             self.say(olo_kit::words::tr("Not connected to olo-armadad.").to_owned(), true, cx);
             return;
         };
         if matches!(ask, SourceAsk::Run) {
-            if !self.pins_pane.updating.insert(of.clone()) {
+            if !self.pins_pane.updating.insert((of.clone(), set_at)) {
                 return;
             }
             cx.invalidate();
         }
         let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
-        let asked = SourceAsked { from: from.clone(), project: self.project_generation, at: self.pushed.ask() };
-        let request = Request::PinSource { tree_id: of.tree.clone(), name: pin, ask: ask.clone() };
+        let asked = SourceAsked { from: from.clone(), project: self.project_generation, at: self.pushed.ask(), set_at };
+        let request = Request::PinSource { tree_id: of.tree.clone(), name: pin, ask: ask.clone(), expected_created_at: Some(of.made), expected_set_at: Some(set_at) };
         cx.work(
             move || match conn.call_reply(request) {
                 Ok(reply) if reply.ok => Ok(match reply.data {
@@ -1469,10 +1476,14 @@ impl ArmadaApp {
     /// person has left the project it is of nothing shown, though they are back in it.
     fn source_answered(&mut self, pin: &PinOf, ask: &SourceAsk, asked: &SourceAsked, answer: Result<Vec<PinInfo>, Option<String>>, cx: &mut Cx<Self>) {
         if matches!(ask, SourceAsk::Run) {
-            self.pins_pane.updating.remove(pin);
+            self.pins_pane.updating.remove(&(pin.clone(), asked.set_at));
         }
         cx.invalidate();
         if asked.project != self.project_generation || !self.still_connected_by(&asked.from) {
+            return;
+        }
+        let Some(current) = self.pin_here(pin) else { return };
+        if current.source.as_ref().map(|s| s.set_at) != Some(asked.set_at) && !(matches!(ask, SourceAsk::Off) && current.source.is_none() && answer.is_ok()) {
             return;
         }
         if let Ok(pins) = &answer
@@ -1491,6 +1502,10 @@ impl ArmadaApp {
             Err(None) => return,
         };
         let Some(info) = pins.iter().find(|p| self.pins_pane.is_of(pin, p)) else { return };
+        let expected = (!matches!(ask, SourceAsk::Off)).then_some(asked.set_at);
+        if info.source.as_ref().map(|s| s.set_at) != expected {
+            return;
+        }
         let title = clean(&info.title, MOST_LABEL);
         let (said, failed) = match ask {
             SourceAsk::Run => match info.source_state.as_ref().filter(|s| s.failing_since.is_some()).and_then(|s| s.failed.clone()) {
@@ -1511,7 +1526,7 @@ impl ArmadaApp {
         static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let Some(info) = self.pins.iter().find(|p| p.name == pin) else { return };
         let Some(source) = info.source.as_ref() else { return };
-        let (of, said) = (self.pins_pane.of(info), stop_updating_said(&clean(&info.title, MOST_LABEL), source));
+        let (of, set_at, said) = (self.pins_pane.of(info), source.set_at, stop_updating_said(&clean(&info.title, MOST_LABEL), source));
         self.stop_updating_left(cx);
         let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let to = cx.messenger();
@@ -1522,6 +1537,7 @@ impl ArmadaApp {
         self.pins_pane.stopping = Some(Stopping {
             serial,
             pin: of,
+            set_at,
             window,
             #[cfg(test)]
             said,
@@ -1574,6 +1590,9 @@ impl ArmadaApp {
         self.pins_pane.unsure = !came;
         self.pins_pane.buttons.clear();
         let was = std::mem::replace(&mut self.pins, pins);
+        if came && self.pins_pane.stopping.as_ref().is_some_and(|open| self.pin_here(&open.pin).and_then(|p| p.source.as_ref()).is_none_or(|s| s.set_at != open.set_at)) {
+            self.stop_updating_left(cx);
+        }
         let pins = &self.pins;
         let (then, now) = (folds::by_name(&was), folds::by_name(pins));
         self.pins_pane.changes.retain(|name, _| now.contains_key(name.as_str()));
@@ -2119,7 +2138,7 @@ impl ArmadaApp {
         self.pin_files_known();
         self.pins_pane.conn = self.conn.clone();
         self.pins_pane.owners = self.agents.iter().filter(|a| a.handle == pin.owner).map(|a| (a.handle.clone(), (a.cli, a.state.is_live()))).collect();
-        self.pins_pane.attach_why = self.attach_why(pin);
+        self.pins_pane.pin_attach_target = Some(self.pin_attach_target(pin).map(str::to_owned));
         self.pins_pane.pictures.begin_drawing();
         let boxed = self.pins_pane.pin_box(cx, pin, box_w, false, false);
         self.pins_pane.make_pictures(cx);
@@ -4818,7 +4837,7 @@ mod tests {
         ask(&window, move |_, cx| cx.headless_click(at));
         let ended = loop {
             match asked.recv_timeout(WAIT).expect("Got It told the host") {
-                Request::PinAttention { tree_id, name, why } => break (tree_id, name, why),
+                Request::PinAttention { tree_id, name, why, .. } => break (tree_id, name, why),
                 _ => continue,
             }
         };
@@ -5763,37 +5782,19 @@ mod tests {
     /// A host at `sock` that answers a pin's source asked of with `answer` (the project's
     /// pins as they are then), once `go` says so, and every other request well; each told
     /// to `asked`.
-    fn source_host(sock: &std::path::Path, answer: Vec<PinInfo>) -> (mpsc::Receiver<Request>, mpsc::Sender<()>) {
-        use std::io::{BufRead, Write};
-        let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+    fn source_host(sock: &std::path::Path, answer: Vec<PinInfo>) -> (HostFeed<Request>, mpsc::Sender<()>) {
         let (tx, asked) = mpsc::channel();
         let (go, gone) = mpsc::channel::<()>();
         let gone = Arc::new(std::sync::Mutex::new(gone));
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let (tx, gone, answer) = (tx.clone(), gone.clone(), answer.clone());
-                std::thread::spawn(move || {
-                    let mut out = stream.try_clone().unwrap();
-                    for line in std::io::BufReader::new(stream).lines() {
-                        let Ok(line) = line else { return };
-                        let Ok(env) = serde_json::from_str::<olo_armada_proto::RpcEnvelope>(&line) else { return };
-                        let reply = match &env.request {
-                            Request::PinSource { .. } => {
-                                let _ = tx.send(env.request.clone());
-                                let _ = gone.lock().unwrap().recv_timeout(WAIT);
-                                olo_armada_proto::RpcReply::ok(env.id, ResponseData::Pins(answer.clone()))
-                            }
-                            Request::InboxList { .. } => olo_armada_proto::RpcReply::ok(env.id, ResponseData::Inbox(Vec::new())),
-                            _ => olo_armada_proto::RpcReply::ok(env.id, ResponseData::Ok),
-                        };
-                        if out.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap()).as_bytes()).is_err() {
-                            return;
-                        }
-                    }
-                });
+        let (other, _) = pins_host_saying(sock, Vec::new(), 0, move |request| {
+            if !matches!(request, Request::PinSource { .. }) {
+                return None;
             }
+            let _ = tx.send(request.clone());
+            let _ = gone.lock().unwrap().recv_timeout(WAIT);
+            Some(Ok(ResponseData::Pins(answer.clone())))
         });
-        (asked, go)
+        (HostFeed { receiver: asked, _host: other._host }, go)
     }
 
     /// The next ask of a pin's source the host is told of, within `within`.
@@ -5924,6 +5925,42 @@ mod tests {
     /// Every update asked for is answered, and what the answer brought drawn.
     fn updates_answered(window: &WindowHandle<ArmadaApp>) {
         until_nodes(window, "the update's answer", |_| ask(window, |app, _| app.pins_pane.updating.is_empty()));
+    }
+
+    #[test]
+    fn a_replaced_source_keeps_its_update_and_ignores_the_previous_stop_alert() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-source-change");
+        let sock = dir.join("host.sock");
+        let (asked, go) = source_host(&sock, vec![updated_ci(17)]);
+        let conn = conn_to(&sock);
+        let window = olo_kit::open_window(WindowOptions::new("Armada", 1060.0, 760.0), move |cx| on_pins(vec![updated_ci(17)], Some(conn), cx));
+        let serial = ask(&window, |app, cx| {
+            app.pins_message(PinsMsg::StopUpdating("ci".into()), cx);
+            app.pins_pane.stopping.as_ref().unwrap().serial
+        });
+        update_now(&window, &asked);
+        let enabled = ask(&window, move |app, cx| {
+            let mut replacement = updated_ci(17);
+            let source = replacement.source.as_mut().unwrap();
+            source.command = vec!["other".into()];
+            source.set_at = 2;
+            app.message(Msg::Push(Box::new(ServerPush::PinsUpdated { tree_id: "t".into(), pins: vec![replacement], bands: Vec::new() })), cx);
+            app.pins_message(PinsMsg::StopAnswered(serial, true), cx);
+            app.pin_menu("ci").entries("armada").entries.iter().any(|e| e.label == olo_kit::tr!("Update Now") && e.enabled)
+        });
+        assert!(enabled, "the previous run disabled Update Now on the replacement");
+        go.send(()).unwrap();
+        updates_answered(&window);
+        assert!(!ask(&window, |app, _| app.toast.as_ref().is_some_and(|(s, _)| s.contains("CI"))), "the old reply reported the replacement as updated");
+        ask(&window, |app, cx| app.pins_message(PinsMsg::Source("ci".into(), SourceAsk::Run), cx));
+        let next = asked.recv_timeout(WAIT).expect("the new Update Now");
+        assert!(matches!(next, Request::PinSource { ask: SourceAsk::Run, .. }), "the old alert stopped the new command");
+        let request = serde_json::to_value(next).unwrap();
+        assert_eq!(request["params"]["expected_created_at"], 17);
+        assert_eq!(request["params"]["expected_set_at"], 2);
+        go.send(()).unwrap();
+        window.close();
     }
 
     /// An update's answer holds the project's pins as they were when it was given. Where the
@@ -6172,7 +6209,11 @@ mod tests {
             assert_eq!(ask(&board.window, |app, _| app.pins_pane.edit_number), 0);
             let nodes = until_nodes(&board.window, "the replacement pin’s question", |nodes| !named(nodes, "Button", "Got It").is_empty());
             click_node(&board.window, named(&nodes, "Button", "Got It")[0]);
-            assert!(matches!(board.next().0, Request::PinAttention { why: None, .. }));
+            let sent = board.next().0;
+            assert!(matches!(sent, Request::PinAttention { why: None, .. }));
+            let params = &serde_json::to_value(sent).unwrap()["params"];
+            assert_eq!(params["expected_ask_id"], "second");
+            assert_eq!(params["expected_created_at"], pin.created_at);
         }
 
         fn hold_got_it(replace_pin: bool) {
