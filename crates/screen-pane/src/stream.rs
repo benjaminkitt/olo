@@ -63,7 +63,7 @@ use std::{
 
 use olo_protocol::SyntheticEvent;
 use olo_rex_link::screen_wire::{
-    ClientMsg, ExportMeta, ExportMsg, HistoryRequest, MAX_DIM, MAX_EXPORT_PART_RANGES, MAX_EXPORT_PART_SPEC_LEN, MAX_HISTORY_ACTION_LINES, MAX_HISTORY_INDEX_FRAMES, MSG_CONTROL_STATE,
+    ArchiveTarget, ClientMsg, ExportMeta, ExportMsg, HistoryRequest, MAX_DIM, MAX_EXPORT_PART_RANGES, MAX_EXPORT_PART_SPEC_LEN, MAX_HISTORY_ACTION_LINES, MAX_HISTORY_INDEX_FRAMES, MSG_CONTROL_STATE,
     MSG_EXPORT_CHUNK, MSG_EXPORT_DONE, MSG_EXPORT_ERROR, MSG_EXPORT_META, MSG_EXPORT_PROGRESS, MSG_FRAME, MSG_HISTORY_ACTIONS, MSG_HISTORY_ERROR, MSG_HISTORY_FRAME, MSG_HISTORY_FRAME_ERROR,
     MSG_HISTORY_INDEX, MSG_HISTORY_MISS, MSG_HISTORY_SNAPSHOT_DONE, MSG_SCREEN_GONE, MSG_STATUS, MSG_WARNING, max_export_payload_for, max_history_payload_for, max_server_payload_for,
     write_client_msg, write_history_request,
@@ -648,6 +648,8 @@ pub struct HostCapabilities {
     /// `"delete-expected"`: atomic locked `screen delete NAME --expected-started <u64>
     /// --expected-last-used <u64>` under `NAME.lifecycle.lock` (Agy-review R1 #11).
     pub delete_expected: bool,
+    /// The host compares the stopped folder and last activity before Archive.
+    pub archive_expected: bool,
     /// `"history-purge"`: clear and delete erase retained screen pictures.
     pub history_purge: bool,
     /// `"control-lock"`: the host's agents honour a person's Take Control (an older
@@ -691,6 +693,7 @@ impl HostCapabilities {
             stop_expected_started: has(&["stop-expected-started", "stop_expected_started"]),
             stop_expected: has(&["stop-expected", "stop_expected"]),
             clear_expected: has(&["clear-expected", "clear_expected"]),
+            archive_expected: has(&["archive-expected"]),
             delete_expected: has(&["delete-expected", "delete_expected"]),
             history_purge: has(&["history-purge"]),
             control_lock: has(&["control-lock", "control_lock"]),
@@ -726,6 +729,7 @@ impl HostCapabilities {
             stop_expected: caps.stop_expected,
             clear_expected: caps.clear_expected,
             delete_expected: caps.delete_expected,
+            archive_expected: false,
             history_purge: caps.history_purge,
             control_lock: caps.can_control,
             screens_state: false,
@@ -1086,6 +1090,17 @@ impl StreamScreenSource {
             *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         *self.info.lock().unwrap_or_else(|e| e.into_inner()) = info;
+    }
+
+    /// The listed directory belongs to this particular Archive request.
+    pub fn archive_listed(&self, on: bool, expected: ArchiveTarget) -> Result<(), String> {
+        let caps = self.capabilities_for(|c| c.archive_expected);
+        if caps.proto < 1 || !caps.archive_expected {
+            return Err("Update Olo on the host to archive or unarchive a screen from here.".into());
+        }
+        self.run_checked(&expected.command(&self.id.name, on))?;
+        self.info.lock().unwrap_or_else(|e| e.into_inner()).state = if on { ScreenState::Archived } else { ScreenState::Stopped };
+        Ok(())
     }
 
     fn run_checked(&self, args: &[String]) -> Result<CommandOutput, String> {
@@ -3765,11 +3780,11 @@ impl ScreenSource for StreamScreenSource {
         Ok(())
     }
 
-    fn archive(&self, on: bool) -> Result<(), String> {
-        let sub = if on { "archive" } else { "unarchive" };
-        self.run_checked(&[sub.to_owned(), self.id.name.clone()])?;
-        self.info.lock().unwrap_or_else(|e| e.into_inner()).state = if on { ScreenState::Archived } else { ScreenState::Stopped };
-        Ok(())
+    fn archive(&self, _on: bool) -> Result<(), String> {
+        if self.info().state == ScreenState::Running {
+            return Err("The screen is still running. Stop it before archiving.".into());
+        }
+        Err("Choose the saved screen again in Agent Screens to verify it before archiving.".into())
     }
 
     fn delete(&self) -> Result<(), String> {
@@ -4943,7 +4958,8 @@ mod tests {
 
         let mut info = remote_info("qa");
         info.state = ScreenState::Stopped;
-        let caps = HostCapabilities::parse_protocol_json(AFTER_SET_UP).unwrap();
+        let mut caps = HostCapabilities::parse_protocol_json(AFTER_SET_UP).unwrap();
+        caps.archive_expected = true;
         let src = StreamScreenSource::with_host_cache(info, opener.clone(), Arc::new(HostProtocolCache::fixed(caps)));
 
         // Refused start surfaces the helper's exact words.
@@ -4965,9 +4981,13 @@ mod tests {
         src.rename(None).unwrap();
         assert_eq!(src.info().title, None);
         src.clear_history().unwrap();
-        src.archive(true).unwrap();
+        assert!(src.archive(true).is_err(), "a name alone cannot identify a saved screen");
+        let directory = olo_rex_link::screen_wire::ArchiveDirectory { device: 7, inode: 93, changed: 11, changed_ns: 2 };
+        let first = ArchiveTarget { directory, last_used: None };
+        src.archive_listed(true, first).unwrap();
         assert_eq!(src.info().state, ScreenState::Archived);
-        src.archive(false).unwrap();
+        let archived = ArchiveTarget { directory: olo_rex_link::screen_wire::ArchiveDirectory { changed: 12, ..directory }, ..first };
+        src.archive_listed(false, archived).unwrap();
         assert_eq!(src.info().state, ScreenState::Stopped);
         assert_eq!(src.delete().unwrap_err(), "screen qa is running: stop it first");
 
@@ -4975,6 +4995,8 @@ mod tests {
         assert!(matches!(src.info().capabilities.passwords, PasswordsMode::Unavailable(_)));
 
         let calls = opener.cmd_calls.lock().unwrap().clone();
+        let first_arg = serde_json::to_string(&first).unwrap();
+        let archived_arg = serde_json::to_string(&archived).unwrap();
         assert_eq!(
             calls,
             vec![
@@ -4984,8 +5006,8 @@ mod tests {
                 vec!["rename", "qa", "QA Box"],
                 vec!["rename", "qa"],
                 vec!["history", "qa", "--clear"],
-                vec!["archive", "qa"],
-                vec!["unarchive", "qa"],
+                vec!["archive", "--expected-archive", &first_arg, "qa"],
+                vec!["unarchive", "--expected-archive", &archived_arg, "qa"],
                 vec!["delete", "qa"],
             ]
         );

@@ -158,7 +158,11 @@ pub fn has(name: &str) -> bool {
 
 /// [`has`], under `root`.
 pub(crate) fn is_listed_in(root: &Path, name: &str) -> bool {
-    open_screen_dir_fd(root, name).is_ok_and(|dfd| is_regular_at(&dfd, "actions.jsonl") || is_regular_at(&dfd, "screen.json"))
+    open_screen_dir_fd(root, name).is_ok_and(|dfd| is_listed_directory(&dfd))
+}
+
+fn is_listed_directory(dfd: &OwnedFd) -> bool {
+    is_regular_at(dfd, "actions.jsonl") || is_regular_at(dfd, "screen.json")
 }
 
 /// Open the configured screens `root` as a directory fd (`O_DIRECTORY | O_CLOEXEC`).
@@ -442,7 +446,7 @@ pub(crate) fn set_archived_in(root: &Path, name: &str, on: bool) -> Result<(), S
 pub(crate) fn set_archived_at(dfd: &OwnedFd, name: &str, on: bool) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("couldn't {} {name}: {e}", if on { "archive" } else { "unarchive" });
     if on {
-        let _ = openat_regular(dfd, "archived", libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644).map_err(failed)?;
+        let _ = openat_regular(dfd, "archived", libc::O_WRONLY | libc::O_CREAT, 0o644).map_err(failed)?;
         Ok(())
     } else {
         let cname = CString::new("archived").unwrap();
@@ -485,35 +489,28 @@ pub(crate) fn title_in(root: &Path, name: &str) -> Option<String> {
 /// Give screen `name` the name `title` to show by (None or blank: its
 /// own again).
 pub fn set_title(name: &str, title: Option<&str>) -> Result<(), String> {
-    set_title_in(&root_dir(), name, title)
+    set_title_in(&root_dir(), &crate::screens::dir(), name, title)
 }
 
-pub(crate) fn set_title_in(root: &Path, name: &str, title: Option<&str>) -> Result<(), String> {
+pub(crate) fn set_title_in(root: &Path, runtime: &Path, name: &str, title: Option<&str>) -> Result<(), String> {
+    // Keep Delete out between checking the listing and publishing the title.
+    // A running screen can still be waiting for its first saved file.
+    let _life = crate::screens::try_lock_lifecycle_in(runtime, name)?;
+    let listed = checked_history_dir(root, name)?;
+    if !listed.as_ref().is_some_and(is_listed_directory) {
+        crate::screens::get_in(runtime, name)?;
+    }
     let failed = |e: std::io::Error| format!("couldn't rename {name}: {e}");
     match title.map(str::trim).filter(|t| !t.is_empty()) {
         Some(t) => {
-            let dfd = ensure_screen_dir_fd(root, name)?;
-            let tmp_name = format!(".title.{}.tmp", std::process::id());
-            let mut f = openat_regular(&dfd, &tmp_name, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644).map_err(failed)?;
-            f.write_all(t.as_bytes()).and_then(|()| f.flush()).map_err(failed)?;
-            drop(f);
-            let ctmp = CString::new(tmp_name).unwrap();
-            let cdst = CString::new("title").unwrap();
-            // SAFETY: both descriptors are our verified `dfd`.
-            if unsafe { libc::renameat(dfd.as_raw_fd(), ctmp.as_ptr(), dfd.as_raw_fd(), cdst.as_ptr()) } != 0 {
-                let e = std::io::Error::last_os_error();
-                unsafe {
-                    libc::unlinkat(dfd.as_raw_fd(), ctmp.as_ptr(), 0);
-                }
-                return Err(failed(e));
-            }
-            Ok(())
+            let directory = match listed {
+                Some(dir) => dir,
+                None => ensure_screen_dir_fd(root, name)?,
+            };
+            replace_text_at(&directory, ".title", c"title", t).map_err(failed)
         }
         None => {
-            let Ok(dfd) = open_screen_dir_fd(root, name) else {
-                let _ = screen_dir_in(root, name)?;
-                return Ok(());
-            };
+            let Some(dfd) = listed else { return Ok(()) };
             let cname = CString::new("title").unwrap();
             if unsafe { libc::unlinkat(dfd.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
                 let e = std::io::Error::last_os_error();
@@ -649,12 +646,16 @@ fn read_actions_for_retention(dfd: &OwnedFd) -> io::Result<Vec<Action>> {
 
 /// Replace the log with complete records while holding its stable action lock.
 fn replace_actions<'a>(dfd: &OwnedFd, prefix: &str, actions: impl IntoIterator<Item = &'a Action>) -> io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut text = String::new();
     for action in actions {
         text.push_str(&retained_action_line(action).map_err(io::Error::other)?);
         text.push('\n');
     }
+    replace_text_at(dfd, prefix, c"actions.jsonl", &text)
+}
+
+fn replace_text_at(dfd: &OwnedFd, prefix: &str, destination: &std::ffi::CStr, text: &str) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let (tmp_name, mut file) = loop {
         let name = format!("{prefix}.{}{:020}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         match openat_regular(dfd, &name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o644) {
@@ -667,7 +668,7 @@ fn replace_actions<'a>(dfd: &OwnedFd, prefix: &str, actions: impl IntoIterator<I
     drop(file);
     let result = written.and_then(|()| {
         // SAFETY: both filenames are valid and the verified directory fd is held.
-        if unsafe { libc::renameat(dfd.as_raw_fd(), tmp_name.as_ptr(), dfd.as_raw_fd(), c"actions.jsonl".as_ptr()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+        if unsafe { libc::renameat(dfd.as_raw_fd(), tmp_name.as_ptr(), dfd.as_raw_fd(), destination.as_ptr()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
     });
     if result.is_err() {
         // SAFETY: unlink only the temporary filename created above.
@@ -1260,6 +1261,26 @@ mod tests {
     }
 
     #[test]
+    fn archive_preserves_a_linked_file_and_rejects_a_symlink_marker() {
+        let folder = crate::test_dir::new("history-archive-links-");
+        let root = folder.path();
+        let saved = root.join("retained");
+        std::fs::write(&saved, "keep").unwrap();
+        let marker = root.join("qa/archived");
+        std::fs::create_dir(root.join("qa")).unwrap();
+        std::fs::write(root.join("qa/screen.json"), "{}").unwrap();
+        std::fs::hard_link(&saved, &marker).unwrap();
+        set_archived_in(root, "qa", true).unwrap();
+        assert!(archived_in(root, "qa"));
+        set_archived_in(root, "qa", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "keep");
+
+        std::os::unix::fs::symlink(&saved, &marker).unwrap();
+        assert!(set_archived_in(root, "qa", true).is_err());
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "keep");
+    }
+
+    #[test]
     fn history_fix1_append_refuses_a_hard_linked_action_log() {
         let folder = crate::test_dir::new("history-action-alias-");
         let root = folder.path();
@@ -1656,7 +1677,7 @@ mod tests {
 
         for bad in ["../escape", "a/b", "", ".", ".."] {
             assert!(screen_dir_in(&root, bad).is_err(), "screen_dir_in must reject {bad:?}");
-            assert!(set_title_in(&root, bad, Some("oops")).is_err(), "set_title_in must reject {bad:?}");
+            assert!(set_title_in(&root, &root.join("runtime"), bad, Some("oops")).is_err(), "set_title_in must reject {bad:?}");
             assert!(set_archived_in(&root, bad, true).is_err(), "set_archived_in must reject {bad:?}");
             assert!(clear_in(&root, bad).is_err(), "clear_in must reject {bad:?}");
             assert!(trash_in(&root, bad).is_err(), "trash_in must reject {bad:?}");
@@ -1695,7 +1716,7 @@ mod tests {
         assert!(names_in(&root).contains(&"victim".to_owned()));
         assert!(read_in(&root, "alias").is_empty(), "read_in must refuse symlink screen dir");
         assert!(clear_in(&root, "alias").is_err(), "clear_in must refuse symlink screen dir");
-        assert!(set_title_in(&root, "alias", Some("Hijacked")).is_err(), "set_title_in must refuse symlink screen dir");
+        assert!(set_title_in(&root, &root.join("runtime"), "alias", Some("Hijacked")).is_err(), "set_title_in must refuse symlink screen dir");
         assert!(set_archived_in(&root, "alias", true).is_err(), "set_archived_in must refuse symlink screen dir");
 
         // Victim's actions and recordings MUST remain completely intact!

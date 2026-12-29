@@ -1131,6 +1131,7 @@ fn scan_screens(
                 sound: s.sound,
                 pid: Some(s.pid),
                 started: s.started,
+                archive_directory: None,
                 last_used,
                 actions,
                 controlled,
@@ -1150,6 +1151,7 @@ fn scan_screens(
                 sound: kept.sound,
                 pid: None,
                 started: None,
+                archive_directory: dir_fd.as_ref().and_then(|fd| crate::screens::archive_directory(fd).ok()),
                 last_used,
                 actions,
                 controlled: false,
@@ -1166,6 +1168,7 @@ fn scan_screens(
 /// Compare two [`HostScreen`] snapshots ignoring activity fields (`last_used`, `actions`).
 fn same_except_activity(a: &HostScreen, b: &HostScreen) -> bool {
     a.name == b.name
+        && a.archive_directory == b.archive_directory
         && a.title == b.title
         && a.state == b.state
         && a.width == b.width
@@ -1734,6 +1737,25 @@ mod tests {
         std::fs::write(state.join("qa/owner.json"), serde_json::to_vec(&current).unwrap()).unwrap();
         assert_eq!(scan().owner, Some(current.pane()));
         assert_eq!(std::fs::read(&legacy_owner).unwrap(), old_bytes);
+    }
+
+    #[test]
+    fn follow_distinguishes_replaced_screens_with_empty_histories() {
+        let (_fixture, root) = crate::scratch::new("archive");
+        let runtime = root.join("olo-screens");
+        let state = root.join("state");
+        let list = || {
+            std::fs::create_dir_all(state.join("qa")).unwrap();
+            std::fs::write(state.join("qa/screen.json"), b"{}").unwrap();
+            let screen = scan_screens(std::slice::from_ref(&runtime), &state, &mut HashMap::new(), &mut HashMap::new(), &mut VecDeque::new(), INITIAL_SCAN_BUDGET_BYTES).0.remove("qa").unwrap();
+            serde_json::to_value(screen).unwrap()
+        };
+        let first = list();
+        std::fs::rename(state.join("qa"), root.join("old")).unwrap();
+        let second = list();
+        assert_ne!(first["archive_directory"], second["archive_directory"]);
+        assert_eq!(first["actions"], 0);
+        assert_eq!(second["actions"], 0);
     }
 
     #[test]

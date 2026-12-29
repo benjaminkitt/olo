@@ -357,7 +357,10 @@ fn cli(args: &[String]) -> Option<Result<(), String>> {
     let answer = ANSWER.with(|a| a.borrow_mut().take());
     // Stop records its successful action and removes its runtime owner under
     // the actual Stop lock. Delete also cleans up there.
-    if command == "stop" && result.is_ok() || (!is_mutating && !is_history) {
+    // A failed take --new saves the transfer before stopping the new
+    // screen. Once stopped, that name can belong to another launch.
+    let failed_take = command == "take" && is_start && result.is_err();
+    if command == "stop" && result.is_ok() || failed_take || (!is_mutating && !is_history) {
         return Some(finish_reply(answer, result));
     }
     // The screen: as named, or the one `start` / `take --new` chose.
@@ -1417,14 +1420,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         })(),
         "list" => list_screens_cli(rest),
-        "rename" => name().and_then(|n| {
-            // (A title is a screen's: for a name that names none it made a folder to keep the title in,
-            // and said it had renamed something: Opus's review, 2026-11-29.)
-            if !history::has(&n) {
-                screens::get(&n)?;
-            }
-            history::set_title(&n, rest.get(1).map(String::as_str))
-        }),
+        "rename" => name().and_then(|n| history::set_title(&n, rest.get(1).map(String::as_str))),
         "stop" => (|| {
             let n = name()?;
             let (_, expected_started, expected_last_used) = screens::parse_expected_flags_strict(&rest[1..], false)?;
@@ -1470,9 +1466,25 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 answered(take_result_json(&s, &outcome));
                 if outcome.went.is_empty() { Err(stayed_why(&outcome)) } else { Ok(()) }
             });
-            drop(lifecycle);
-            if new && let Err(problem) = &moved && let Err(why) = screens::stop_if_launch_expected(&s.name, s.launch_identity(), None) {
-                return Err(format!("{problem}. Couldn't stop screen {}: {why}", s.name));
+            if new && let Err(problem) = &moved {
+                // Keep the verified launch locked until its failed transfer
+                // is saved. Only the requested window IDs belong in history.
+                let mut args = vec!["--new".to_owned()];
+                for id in ids {
+                    args.extend(["--window".to_owned(), id.to_string()]);
+                }
+                history::record(&s.name, &history::Action {
+                    at,
+                    ms: history::now_ms().saturating_sub(at),
+                    kind: "take".into(),
+                    args,
+                    error: Some("nothing moved".into()),
+                    ..Default::default()
+                });
+                drop(lifecycle);
+                if let Err(why) = screens::stop_if_launch_expected(&s.name, s.launch_identity(), None) {
+                    return Err(format!("{problem}. Couldn't stop screen {}: {why}", s.name));
+                }
             }
             moved
         })(),
@@ -3969,7 +3981,14 @@ mod tests {
     #[test]
     fn a_command_for_no_screen_leaves_no_history() {
         let histories = own_folders().join("state/screens");
-        for refused in [&["stop", "never-was", "--expected-started=0"][..], &["stop", "never-was", "--expected-last-used"], &["click", "never-was", "5", "5"], &["stop", "never-was"]] {
+        for refused in [
+            &["stop", "never-was", "--expected-started=0"][..],
+            &["stop", "never-was", "--expected-last-used"],
+            &["click", "never-was", "5", "5"],
+            &["stop", "never-was"],
+            &["archive", "never-was"],
+            &["unarchive", "never-was"],
+        ] {
             assert!(cli(&args(refused)).is_some_and(|r| r.is_err()), "{refused:?}");
         }
         assert!(cli(&args(&["rename", "never-was", "Draft"])).is_some_and(|r| r.is_err()), "a name that names no screen, renamed");
@@ -4065,6 +4084,7 @@ mod tests {
             started: None,
             launch_token: None,
             local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -4117,6 +4137,7 @@ mod tests {
             started: None,
             launch_token: None,
             local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: None,
             controlled: false,
@@ -5140,6 +5161,37 @@ mod tests {
             }
             assert!(cli(&args(&["take", "--new", "--window", window])).unwrap().is_err());
             assert_eq!(screens::dir().join(format!("{name}.json")).exists(), replaced, "{name}");
+            if replaced {
+                assert!(history::read(name).is_empty(), "a new launch inherited the refused transfer");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_take_records_only_window_ids_before_stopping_the_new_screen() {
+        if private_cli_test_with("tests::a_failed_take_records_only_window_ids_before_stopping_the_new_screen", |cmd, path| {
+            cmd.env("WAYLAND_DISPLAY", "fixture-person").env("OLO_SOCKET", path.join("person.sock")).env_remove("OLO_HOME");
+        }) {
+            return;
+        }
+        let _person = CliFixtureServer::new(std::env::current_dir().unwrap().join("person.sock"), |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            json!({"type":"windows","windows":[{"id":1,"app_id":"private-app","title":"Private title","surface":1,"workspace":0,"minimized":false,"focused":false,"kept":false}]})
+        });
+        // A missing window fails before the move has a JSON answer. A
+        // refused move has an answer that can include data from the app.
+        for (name, window) in [("missing", "2"), ("refused", "1")] {
+            let _child = live_cli_fixture(name);
+            let _recorder = screens::take_recorder_lock(name).unwrap();
+            TAKE_LAUNCH.with(|slot| slot.replace(Some(screens::get(name).unwrap())));
+            assert!(cli(&args(&["take", "--new", "--window", window, "--unused", "private-argument"])).unwrap().is_err());
+            let actions = history::read(name);
+            let failed: Vec<_> = actions.iter().filter(|a| a.kind == "take").collect();
+            assert_eq!(failed.len(), 1, "{name}: {actions:?}");
+            assert_eq!(failed[0].args, ["--new", "--window", window]);
+            assert!(failed[0].result.is_none() && failed[0].error.is_some());
+            assert!(!serde_json::to_string(&failed[0]).unwrap().contains("private"));
+            assert_eq!(actions.first().unwrap().kind, "take");
         }
     }
 
@@ -5558,6 +5610,8 @@ mod tests {
         let settings = crate::test_dir::new("cli-stop-isolated-");
         if olo_kit::lint::own_program_with("tests::ownership_fix1_cli_stop_and_delete_complete_under_the_lifecycle", |cmd| {
             cmd.env_remove("OLO_SCREEN")
+                .env_remove("OLO_SCREENS_STATE")
+                .env_remove("OLO_SCREENS_STATE_FOR")
                 .env_remove("OLO_SOCKET")
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("DBUS_SESSION_BUS_ADDRESS")
@@ -5575,6 +5629,8 @@ mod tests {
         {
             return;
         }
+        // Check the CLI's normal history path before installing the in-process test folders.
+        assert_eq!(history::root(), PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap()).join("olo/screens"));
         let root = own_folders();
         let rt_dir = screens::dir();
         let state_root = history::root();

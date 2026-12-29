@@ -2000,6 +2000,7 @@ mod tests {
                 sound: false,
                 pid: None,
                 started: Some(1),
+                archive_directory: None,
                 last_used: None,
                 actions: None,
                 controlled: false,

@@ -85,14 +85,18 @@ pub fn chrome_home(name: &str) -> PathBuf {
 /// prefers the standard owned `/run/user/<uid>` if present and owned by this
 /// account, else private `0700` `/var/tmp/olo-runtime-<uid>` (never `/tmp`).
 pub(crate) fn fallback_runtime_dir() -> PathBuf {
+    private_runtime_dir().unwrap_or_else(|| fallback_runtime_under(Path::new("/")))
+}
+
+fn fallback_runtime_under(root: &Path) -> PathBuf {
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     // SAFETY: `geteuid()` has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    let std_run = PathBuf::from(format!("/run/user/{uid}"));
+    let std_run = root.join(format!("run/user/{uid}"));
     if std::fs::symlink_metadata(&std_run).is_ok_and(|m| m.file_type().is_dir() && m.uid() == uid && (m.mode() & 0o077) == 0) {
         return std_run;
     }
-    let fallback = PathBuf::from(format!("/var/tmp/olo-runtime-{uid}"));
+    let fallback = root.join(format!("var/tmp/olo-runtime-{uid}"));
     if std::fs::symlink_metadata(&fallback).is_err() {
         let mut b = std::fs::DirBuilder::new();
         b.mode(0o700);
@@ -101,9 +105,13 @@ pub(crate) fn fallback_runtime_dir() -> PathBuf {
     fallback
 }
 
+pub(crate) fn private_runtime_dir() -> Option<PathBuf> {
+    own_folders().map(|root| root.join("runtime"))
+}
+
 pub(crate) fn runtime_dir() -> PathBuf {
-    if let Some(root) = own_folders() {
-        return root.join("runtime");
+    if let Some(runtime) = private_runtime_dir() {
+        return runtime;
     }
     std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(fallback_runtime_dir)
 }
@@ -111,7 +119,7 @@ pub(crate) fn runtime_dir() -> PathBuf {
 /// The runtime folder as `olo_xdg` gives it (the proxies' sockets, the
 /// Rex screens' folder), or this process's own.
 pub(crate) fn xdg_runtime_dir() -> PathBuf {
-    own_folders().map_or_else(olo_xdg::runtime_dir, |root| root.join("runtime"))
+    private_runtime_dir().unwrap_or_else(olo_xdg::runtime_dir)
 }
 
 /// The state folder the screens' histories are under, or this process's own.
@@ -1016,21 +1024,23 @@ struct PinnedStray {
 
 /// Session discovery and the check for a legacy settings owner must see
 /// the same processes. The settings check needs directory errors too.
-#[cfg(not(test))]
 fn session_pids() -> std::io::Result<impl Iterator<Item = std::io::Result<i32>>> {
-    Ok(std::fs::read_dir("/proc")?.filter_map(|entry| match entry {
+    // CLI tests link the normal library. They also use a private
+    // registry and can only have started their own children.
+    let mut children = Vec::new();
+    let processes = if own_folders().is_some() {
+        let list = std::fs::read_to_string("/proc/thread-self/children")?;
+        for child in list.split_ascii_whitespace() {
+            children.push(child.parse::<i32>().map_err(std::io::Error::other));
+        }
+        None
+    } else {
+        Some(std::fs::read_dir("/proc")?)
+    };
+    Ok(children.into_iter().chain(processes.into_iter().flatten().filter_map(|entry| match entry {
         Ok(entry) => entry.file_name().to_string_lossy().parse().ok().map(Ok),
         Err(error) => Some(Err(error)),
-    }))
-}
-
-/// The fixture starts its own sessions. An unrelated session whose
-/// environment is unreadable can otherwise block every test launch.
-#[cfg(test)]
-fn session_pids() -> std::io::Result<impl Iterator<Item = std::io::Result<i32>>> {
-    let children = std::fs::read_to_string("/proc/thread-self/children")?;
-    let pids: Vec<i32> = children.split_ascii_whitespace().map(|pid| pid.parse().expect("child PID")).collect();
-    Ok(pids.into_iter().map(Ok))
+    })))
 }
 
 /// Look for sessions left behind before publishing a descriptor. Check
@@ -1047,8 +1057,7 @@ fn strays(rt_dir: &Path, name: &str) -> Result<Vec<StrayCandidate>, String> {
         let mut p = parent(pid);
         for _ in 0..64 {
             match p {
-                #[cfg(test)]
-                Some(q) if q == std::process::id() as i32 => return Ok(false),
+                Some(q) if q == std::process::id() as i32 && own_folders().is_some() => return Ok(false),
                 Some(q) if q > 1 => {
                     if settled_session_process(q, None).map_err(|_| unverifiable())?.is_some_and(|process| process.screen_name().is_some()) {
                         return Ok(true);
@@ -1354,7 +1363,9 @@ impl Screen {
     /// unless the screen has sound.
     pub fn env(&self) -> Vec<(String, String)> {
         // (The kit's, which moves to a screen use too.)
-        let mut env = olo_kit::moving::screen_env(&self.name, &self.wayland_display, &self.olo_socket, self.pid, self.sound);
+        let mut env = olo_kit::moving::screen_env_in(
+            &self.name, &self.wayland_display, &self.olo_socket, self.pid, &state_screens_dir(), (!self.sound).then(xdg_runtime_dir).as_deref(),
+        );
         env.extend(olo_kit::moving::bus_env(self.bus.as_deref(), self.a11y.as_deref()));
         env
     }
@@ -5326,15 +5337,12 @@ mod tests {
 
     #[test]
     fn a_session_under_another_runtime_folder_is_not_a_stray() {
-        // (A stray is judged among the screens listed here: one started
-        // under another folder is listed there.)
-        let here = Path::new("/run/user/1000");
-        assert!(listed_in(b"HOME=/home/me\0XDG_RUNTIME_DIR=/run/user/1000\0OLO_SCREEN=agent\0", here));
-        assert!(listed_in(b"XDG_RUNTIME_DIR=/run/user/1000/\0OLO_SCREEN=agent\0", here) || !here.exists());
-        assert!(!listed_in(b"HOME=/var/tmp/shots/home\0XDG_RUNTIME_DIR=/var/tmp/shots/run\0OLO_SCREEN=readme\0", here));
-        assert!(!listed_in(b"XDG_RUNTIME_DIR=/run/user/1000\0OLO_SCREEN=qa\0", Path::new("/var/tmp/shots/run")));
-        // No folder said: the one olo-screen itself falls back to.
-        assert!(listed_in(b"OLO_SCREEN=agent\0", &fallback_runtime_dir()));
+        let here = runtime_dir();
+        let other = crate::test_dir::new("other-runtime-");
+        let listed = [b"XDG_RUNTIME_DIR=".as_slice(), here.as_os_str().as_encoded_bytes(), b"/\0OLO_SCREEN=agent\0"].concat();
+        assert!(listed_in(&listed, &here));
+        assert!(!listed_in(&listed, other.path()));
+        assert!(listed_in(b"OLO_SCREEN=agent\0", &here));
     }
 
     /// When a process started, past a name with spaces and parentheses.
@@ -5436,6 +5444,12 @@ mod tests {
 
     #[test]
     fn chrome_has_a_profile_of_its_own() {
+        if crate::private_test_process_with(concat!(module_path!(), "::chrome_has_a_profile_of_its_own"), "chrome-env-", |cmd| {
+            let private = cmd.get_current_dir().unwrap().to_owned();
+            cmd.env("XDG_RUNTIME_DIR", private).env_remove("OLO_SCREENS_STATE");
+        }) {
+            return;
+        }
         let s = Screen {
             name: "work".into(),
             wayland_display: "wayland-9".into(),
@@ -5452,8 +5466,8 @@ mod tests {
         };
         let env: std::collections::HashMap<String, String> = s.env().into_iter().collect();
         let home = &env["CHROME_CONFIG_HOME"];
-        assert!(home.ends_with("/screens/work"), "{home}");
-        assert_ne!(Some(home.as_str()), std::env::var("CHROME_CONFIG_HOME").ok().as_deref());
+        assert_eq!(Path::new(home), chrome_home("work"));
+        assert_eq!(env["PULSE_SERVER"], format!("unix:{}", dir().join("no-sound").display()));
     }
 
     #[test]
@@ -5765,8 +5779,13 @@ mod tests {
         assert!(!valid_name("--clear"));
         assert!(!valid_name("_leading_underscore"));
         assert!(valid_name("agent-1_ok"));
-        let fb = fallback_runtime_dir();
-        assert!(!fb.starts_with("/tmp"), "fallback runtime dir must not live in /tmp: {}", fb.display());
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = crate::test_dir::new("runtime-fallback-");
+        let root = folder.path();
+        std::fs::create_dir_all(root.join("var/tmp")).unwrap();
+        let fb = fallback_runtime_under(root);
+        assert!(fb.starts_with(root.join("var/tmp")));
+        assert_eq!(std::fs::metadata(fb).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

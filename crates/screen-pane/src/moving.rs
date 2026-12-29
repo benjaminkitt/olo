@@ -397,7 +397,7 @@ fn move_listed_windows(from: &Place, all: &[WindowInfo], ids: &[u64], to: &Place
                 None => None,
             };
             let first = std::mem::replace(&mut first_probe, false);
-            let answer = moving::ask_until(pid, &MoveTo { surface, ..to.env.clone() }, deadline);
+            let answer = moving::ask_until_in(pid, &MoveTo { surface, ..to.env.clone() }, deadline, crate::screens::private_runtime_dir().as_deref());
             if answer.ok {
                 let now = answer.pid.unwrap_or(pid);
                 let how = if now == pid { "kit" } else { "copy" };
@@ -676,7 +676,7 @@ pub fn send_home(s: &Screen) {
         if Instant::now() >= deadline {
             break;
         }
-        let answer = moving::ask_until(*pid, home, deadline);
+        let answer = moving::ask_until_in(*pid, home, deadline, crate::screens::private_runtime_dir().as_deref());
         if !answer.ok {
             tracing::warn!("pid {pid} didn't go back to the person's display: {}", answer.error.unwrap_or_default());
         }
@@ -890,6 +890,37 @@ mod tests {
             bus: None,
             a11y: None,
         }
+    }
+
+    #[test]
+    fn a_move_uses_the_private_screen_registry_and_profile() {
+        if crate::private_test_process_with(concat!(module_path!(), "::a_move_uses_the_private_screen_registry_and_profile"), "mv-roots-", |cmd| {
+            let private = cmd.get_current_dir().unwrap().to_owned();
+            cmd.env("XDG_RUNTIME_DIR", private).env_remove("OLO_SCREENS_STATE");
+        }) {
+            return;
+        }
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").unwrap(), std::env::current_dir().unwrap().into_os_string());
+        crate::screens::keep_in_test_folders("screens".into());
+        crate::test_wait::guarded(|| {
+            let pid = std::process::id();
+            let (from, source) = list_windows(Path::new("."), "source", move || vec![window(1, pid, Some(41))]);
+            let (to, target) = list_windows(Path::new("."), "target", Vec::new);
+            let (sent, requests) = std::sync::mpsc::channel();
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let kit = serve(&path, move |line| {
+                let request: Value = serde_json::from_str(line).unwrap();
+                sent.send(serde_json::from_value::<MoveTo>(request["move"].clone()).unwrap()).unwrap();
+                format!("{}\n", json!({"ok": false, "error": "fixture refused"}))
+            });
+            move_windows(&from, &[1], &Place::screen(&fixture_screen(&to))).unwrap();
+            stop_server(&from.olo_socket, source);
+            stop_server(&to.olo_socket, target);
+            stop_server(&path, kit);
+            let env = requests.try_recv().expect("the app in the private registry never received its window").set;
+            assert!(env.contains(&("CHROME_CONFIG_HOME".into(), "screens/state/screens/test".into())));
+            assert!(env.contains(&("PULSE_SERVER".into(), "unix:screens/runtime/olo-screens/no-sound".into())));
+        });
     }
 
     #[test]

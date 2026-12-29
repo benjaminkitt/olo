@@ -3555,6 +3555,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
             sound: true,
             pid: Some(42),
             started: Some(500),
+            archive_directory: None,
             last_used: Some(900),
             actions: Some(3),
             controlled: false,

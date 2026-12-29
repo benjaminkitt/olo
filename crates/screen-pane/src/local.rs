@@ -1074,16 +1074,6 @@ fn frame_at_in(dir: &Path, player: &Mutex<OwnedPlayer>, seg_cache: &Mutex<Segmen
     Ok(p.at(at_ms).map(|(when, frame)| (when, frame.clone())))
 }
 
-fn rename_in(state_root: &Path, runtime_dir: &Path, name: &str, title: Option<&str>) -> Result<(), String> {
-    screens::require_valid_name(name)?;
-    let sdir = history::screen_dir_in(state_root, name)?;
-    let exists = runtime_dir.join(format!("{name}.json")).is_file() || sdir.is_dir();
-    if !exists {
-        return Err(format!("there's no screen {name:?}"));
-    }
-    history::set_title_in(state_root, name, title)
-}
-
 impl LocalScreenSource {
     pub(crate) fn set_controlled_in(&self, rt_dir: &Path, on: bool) -> Result<(), String> {
         if on {
@@ -1486,7 +1476,7 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn rename(&self, title: Option<&str>) -> Result<(), String> {
-        rename_in(&history::root_dir(), &screens::dir(), &self.id.name, title)?;
+        history::set_title(&self.id.name, title)?;
         let clean = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
         self.info.lock().unwrap_or_else(|e| e.into_inner()).title = clean;
         Ok(())
@@ -3114,15 +3104,28 @@ mod tests {
         std::fs::create_dir_all(&state_root).unwrap();
         std::fs::create_dir_all(&rt_dir).unwrap();
 
-        assert!(rename_in(&state_root, &rt_dir, "../astra-f24-escape", Some("oops")).is_err(), "path-shaped screen name must be rejected");
+        assert!(history::set_title_in(&state_root, &rt_dir, "../astra-f24-escape", Some("oops")).is_err(), "path-shaped screen name must be rejected");
         assert!(!dir.join("state/astra-f24-escape").exists(), "rejected path-shaped name must write nothing outside screens/");
 
-        assert!(rename_in(&state_root, &rt_dir, "unlisted-screen", Some("Ghost")).is_err(), "unlisted screen must be rejected");
+        assert!(history::set_title_in(&state_root, &rt_dir, "unlisted-screen", Some("Ghost")).is_err(), "unlisted screen must be rejected");
         assert!(!state_root.join("unlisted-screen").exists());
 
-        // Existing kept screen succeeds inside scratch only.
-        std::fs::create_dir_all(state_root.join("real-screen")).unwrap();
-        rename_in(&state_root, &rt_dir, "real-screen", Some("Renamed")).unwrap();
+        let directory = state_root.join("real-screen");
+        std::fs::create_dir_all(&directory).unwrap();
+        let unlisted = history::set_title_in(&state_root, &rt_dir, "real-screen", Some("Ghost"));
+        let phantom = directory.join("title").exists();
+        std::fs::write(directory.join("screen.json"), "{}").unwrap();
+        let lease = screens::try_lock_lifecycle_in(&rt_dir, "real-screen").unwrap();
+        let busy = history::set_title_in(&state_root, &rt_dir, "real-screen", Some("During Delete"));
+        drop(lease);
+
+        let other = dir.join("unrelated");
+        std::fs::write(&other, "keep").unwrap();
+        std::fs::hard_link(&other, directory.join(format!(".title.{}.tmp", std::process::id()))).unwrap();
+        history::set_title_in(&state_root, &rt_dir, "real-screen", Some("Renamed")).unwrap();
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "keep");
+        assert!(unlisted.is_err() && !phantom, "Rename created a title under an unlisted folder");
+        assert!(busy.is_err(), "Rename wrote through the lock held by Delete");
         let title_file = state_root.join("real-screen/title");
         assert!(title_file.starts_with(dir));
         assert_eq!(std::fs::read_to_string(&title_file).unwrap(), "Renamed");

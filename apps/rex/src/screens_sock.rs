@@ -1374,6 +1374,7 @@ fn load_single_desktop_screen(
         started,
         launch_token,
         local_history,
+        archive_directory: None,
         last_used,
         actions,
         controlled,
@@ -2022,25 +2023,44 @@ impl ScreensService {
         }
     }
 
-    /// Archive a stopped screen of the host a row was resolved on (or take
-    /// it out of the archive): `archive NAME` to that very connection of the
-    /// host (`host_instance_id`, `conn_id`), which refuses a screen that runs, as
-    /// Agent Screens' own Archive is refused. For Rex's Activity (Ben,
-    /// 2026-11-29: "i should be able to right click and archive agent
-    /// screens from within rex itself").
-    pub async fn archive_screen_for_host_instance(&self, host_key: &str, host_instance_id: u64, conn_id: Option<u64>, name: &str, archived: bool) -> Result<(), String> {
+    /// A menu opened before a reconnect belongs to the previous connection.
+    pub async fn archive_screen_for_host_instance(
+        &self,
+        host_key: &str,
+        host_instance_id: u64,
+        conn_id: Option<u64>,
+        name: &str,
+        archived: bool,
+        expected: Option<screen_wire::ArchiveTarget>,
+    ) -> Result<(), String> {
         rex_sock::validate_screen_name(name)?;
+        let ctx = self.resolve_connected_host_pinned(host_key, host_instance_id, conn_id)?;
+        let expected = expected.ok_or_else(|| format!("Update Olo on “{}” to archive or unarchive a screen from here.", ctx.label))?;
+        self.archive_listed(ctx, name, archived, expected).await
+    }
+
+    async fn archive_listed(&self, mut ctx: ConnectedHostCtx, name: &str, archived: bool, expected: screen_wire::ArchiveTarget) -> Result<(), String> {
         let deadline = Instant::now() + self.current_rpc_timeout();
-        // (The row's own connection, as Stop: a host that reconnected between the menu and the choice is
-        // another reading of its screens, and is not sent this. Astra's review, 2026-11-29.)
-        let mut ctx = self.resolve_connected_host_pinned(host_key, host_instance_id, conn_id)?;
         self.wait_fresh_snapshot(&mut ctx, deadline).await?;
-        let argv = vec![if archived { "archive" } else { "unarchive" }.to_owned(), name.to_owned()];
-        match self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await {
-            Ok(out) if out.ok() => Ok(()),
-            Ok(out) => Err(out.error_words(if archived { "archive failed" } else { "unarchive failed" })),
-            Err(message) => Err(truncate_utf8(&message, MAX_ERROR_LEN)),
+        let proto = self.ensure_protocol(&ctx.target, deadline).await?;
+        if proto.proto < 1 || !proto.capabilities.iter().any(|c| c == "archive-expected") {
+            return Err(format!("Update Olo on “{}” to archive or unarchive a screen from here.", ctx.label));
         }
+        // The host checks again under the lifecycle lock. A stale menu
+        // cannot switch to a newer row while the protocol probe is in flight.
+        {
+            let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let listed = state.hosts.get(&ctx.target.host_key)
+                .filter(|h| h.host_instance_id == ctx.target.host_instance_id && h.conn_id == ctx.target.conn_id && h.is_fresh_for_rpc())
+                .and_then(|h| h.screens.get(name));
+            let wanted = if archived { HostScreenState::Stopped } else { HostScreenState::Archived };
+            if !listed.is_some_and(|s| s.state == wanted && screen_wire::ArchiveTarget::observed(s.archive_directory, s.last_used, s.actions) == Some(expected)) {
+                return Err("The screen or its connection changed. Try again.".into());
+            }
+        }
+        let argv = expected.command(name, archived);
+        let out = self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await?;
+        if out.ok() { Ok(()) } else { Err(out.error_words(if archived { "archive failed" } else { "unarchive failed" })) }
     }
 
     /// Start a stopped remote screen by exact positional name (`start NAME --keep`),
@@ -3319,6 +3339,7 @@ impl ScreensService {
                         sound: rs.sound,
                         pid: rs.pid,
                         started: rs.started,
+                        archive_directory: rs.archive_directory,
                         last_used: rs.last_used,
                         actions: rs.actions,
                         controlled: false,
@@ -4642,8 +4663,19 @@ impl ScreensService {
                 let resp = self.handle_rename(&host, &name, title).await;
                 let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
             }
-            RexSockRequest::Archive { host, name, archived } => {
-                let resp = self.handle_archive(&host, &name, archived).await;
+            RexSockRequest::Archive { .. } => {
+                let resp = RexSockResponse::Error { message: "Update Olo on this computer to archive or unarchive a screen from here.".into() };
+                let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
+            }
+            RexSockRequest::ArchiveExpected { host, name, archived, expected } => {
+                let result = match self.resolve_connected_host(&host) {
+                    Ok(ctx) => self.archive_listed(ctx, &name, archived, expected).await,
+                    Err(message) => Err(message),
+                };
+                let resp = match result {
+                    Ok(()) => RexSockResponse::Ok,
+                    Err(message) => RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) },
+                };
                 let _ = write_response_async(&mut write_half, &resp, write_timeout).await;
             }
             RexSockRequest::Delete { host, name, expected_started, expected_last_used } => {
@@ -5128,24 +5160,6 @@ impl ScreensService {
         }
     }
 
-    async fn handle_archive(&self, host: &str, name: &str, archived: bool) -> RexSockResponse {
-        let deadline = Instant::now() + self.current_rpc_timeout();
-        let mut ctx = match self.resolve_connected_host(host) {
-            Ok(v) => v,
-            Err(message) => return RexSockResponse::Error { message },
-        };
-        if let Err(message) = self.wait_fresh_snapshot(&mut ctx, deadline).await {
-            return RexSockResponse::Error { message };
-        }
-        let verb = if archived { "archive" } else { "unarchive" };
-        let argv = vec![verb.to_owned(), name.to_owned()];
-        match self.run_one_shot(&ctx.target, &ctx.label, argv, deadline, ctx.host_cancel).await {
-            Ok(out) if out.ok() => RexSockResponse::Ok,
-            Ok(out) => RexSockResponse::Error { message: out.error_words(if archived { "archive failed" } else { "unarchive failed" }) },
-            Err(message) => RexSockResponse::Error { message: truncate_utf8(&message, MAX_ERROR_LEN) },
-        }
-    }
-
     async fn handle_delete(&self, host: &str, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> RexSockResponse {
         // Refuse ambiguous legacy requests lacking observed activity (use `Some(0)`
         // for observed empty) and always send the stopped-state guard (Finding 1).
@@ -5509,6 +5523,7 @@ fn parse_started_screen_json(stdout: &str) -> Result<HostScreen, String> {
         sound: v.get("sound").and_then(|b| b.as_bool()).unwrap_or(false),
         pid: v.get("pid").and_then(|n| n.as_i64()).and_then(|p| i32::try_from(p).ok()),
         started: v.get("started").and_then(|n| n.as_u64()),
+        archive_directory: None,
         last_used: v.get("last_used").and_then(|n| n.as_u64()),
         actions: v.get("actions").and_then(|n| n.as_u64()).map(|n| n as usize),
         controlled: v.get("controlled").and_then(|b| b.as_bool()).unwrap_or(false),
@@ -6611,6 +6626,7 @@ mod tests {
             sound: false,
             pid: (state == HostScreenState::Running).then_some(12345),
             started,
+            archive_directory: None,
             last_used,
             actions: Some(3),
             controlled: false,
@@ -6932,7 +6948,7 @@ mod tests {
                         } else {
                             Ok(CommandExecOutput {
                                 status: Some(0),
-                                stdout: r#"{"proto":1,"commands":["follow","stream","history-stream","export"],"capabilities":["control-ack","control-lock","stop-expected","stop-expected-started","delete-expected","clear-expected","history-purge"]}"#.into(),
+                                stdout: r#"{"proto":1,"commands":["follow","stream","history-stream","export"],"capabilities":["control-ack","control-lock","stop-expected","stop-expected-started","delete-expected","archive-expected","clear-expected","history-purge"]}"#.into(),
                                 stderr: String::new(),
                                 truncated: false,
                             })
@@ -6958,20 +6974,39 @@ mod tests {
         let (_co, _oh) =
             connect_and_seed(&svc, &opener, &sock, "old-box", id_old, sample_status(Some("2026.11.20"), true, None), vec![sample_host_screen("qa", HostScreenState::Running, Some(500), Some(1000))])
                 .await;
-        let (_cn, _nh) =
-            connect_and_seed(&svc, &opener, &sock, "new-box", id_new, sample_status(Some("2026.11.27"), true, None), vec![sample_host_screen("qa", HostScreenState::Stopped, None, Some(2000))]).await;
+        let directory = screen_wire::ArchiveDirectory { device: 7, inode: 808, changed: 102, changed_ns: 60 };
+        let expected = screen_wire::ArchiveTarget { directory, last_used: Some(2000) };
+        let mut qa = sample_host_screen("qa", HostScreenState::Stopped, None, expected.last_used);
+        qa.archive_directory = Some(directory);
+        let (conn, _nh) = connect_and_seed(&svc, &opener, &sock, "new-box", id_new, sample_status(Some("2026.11.27"), true, None), vec![qa]).await;
         let _ = rpc_once(&sock, &RexSockRequest::Protocol { host: "old-box".into() }).await;
         let _ = rpc_once(&sock, &RexSockRequest::Protocol { host: "new-box".into() }).await;
 
         // 1. Uncapable helper: MUST refuse Stop, ClearHistory, and Delete with plain words and ZERO host dispatches!
         let before = opener.recorded_commands().len();
+        let archive = rpc_once(&sock, &RexSockRequest::Archive { host: "new-box".into(), name: "qa".into(), archived: true }).await;
+        assert!(matches!(archive, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "an older client requested Archive by name alone: {archive:?}");
         let r_stop = rpc_once(&sock, &RexSockRequest::Stop { host: "old-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(1000) }).await;
         assert!(matches!(r_stop, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "got: {r_stop:?}");
         let r_clear = rpc_once(&sock, &RexSockRequest::ClearHistory { host: "old-box".into(), name: "qa".into(), expected_started: Some(0), expected_last_used: Some(0) }).await;
         assert!(matches!(r_clear, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "got: {r_clear:?}");
         let r_del = rpc_once(&sock, &RexSockRequest::Delete { host: "old-box".into(), name: "qa".into(), expected_started: Some(0), expected_last_used: Some(1000) }).await;
         assert!(matches!(r_del, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "got: {r_del:?}");
+        let request = |host: &str, expected| RexSockRequest::ArchiveExpected { host: host.into(), name: "qa".into(), archived: true, expected };
+        let legacy = rpc_once(&sock, &request("old-box", expected)).await;
+        assert!(matches!(legacy, RexSockResponse::Error { ref message } if message.contains("Update Olo")), "{legacy:?}");
+        let replaced = screen_wire::ArchiveTarget { directory: screen_wire::ArchiveDirectory { inode: 807, ..directory }, ..expected };
+        assert!(matches!(rpc_once(&sock, &request("new-box", replaced)).await, RexSockResponse::Error { .. }));
+        assert!(svc.archive_screen_for_host_instance("new-box", id_new, Some(conn + 1), "qa", true, Some(expected)).await.is_err());
         assert_eq!(opener.recorded_commands().len(), before, "refused commands must never invoke host helper");
+        assert_eq!(rpc_once(&sock, &request("new-box", expected)).await, RexSockResponse::Ok);
+        svc.archive_screen_for_host_instance("new-box", id_new, Some(conn), "qa", true, Some(expected)).await.unwrap();
+        let sent = opener.recorded_commands();
+        assert_eq!(sent.len(), before + 2);
+        for (host, connection, argv) in &sent[before..] {
+            assert_eq!((host.as_str(), *connection), ("new-box", conn));
+            assert_eq!(argv, &["archive", "--expected-archive", &serde_json::to_string(&expected).unwrap(), "qa"]);
+        }
 
         // 2. Capable helper: passes BOTH `--expected-started` and `--expected-last-used` straight through (including `0`)!
         assert_eq!(rpc_once(&sock, &RexSockRequest::Stop { host: "new-box".into(), name: "qa".into(), expected_started: Some(500), expected_last_used: Some(2000) }).await, RexSockResponse::Ok);
@@ -9663,6 +9698,7 @@ mod tests {
             started: (state == HostScreenState::Running).then_some(500),
             launch_token: None,
             local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: Some(0),
             controlled: false,

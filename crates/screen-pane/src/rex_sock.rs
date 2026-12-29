@@ -38,7 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use olo_rex_link::screen_wire::{HostScreen, HostScreenState, HostScreenStatus, OwnerPane};
+pub use olo_rex_link::screen_wire::{ArchiveDirectory, ArchiveTarget, HostScreen, HostScreenState, HostScreenStatus, OwnerPane};
 use serde::{Deserialize, Serialize};
 
 use crate::screens::require_valid_name;
@@ -174,6 +174,9 @@ pub struct RexScreen {
     /// Only the desktop that read this directory can verify an Archive request.
     #[serde(skip)]
     pub local_history: Option<crate::history::ListedHistory>,
+    /// The remote helper's observation of this stopped directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_directory: Option<ArchiveDirectory>,
     /// Milliseconds since the Unix epoch of the latest action (`at + ms`), if
     /// known (used as the generation token for confirmed `clear_history` /
     /// `delete` / `stop` requests; `Some(0)` on requests means "observed empty").
@@ -198,6 +201,10 @@ pub struct RexScreen {
 }
 
 impl RexScreen {
+    pub fn archive_target(&self) -> Option<ArchiveTarget> {
+        ArchiveTarget::observed(self.archive_directory, self.last_used, self.actions)
+    }
+
     pub fn display_name(&self) -> &str {
         self.title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&self.name)
     }
@@ -229,6 +236,7 @@ impl From<HostScreen> for RexScreen {
             started: s.started,
             launch_token: None,
             local_history: None,
+            archive_directory: s.archive_directory,
             last_used: s.last_used,
             actions: s.actions,
             controlled: s.controlled,
@@ -413,6 +421,9 @@ pub enum RexSockRequest {
     /// Archive (`archived: true`) or unarchive (`archived: false`) a stopped
     /// screen on `host`.
     Archive { host: String, name: String, archived: bool },
+    /// Use a separate tag so an older Rex cannot ignore the identity and
+    /// issue an Archive command by name.
+    ArchiveExpected { host: String, name: String, archived: bool, expected: ArchiveTarget },
     /// Delete a stopped screen on `host` (moving its state to Trash),
     /// verifying under the host's lifecycle lock that it is stopped and
     /// matches `expected_started` and/or `expected_last_used` (`Some(0)` =
@@ -795,7 +806,7 @@ pub fn validate_request(req: &RexSockRequest) -> Result<(), String> {
             }
             Ok(())
         }
-        RexSockRequest::Stop { host, name, .. } | RexSockRequest::ClearHistory { host, name, .. } | RexSockRequest::Archive { host, name, .. } | RexSockRequest::Delete { host, name, .. } => {
+        RexSockRequest::Stop { host, name, .. } | RexSockRequest::ClearHistory { host, name, .. } | RexSockRequest::Archive { host, name, .. } | RexSockRequest::ArchiveExpected { host, name, .. } | RexSockRequest::Delete { host, name, .. } => {
             validate_host_key(host)?;
             validate_screen_name(name)
         }
@@ -1507,6 +1518,7 @@ mod tests {
                         started: Some(1_795_716_120),
                         launch_token: None,
                         local_history: None,
+                        archive_directory: None,
                         last_used: Some(1_795_716_400_000),
                         actions: Some(3),
                         controlled: false,
@@ -1540,6 +1552,7 @@ mod tests {
                         started: None,
                         launch_token: None,
                         local_history: None,
+                        archive_directory: None,
                         last_used: Some(1_795_700_000_000),
                         actions: None,
                         controlled: false,
@@ -1584,6 +1597,10 @@ mod tests {
             RexSockRequest::Rename { host: "dev-box".into(), name: "review".into(), title: Some("Checkout QA".into()) },
             RexSockRequest::Rename { host: "dev-box".into(), name: "review".into(), title: None },
             RexSockRequest::Archive { host: "dev-box".into(), name: "review".into(), archived: true },
+            RexSockRequest::ArchiveExpected {
+                host: "dev-box".into(), name: "review".into(), archived: true,
+                expected: ArchiveTarget { directory: ArchiveDirectory { device: 1, inode: 17, changed: 58, changed_ns: 25 }, last_used: None },
+            },
             RexSockRequest::Delete { host: "dev-box".into(), name: "review".into(), expected_started: Some(0), expected_last_used: Some(0) },
             RexSockRequest::OpenHost { host: "build-farm".into() },
         ];

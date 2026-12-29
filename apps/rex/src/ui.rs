@@ -2163,6 +2163,7 @@ impl RexWindow {
                     started: sc.started,
                     local_launch: sc.local_launch_identity(),
                     local_history: sc.local_history,
+                    archive_directory: sc.archive_directory,
                     last_used_ms: sc.last_used,
                     actions: sc.actions,
                     controlled: sc.controlled,
@@ -2205,6 +2206,7 @@ impl RexWindow {
                     started: sc.started,
                     local_launch: None,
                     local_history: None,
+                    archive_directory: sc.archive_directory,
                     last_used_ms: sc.last_used,
                     actions: sc.actions,
                     controlled: sc.controlled,
@@ -2894,7 +2896,8 @@ impl RexWindow {
             let res = if id.is_local() {
                 olo_screen_pane::screens::archive_listed(&name, true, item.local_history)
             } else {
-                hub.rt_handle().block_on(hub.screens_service().archive_screen_for_host_instance(&host_key, host_instance_id, conn_id, &name, true))
+                let expected = olo_rex_link::screen_wire::ArchiveTarget::observed(item.archive_directory, item.last_used_ms, item.actions);
+                hub.rt_handle().block_on(hub.screens_service().archive_screen_for_host_instance(&host_key, host_instance_id, conn_id, &name, true, expected))
             };
             match res {
                 Ok(()) => broadcast_to_role(WinRole::Workspace, || WinMsg::ScreensMetaChanged),
@@ -12600,6 +12603,7 @@ mod activity_tests {
             started: Some(1_700_000_000),
             local_launch: None,
             local_history: None,
+            archive_directory: None,
             last_used_ms: Some(1_700_000_000_000),
             actions: Some(3),
             controlled: false,
@@ -12698,6 +12702,7 @@ mod activity_tests {
             started: Some(1_700_000_000),
             local_launch: None,
             local_history: None,
+            archive_directory: None,
             last_used_ms: Some(1_700_000_000_000),
             actions: Some(3),
             controlled: false,
@@ -12883,6 +12888,7 @@ mod activity_tests {
                     started: Some(1_700_000_000),
                     launch_token: None,
                     local_history: None,
+                    archive_directory: None,
                     last_used: Some(1_700_000_000_000),
                     actions: Some(1),
                     controlled: false,

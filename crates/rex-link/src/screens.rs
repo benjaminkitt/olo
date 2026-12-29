@@ -88,7 +88,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use olo_rex_link::screen_wire::{EXIT_STALE, ExpectedScreen, GuardedAction, GuardedVerb, LifecycleCliAction, PROTO, ScreenOwner, classify_lifecycle_cli_args, valid_screen_name};
+use olo_rex_link::screen_wire::{ArchiveDirectory, ArchiveTarget, EXIT_STALE, ExpectedScreen, GuardedAction, GuardedVerb, LifecycleCliAction, PROTO, ScreenOwner, classify_lifecycle_cli_args, valid_screen_name};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -1637,6 +1637,7 @@ pub fn run(args: Vec<String>) -> ! {
                 caps.push("stop-expected");
                 caps.push("stop-expected-started");
                 caps.push("delete-expected");
+                caps.push("archive-expected");
                 caps.push("clear-expected");
                 if host_cli_purges_history() {
                     caps.push("history-purge");
@@ -1683,6 +1684,13 @@ pub fn run(args: Vec<String>) -> ! {
         Some("start") => start(&args),
         Some("stop") => stop_cmd(&args),
         Some("delete") => delete_cmd(&args),
+        Some("archive" | "unarchive") if args.len() > 2 || args.get(1).is_some_and(|a| a.starts_with("--expected")) => {
+            let (name, archived, target) = match ArchiveTarget::parse_command(&args) {
+                Ok(parsed) => parsed,
+                Err(message) => exit_guarded_error(GuardedError::Usage(message)),
+            };
+            run_guarded_action_cli(GuardedAction { name: name.to_owned(), verb: GuardedVerb::Archive { archived, target }, expected: ExpectedScreen::default() })
+        }
         // (Its own: what waits for a tab's program to end.)
         Some("keep-until") => keep_until(&args[1..]),
         Some(_) => exec(&args),
@@ -1889,12 +1897,17 @@ enum PidVerify {
 }
 
 fn fstat_dev_ino(fd: &OwnedFd) -> io::Result<(u64, u64)> {
+    let folder = archive_directory(fd)?;
+    Ok((folder.device, folder.inode))
+}
+
+pub(crate) fn archive_directory(fd: &OwnedFd) -> io::Result<ArchiveDirectory> {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: `fstat` on a valid open directory fd.
     if unsafe { libc::fstat(fd.raw(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok((st.st_dev as u64, st.st_ino as u64))
+    Ok(ArchiveDirectory { device: st.st_dev as u64, inode: st.st_ino as u64, changed: st.st_ctime as i64, changed_ns: st.st_ctime_nsec as i64 })
 }
 
 /// Whether process `pid` is screen `name`'s session in the runtime folder
@@ -2046,8 +2059,7 @@ fn check_expected_started_state(name: &str, verb: GuardedVerb, expected: Expecte
                 return Err(GuardedError::Stale(format!("{name} was started again since you asked")));
             }
         }
-        GuardedVerb::Delete => {
-            // Finding 12: guarded Delete is stopped-only (matches desktop & Rex contract).
+        GuardedVerb::Delete | GuardedVerb::Archive { .. } => {
             if running_started.is_some() {
                 return Err(GuardedError::Stale(format!("{name} was started again since you asked")));
             }
@@ -3197,7 +3209,7 @@ fn run_guarded_action(
             };
             vec![acquire_control_lock_in_rt(&locked_rts[*rt_idx], name)?]
         }
-        GuardedVerb::Delete | GuardedVerb::ClearHistory => acquire_control_locks_in_rts(&locked_rts, name)?,
+        GuardedVerb::Delete | GuardedVerb::ClearHistory | GuardedVerb::Archive { .. } => acquire_control_locks_in_rts(&locked_rts, name)?,
     };
 
     after_check();
@@ -3215,6 +3227,37 @@ fn run_guarded_action(
                 &pidfd,
                 &control_locks[0],
             )
+        }
+        GuardedVerb::Archive { archived, target } => {
+            let stale = || GuardedError::Stale(format!("{name} changed since you asked"));
+            let (dfd, _) = state_dir_pinned.ok_or_else(stale)?;
+            if !has_screen_marker_at(&dfd) || archive_directory(&dfd).ok() != Some(target.directory) {
+                return Err(stale());
+            }
+            let activity = match probe_last_used_at(&dfd) {
+                LastUsedProbe::Value { last_used, .. } => Some(last_used),
+                LastUsedProbe::Absent { .. } => None,
+                LastUsedProbe::Unreadable(why) => return Err(GuardedError::Other(why)),
+            };
+            if activity != target.last_used || open_verified_subdir(paths.state_root, name).and_then(|current| archive_directory(&current)).ok() != Some(target.directory) {
+                return Err(stale());
+            }
+            let failed = |e| GuardedError::Other(format!("couldn't change the archive marker for {name}: {e}"));
+            if archived {
+                // SAFETY: only create a new marker inside the pinned directory.
+                let raw = unsafe { libc::openat(dfd.raw(), c"archived".as_ptr(), libc::O_CREAT | libc::O_EXCL | libc::O_WRONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW, 0o644) };
+                if raw < 0 {
+                    return Err(failed(io::Error::last_os_error()));
+                }
+                drop(OwnedFd::new(raw));
+            } else {
+                open_regular_at(&dfd, "archived").map_err(failed)?;
+                // SAFETY: remove only that name inside the pinned directory.
+                if unsafe { libc::unlinkat(dfd.raw(), c"archived".as_ptr(), 0) } != 0 {
+                    return Err(failed(io::Error::last_os_error()));
+                }
+            }
+            Ok(None)
         }
         GuardedVerb::Delete => {
             let Some(ref rfd) = state_root_fd else {

@@ -972,6 +972,72 @@ fn wait_for_control_request(dir: &Path, name: &str, mut still_waiting: impl FnMu
 }
 
 #[test]
+fn remote_archive_checks_the_stopped_directory_and_current_activity() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let host = Host::new("archive");
+    host.with_olo("[]");
+    let tool = host.prefix().join("bin/olo-screen");
+    std::fs::write(&tool, "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=lifecycle-lock\necho called > \"$HOME/forwarded\"\n").unwrap();
+    let root = host.dir.join("state/olo/screens");
+    let qa = root.join("qa");
+    let create = || {
+        std::fs::create_dir_all(&qa).unwrap();
+        std::fs::write(qa.join("screen.json"), "{}").unwrap();
+    };
+    let seen = |at: Option<u64>| {
+        let m = std::fs::metadata(&qa).unwrap();
+        serde_json::json!({
+            "directory": {"device": m.dev(), "inode": m.ino(), "changed": m.ctime(), "changed_ns": m.ctime_nsec()},
+            "last_used": at,
+        }).to_string()
+    };
+    let helper = |args: &[&str]| {
+        let mut cmd = Command::new(HELPER);
+        cmd.env_clear()
+            .env("HOME", host.dir.join("home"))
+            .env("XDG_RUNTIME_DIR", &host.dir)
+            .env("XDG_STATE_HOME", host.dir.join("state"))
+            .env("OLO_HOST_DESKTOP", host.prefix())
+            .env("OLO_ALLOW_TEST_SCREEN_CAPS", "1")
+            .arg("screen")
+            .args(args);
+        output_within(cmd, Duration::from_secs(75))
+    };
+    let supports_archive = || {
+        let response = helper(&["--protocol"]);
+        let protocol: serde_json::Value = serde_json::from_slice(&response.stdout).unwrap();
+        protocol["capabilities"].as_array().unwrap().iter().any(|c| c == "archive-expected")
+    };
+    let call = |verb: &str, observed: &str| helper(&[verb, "--expected-archive", observed, "qa"]);
+    assert!(supports_archive());
+    create();
+    let old = seen(None);
+    std::fs::rename(&qa, root.join("old")).unwrap();
+    create();
+    let marker = qa.join("archived");
+    let stale = call("archive", &old);
+    assert_eq!(stale.status.code(), Some(75), "{}", err(&stale));
+    assert!(!marker.exists() && !root.join("old/archived").exists());
+    let accepted = call("archive", &seen(None));
+    assert!(accepted.status.success() && marker.is_file(), "{}", err(&accepted));
+    let log = qa.join("actions.jsonl");
+    std::fs::write(&log, "{\"at\":10,\"kind\":\"click\"}\n").unwrap();
+    let before = seen(Some(10));
+    std::fs::write(&log, "{\"at\":11,\"kind\":\"click\"}\n").unwrap();
+    assert_eq!(call("unarchive", &before).status.code(), Some(75));
+    assert!(marker.is_file());
+    assert!(call("unarchive", &seen(Some(11))).status.success());
+    assert!(!marker.exists());
+
+    // A downgraded CLI cannot coordinate with our lifecycle lock.
+    std::fs::write(&tool, "#!/bin/sh\necho called > \"$HOME/forwarded\"\n").unwrap();
+    assert!(!supports_archive());
+    assert!(!call("archive", &seen(Some(11))).status.success());
+    assert!(!marker.exists() && !host.dir.join("home/forwarded").exists());
+}
+
+#[test]
 fn a_confirmed_host_stop_waits_for_an_action_to_finish() {
     let host = Host::new("stop-action");
     host.with_olo("[]");

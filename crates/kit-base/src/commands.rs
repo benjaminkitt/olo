@@ -461,7 +461,11 @@ pub(crate) const MOVE_REQUEST_LIMIT: Duration = Duration::from_secs(4).saturatin
 
 fn socket_path(pid: u32) -> PathBuf {
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    rt.join(format!("olo-menus-{pid}.sock"))
+    socket_path_in(&rt, pid)
+}
+
+fn socket_path_in(runtime: &std::path::Path, pid: u32) -> PathBuf {
+    runtime.join(format!("olo-menus-{pid}.sock"))
 }
 
 /// The socket's owner: removes it when the app ends.
@@ -901,7 +905,7 @@ pub fn about(pid: u32, surface: u32) -> Option<String> {
 }
 
 /// Ask the Kit app to move within both the caller's deadline and the Move allowance.
-pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant) -> Option<crate::moving::Moved> {
+pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant, runtime: Option<&std::path::Path>) -> Option<crate::moving::Moved> {
     let now = Instant::now();
     if now >= deadline {
         return None;
@@ -909,7 +913,8 @@ pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant) 
     let deadline = deadline.min(now + MOVE_REQUEST_LIMIT);
     let mut line = serde_json::to_vec(&Ask::Move(to.clone())).ok()?;
     line.push(b'\n');
-    let mut stream = olo_protocol::UnixDeadlineStream::connect_until(&socket_path(pid), deadline).ok()?;
+    let socket = runtime.map_or_else(|| socket_path(pid), |root| socket_path_in(root, pid));
+    let mut stream = olo_protocol::UnixDeadlineStream::connect_until(&socket, deadline).ok()?;
     stream.write_all(&line).ok()?;
     let mut reader = BufReader::new(stream);
     let mut answer = String::new();

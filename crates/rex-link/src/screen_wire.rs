@@ -248,6 +248,50 @@ pub enum HostScreenState {
     Archived,
 }
 
+/// Identity of the stopped screen's directory in its host's file system.
+/// A directory replacement can leave an empty history looking unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveDirectory {
+    pub device: u64,
+    pub inode: u64,
+    pub changed: i64,
+    pub changed_ns: i64,
+}
+
+/// The folder and the last recorded activity seen in the same listing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveTarget {
+    pub directory: ArchiveDirectory,
+    pub last_used: Option<u64>,
+}
+
+impl ArchiveTarget {
+    pub fn observed(directory: Option<ArchiveDirectory>, last_used: Option<u64>, actions: Option<usize>) -> Option<Self> {
+        if last_used.is_none() && actions != Some(0) {
+            return None;
+        }
+        Some(Self { directory: directory?, last_used })
+    }
+
+    /// A legacy helper passes the first argument straight to olo-screen as
+    /// the name. Put the option first so a downgrade cannot drop the guard.
+    pub fn command(self, name: &str, archived: bool) -> Vec<String> {
+        vec![if archived { "archive" } else { "unarchive" }.into(), "--expected-archive".into(), serde_json::to_string(&self).expect("integer fields"), name.into()]
+    }
+
+    pub fn parse_command(args: &[String]) -> Result<(&str, bool, Self), String> {
+        if let [verb, flag, target, name] = args
+            && matches!(verb.as_str(), "archive" | "unarchive")
+            && flag == "--expected-archive"
+            && valid_screen_name(name)
+            && let Ok(target) = serde_json::from_str(target)
+        {
+            return Ok((name, verb == "archive", target));
+        }
+        Err("Archive needs a verified screen and its latest activity.".to_owned())
+    }
+}
+
 /// One screen on a host, as emitted by `olo-rex-link screen follow`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HostScreen {
@@ -266,6 +310,9 @@ pub struct HostScreen {
     /// Seconds since the Unix epoch when started (running screens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started: Option<u64>,
+    /// Omitted for running screens and by helpers predating guarded Archive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_directory: Option<ArchiveDirectory>,
     /// Milliseconds since the Unix epoch of the latest action (`at + ms`), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used: Option<u64>,
@@ -1530,10 +1577,10 @@ pub enum GuardedVerb {
     Stop,
     Delete,
     ClearHistory,
+    Archive { archived: bool, target: ArchiveTarget },
 }
 
-/// Parsed and validated guarded `screen` action (`stop`, `delete`, or
-/// `history NAME --clear` with `--expected-started` / `--expected-last-used`).
+/// A screen action checked against a listed launch or saved history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuardedAction {
     pub verb: GuardedVerb,
@@ -1996,6 +2043,7 @@ mod tests {
             sound: false,
             pid: Some(4242),
             started: Some(1_795_716_120),
+            archive_directory: None,
             last_used: Some(1_795_716_400_000),
             actions: Some(7),
             controlled: true,
@@ -2272,6 +2320,7 @@ mod tests {
             sound: false,
             pid: None,
             started: None,
+            archive_directory: None,
             last_used: Some(42_000),
             actions: Some(12),
             controlled: false,

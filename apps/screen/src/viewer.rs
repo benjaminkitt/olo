@@ -1159,6 +1159,7 @@ fn host_caps_from_rex(host: &RexHost) -> Option<HostCapabilities> {
         stop_expected: has(&["stop-expected", "stop_expected"]),
         stop_expected_started: has(&["stop-expected-started", "stop_expected_started"]),
         clear_expected: has(&["clear-expected", "clear_expected"]),
+        archive_expected: has(&["archive-expected"]),
         delete_expected: has(&["delete-expected", "delete_expected"]),
         history_purge: has(&["history-purge"]),
         control_lock: has(&["control-lock", "control_lock"]),
@@ -1731,7 +1732,7 @@ pub struct Viewer {
     /// Shared monotonic sequence number ordering local list & row snapshots.
     list_seq: Arc<AtomicU64>,
     applied_seq: u64,
-    /// Last list that changed a selected local Archive target.
+    /// Changes to the saved screens an open Archive menu would affect.
     archive_revision: u64,
     /// Retained directory + `pidfd` watcher (dropped cleanly with `Viewer`).
     list_watch: ListWatcher,
@@ -2643,6 +2644,7 @@ impl Viewer {
                     && let Some(s) = h.screens.iter_mut().find(|s| s.name == name)
                 {
                     let prev_lu = s.last_used;
+                    let prior_archive = s.archive_target();
                     if lu > 0 {
                         s.last_used = Some(s.last_used.map_or(lu, |prev| prev.max(lu)));
                     }
@@ -2653,6 +2655,11 @@ impl Viewer {
                     let replay = self.replay_sidebar_used.as_ref().filter(|_| !hidden_age);
                     let effective_lu = remote_sidebar_last_used(&host_key, s, replay).unwrap_or(0);
                     let is_sel = sel.as_ref().is_some_and(|id| matches!(&id.location, ScreenLocation::Host { host_id, .. } if host_id == &host_key) && id.name == name);
+                    if prior_archive != s.archive_target()
+                        && (is_sel || self.choice.also().iter().any(|id| Self::belongs_to_host(id, &host_key) && id.name == name))
+                    {
+                        self.archive_revision = self.archive_revision.wrapping_add(1);
+                    }
                     if is_sel {
                         selected_touched = true;
                         visible_touched = true;
@@ -2695,6 +2702,19 @@ impl Viewer {
 
         self.rex_model_rev = self.rex_model_rev.wrapping_add(1);
         clear_stale_remote_replay_activity(&mut self.replay_sidebar_used, &snap.replay_eligible);
+        if self.selected_screen().into_iter().chain(self.choice.also()).any(|id| {
+            let ScreenLocation::Host { host_id, .. } = &id.location else { return false };
+            let selected = |hosts: &[RexHost]| {
+                let host = hosts.iter().find(|h| &h.key == host_id && h.state.is_connected())?;
+                let screen = host.screens.iter().find(|s| s.name == id.name)?;
+                Some((screen.state, screen.archive_target()))
+            };
+            self.rex_epoch != prev_epoch
+                || snap.host_conn_revs.as_ref().is_some_and(|revs| revs.get(host_id) != self.host_epochs.get(host_id))
+                || selected(&self.rex_hosts) != selected(&new_hosts)
+        }) {
+            self.archive_revision = self.archive_revision.wrapping_add(1);
+        }
         self.rex_hosts = new_hosts;
         self.outline_cache = None;
 
@@ -2752,7 +2772,7 @@ impl Viewer {
                     };
                     target(&self.screens, &self.rows) != target(&screens, &rows)
                 }) {
-                    self.archive_revision = seq;
+                    self.archive_revision = self.archive_revision.wrapping_add(1);
                 }
                 self.screens = screens;
                 self.rows = rows;
@@ -3228,8 +3248,11 @@ impl Viewer {
             .into_iter()
             .filter(|id| !self.is_id_disconnected(id) && !self.is_id_running(id) && self.is_id_archived(id) != on)
             .map(|id| {
-                let observed = if id.is_local() { self.rows.iter().find(|row| row.name == id.name).and_then(|row| row.local_history) } else { None };
-                (id, observed)
+                let (local, remote) = match &id.location {
+                    ScreenLocation::Local => (self.rows.iter().find(|row| row.name == id.name).and_then(|row| row.local_history), None),
+                    ScreenLocation::Host { host_id, .. } => (None, self.find_remote(host_id, &id.name).and_then(|(_, s)| s.archive_target())),
+                };
+                (id, local, remote)
             })
             .collect();
         if targets.is_empty() {
@@ -3241,10 +3264,10 @@ impl Viewer {
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
             let mut failed = Vec::new();
-            for (id, observed) in targets {
+            for (id, local, remote) in targets {
                 let res = match &id.location {
-                    ScreenLocation::Local => screens::archive_listed(&id.name, on, observed),
-                    ScreenLocation::Host { host_id, .. } => client.archive(host_id, &id.name, on),
+                    ScreenLocation::Local => screens::archive_listed(&id.name, on, local),
+                    ScreenLocation::Host { host_id, .. } => client.archive_listed(host_id, &id.name, on, remote),
                 };
                 if let Err(e) = res {
                     failed.push(e);
@@ -4530,6 +4553,34 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_archive_menu_cannot_hide_a_replacement_with_empty_history() {
+        let own = tempfile::tempdir().unwrap();
+        if !in_own_program("viewer::tests::a_remote_archive_menu_cannot_hide_a_replacement_with_empty_history", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Remote archive", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        let listed = |inode: u64| {
+            let mut host = sample_host("h1", "dev-box", RexHostConn::Connected, true);
+            host.screens.push(serde_json::from_value(serde_json::json!({
+                "name": "qa", "state": "stopped", "actions": 0,
+                "archive_directory": {"device": 1, "inode": inode, "changed": 14, "changed_ns": 0},
+            })).unwrap());
+            host
+        };
+        window.update(move |v, cx| {
+            hosts_are(v, cx, vec![listed(1)]);
+            v.row_menu(ScreenId::host("h1", "dev-box", "qa"), point(px(40.), px(80.)), cx);
+        });
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::shown(cx).is_some()));
+        window.update(move |v, cx| hosts_are(v, cx, vec![listed(2)]));
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "archive")));
+        let refusal = stop_messages(&window);
+        window.close();
+        assert!(matches!(refusal.as_slice(), [one] if one.contains("changed")), "old menu was accepted: {refusal:?}");
+    }
+
+    #[test]
     fn a_folded_host_reorders_its_summary_while_both_screens_still_say_now() {
         let own = tempfile::tempdir().unwrap();
         if !in_own_program("viewer::tests::a_folded_host_reorders_its_summary_while_both_screens_still_say_now", own.path()) {
@@ -4554,6 +4605,7 @@ mod tests {
                     started: None,
                     launch_token: None,
                     local_history: None,
+                    archive_directory: None,
                     last_used: Some(at),
                     actions: Some(1),
                     controlled: false,
@@ -5280,6 +5332,7 @@ mod tests {
             started: None,
             launch_token: None,
             local_history: None,
+            archive_directory: None,
             last_used: Some(148),
             actions: Some(2),
             controlled: false,
@@ -5351,6 +5404,7 @@ mod tests {
                 started: None,
                 launch_token: None,
                 local_history: None,
+                archive_directory: None,
                 last_used: Some(at),
                 actions: Some(1),
                 controlled: false,
@@ -5399,6 +5453,7 @@ mod tests {
                     started: None,
                     launch_token: None,
                     local_history: None,
+                    archive_directory: None,
                     last_used: Some(at),
                     actions: Some(2),
                     controlled: false,
@@ -5473,6 +5528,7 @@ mod tests {
                     started: None,
                     launch_token: None,
                     local_history: None,
+                    archive_directory: None,
                     last_used: Some(at),
                     actions: Some(2),
                     controlled: false,
@@ -5570,6 +5626,7 @@ mod tests {
                     started: None,
                     launch_token: None,
                     local_history: None,
+                    archive_directory: None,
                     last_used: Some(at),
                     actions: Some(1),
                     controlled: false,
@@ -5656,6 +5713,7 @@ mod tests {
             started: Some(1000),
             launch_token: None,
             local_history: None,
+            archive_directory: None,
             last_used: Some(10_000),
             actions: Some(1),
             controlled: false,
@@ -5750,6 +5808,7 @@ mod tests {
             started: None,
             launch_token: None,
             local_history: None,
+            archive_directory: None,
             last_used: None,
             actions: None,
             controlled: false,

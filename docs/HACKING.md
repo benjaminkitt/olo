@@ -37476,7 +37476,11 @@ Agent Screens' sidebar, and the rows and pane in Rex.
   inotify on the screens' folders (and their parents until they are
   there), a pidfd for each running screen. A snapshot, then each change
   as a line; who controls a screen (`NAME.owner.json`, written only
-  when it changes). At rest: no wakeups, no bytes.
+  when it changes). Stopped and archived rows can include
+  `archive_directory`, the device, inode and change time in seconds
+  and nanoseconds. Replacing a directory changes the row even when
+  both histories are empty. An older helper can omit the field.
+  An idle host sends nothing.
 - **`screen stream NAME`**: the screen live. Nothing is captured or
   sent while nothing is painted; a frame is the changed tiles, packed
   and compressed as one zstd stream (measured against one a tile on the
@@ -50124,16 +50128,18 @@ they may (a child of theirs, their parent) and never by keys typed into
 its pane, to say which `olo screen --on` they mean, and to tell the
 person what they cannot reach. (Delivering "tell REF …" to any agent the
 person points at needs a message of the service's own, with leave the
-person's Copy gives: docs/TODO.md.) A screen's row
-also has **Archive Screen** under Start Screen / Stop Screen…, by Agent
-Screens' own rule (`ActivityScreenItem::can_archive_from_menu`: a stopped
-screen whose host is there; shown and off for one that runs): a local
-screen by `screens::archive`, a host's by `archive NAME` to the
-connection its row was read from
-(`archive_screen_for_host_instance`), on a worker; its row then leaves
-Activity, which lists no archived screen (Agent Screens' View ▸ Show
-Archived has it). `tools/dev/rex-slow/screen_menu.py` tries it on the
-demo's screens, the list scrolled first.
+person's Copy gives: docs/TODO.md.)
+
+**Archive Screen** works on the stopped screen in the listing. Agent
+Screens lists stopped screens and shows archived ones under View ▸
+Show Archived. Rex Activity leaves out stopped screens. A worker
+checks a local screen with `screens::archive_listed`. For a host,
+`archive_screen_for_host_instance` uses the connection that supplied
+the row. Both paths check the listed folder and its latest activity
+under the lifecycle lock. If the folder changed or the history could
+not be checked, the operation leaves the screen alone. A missing
+last activity means an empty history only when the listing counted
+zero actions.
 
 **Activity is a list to choose from** (Ben, 2026-11-24, with a picture:
 "rex activity doesn't have a selected state like i'd expect Activity
@@ -52863,10 +52869,16 @@ four-layer stack with zero polling at rest:
    and lifecycle RPCs guarded under `NAME.lifecycle.lock` with
    `--expected-started` / `--expected-last-used` generation checks
    (capabilities advertised via `--protocol`: `stop-expected`,
-   `stop-expected-started`, `delete-expected`, `clear-expected`,
+   `stop-expected-started`, `delete-expected`, `clear-expected`, `archive-expected`,
    `control-lock`, `control-ack`, `export-part-ranges`,
    `discontiguous_part`, `history-snapshot-done`, `history-frame-error`,
-   `warning-status`).
+   `warning-status`). The `ArchiveExpected` request requires
+   `archive-expected`. Rex sends `archive --expected-archive JSON NAME`
+   or the corresponding `unarchive` command. The option comes first
+   so an older helper cannot mistake the name for an unchecked request.
+   A stale target returns status 75. When either end cannot check
+   the target, the caller asks for an update. Direct use of
+   `olo-screen archive NAME` still works.
 3. **Rex desktop screens socket (`apps/rex/src/screens_sock.rs`):**
    `ScreensService` listens on a `0700`-parented, `SO_PEERCRED`-verified
    Unix socket (`rex-<display>.sock`), maintains a live multi-host
