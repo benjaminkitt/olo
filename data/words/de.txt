@@ -28067,6 +28067,9 @@ other: „{}“ und {n} weitere Programme laufen noch in diesem Fenster. Trotzde
 “{}” is disconnected.
 „{}“ ist getrennt.
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+„{}“ ist ausgeblendet. Aktivieren Sie „Darstellung ▸ Versteckte Dateien zeigen“.
+
 “{}” is imported.
 „{}“ ist importiert.
 

@@ -27778,6 +27778,9 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 “{}” is disconnected.
 ‘{}’의 연결이 끊어졌습니다.
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+‘{}’ 항목은 숨겨져 있습니다. 보기 ▸ 숨긴 파일 표시를 켜세요.
+
 “{}” is imported.
 ‘{}’ 항목을 가져왔습니다.
 

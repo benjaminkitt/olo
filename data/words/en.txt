@@ -9257,6 +9257,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” is asking something else to pair.
 “{}” is connected, but its messages aren’t answering. Olo keeps trying.
 “{}” is disconnected.
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
 “{}” is imported.
 “{}” is no longer in the Vault, and there is nothing else to type.
 “{}” is no longer in the Vault: choose another.

@@ -27778,6 +27778,9 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” is disconnected.
 “{}”已断开连接。
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+“{}”已隐藏。请启用“视图 ▸ 显示隐藏文件”。
+
 “{}” is imported.
 已导入“{}”。
 

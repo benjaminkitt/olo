@@ -55,6 +55,52 @@ fn answer(listener: &std::os::unix::net::UnixListener, reply: serde_json::Value)
 }
 
 #[test]
+fn a_rex_reveal_explains_hidden_files_and_selects_the_visible_ones() {
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+    for (dir, show) in [("/docs", false), ("/src", true)] {
+        shared().hidden.store(show, Ordering::Relaxed);
+        let at = |name| fs::RexPath::new("Build", &format!("{dir}/{name}")).to_path_buf();
+        let paths = [at(".notes"), at("Report")];
+        let files = paths.clone();
+        let read = std::thread::spawn(move || Shows::of(files.iter().map(|path| found(path, false))));
+        for name in [".notes", "Report"] {
+            assert!(pending(&listener, 10000));
+            let request = answer(&listener, json!({"ok":true, "exists":true, "entry":{"name":name, "size":8}}));
+            assert_eq!(request["path"], format!("{dir}/{name}"));
+        }
+        let asked = hub.reveals.ask();
+        let chain = hub.revealing.entry(asked).or_default().alerts.clone();
+        hub.show(asked, read.join().unwrap(), true);
+        let mut entries = vec![json!({"name":"Report", "size":8})];
+        if show {
+            entries.push(json!({"name":".notes", "size":8}));
+        }
+        assert!(pending(&listener, 10000));
+        let request = answer(&listener, json!({"ok":true, "entries":entries}));
+        assert_eq!(request["hidden"], show);
+        let window = hub.folder(hub.windows.last().unwrap().id).unwrap();
+        lint::until_drawn(window, "the visible file", |view, _| !view.loading && !view.selected_paths().is_empty());
+        let selected = lint::drawn(window, |cx| cx.update_main_view(|view: &mut FolderWin, _| view.selected_paths()).unwrap());
+        assert!(selected.contains(&paths[1]));
+        assert_eq!(selected.contains(&paths[0]), show);
+        let (done, wait) = std::sync::mpsc::channel();
+        chain.when_idle(move || done.send(()).unwrap());
+        wait.recv_timeout(lint::DRAWN_GUARD).expect("the reveal alerts opened");
+        let alerts = chain.alerts();
+        assert_eq!(alerts.len(), usize::from(!show));
+        for alert in alerts {
+            let text = lint::nodes(&alert).into_iter().filter_map(|node| node.name.map(|s| s.to_string())).collect::<Vec<_>>().join(" ");
+            assert!(text.contains(".notes") && text.contains("Show Hidden Files"), "{text}");
+            alert.close();
+        }
+        window.close();
+    }
+}
+
+#[test]
 fn a_rex_listing_keeps_the_real_replacement_character_and_counts_unreadable_names() {
     use serde_json::json;
     let Some(listener) = private_rex() else { return };

@@ -28067,6 +28067,9 @@ No se pudo poner «{}» en su sitio: {} Su copia está en «{}» y no se pudo qu
 “{}” is disconnected.
 «{}» está desconectado.
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+«{}» está oculto. Activa Visualización ▸ Mostrar archivos ocultos.
+
 “{}” is imported.
 «{}» importado.
 

@@ -27778,6 +27778,9 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” is disconnected.
 「{}」は切断されています。
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+「{}」は非表示です。「表示 ▸ 隠しファイルを表示する」をオンにしてください。
+
 “{}” is imported.
 「{}」をインポートしました。
 

@@ -28067,6 +28067,9 @@ other: ‘{}’ en nog {n} programma’s zijn actief in dit venster. Toch sluite
 “{}” is disconnected.
 Verbinding met ‘{}’ is verbroken.
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+‘{}’ is verborgen. Schakel Weergave ▸ Verborgen bestanden tonen in.
+
 “{}” is imported.
 ‘{}’ is geïmporteerd.
 

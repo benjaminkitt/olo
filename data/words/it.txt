@@ -28067,6 +28067,9 @@ Impossibile mettere “{}” al suo posto: {} La copia è in “{}” e non è s
 “{}” is disconnected.
 “{}” è disconnesso.
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+“{}” è nascosto. Attiva Vista ▸ Mostra file nascosti.
+
 “{}” is imported.
 “{}” importato.
 

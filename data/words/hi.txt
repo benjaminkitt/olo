@@ -28067,6 +28067,9 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” is disconnected.
 “{}” डिस्कनेक्ट है।
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+“{}” छिपी हुई है। दृश्य ▸ छिपी फ़ाइलें दिखाएँ चालू करें।
+
 “{}” is imported.
 “{}” आयात हो गया।
 

@@ -28067,6 +28067,9 @@ Le nom « {} » est déjà pris.
 “{}” is disconnected.
 « {} » est déconnecté.
 
+“{}” is hidden. Turn on View ▸ Show Hidden Files.
+« {} » est masqué. Activez « Présentation ▸ Afficher les fichiers masqués ».
+
 “{}” is imported.
 « {} » est importé.
 

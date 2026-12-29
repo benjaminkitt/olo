@@ -842,7 +842,23 @@ impl Hub {
     /// (OK hands the keyboard to it, and they close with it), unless a
     /// newer request has been asked meanwhile.
     fn show_now(&mut self, asked: u64, shows: Shows, done: bool) {
-        let shows = self.reveals.take(asked, shows, done);
+        let mut shows = self.reveals.take(asked, shows, done);
+        let mut alerts: Vec<AppAlert> = shows.nothing.iter().map(|shown| AppAlert::new("Tracker", "warning", &olo_kit::tr!("There’s nothing at {}.", shown), &["OK"], |_| {})).collect();
+        // The View setting may have changed while Rex was answering.
+        // Select the visible files together and say why the others have no row.
+        if !hidden() {
+            for (folder, files) in &mut shows.folders {
+                if !fs::is_remote(folder) {
+                    continue;
+                }
+                files.retain(|path| {
+                    let Some(file) = fs::rex_path(path).filter(|file| file.file_name().starts_with('.')) else { return true };
+                    let message = olo_kit::tr!("“{}” is hidden. Turn on View ▸ Show Hidden Files.", file.file_name());
+                    alerts.push(AppAlert::new("Tracker", "warning", &message, &["OK"], |_| {}));
+                    false
+                });
+            }
+        }
         let mut request = self.revealing.remove(&asked).unwrap_or_default();
         let mut act = request.acts.pop_front().unwrap_or_default();
         let visited: Vec<PathBuf> = shows.folders.iter().map(|(folder, _)| folder.clone()).filter(|folder| !fs::is_remote(folder)).collect();
@@ -871,7 +887,6 @@ impl Hub {
                 None => request.windows.get(&folder).copied().filter(|&id| self.shows_folder(id, &folder)).map(Slot::Again),
             })
             .collect();
-        let alerts: Vec<AppAlert> = shows.nothing.iter().map(|shown| AppAlert::new("Tracker", "warning", &olo_kit::tr!("There’s nothing at {}.", shown), &["OK"], |_| {})).collect();
         if slots.is_empty() {
             // With no folder of their own the alerts open over the
             // active window. A newer request can have raised it since

@@ -3944,7 +3944,7 @@ impl View for FolderWin {
                         self.select_paths(std::slice::from_ref(&item));
                     }
                     AddressOutcome::HiddenFile(name) => {
-                        self.set_path_edit_error(olo_kit::tr!("“{}” is hidden — turn on View ▸ Show Hidden Files.", name), cx);
+                        self.set_path_edit_error(olo_kit::tr!("“{}” is hidden. Turn on View ▸ Show Hidden Files.", name), cx);
                     }
                     AddressOutcome::MissingLocal(target) => {
                         self.set_path_edit_error(olo_kit::tr!("There’s nothing at {}.", fs::display_path(&target)), cx);
