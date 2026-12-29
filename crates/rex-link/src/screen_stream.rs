@@ -2139,9 +2139,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt as _;
         use std::sync::mpsc;
 
-        let dir = PathBuf::from(format!("/var/tmp/olo-r2-w2-conn-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("r2-w2-conn");
         let sock_path = dir.join("full.sock");
 
         // Bind AF_UNIX listener with backlog=1 and NEVER call accept().
@@ -2194,7 +2192,6 @@ mod tests {
         drop(lguard);
         drop(fillers);
         let _ = t.join();
-        let _ = std::fs::remove_dir_all(&dir);
 
         let (err_kind, elapsed) = outcome.expect("Finding 25: connect_verified_socket blocked past 600 ms on full AF_UNIX backlog!");
         assert!(err_kind.is_some(), "expected connect failure on full backlog");

@@ -394,20 +394,13 @@ fn shared_skill(home: &Path, env: &Env, put: bool) -> (String, PathBuf) {
 mod tests {
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-context-test-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     /// The bridge's skill goes where Codex and Antigravity look only
     /// where the person has one of them, is kept the same as Claude
     /// Code's, is never written over one that isn't Olo's, and is taken
     /// away only where it is Olo's.
     #[test]
     fn the_bridges_skill_is_put_where_the_others_look() {
-        let home = scratch("skill");
+        let (_fixture, home) = crate::scratch::new("skill");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill, first\n").unwrap();
@@ -432,7 +425,6 @@ mod tests {
         assert_eq!(shared_skill(&home, &env, true).0, "one that isn't Olo's is there: left");
         assert_eq!(shared_skill(&home, &env, false).0, "not Olo's: left");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the person's own\n");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// The folders Olo made for its pieces go with them, where nothing
@@ -441,7 +433,7 @@ mod tests {
     /// `~/.gemini/config/rules` stayed, empty, once it was removed).
     #[test]
     fn what_olo_made_goes_with_it_and_nothing_else() {
-        let home = scratch("made");
+        let (_fixture, home) = crate::scratch::new("made");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -470,7 +462,6 @@ mod tests {
         assert!(home.join(".gemini/config/rules").is_dir() && !home.join(".gemini/config/rules/olo-rex.md").exists(), "theirs, emptied of Olo's alone");
         assert!(home.join(".agents/skills/mine.md").exists());
         assert_eq!(dirs(&home), [".agents", ".agents/skills"], "made by Olo still, and not empty");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// What is said made is what Olo made, as it made it (round 1): a
@@ -481,7 +472,7 @@ mod tests {
     /// can't be written is said so.
     #[test]
     fn what_is_said_made_is_what_olo_made() {
-        let home = scratch("made-own");
+        let (_fixture, home) = crate::scratch::new("made-own");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -539,7 +530,6 @@ mod tests {
         if !failed {
             wrong.push("a record that couldn't be written, unsaid".to_owned());
         }
-        let _ = std::fs::remove_dir_all(&home);
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -548,7 +538,7 @@ mod tests {
     /// made `~/.agents` and `~/.agents/skills` and took them away again).
     #[test]
     fn a_host_with_claude_code_alone_is_given_no_folder() {
-        let home = scratch("claude-alone");
+        let (_fixture, home) = crate::scratch::new("claude-alone");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -559,7 +549,6 @@ mod tests {
         assert!(!failed, "{said:?}");
         assert_eq!(std::fs::metadata(&home).unwrap().modified().unwrap(), then, "something was made in the home, or taken away: {said:?}");
         assert!(!home.join(".agents").exists());
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A folder put in the place of one Olo made, while Olo's pieces were
@@ -571,7 +560,7 @@ mod tests {
     #[test]
     fn a_folder_put_in_the_place_of_one_olo_made_is_not_said_olos() {
         use std::io::{Read as _, Write as _};
-        let home = scratch("made-swapped");
+        let (_fixture, home) = crate::scratch::new("made-swapped");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -601,7 +590,6 @@ mod tests {
         taken(&home, &env);
         assert!(home.join(".agents").is_dir(), "the other's folder taken away");
         assert!(!home.join(".gemini/config").exists(), "Olo's own goes");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A record of what Olo made that can't be held or read is never gone
@@ -611,7 +599,7 @@ mod tests {
     /// saying nothing, with success).
     #[test]
     fn a_record_that_cant_be_had_is_never_gone_on_without() {
-        let home = scratch("made-unheld");
+        let (_fixture, home) = crate::scratch::new("made-unheld");
         let env = Env::default();
         std::fs::create_dir_all(home.join(".claude/skills/olo-rex-bridge")).unwrap();
         std::fs::write(home.join(SKILL), "the skill\n").unwrap();
@@ -639,7 +627,6 @@ mod tests {
         if home.join(".gemini/config/rules/olo-rex.md").exists() {
             wrong.push("remove with a record that can't be read left Olo's own rule".to_owned());
         }
-        let _ = std::fs::remove_dir_all(&home);
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -647,7 +634,7 @@ mod tests {
     /// whether it is on the machine; and nothing written twice.
     #[test]
     fn the_command_says_each_agents_line() {
-        let home = scratch("lines");
+        let (_fixture, home) = crate::scratch::new("lines");
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         let env = Env::default();
         let (lines, failed) = outcomes(olo_agent_context::install_all(&home, &env), "written");
@@ -659,6 +646,5 @@ mod tests {
         let (there, _) = statuses(olo_agent_context::status_all(&home, &env));
         assert_eq!(there[0].1, "there");
         assert!(std::fs::read_to_string(home.join(".claude/CLAUDE.md")).unwrap().contains("olo open"));
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

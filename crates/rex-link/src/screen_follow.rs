@@ -1932,8 +1932,7 @@ mod tests {
     ///   (never triggering a readiness ELF rescan!).
     #[test]
     fn round3b_f20_f21_f23_streaming_zero_reread_rewrite_and_reconcile_isolation() {
-        let base = PathBuf::from(format!("/var/tmp/olo-r3b-follow-unit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_fixture, base) = crate::scratch::new("r3b-follow-unit");
         let state_root = base.join("state/olo/screens");
         let sdir = state_root.join("stream_u");
         std::fs::create_dir_all(&sdir).unwrap();
@@ -2012,8 +2011,6 @@ mod tests {
         assert!(rc.screens, "F23: new screen dir must mark screens changed");
         assert!(!rc.prefix, "F23: new screen dir must NOT trigger prefix readiness rescan!");
         assert!(!rc.default_dir);
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Final Item 10 & 11 (20, 21, 24, T3):
@@ -2023,8 +2020,7 @@ mod tests {
     /// - Controlled-clock `LastUsedDebouncer` enforces 2/s cap deterministically with zero sleeps.
     #[test]
     fn final_item10_follow_middle_edit_and_strict_budget_metering() {
-        let base = PathBuf::from(format!("/var/tmp/olo-final-follow-unit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_fixture, base) = crate::scratch::new("final-follow-unit");
         let state_root = base.join("state/olo/screens");
         let sdir = state_root.join("mid_u");
         std::fs::create_dir_all(&sdir).unwrap();
@@ -2137,8 +2133,6 @@ mod tests {
         assert!(deb.take_due(t0 + Duration::from_millis(499)).is_empty());
         assert_eq!(deb.next_timeout_ms(t0 + Duration::from_millis(499)), 1);
         assert_eq!(deb.take_due(t0 + Duration::from_millis(500)), vec!["qa".to_owned()]);
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Round 1 agy-review Finding 6: uninstalled host (`share/olo/version` absent)
@@ -2146,8 +2140,7 @@ mod tests {
     /// an `/etc` inotify watch (neither at startup nor while unpacking binaries).
     #[test]
     fn agy_r1_f6_uninstalled_follow_skips_host_readiness_and_etc_watch() {
-        let base = PathBuf::from(format!("/var/tmp/olo-agy-r1-f6-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_fixture, base) = crate::scratch::new("agy-r1-f6");
         let prefix = base.join("desktop");
         let rt_dir = base.join("run/olo-screens");
         let state_root = base.join("state/olo/screens");
@@ -2201,8 +2194,6 @@ mod tests {
         assert!(rc4.prefix, "agy-r2 F2: uninstall transition must report prefix watch change");
         assert_eq!(after4 - after3, 0, "agy-r1 F6: uninstall must not run host_readiness");
         assert!(!watching_ld_cache && !watches.by_path.contains_key(Path::new("/etc")), "agy-r1 F6: /etc watch must be removed on uninstall");
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Round 2 confirming agy-review Finding 2: `sync_readiness_watch_and_status`
@@ -2212,8 +2203,7 @@ mod tests {
     /// after ancestor watches step down onto the new child directories).
     #[test]
     fn agy_r2_f2_sync_readiness_propagates_reconcile_changed_on_install_and_uninstall() {
-        let base = PathBuf::from(format!("/var/tmp/olo-agy-r2-f2-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_fixture, base) = crate::scratch::new("agy-r2-f2");
         let run_root = base.join("run");
         let rt_dir = run_root.join("olo-screens");
         let tabula_rt_dir = run_root.join("tabula-screens");
@@ -2278,7 +2268,5 @@ mod tests {
         assert!(rc2.screens, "agy-r2 F2: uninstall-triggered reconcile MUST propagate rc.screens=true for new screen `qa2`!");
         assert!(rc2.prefix);
         assert!(watches.by_path.contains_key(&state_root.join("qa2")));
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

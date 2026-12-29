@@ -599,11 +599,9 @@ mod tests {
         assert!(uuid(id) && !uuid("01a1f085-335d-7433-9592") && !uuid("zz1f085-335d-7433-9592-3e263e8d6c4cz"));
     }
 
-    fn scratch(name: &str) -> Places {
-        let d = PathBuf::from(format!("/var/tmp/olo-rex-link-panes-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Places { claude: d.join(".claude"), codex: d.join(".codex"), home: d }
+    fn scratch(name: &str) -> (tempfile::TempDir, Places) {
+        let (fixture, d) = crate::scratch::new(name);
+        (fixture, Places { claude: d.join(".claude"), codex: d.join(".codex"), home: d })
     }
 
     /// The agents' session files are told by where they are: Codex's
@@ -627,7 +625,7 @@ mod tests {
     /// and a bracket.
     #[test]
     fn a_panes_process_is_read_whole() {
-        let places = scratch("whole");
+        let (_fixture, places) = scratch("whole");
         // (A process that names itself with a space and brackets, as a
         // program may: its name in /proc/PID/stat is that.)
         let mut child = std::process::Command::new("bash").args(["-c", "printf 'odd (name) x' > /proc/self/comm; sleep 30 & wait"]).spawn().unwrap();
@@ -648,7 +646,6 @@ mod tests {
         assert_eq!(v["argv"][3], "a word\nwith a line");
         let _ = child.kill();
         let _ = child.wait();
-        let _ = std::fs::remove_dir_all(&places.home);
     }
 
     fn proc_json(pid: u32, argv: &[&str], cwd: &str, start: u64, open: &[&str]) -> serde_json::Value {
@@ -661,7 +658,7 @@ mod tests {
     /// command line; a program that isn't an agent, none.
     #[test]
     fn each_pane_is_given_its_own_session() {
-        let places = scratch("own");
+        let (_fixture, places) = scratch("own");
         let (s1, s2, s3, c1, c2) = (
             "11111111-0000-4000-8000-000000000001",
             "22222222-0000-4000-8000-000000000002",
@@ -693,7 +690,6 @@ mod tests {
         assert_eq!(said[3], Some((c2.to_owned(), "argv")));
         assert_eq!(said[4], None);
         assert_eq!(asked, 1, "the daemon asked once");
-        let _ = std::fs::remove_dir_all(&places.home);
     }
 
     /// An Antigravity's conversation is the one it holds the lock of.
@@ -716,9 +712,7 @@ mod tests {
     /// never both the newest.
     #[test]
     fn two_panes_in_one_folder_are_told_apart_by_their_screens() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-rex-link-panes-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("rex-link-panes");
         let (a, b) = ("aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002");
         std::fs::write(dir.join(format!("{a}.jsonl")), "{\"message\":{\"content\":\"Refactor the parser so the tokens keep their spans\"}}\n").unwrap();
         std::fs::write(dir.join(format!("{b}.jsonl")), "{\"message\":{\"content\":\"Write the release notes for the new widget kit\"}}\n").unwrap();
@@ -729,6 +723,5 @@ mod tests {
         let scores: Vec<usize> = tails.iter().map(|t| score(&screen, t)).collect();
         let best = cands.iter().zip(&scores).max_by_key(|(_, s)| **s).unwrap().0;
         assert_eq!(best.id, b);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

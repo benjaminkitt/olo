@@ -6523,8 +6523,7 @@ mod ops_tests {
 
     #[test]
     fn non_bridge_path_preserved_under_desktop_none_and_bridge_dirs_stripped() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-ops-path-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("ops-path-test");
         let real_bridge = dir.join("state/rex-commands");
         let symlink_bridge = dir.join("bridge-alias");
         let sdk_real_bin = dir.join("opt/sdk/bin");
@@ -6573,7 +6572,6 @@ mod ops_tests {
         // Explicit `--env PATH=...` or `--unset-env PATH` disables implicit PATH_PREPEND/PATH_EXTRA.
         assert!(inherited_path_prepend(&DesktopPolicy::None, &inherit, true).is_empty());
         assert!(inherited_path_prepend(&DesktopPolicy::Inherit, &inherit, true).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

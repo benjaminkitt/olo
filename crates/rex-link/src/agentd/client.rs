@@ -1563,8 +1563,7 @@ mod tests {
     #[test]
     fn the_held_build_is_started_through_the_file_checked() {
         use std::os::unix::fs::MetadataExt as _;
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-agent-held-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("agent-held-test");
         let svc = dir.join("st/olo/agents/svc");
         std::fs::create_dir_all(&svc).unwrap();
         std::fs::write(dir.join("st/olo/host-upgrade.hold"), "held\n").unwrap();
@@ -1586,7 +1585,6 @@ mod tests {
         // Put there before the look: this build, and said.
         let (program, pinned) = build_to_start(&paths, own.clone());
         assert_eq!((program, pinned.is_none()), (own, true));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Nothing put in the place of the held build or of its word waits a
@@ -1596,8 +1594,7 @@ mod tests {
     #[test]
     fn a_pipe_in_the_place_of_the_held_build_never_waits() {
         use std::os::unix::fs::MetadataExt as _;
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-agent-held-pipe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("agent-held-pipe");
         let svc = dir.join("st/olo/agents/svc");
         std::fs::create_dir_all(&svc).unwrap();
         std::fs::write(dir.join("st/olo/host-upgrade.hold"), "held\n").unwrap();
@@ -1644,7 +1641,6 @@ mod tests {
             Some(program) => wrong.push(format!("a pipe for its word, read as one: {}", program.display())),
             None => wrong.push("a pipe in the place of its word: waited on".to_owned()),
         }
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -1690,8 +1686,7 @@ mod tests {
         assert_eq!(answer_within(&Request { proto: PROTO, op: "watch".into(), obj: Some(serde_json::json!({ "timeout": 15 })), ..Default::default() }), Duration::from_secs(45));
         assert_eq!(answer_within(&Request { proto: PROTO, op: "start".into(), ..Default::default() }), Duration::from_secs(120));
 
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-agent-client-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("agent-client-test");
         let sock = dir.join("sock");
         let _ = std::fs::remove_file(&sock);
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
@@ -1708,13 +1703,11 @@ mod tests {
         let got = exchange_within(UnixStream::connect(&sock).unwrap(), &watch(&["worker", "--timeout", "40"]), Duration::from_millis(300));
         assert!(matches!(got, Asked::Late(_)) && began.elapsed() < Duration::from_millis(1200), "after {:?}", began.elapsed());
         assert!(service.join().unwrap().contains("\"watch\""));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn inherited_separates_bridge_and_non_bridge_path_dirs() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-client-path-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_fixture, dir) = crate::scratch::new("client-path-test");
         let real_bridge = dir.join("fake-home/.olo/rex/bin");
         let symlink_bridge = dir.join("alias-bin");
         let sdk_real_bin = dir.join("opt/sdk/bin");
@@ -1791,7 +1784,6 @@ mod tests {
         let ho_line = serde_json::to_string(&Response { ok: false, stdout: String::new(), stderr: String::new(), code: 75, data: json!({ "handover": true }) }).unwrap();
         assert!(matches!(classify_follow_after_blank(Some(Ok(ho_line))), FollowPreamble::Handover));
 
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

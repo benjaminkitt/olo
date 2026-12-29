@@ -8677,15 +8677,14 @@ mod box_tests {
     const NO_PAYLOAD_ACK: &str = "\u{0}no-payload";
 
     struct MockRex {
-        dir: PathBuf,
         service: Arc<Service>,
         _task: tokio::task::JoinHandle<()>,
+        _scratch: tempfile::TempDir,
     }
 
     impl Drop for MockRex {
         fn drop(&mut self) {
             self._task.abort();
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
@@ -8741,9 +8740,7 @@ mod box_tests {
     }
 
     async fn spawn_mock_service(tag: &str, handler: MockHandler) -> MockRex {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = PathBuf::from(format!("/var/tmp/olo-mock-svc-{}-{}-{tag}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (scratch, dir) = crate::scratch::new(tag);
         std::fs::create_dir_all(dir.join("agents")).unwrap();
         let sock = dir.join("rex.sock");
         let listener = UnixListener::bind(&sock).unwrap();
@@ -8874,7 +8871,7 @@ mod box_tests {
             retire_waiters: Mutex::new(Vec::new()),
             clear_serving_build: std::sync::atomic::AtomicBool::new(false),
         });
-        MockRex { dir, service, _task: task }
+        MockRex { service, _task: task, _scratch: scratch }
     }
 
     /// Test Finding 1 (hardened in Round 3): Hold a REAL minder `status` RPC
@@ -10524,9 +10521,7 @@ mod box_tests {
         // agent's, or a closed pane's. Asked here by a stand-in for that
         // server, a program called `codex` run as `codex app-server`.)
         writes.lock().unwrap().clear();
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-tell-shared-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = crate::scratch::new("tell-shared");
         std::fs::write(dir.join("codex"), "#!/bin/sh\nread _\n").unwrap();
         std::fs::set_permissions(dir.join("codex"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         struct Ended(std::process::Child);
@@ -10545,7 +10540,6 @@ mod box_tests {
         let through = Request { peer: Some(server.0.id() as i32), ..tell(&[reference, "From a Codex window."]) };
         let told = mock.service.agent_op(&through, &other).await;
         drop(server);
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(told.ok, "{told:?}");
         let typed = writes.lock().unwrap().clone();
         assert!(typed[0].contains("[Message from a Codex agent on this host") && !typed[0].contains("blk-other") && typed[0].ends_with("From a Codex window.\x1b[201~"), "{:?}", typed[0]);

@@ -24,6 +24,10 @@ pub mod spec;
 pub mod state;
 pub mod wire;
 
+#[cfg(test)]
+#[path = "../../tests/support/scratch.rs"]
+mod scratch;
+
 pub use events::{SubagentEvent, SubagentEventLog};
 pub use model::{AgentCli, BoxSeq, DesktopPolicy, NativeSubagent, OpenBox, SubagentRegistry, TreeRow, new_subagent_id, new_tab_id, now_unix_ms, screen_target_name, to_unix_ms};
 pub use spec::{Answer, ApproveSpec, Pressed, SendPayload, StartSpec, WatchSpec, ctrl_byte, is_minder_chooser_key, parse_send_payload, pressed_key, sanitize_paste_text, special_key, start_usage};
@@ -772,8 +776,7 @@ mod tests {
         ] {
             kept.entries.push(entry(id, cli, sid, how));
         }
-        let dir = std::env::temp_dir().join(format!("olo-registry-guesses-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_fixture, dir) = super::scratch::new("registry");
         let file = dir.join("registry.json");
         kept.save_to(&file).unwrap();
         let mut reg = SubagentRegistry::read_from(&file).unwrap_or_else(|e| panic!("{e}"));
@@ -789,7 +792,6 @@ mod tests {
         // ("Known" is true of what a child was started with, and kept; of anything else it is a guess told back.)
         assert_eq!(of(&reg, "given-at-start"), (Some("given-at-start".to_owned()), Some("known".to_owned()), true));
         assert_eq!(SubagentRegistry::load_from(&file).entries.iter().filter(|e| e.cli_session_id.is_some()).count(), 5, "the other reading forgets the same");
-        let _ = std::fs::remove_dir_all(&dir);
 
         // Read again as it runs: the lock it holds now is its conversation (a new one begun), and its command line's word doesn't take that back.
         assert!(reg.update_discovered("agy-lock", Some("own-5"), Some("lock"), None, Some(7)));
