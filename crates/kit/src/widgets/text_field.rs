@@ -18,6 +18,7 @@ use olo_interface::{
     Bounds, Child, ClipboardItem, ContentMask, CursorStyle, Cx, Element, Hsla, InteractiveElement as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter,
     ParentElement as _, Pixels, ShapedLine, SharedString, Styled as _, TextInput, TextRun, TimerId, UnderlineStyle, View, WrappedLine, clipboard, div, point, px, size,
 };
+use olo_protocol::screen_fill::SecretText;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::{style, theme};
@@ -91,11 +92,9 @@ pub struct TextField {
     reversed: bool,
     /// What an input method is composing.
     marked: Option<Range<usize>>,
-    /// The text and selection from before the input method began
-    /// composing: what it ends with goes in over that selection, one undo
-    /// step back to them, and a composition taken away leaves them as
-    /// they were. None for a password, which keeps no copies.
-    before_marked: Option<(String, Range<usize>)>,
+    /// Only the selection displaced by the composition. It can contain
+    /// a password, so erase it on commit, cancellation or field teardown.
+    before_marked: Option<SecretText>,
     font_size: f32,
     /// Its face, if not the UI's (a PDF form's text).
     font: Option<olo_interface::Font>,
@@ -432,7 +431,6 @@ impl TextField {
         if self.password != on {
             self.password = on;
             if on {
-                self.forget_before_marked();
                 // (The input method had what was shown, and would keep it
                 // until the caret next moved.)
                 if cx.is_focused() {
@@ -482,7 +480,7 @@ impl TextField {
         self.redo.clear();
         self.selected = 0..0;
         self.marked = None;
-        self.forget_before_marked();
+        self.before_marked = None;
         cx.notify();
     }
 
@@ -613,7 +611,7 @@ impl TextField {
             self.written += 1;
             *self.text = text;
             self.marked = None;
-            self.forget_before_marked();
+            self.before_marked = None;
         }
         self.move_to(self.text.len(), cx);
         cx.notify();
@@ -1409,26 +1407,17 @@ impl TextField {
 }
 
 impl TextField {
-    /// Ends what the input method was composing with nothing put in: the
-    /// text and selection from before it began come back, and the range
-    /// what it ends with goes in over. (A password, which keeps no copy
-    /// of them: the composition taken out, and its place.)
+    /// Restore the selection before a cancellation or a final commit.
+    /// Only a commit can create an undo step, and passwords keep none.
     fn end_marked(&mut self) -> Range<usize> {
         self.written += 1;
-        let marked = self.marked.take();
-        match (self.before_marked.take(), marked) {
-            (Some((text, selected)), _) => {
-                *self.text = text;
-                self.selected = selected.clone();
-                selected
-            }
-            (None, Some(marked)) => {
-                self.text.replace_range(marked.clone(), "");
-                self.selected = marked.start..marked.start;
-                marked.start..marked.start
-            }
-            (None, None) => self.selected.clone(),
+        if let Some(marked) = self.marked.take() {
+            let before = self.before_marked.take();
+            let selected = before.as_ref().map_or("", |s| s.0.as_str());
+            self.selected = marked.start..marked.start + selected.len();
+            self.text.replace_range(marked, selected);
         }
+        self.selected.clone()
     }
 
     /// What an input method commits, put in as an undo step of its own:
@@ -1457,14 +1446,6 @@ impl TextField {
         }
     }
 
-    /// Lets the text from before a composition go, leaving no copy of it
-    /// in freed memory (it may be a password's).
-    fn forget_before_marked(&mut self) {
-        if let Some((mut text, _)) = self.before_marked.take() {
-            // SAFETY: zero bytes keep the string valid UTF-8.
-            unsafe { text.as_bytes_mut().fill(0) };
-        }
-    }
 }
 
 impl TextInput for TextField {
@@ -1492,8 +1473,8 @@ impl TextInput for TextField {
         if text.is_empty() {
             return self.delete_marked_text(cx);
         }
-        if self.marked.is_none() && !self.password {
-            self.before_marked = Some((self.text.clone(), self.selected.clone()));
+        if self.marked.is_none() && !self.selected.is_empty() {
+            self.before_marked = Some(SecretText(self.text[self.selected.clone()].to_owned()));
         }
         let range = self.marked.clone().unwrap_or(self.selected.clone());
         self.written += 1;
@@ -1507,9 +1488,9 @@ impl TextInput for TextField {
     /// held to the field's limit, an undo step back to the text from
     /// before it began, and said as a change.
     fn unmark_text(&mut self, cx: &mut Cx<Self>) {
-        let Some(composed) = self.marked.clone().and_then(|marked| self.text.get(marked).map(str::to_owned)) else { return };
+        let Some(composed) = self.marked.clone().and_then(|marked| self.text.get(marked).map(|s| SecretText(s.to_owned()))) else { return };
         let range = self.end_marked();
-        self.commit(range, &composed, cx);
+        self.commit(range, &composed.0, cx);
     }
 
     fn delete_marked_text(&mut self, cx: &mut Cx<Self>) {

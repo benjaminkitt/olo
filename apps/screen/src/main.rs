@@ -1941,7 +1941,12 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     (x, y, None)
                 }
             };
-            s.input(screens::click(x, y, button(rest), if has(rest, "--double") { 2 } else { 1 }))?;
+            let count = if has(rest, "--double") { 2 } else { 1 };
+            let events = match &matched {
+                Some(target) => click_target(target, button(rest), count),
+                None => screens::click(x, y, button(rest), count),
+            };
+            s.input(events)?;
             answered(json!({ "clicked": [x, y], "matched": matched, "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
@@ -2044,7 +2049,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             let into = |s: &screens::Screen| find::after(s).focused.is_some_and(|now| find::focus_in(&now, &f));
             let mut focused = false;
             for _ in 0..2 {
-                s.input(screens::click(f.center.0 as f64, f.center.1 as f64, screens::LEFT, 1))?;
+                s.input(click_target(&f, screens::LEFT, 1))?;
                 focused = into(&s);
                 if focused {
                     break;
@@ -2064,7 +2069,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             // an agent's report, 2026-11-24. Once more as `type` does, a
             // click and the keys alone, which worked there; then said.)
             if let Some(why) = set_not_kept(&f, &text, after.focus.focused.as_ref()) {
-                s.input(screens::click(f.center.0 as f64, f.center.1 as f64, screens::LEFT, 1))?;
+                s.input(click_target(&f, screens::LEFT, 1))?;
                 s.type_text(&text)?;
                 let again = afterwards(&s, quick, None);
                 if set_not_kept(&f, &text, again.focus.focused.as_ref()).is_some() {
@@ -2106,7 +2111,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     // more, then said, nothing typed.)
                     let mut reach = false;
                     for _ in 0..2 {
-                        s.input(screens::click(field.center.0 as f64, field.center.1 as f64, screens::LEFT, 1))?;
+                        s.input(click_target(&field, screens::LEFT, 1))?;
                         std::thread::sleep(Duration::from_millis(250));
                         if keys_reach(&field, find::after(&s).focused.as_ref()) {
                             reach = true;
@@ -2139,7 +2144,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                 ITEMS.iter().flat_map(|role| find::matches(trees, &find::Query { role: Some((*role).into()), ..Default::default() })).filter_map(|f| f.name).collect()
             };
             let before = items_in(&trees(&s, None)?).len();
-            s.input(screens::click(field.center.0 as f64, field.center.1 as f64, screens::LEFT, 1))?;
+            s.input(click_target(&field, screens::LEFT, 1))?;
             // Its menu opens in a frame or two; then choose the item: a
             // menu's item, or (a page's own dropdown) an option of a list.
             // A menu that has opened without the item says so at once; one
@@ -2166,7 +2171,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             if !in_view(&s, &chosen) {
                 return Err(format!("the menu item {item:?} has no visible point to click"));
             }
-            s.input(screens::click(chosen.center.0 as f64, chosen.center.1 as f64, screens::LEFT, 1))?;
+            s.input(click_target(&chosen, screens::LEFT, 1))?;
             answered(json!({ "field": field, "chose": chosen, "after": afterwards(&s, quick, None) }));
             Ok(())
         })(),
@@ -2527,6 +2532,18 @@ fn web_action(s: &screens::Screen, q: &find::Query, args: &[String], target: &fi
 
 fn click_command(f: &find::Found) -> Option<String> {
     f.command.as_ref().filter(|_| !f.offscreen && f.covered.is_none() && (f.width == 0.0 || f.height == 0.0)).cloned()
+}
+
+/// A panel or another window may cover the point after the tree was
+/// read. Have app_server check the recipient when it sends each press.
+fn click_target(target: &find::Found, button: u32, count: u32) -> Vec<SyntheticEvent> {
+    let mut events = screens::click(target.center.0.into(), target.center.1.into(), button, count);
+    for event in &mut events {
+        if let SyntheticEvent::Button { button, pressed } = *event {
+            *event = SyntheticEvent::ButtonOn { window: target.window, button, pressed };
+        }
+    }
+    events
 }
 
 /// Scroll under `at` or over the target window. A named press already
@@ -4715,6 +4732,55 @@ mod tests {
                 result.unwrap();
             }
         }
+    }
+
+    #[test]
+    fn named_controls_reject_a_press_that_would_reach_another_window_or_layer() {
+        if private_cli_test("tests::named_controls_reject_a_press_that_would_reach_another_window_or_layer") {
+            return;
+        }
+        let name = "covered";
+        let _child = live_cli_fixture(name);
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let pid = std::process::id();
+        let (inputs, sent) = std::sync::mpsc::channel();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            match serde_json::from_str::<Request>(line).unwrap() {
+                Request::ListWindows => json!({"type":"windows", "windows":[{"id":7, "app_id":"fixture", "title":"Address book", "pid":pid,
+                    "surface":41, "workspace":0, "minimized":false, "focused":true, "kept":true, "content":{"x":100,"y":40,"width":320,"height":180}}]}),
+                Request::Synthetic { events } => {
+                    // Deskbar appeared between reading the tree and sending the press.
+                    let guarded = events.iter().any(|e| matches!(e, SyntheticEvent::ButtonOn { window: 7, pressed: true, .. }));
+                    inputs.send(events).unwrap();
+                    if guarded { json!({"type":"error","message":"Deskbar covers window 7"}) } else { json!({"type":"ok"}) }
+                }
+                other => panic!("unexpected request {other:?}"),
+            }
+        });
+        let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let _kit = CliFixtureServer::new(path, |line| {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(line).unwrap(), json!({"tree":true}));
+            json!([{"title":"Address book","surface":41,"width":320,"height":180,"active":true,"nodes":[
+                {"id":1,"role":"TextInput","name":"Email","x":10,"y":20,"width":80,"height":20,"enabled":true},
+                {"id":2,"role":"ComboBox","name":"List","x":10,"y":60,"width":80,"height":20,"enabled":true},
+                {"id":3,"role":"Button","name":"Remove","x":10,"y":20,"width":80,"height":20,"enabled":true,"offscreen":true}
+            ]}])
+        });
+        let clipped = cli(&args(&["click", name, "--name", "Remove", "--quick"])).unwrap();
+        assert!(clipped.unwrap_err().contains("clipped"));
+        assert!(sent.try_recv().is_err(), "a scrolled-out button sent a press");
+        for request in
+            [&["click", name, "--name", "Email", "--double", "--quick"][..], &["set", name, "--name", "Email", "you@example.org", "--quick"], &["select", name, "--name", "List", "Friends", "--quick"]]
+        {
+            let result = cli(&args(request)).unwrap();
+            assert!(result.is_err_and(|e| e.contains("Deskbar")), "{request:?} ignored the covering layer");
+            let events = sent.try_recv().expect("the press reached the compositor");
+            assert_eq!(events.len(), if request[0] == "click" { 5 } else { 3 });
+            assert!(events[1..].iter().all(|e| matches!(e, SyntheticEvent::ButtonOn { window: 7, .. })));
+            assert!(sent.try_recv().is_err(), "the refused press was followed by input");
+        }
+        cli(&args(&["click", name, "150", "70", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), screens::click(150., 70., screens::LEFT, 1));
     }
 
     #[test]

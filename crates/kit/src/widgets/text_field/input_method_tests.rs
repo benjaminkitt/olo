@@ -608,11 +608,15 @@ fn what_an_input_method_composes_over_a_selection_undoes_in_one_step() {
         undo(&window);
         assert_eq!(shown(&window), ("one two".to_owned(), 4..7), "unmarked: {unmarked}");
     }
-    for taken_away in [TextInputEvent::Mark(String::new()), TextInputEvent::DeleteMarked] {
-        two_selected(&window);
-        input(&window, TextInputEvent::Mark("に".into()));
-        input(&window, taken_away);
-        assert_eq!(shown(&window), ("one two".to_owned(), 4..7));
+    for password in [false, true] {
+        on(&window, deadline, move |form, cx| form.field.update(cx, |f, cx| f.set_password(password, cx)));
+        for taken_away in [TextInputEvent::Mark(String::new()), TextInputEvent::DeleteMarked] {
+            two_selected(&window);
+            input(&window, TextInputEvent::Mark("に".into()));
+            input(&window, TextInputEvent::Mark("日本".into()));
+            input(&window, taken_away);
+            assert_eq!(shown(&window), ("one two".to_owned(), 4..7), "password field: {password}");
+        }
     }
     window.close();
 }
