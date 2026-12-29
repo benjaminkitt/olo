@@ -521,12 +521,12 @@ fn found(path: &Path, in_parent: bool) -> Found {
 /// computer's by Rex) as it answers, in the order the hosts first come.
 fn parts(paths: &[PathBuf]) -> Vec<Vec<usize>> {
     let mut here = Vec::new();
-    let mut hosts: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut hosts: Vec<(fs::RexPath, Vec<usize>)> = Vec::new();
     for (i, path) in paths.iter().enumerate() {
         match fs::rex_path(path).filter(|rp| rp.local_path().is_none()) {
-            Some(rp) => match hosts.iter_mut().find(|(host, _)| host.eq_ignore_ascii_case(&rp.host)) {
+            Some(rp) => match hosts.iter_mut().find(|(host, _)| host.same_host(&rp)) {
                 Some((_, part)) => part.push(i),
-                None => hosts.push((rp.host.clone(), vec![i])),
+                None => hosts.push((rp, vec![i])),
             },
             None => here.push(i),
         }
@@ -1221,8 +1221,7 @@ impl Hub {
         // (What it does is a step Undo takes back; emptying the Trash, permanent
         // remote deletes, and remote copies/cross-host moves aren't.)
         let any_remote = sources.iter().any(|s| fs::is_remote(s)) || dest.as_deref().is_some_and(fs::is_remote);
-        let same_host_move =
-            kind == ops::Kind::Move && dest.as_deref().and_then(fs::rex_path).is_some_and(|dr| sources.iter().all(|s| fs::rex_path(s).is_some_and(|sr| sr.host.eq_ignore_ascii_case(&dr.host))));
+        let same_host_move = kind == ops::Kind::Move && dest.as_deref().and_then(fs::rex_path).is_some_and(|dr| sources.iter().all(|s| fs::rex_path(s).is_some_and(|sr| sr.same_host(&dr))));
         let record = (kind != ops::Kind::EmptyTrash && kind != ops::Kind::Delete && (!any_remote || same_host_move)).then(|| (undo::name_of(kind).to_owned(), undo::Purpose::Do));
         self.run_job(kind, sources, dest, ops::Targets::Paths(Vec::new()), origin, record);
     }

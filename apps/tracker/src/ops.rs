@@ -979,7 +979,7 @@ impl Worker<'_> {
                     self.check()?;
                     self.p.set_current(fs::leaf_name(s));
                     match (fs::rex_path(s), fs::rex_path(dir)) {
-                        (Some(sr), Some(dr)) if sr.host.eq_ignore_ascii_case(&dr.host) => {
+                        (Some(sr), Some(dr)) if sr.same_host(&dr) => {
                             let target = dr.join(sr.file_name());
                             let moved_to = crate::rex::rename(&sr, &target, true).map_err(|e| context(io::Error::other(e), s))?;
                             let pb = moved_to.to_path_buf();
@@ -1043,7 +1043,7 @@ impl Worker<'_> {
         let wanted_name = if same_parent { fs::copy_name(&leaf) } else { leaf };
         match (fs::rex_path(s), fs::rex_path(dir)) {
             // Same remote host: native copy on the host (cancellable via Stop).
-            (Some(sr), Some(dr)) if sr.host.eq_ignore_ascii_case(&dr.host) => {
+            (Some(sr), Some(dr)) if sr.same_host(&dr) => {
                 let target = dr.join(&wanted_name);
                 let made = crate::rex::copy_remote(&sr, &target, self.cancel, Some(self.cancel_wake))?;
                 Ok(CopiedItem { made: made.to_path_buf(), complete: true, remote_source: None, local_source: None })

@@ -607,9 +607,9 @@ fn dragged_from() -> Option<PathBuf> {
 
 const REMOTE_HOST: &str = "application/x-olo-rex-host-";
 
-fn remote_host_type(host: &str) -> String {
+fn remote_host_type(path: &fs::RexPath) -> String {
     let mut h = DefaultHasher::new();
-    host.to_ascii_lowercase().hash(&mut h);
+    (path.scheme, &path.host).hash(&mut h);
     format!("{REMOTE_HOST}{:016x}", h.finish())
 }
 
@@ -620,7 +620,7 @@ fn of_a_host(o: &DropOffer) -> bool {
 
 /// Whether `o` is a drag of ours of items of the host folder `dir` is on.
 pub(crate) fn of_its_host(o: &DropOffer, dir: &Path) -> bool {
-    o.from_us && fs::rex_path(dir).is_some_and(|rp| o.has(&remote_host_type(&rp.host)))
+    o.from_us && fs::rex_path(dir).is_some_and(|rp| o.has(&remote_host_type(&rp)))
 }
 
 /// The items `drop` names: files here, else a host's by their addresses
@@ -645,7 +645,7 @@ pub fn offered(paths: &[PathBuf], ask: bool) -> olo_kit::OutgoingDrag {
         extra.push(folder_type(&dir));
     }
     if let Some(rp) = paths.first().and_then(|p| fs::rex_path(p)) {
-        extra.push(remote_host_type(&rp.host));
+        extra.push(remote_host_type(&rp));
     } else if let Some(dev) = paths.first().and_then(|p| std::fs::symlink_metadata(p).ok()).map(|m| m.dev()) {
         extra.push(device_type(dev));
     }
@@ -739,7 +739,7 @@ pub fn take_drop(o: &DropOffer, dir: &Path) -> Option<DropAccept> {
             }
             DragAction::Move
         } else {
-            let same_fs = if let Some(rp) = fs::rex_path(dir) { o.has(&remote_host_type(&rp.host)) } else { std::fs::metadata(dir).is_ok_and(|m| o.has(&device_type(m.dev()))) };
+            let same_fs = if let Some(rp) = fs::rex_path(dir) { o.has(&remote_host_type(&rp)) } else { std::fs::metadata(dir).is_ok_and(|m| o.has(&device_type(m.dev()))) };
             let copy = !same_fs || !o.move_;
             // Only our own drags move: another program might delete what
             // it gave us once told it moved.

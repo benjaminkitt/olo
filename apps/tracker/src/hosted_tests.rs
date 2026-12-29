@@ -34,6 +34,92 @@ fn private_rex() -> Option<std::os::unix::net::UnixListener> {
     Some(std::os::unix::net::UnixListener::bind(&socket).unwrap())
 }
 
+fn pending(listener: &std::os::unix::net::UnixListener, ms: i32) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut poll = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one live listener, one writable poll record.
+    let n = unsafe { libc::poll(&mut poll, 1, ms) };
+    assert!(n >= 0);
+    n > 0
+}
+
+fn answer(listener: &std::os::unix::net::UnixListener, reply: serde_json::Value) -> serde_json::Value {
+    use std::io::{BufRead, BufReader, Write};
+    let (mut stream, _) = listener.accept().unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).unwrap();
+    let request = serde_json::from_str(&line).unwrap();
+    writeln!(stream, "{reply}").unwrap();
+    request
+}
+
+#[test]
+fn the_rex_browser_keeps_hosts_with_the_same_label_distinct() {
+    let Some(listener) = private_rex() else { return };
+    let listing = std::thread::spawn(|| fs::list(std::path::Path::new("rex://"), false));
+    assert!(pending(&listener, 10000), "waiting for the host list");
+    let hosts = serde_json::json!([
+        {"label": "Build", "authority": "id:Prod", "state": "connected"},
+        {"label": "Build", "authority": "id:prod", "state": "connected"},
+        {"label": "local", "authority": "id:other", "state": "connected"},
+        {"label": "Old server", "state": "connected"}
+    ]);
+    assert_eq!(answer(&listener, serde_json::json!({"ok": true, "hosts": hosts}))["op"], "hosts");
+    let entries = listing.join().unwrap().unwrap();
+    assert_eq!(entries.len(), 4);
+    for (label, authority) in [("Build", "id:Prod"), ("Build", "id:prod"), ("local", "id:other"), ("Old server", "Old server")] {
+        let row = entries.iter().find(|e| e.path == fs::RexPath::new(authority, "/").to_path_buf()).unwrap_or_else(|| panic!("missing host {authority}"));
+        assert!(row.label().contains(label) && row.label().contains(authority), "{}", row.label());
+    }
+}
+
+#[test]
+fn dragging_between_distinct_rex_hosts_offers_a_copy() {
+    use olo_folder_view::items;
+    use olo_kit::{DragAction, DropOffer};
+    let from = fs::RexPath::new("id:Prod", "/src/Notes 1.txt").to_path_buf();
+    let drag = items::offered(std::slice::from_ref(&from), false);
+    let list = drag.types.iter().find(|(kind, _)| kind == "text/uri-list").unwrap();
+    assert_eq!(olo_kit_base::files::uri_list_paths(std::str::from_utf8(&list.1).unwrap()), [from]);
+    let offer = DropOffer { from_us: true, copy: drag.copy, move_: drag.move_, types: drag.types.into_iter().map(|(mime, _)| mime).collect(), ..Default::default() };
+    let action = |to: &str| items::take_drop(&offer, std::path::Path::new(to)).unwrap().action;
+    assert_eq!(action("rex://id:Prod/docs"), DragAction::Move);
+    assert_eq!(action("rex://id:prod/docs"), DragAction::Copy);
+    assert_eq!(action("armada://id:Prod/~/docs"), DragAction::Copy);
+}
+
+#[test]
+fn a_move_between_distinct_rex_hosts_never_renames_on_the_source() {
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    let Some(listener) = private_rex() else { return };
+    for kind in [ops::Kind::Move, ops::Kind::Copy] {
+        let from = fs::RexPath::new("id:Prod", "/src/Notes.txt").to_path_buf();
+        let to = fs::RexPath::new("id:prod", "/docs").to_path_buf();
+        let (send, done) = mpsc::channel();
+        let _job = ops::start(1, kind, vec![from], Some(to), vec![], move |o| send.send(o).unwrap());
+        // The source has disappeared. A local operation on the first host
+        // would put the file in the wrong place if it returned.
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut asked = Vec::new();
+        let result = loop {
+            if let Ok(result) = done.try_recv() {
+                break result;
+            }
+            assert!(Instant::now() < until, "waiting for {kind:?}");
+            if pending(&listener, 10) {
+                let request = answer(&listener, serde_json::json!({"ok": true, "exists": false}));
+                asked.push(request["op"].as_str().unwrap().to_owned());
+            }
+        };
+        assert!(asked.iter().any(|op| op == "stat") && !asked.iter().any(|op| op == "rename" || op == "copy_remote"), "{asked:?}");
+        assert!(result.error.is_some() && result.moved.is_empty() && result.created.is_empty());
+    }
+}
+
 #[test]
 fn open_with_offers_the_local_copy_of_a_rex_file() {
     use std::{
@@ -89,17 +175,9 @@ fn open_with_offers_the_local_copy_of_a_rex_file() {
 fn restoring_remote_columns_lists_one_folder_at_a_time_and_keeps_the_selection() {
     use std::{
         io::{BufRead, BufReader, Write},
-        os::fd::AsRawFd,
         time::Duration,
     };
     let Some(listener) = private_rex() else { return };
-    let pending = |ms| {
-        let mut poll = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        // SAFETY: one live listener, one writable poll record.
-        let n = unsafe { libc::poll(&mut poll, 1, ms) };
-        assert!(n >= 0);
-        n > 0
-    };
     let _lint = lint::Lint::new();
     let at = |path| fs::RexPath::new("dev", path).to_path_buf();
     let final_dir = at("/src/lib/tests");
@@ -112,7 +190,7 @@ fn restoring_remote_columns_lists_one_folder_at_a_time_and_keeps_the_selection()
         view
     });
     for (path, name, is_dir) in [("/src", "lib", true), ("/src/lib", "tests", true), ("/src/lib/tests", "input.txt", false)] {
-        assert!(pending(10000), "waiting for {path}");
+        assert!(pending(&listener, 10000), "waiting for {path}");
         let (mut stream, _) = listener.accept().unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut line = String::new();
@@ -120,7 +198,7 @@ fn restoring_remote_columns_lists_one_folder_at_a_time_and_keeps_the_selection()
         let request: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(request["op"], "list");
         assert_eq!(request["path"], path);
-        assert!(!pending(50), "another request arrived before {path} was listed");
+        assert!(!pending(&listener, 50), "another request arrived before {path} was listed");
         writeln!(stream, "{}", serde_json::json!({"ok": true, "entries": [{"name": name, "is_dir": is_dir}]})).unwrap();
     }
     lint::until_drawn(&window, "the file in the last column", move |v, _| v.location() == final_dir && v.selected_paths() == std::slice::from_ref(&selected));

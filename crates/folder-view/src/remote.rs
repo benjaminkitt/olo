@@ -48,6 +48,9 @@ impl HostState {
 #[derive(Debug, Clone)]
 pub struct HostInfo {
     pub label: String,
+    /// The host in its file addresses. Rex supplies id:KEY where
+    /// the label is shared or names this computer.
+    pub authority: String,
     pub state: HostState,
 }
 
