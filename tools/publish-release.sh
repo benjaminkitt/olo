@@ -562,6 +562,8 @@ native=${OLO_LADYBIRD_SRC:-$WORK/ladybird}
 [[ $native = /* && -x "$native/Build/olo/libexec/ladybird-hub" ]] ||
     fail "set OLO_LADYBIRD_SRC to the full path of the pinned tools/browser/build-engine checkout"
 native=$(realpath -e "$native")
+native_flags=$(tools/browser/stage-engine --check-native "$native/Build/olo" 2>&1) || fail "$native_flags"
+say "$native_flags"
 LADYBIRD_AT=$native
 browser_sign_args=()
 if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
@@ -590,7 +592,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/dev/release-artifacts)
+TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/browser/gpu-check tools/dev/release-artifacts)
 # (Untracked ones too: a tool here that the commit lacks isn't the commit's.)
 changed=$( { git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" && git -C "$REPO" ls-files --others --exclude-standard -- "${TOOLS[@]}"; } 2>> "$LOG" | tr '\n' ' ') \
     || fail "the release's tools here couldn't be compared with the commit's (see $LOG)"
@@ -1203,16 +1205,17 @@ direct_upgrade() (
     area=$(mktemp -d "$WORK/upgrade.XXXXXXXX") || exit 1
     trap 'rm -r -- "$area"' EXIT
     cp "$REPO/tools/dev/release-upgrade" "$area/check" || exit 1
+    cp "$REPO/tools/browser/gpu-check" "$area/gpu-check" || exit 1
     selected=$(/usr/bin/python3 -I "$area/check" prepare "$TAG" "$area/source.tar") || exit 1
     read -r previous commit <<< "$selected" || exit 1
     echo "Direct upgrade from $previous at $commit to $VERSION"
-    # Only the archive and check cross 9p. Give each run its own folder
+    # Only the archive and checks cross 9p. Give each run its own folder
     # outside the release target. The container always sees /upgrade.
     mounted=$area
     if [ -n "$MACHINE" ]; then
         mounted=$(guest mktemp -d /home/sam/olo-upgrade.XXXXXXXX) || exit 1
         trap 'rm -r -- "$area"; guest rm -r -- "$mounted"' EXIT
-        guest cp "$area/check" "$area/source.tar" "$mounted/" || exit 1
+        guest cp "$area/check" "$area/gpu-check" "$area/source.tar" "$mounted/" || exit 1
     fi
     IN='python3 -I -u /upgrade/check build /upgrade/source.tar /upgrade/previous "$OLD_TAG" "$OLD_COMMIT"' \
         in_image -v "$mounted:/upgrade" -e "OLD_TAG=$previous" -e "OLD_COMMIT=$commit" \

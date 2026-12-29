@@ -407,6 +407,7 @@ fail() { echo "$*"; exit 7; }
 in_image() {
     test "$CASE" != build-fails &&
     test -f "$mounted/check" &&
+    test -s "$mounted/gpu-check" &&
     test -s "$mounted/source.tar"
 }
 guest() {
@@ -429,6 +430,9 @@ VERSION=candidate
         with tempfile.TemporaryDirectory() as tmp:
             tool = Path(tmp) / "tools/dev/release-upgrade"
             tool.parent.mkdir(parents=True)
+            probe = Path(tmp) / "tools/browser/gpu-check"
+            probe.parent.mkdir()
+            probe.write_bytes((TOOLS / "browser/gpu-check").read_bytes())
             tool.write_text("""
 import os, sys
 case = os.environ["CASE"]

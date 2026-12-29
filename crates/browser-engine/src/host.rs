@@ -14,6 +14,11 @@ use std::{
 
 type Callback = unsafe extern "C" fn(*mut c_void, *const u8, usize, *const c_int, usize) -> c_int;
 
+// The same GPU-capable adapter serves the desktop and software screens.
+// Bit 4 says that OloLaunch includes the desktop's GPU device number.
+const REQUIRED_FEATURES: u64 = 1 | 4;
+const DMA_BUF: u64 = 2;
+
 #[repr(C)]
 struct Options {
     size: u32,
@@ -69,7 +74,12 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
     let mut bytes = [0; wire::LIMIT];
     let (body, mut fds) = wire::receive(&socket, &mut bytes)?;
     let launch: Launch = serde_json::from_slice(body)?;
-    if fds.len() != usize::from(launch.private) || !launch.root.is_absolute() || !launch.profile.is_absolute() || launch.modifiers.len() > crate::MAX_MODIFIERS {
+    if fds.len() != usize::from(launch.private)
+        || !launch.root.is_absolute()
+        || !launch.profile.is_absolute()
+        || launch.modifiers.len() > crate::MAX_MODIFIERS
+        || launch.software != launch.modifiers.is_empty()
+    {
         return Err("Invalid Browser launch".into());
     }
     let root = launch.root.canonicalize()?;
@@ -112,11 +122,13 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
             || api.protocol.is_null()
             || CStr::from_ptr(api.revision).to_bytes() != REVISION.as_bytes()
             || CStr::from_ptr(api.protocol).to_bytes() != HUB_PROTOCOL.as_bytes()
-            // (4: it takes `gpu_device`.)
-            || api.features & 5 != 5
-            || (!launch.modifiers.is_empty() && api.features & 2 == 0)
+            || api.features & REQUIRED_FEATURES != REQUIRED_FEATURES
         {
             return Err("Browser and its engine have different versions or features".into());
+        }
+        if api.features & DMA_BUF == 0 {
+            wire::send(&socket, br#"{"type":"gpu_unsupported"}"#, &[])?;
+            return Err("Browser needs a Ladybird build with Vulkan DMA-BUF support".into());
         }
         crate::package::check_profile(&launch.profile)?;
         let handle = (api.open)(&options);

@@ -32749,6 +32749,18 @@ Browser에서 문서 트리를 읽을 수 없습니다.
 Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
 Browser에서 Ladybird를 확인할 수 없습니다. Browser를 다시 설치한 후 다시 확인하세요.
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+이 Ladybird 빌드는 GPU를 지원하지 않습니다. Browser를 사용하려면 Olo를 업데이트하세요.
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser에서 GPU 렌더링을 시작할 수 없습니다. 그래픽 드라이버를 확인하고 페이지를 새로고침하세요.
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser에서 GPU로 이 페이지를 표시할 수 없습니다. 페이지를 새로고침해 다시 시도하세요.
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser에서 GPU로 동영상을 표시할 수 없습니다. 동영상이 원래 탭으로 돌아갔습니다.
+
 Browser couldn’t verify the site’s certificate.
 Browser가 사이트의 인증서를 확인할 수 없습니다.
 

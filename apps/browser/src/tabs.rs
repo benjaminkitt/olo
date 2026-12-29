@@ -181,7 +181,7 @@ impl Tab {
             Ok(run) => {
                 self.requested = true;
                 self.run = run;
-                self.bitmap = !profile.gpu.load(std::sync::atomic::Ordering::Acquire);
+                self.bitmap = false;
                 self.adopting_view &= related.is_some_and(|related| related.run == run);
                 self.related = None;
                 self.life = Life::Active;

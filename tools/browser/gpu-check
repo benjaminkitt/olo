@@ -1,11 +1,15 @@
 #!/usr/bin/python3
-"""Check which GPU the engine paints on when the desktop names its own.
+"""Check how Browser passes the desktop's GPU choice to Ladybird.
 
 This needs no GPU and no display. It starts the worker of a staged set
 as Browser does, with a Vulkan driver that stands in for a laptop with
 an integrated and a discrete GPU, and reads the GPU that the system probe
 and ladybird-gpu are given. It can't show frames shared as GPU buffers.
 docs/BROWSER.md has the check for a computer with two GPUs.
+
+Use --startup to check that the packaged worker accepts DMA-BUF layouts
+without forcing CPU painting. It hides Vulkan drivers and opens no page.
+This mode needs neither a compiler nor a development key.
 """
 
 import argparse
@@ -24,7 +28,6 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
-until = runpy.run_path(HERE / "desktop.py")["until"]
 HANG_GUARD = 75
 # Ladybird names a GPU by its device UUID and then its driver UUID. Keep
 # these in step with gpu-fixture.cpp.
@@ -129,11 +132,9 @@ def receive(events, deadline):
 
 
 @contextmanager
-def worker(engine, home, driver, fault, gpu, log, deadline):
+def worker(engine, home, driver, fault, gpu, log, deadline, *, layouts=None):
     """The engine's worker, started as Browser starts it."""
-    library, manifest = driver
-    if fault == "no driver":
-        manifest = home / "none.json"
+    manifest = home / "none.json" if fault == "no driver" else driver[1]
     # These two take the place of the computer's own drivers in every
     # folder that Vulkan's loader reads.
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(home), "VK_LOADER_LAYERS_DISABLE": "~implicit~",
@@ -141,7 +142,7 @@ def worker(engine, home, driver, fault, gpu, log, deadline):
     if fault:
         env["OLO_GPU_FIXTURE"] = fault
     if fault in PRELOADED:
-        env["LD_PRELOAD"] = str(library)
+        env["LD_PRELOAD"] = str(driver[0])
     for name in ("CONFIG", "CACHE", "DATA", "STATE"):
         env[f"XDG_{name}_HOME"] = str(home / name.lower())
     runtime = home / "run"
@@ -150,7 +151,7 @@ def worker(engine, home, driver, fault, gpu, log, deadline):
     os.mkfifo(home / "hold")
     # Browser sends at most this many layouts.
     launch = dict(root=str(engine), profile=str(home / "Profile"), private=False, agent=False, spelling=False,
-                  language="en", dark=False, modifiers=list(range(256)), memory_limit_mib=1024)
+                  language="en", dark=False, software=layouts == [], modifiers=list(range(256)) if layouts is None else layouts, memory_limit_mib=1024)
     if gpu is not None:
         launch["gpu"] = gpu
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -185,16 +186,51 @@ def let_go(home):
     return True
 
 
-def named(engine, home, driver, fault, gpu):
+def ready(events, deadline):
+    while True:
+        event = receive(events, deadline)
+        if not event:
+            raise RuntimeError("The engine stopped before it was ready")
+        if event[0]:
+            answer = json.loads(event)
+            if answer["type"] == "ready":
+                return answer
+
+
+def startup(engine, temporary):
+    # The release check uses a software desktop. Offer the linear and
+    # tiled XR24 layouts from Browser's Wayland fixture here. The adapter
+    # tells Hub to force CPU painting when it receives no layouts.
+    with tempfile.TemporaryDirectory(dir=temporary, prefix="br.") as folder:
+        home = Path(folder)
+        deadline = time.monotonic() + HANG_GUARD
+        with open(home / "log", "w+b") as log:
+            try:
+                with worker(engine, home, None, "no driver", node(1), log, deadline,
+                            layouts=[0, 0x0100000000000009]) as (process, events):
+                    answer = ready(events, deadline)
+                    hub = Path(f"/proc/{answer['hub']}")
+                    if not (engine / "libexec/ladybird-hub").samefile(hub / "exe"):
+                        raise RuntimeError("Another Browser package supplied the Hub")
+                    args = (hub / "cmdline").read_bytes().split(b"\0")
+                if args[-1] or b"--profile-path=" + os.fsencode(home / "Profile") not in args:
+                    raise RuntimeError("Could not verify the Hub's launch arguments for the test profile")
+                if b"--force-cpu-painting" in args:
+                    raise RuntimeError("Browser forced CPU painting despite the desktop's DMA-BUF layouts")
+                if process.returncode:
+                    raise RuntimeError(f"The Browser worker exited with {process.returncode}")
+            except Exception:
+                log.seek(0)
+                print(log.read(4096).decode(errors="replace"), flush=True)
+                raise
+        print("Browser started Hub without forcing CPU painting. The startup check opened no page.", flush=True)
+
+
+def named(engine, home, driver, fault, gpu, until):
     """The GPUs that ladybird-gpu was given and the probe described."""
     deadline = time.monotonic() + HANG_GUARD
     with open(home / "log", "wb") as log, worker(engine, home, driver, fault, gpu, log, deadline) as (process, events):
-        while True:
-            event = receive(events, deadline)
-            if not event:
-                raise RuntimeError("The engine stopped before it was ready")
-            if event[0] and json.loads(event)["type"] == "ready":
-                break
+        ready(events, deadline)
         words = until(lambda: arguments(process.pid, "ladybird-gpu"), left(deadline))
         given = words[words.index("--gpu-device") + 1] if "--gpu-device" in words else None
         facts = until(lambda: next(iter((home / "Profile").rglob("SystemFacts.json")), None), left(deadline))
@@ -239,13 +275,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("engine", type=Path, nargs="?", default=os.environ.get("OLO_BROWSER_ENGINE"),
                         help="a staged set (default: $OLO_BROWSER_ENGINE)")
+    parser.add_argument("--startup", action="store_true", help="Check the packaged worker's DMA-BUF launch without building the Vulkan fixture")
     args = parser.parse_args()
     if not args.engine or not os.environ.get("TMPDIR"):
         parser.error("Name a staged engine and set TMPDIR to a build folder")
     temporary = Path(os.environ["TMPDIR"]).absolute()
+    if args.startup:
+        return startup(Path(args.engine).resolve(strict=True), temporary)
     if re.search(r"[\s:]", str(temporary)):
         parser.error(f"TMPDIR can't hold a space or a colon, where LD_PRELOAD would split it: {temporary}")
     engine = Path(args.engine).resolve(strict=True)
+    until = runpy.run_path(HERE / "desktop.py")["until"]
     failed = 0
 
     def report(right, case, found):
@@ -260,7 +300,7 @@ def main():
             home = directory / str(number)
             home.mkdir()
             try:
-                found = named(engine, home, driver, fault, gpu)
+                found = named(engine, home, driver, fault, gpu, until)
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 report(False, case, f"{error}\n{(home / 'log').read_text(errors='replace')}")
                 continue

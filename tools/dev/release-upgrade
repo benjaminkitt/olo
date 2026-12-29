@@ -319,6 +319,17 @@ def desktop(home, prefix, archive, version, tag):
             node.get("name") == "The installed engine matches this Browser build."
             for window in request(socket_path, tree=True) for node in window["nodes"]), 30)
         print("Browser ran the article script and verified the installed engine in About.", flush=True)
+
+        # The software compositor above need not advertise any DMA-BUF
+        # layouts. Send a nonempty list to the same worker in a fresh profile.
+        base = share / "Browser/Engine"
+        digest = (base / "Releases" / version).read_text()
+        require(re.fullmatch(r"[0-9a-f]{64}\n", digest), "Invalid installed Browser receipt")
+        probe = Path(__file__).resolve().with_name("gpu-check")
+        if probe.parent.parts[-2:] == ("tools", "dev"):
+            probe = probe.parent.parent / "browser/gpu-check"
+        subprocess.run([sys.executable, "-I", probe, "--startup", base / "Versions" / digest.strip()],
+                       cwd=home, env=env, stdin=subprocess.DEVNULL, check=True, timeout=95)
     finally:
         for process in reversed(children):
             stop(process)

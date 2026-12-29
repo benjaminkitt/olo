@@ -33080,6 +33080,18 @@ Browser दस्तावेज़ की संरचना नहीं प�
 Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
 Browser, Ladybird की पुष्टि नहीं कर सका। Browser फिर से इंस्टॉल करें और दोबारा जाँचें।
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+Ladybird का यह बिल्ड GPU का समर्थन नहीं करता। Browser का उपयोग करने के लिए Olo अपडेट करें।
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser GPU रेंडरिंग शुरू नहीं कर सका। ग्राफ़िक्स ड्राइवर जाँचें और पेज फिर से लोड करें।
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser इस पेज को GPU की मदद से नहीं दिखा सका। फिर से कोशिश करने के लिए पेज फिर लोड करें।
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser GPU की मदद से वीडियो नहीं दिखा सका। वीडियो अपने टैब में लौट गया है।
+
 Browser couldn’t verify the site’s certificate.
 Browser इस साइट के प्रमाणपत्र की पुष्टि नहीं कर सका।
 

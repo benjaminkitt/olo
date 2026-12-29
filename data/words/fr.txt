@@ -33080,6 +33080,18 @@ Browser n’a pas pu lire l’arborescence du document.
 Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
 Browser n’a pas pu vérifier Ladybird. Réinstallez Browser et relancez la vérification.
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+Cette version de Ladybird ne prend pas en charge le GPU. Mettez Olo à jour pour utiliser Browser.
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser n’a pas pu lancer le rendu sur le GPU. Vérifiez le pilote graphique et rechargez la page.
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser n’a pas pu afficher cette page avec le GPU. Rechargez la page pour réessayer.
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser n’a pas pu afficher la vidéo avec le GPU. La vidéo est revenue dans son onglet.
+
 Browser couldn’t verify the site’s certificate.
 Browser n’a pas pu vérifier le certificat du site.
 

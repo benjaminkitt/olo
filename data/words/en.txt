@@ -10914,6 +10914,10 @@ Browser couldn’t open the selected files.
 Browser couldn’t prepare a PDF of this page.
 Browser couldn’t read the document tree.
 Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser couldn’t display the video on the GPU. The video returned to its tab.
 Browser couldn’t verify the site’s certificate.
 Browser doesn’t trust the issuer of this certificate.
 Browser enforces post-quantum TLS key exchange

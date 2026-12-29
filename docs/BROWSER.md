@@ -233,6 +233,25 @@ Rust 1.98.0. Staging also needs `patchelf`, `strip` and Python 3.
 The commands below use `$TMPDIR/ladybird`. To keep the engine checkout
 elsewhere, export `OLO_LADYBIRD_SRC` as an absolute path.
 
+On the native Fedora 44 builder for x86_64 or aarch64, include
+`vulkan-headers`, `vulkan-loader-devel`, `glslang`, `libdrm-devel` and
+`libva-devel`. Ladybird’s [Vulkan port](https://github.com/LadybirdBrowser/ladybird/blob/d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4/Meta/CMake/vcpkg/overlay-ports/vulkan/portfile.cmake)
+leaves the loader to the system. The [CMake checks](https://github.com/LadybirdBrowser/ladybird/blob/d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4/Meta/CMake/check_for_dependencies.cmake#L74-L108)
+also look for `glslangValidator` before enabling DMA-BUF.
+
+Fedora ships `vulkan-headers` as a `noarch` package. When downloading
+packages for a private build directory, include `noarch` alongside
+`x86_64` or `aarch64`. A runtime loader alone lacks the `libvulkan.so`
+linker name. Run `tools/browser/build-engine --check-deps` to check the
+native packages before fetching Ladybird.
+
+Every engine needs `HAS_VULKAN=ON` and `USE_VULKAN_DMABUF_IMAGES=ON`,
+including development sets and builds used for software rendering.
+`tools/browser/build-engine` checks the CMake result before compiling.
+`stage-engine --develop` selects a test signing key. Check a configured build
+with `tools/browser/stage-engine --check-native "$OLO_LADYBIRD_SRC/Build/olo"`.
+The staged `share/Browser/build.json` records both flags and `USE_VAAPI`.
+
 Build release engines against the oldest supported Fedora libraries.
 The publisher brings the prebuilt engine into its Fedora 44 container.
 It does not relink the engine there. On a host with glibc 2.44,
@@ -895,7 +914,9 @@ check that reopening the window loads only its selected page. Keep
    Hub routes requests to the page. Ladybird composites the web content,
    including video, before Browser presents it.
    Browser tells the worker which GPU the desktop draws with, by its
-   DRM device number, and the layouts that GPU reads. The adapter looks
+   DRM device number, and the layouts that GPU reads. The worker
+   rejects an adapter built without DMA-BUF support. When the desktop
+   supplies a GPU and layouts, the adapter looks
    the number up in Vulkan and gives Ladybird the device's UUIDs. A child
    process does the lookup and has ten seconds. If a driver crashes or
    hangs there, Browser starts without the answer. Hub's helpers load
@@ -905,10 +926,13 @@ check that reopening the window loads only its selected page. Keep
    no GPU, or the lookup finds none, Ladybird chooses one and prefers a
    discrete GPU.
 3. [The page view](../apps/browser/src/page.rs) gives Stage a frame for
-   the page rectangle. Stage can import a dma-buf or use a shared
-   bitmap. A rejected import requests the bitmap path. The kit rejects
-   one itself if the desktop has since moved to a GPU that doesn't take
-   its layout. The kit still draws the toolbar, tabs and panels. When a
+   the page rectangle. Browser requires GPU painting and DMA-BUF frames
+   on the desktop and on hardware Agent Screens. A software test desktop
+   or a GPU-less Agent Screen can ask the same engine for shared bitmaps.
+   If GPU painting stops, the page switches to bitmaps or Stage rejects a
+   GPU buffer, Browser explains the problem and offers Reload. The kit can
+   reject a frame if the desktop has moved to a GPU that doesn't take its
+   layout. The kit still draws the toolbar, tabs and panels. When a
    new page surface takes the same space, Stage draws a pixel of the
    parent so Wayland can apply the placement even if the toolbar and
    tabs stayed the same.
@@ -995,6 +1019,31 @@ times with a fresh 12 MiB chart on each load and follows the same
 renderer to another page on the site.
 
 ### Check which GPU paints a page
+
+On a machine with a render node, run one private hardware desktop at a time.
+The installed check reads the page's pixels at five scales. After a keypress
+it checks the new title and colour. At each step the visible Document in
+the agent tree must report `DMA-BUF` for the frame Browser gave Stage.
+
+```sh
+tools/browser/installed-check --gpu "$store/Current"
+tools/browser/installed-check --gpu --prefix "$prefix"
+```
+
+Use the first command for a staged engine and the second for a desktop
+installation. Without `--gpu` or `TSESSION_GPU=1`, the check runs on a
+software desktop. In a development build, the frame trace also records
+`dmabuf` or `bitmap` with each received ticket. Match that ticket to its
+presentation feedback to see which frames reached the display.
+
+To check startup on a packaged engine, run
+`tools/browser/gpu-check --startup "$OLO_BROWSER_ENGINE"`. The check
+offers the worker two layouts that a desktop can import. It starts Hub
+in a temporary profile, checks that the adapter did not request CPU
+painting, then checks that the worker exits cleanly. The
+release upgrade test runs it after About verifies the installed engine.
+The software desktop alone can miss a startup failure because it can
+offer no layouts.
 
 [The GPU check](../tools/browser/gpu-check) needs no GPU and no display.
 It gives the worker a Vulkan driver that stands in for a laptop with two

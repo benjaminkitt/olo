@@ -7906,7 +7906,10 @@ it.
     paint the pictures needs both, as Browser does for its engine. The kit
     reads them from the default feedback of linux-dmabuf version 4 and
     keeps only the layouts for the main device. A compositor with version
-    3 sends its modifiers as events and names no GPU.
+    3 sends its modifiers as events and names no GPU. `bitmap_only` means
+    a connected compositor supports the external surface but offers no
+    linux-dmabuf global. A missing format or a failed query leaves it false.
+    Browser checks it before requesting software frames on an Agent Screen.
   - The desktop can move to another GPU while a program runs. The kit
     then refuses a picture whose layout the compositor no longer takes,
     since importing it can end the program's connection. It calls the

@@ -92,7 +92,7 @@ enum AppEvent {
     Theme(Option<u64>, bool),
     StopCapture(Option<u64>),
     Video(Weak<Profile>, u64, media::Event),
-    PlayerDone(Identity, u64, bool),
+    PlayerDone(Identity, u64, player::End),
     DisplayEnded(Identity, u64, u64),
     Pressure(watchdog::Pressure),
     Open(Arc<Profile>, Open),
@@ -299,6 +299,7 @@ enum Msg {
     Rejected(Identity, u64, ExternalMemory, Viewport),
     Checking(u8),
     Ready,
+    GpuStopped(u64),
     /// An event from the engine run of the given number.
     Event(u64, Box<Event>),
     /// The engine run of the given number has gone, with the reason.
@@ -900,7 +901,12 @@ impl View for Browser {
                 if let Some(inspector) = &self.tab().inspector {
                     inspector.presented();
                 }
-                self.tab_mut().visible_frame = true;
+                let bitmap = presentation.memory == ExternalMemory::Bitmap;
+                if !self.tab().visible_frame || self.tab().bitmap != bitmap {
+                    self.tab_mut().visible_frame = true;
+                    self.tab_mut().bitmap = bitmap;
+                    cx.invalidate();
+                }
                 #[cfg(any(debug_assertions, feature = "development"))]
                 if let Some(ticket) = presentation.ticket {
                     ticket.mark("ready");
@@ -911,11 +917,10 @@ impl View for Browser {
                 if id != self.tab().id || view != self.tab().view || !self.showing_page() || self.page.viewport != Some(viewport) {
                     return;
                 }
-                self.clear_surface(cx);
                 if memory == ExternalMemory::DmaBuf {
-                    self.tab_mut().bitmap = true;
-                    self.action(Action::Fallback, cx);
+                    self.gpu_failed(self.selected, cx);
                 } else {
+                    self.clear_surface(cx);
                     let tab = self.tab_mut();
                     tab.error = Some(tabs::PageError::Failed(tr("Browser could not display the page bitmap.").into()));
                     tab.sync_inspector_reload();
@@ -930,8 +935,14 @@ impl View for Browser {
             }
             Msg::Ready => {
                 self.checking = None;
-                self.tab_mut().bitmap = !self.profile.gpu.load(Ordering::Acquire);
                 cx.invalidate();
+            }
+            Msg::GpuStopped(run) => {
+                for i in 0..self.tabs.len() {
+                    if self.tabs[i].on(run) {
+                        self.gpu_failed(i, cx);
+                    }
+                }
             }
             Msg::Lost(run, error) => {
                 // A window can open a page on the next engine run before it hears that the

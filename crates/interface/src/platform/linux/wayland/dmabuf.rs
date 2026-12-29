@@ -152,7 +152,7 @@ impl Dmabufs {
 
     pub(super) fn layouts(&self, fourcc: u32) -> ExternalLayouts {
         match self.layouts.of.get(&fourcc) {
-            Some(modifiers) => ExternalLayouts { modifiers: modifiers.clone(), gpu: self.gpu },
+            Some(modifiers) => ExternalLayouts { modifiers: modifiers.clone(), gpu: self.gpu, bitmap_only: false },
             None => ExternalLayouts::default(),
         }
     }
@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn known(modifiers: &[u64], gpu: Option<u64>) -> ExternalLayouts {
-        ExternalLayouts { modifiers: modifiers.into(), gpu }
+        ExternalLayouts { modifiers: modifiers.into(), gpu, bitmap_only: false }
     }
 
     /// A picture is made for one GPU, in a layout that GPU reads. So the

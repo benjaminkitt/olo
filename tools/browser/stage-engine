@@ -95,10 +95,39 @@ def verify_webrtc(build, pins, patch):
             raise SystemExit("WebRTC sources differ from the patched archive")
 
 
+REQUIRED_FLAGS = ("HAS_VULKAN", "USE_VULKAN_DMABUF_IMAGES")
+NATIVE_FLAGS = (*REQUIRED_FLAGS, "USE_VAAPI")
+
+
+def native_flags(build):
+    try:
+        cache = (build / "CMakeCache.txt").read_text()
+    except OSError as error:
+        raise SystemExit(f"Cannot check the native Browser build in {build}: {error}") from error
+    # ENABLE_VAAPI is the request. Ladybird can silently disable both
+    # video acceleration and DMA-BUF when a build dependency is missing.
+    flags = {k: v for k, v in re.findall(r"^(\w+):(?:BOOL|STRING)=(.*)$", cache, re.M)
+             if (k in NATIVE_FLAGS or
+                 k.startswith(("OLO_", "ENABLE_", "LADYBIRD_", "CMAKE_BUILD_TYPE", "BUILD_SHARED_LIBS")))
+             and not k.endswith("_DIR") and "/" not in v}
+    invalid = [f"{key}={flags.get(key, 'missing')}" for key in REQUIRED_FLAGS if flags.get(key) != "ON"]
+    if invalid:
+        inputs = {"VulkanHeaders_DIR": "VulkanHeadersConfig.cmake (vulkan-headers)",
+                  "Vulkan_INCLUDE_DIR": "vulkan/vulkan.h (vulkan-headers)",
+                  "Vulkan_LIBRARY": "libvulkan.so (vulkan-loader-devel)",
+                  "GLSLANG_VALIDATOR": "glslangValidator (glslang)"}
+        missing = [inputs[k] for k in re.findall(r"^(\w+):(?:FILEPATH|PATH)=.*-NOTFOUND$", cache, re.M) if k in inputs]
+        detail = f" CMake could not find {', '.join(missing)}." if missing else ""
+        raise SystemExit(f"Browser requires Vulkan and DMA-BUF. {build}/CMakeCache.txt has {', '.join(invalid)}.{detail} "
+                         "Run tools/browser/build-engine --check-deps on the native builder, then rebuild Ladybird.")
+    return cache, flags
+
+
 def package(args):
     source = os.environ.get("OLO_LADYBIRD_SRC")
     src = Path(source) if source else Path(os.environ["TMPDIR"]) / "ladybird"
     build = src / "Build/olo"
+    cache, flags = native_flags(build)
     pins = dict(re.findall(r"^(\w+)=(\S+)$", (HERE / "revisions").read_text(), re.M))
     olo = output("git", "-C", ROOT, "rev-parse", "HEAD")
     checkout(ROOT, olo)
@@ -210,16 +239,12 @@ def package(args):
         # The private HTTP fixture uses an independent loopback site.
         rules += "||127.0.0.245^$third-party\n"
     inputs = [shield, HERE / "build-engine", HERE / "engine-cargo", HERE / "stage-engine", HERE / "release-engine"] + patches + sorted((HERE / "adapter").glob("*"))
-    cache = (build / "CMakeCache.txt").read_text()
     # The packaging image can have a different compiler and CMake.
     cmake = ".".join(re.search(rf"^CMAKE_CACHE_{part}_VERSION:INTERNAL=(\d+)$", cache, re.M)[1]
                      for part in ("MAJOR", "MINOR", "PATCH"))
     compiler = (build / "CMakeFiles" / cmake / "CMakeCXXCompiler.cmake").read_text()
     cxx = " ".join(re.search(rf'^set\(CMAKE_CXX_COMPILER_{key} "([^"]+)"\)', compiler, re.M)[1]
                    for key in ("ID", "VERSION"))
-    flags = {k: v for k, v in re.findall(r"^(\w+):(?:BOOL|STRING)=(.*)$", cache, re.M)
-             if k.startswith(("OLO_", "ENABLE_", "LADYBIRD_", "CMAKE_BUILD_TYPE", "BUILD_SHARED_LIBS"))
-             and not k.endswith("_DIR") and "/" not in v}
     metadata = {
         "olo": olo,
         "olo_tree": tree,
@@ -251,6 +276,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--profile", choices=("debug", "release"), default="release")
-    parser.add_argument("--develop", action="store_true")
+    parser.add_argument("--develop", action="store_true", help="sign a development set with a test key")
     parser.add_argument("--develop-tree", help="Verify uncommitted development sources against this Git tree ID")
-    package(parser.parse_args())
+    parser.add_argument("--check-native", action="store_true", help="check a configured Ladybird build directory without staging")
+    args = parser.parse_args()
+    if args.check_native:
+        _, flags = native_flags(args.directory)
+        print("Browser", *(f"{key}={flags.get(key, 'unknown')}" for key in NATIVE_FLAGS))
+    else:
+        package(args)

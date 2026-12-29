@@ -14,10 +14,7 @@ use olo_kit::{
     point, px, size,
     words::tr,
 };
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::Ordering,
-};
+use std::path::{Path, PathBuf};
 
 impl Browser {
     // `run` is the engine run that sent the event. Its tokens and request numbers mean
@@ -293,6 +290,34 @@ impl Browser {
             self.status.clear();
         }
         self.update_title(cx);
+        self.reschedule(cx);
+        cx.invalidate();
+    }
+
+    // Hold this view until the person chooses Reload. Reload creates a
+    // fresh view since Ladybird can retain a failed view's bitmap mode.
+    // Other tabs and their downloads keep their existing engine run.
+    pub(super) fn gpu_failed(&mut self, i: usize, cx: &mut Cx<Self>) {
+        if self.tabs[i].error.is_some() {
+            return;
+        }
+        if self.selected == i {
+            // Hiding the tab also resets visible_frame. Release the
+            // current Stage buffer while we still know it is attached.
+            self.clear_surface(cx);
+        }
+        let tab = &mut self.tabs[i];
+        tab.stop_display(&self.profile);
+        tab.visibility(&self.profile, false);
+        tab.hung = false;
+        tab.awaiting.clear();
+        tab.error = Some(crate::tabs::PageError::Failed(tr("Browser couldn’t display this page on the GPU. Reload the page to try again.").into()));
+        tab.sync_inspector_reload();
+        if self.selected == i {
+            self.cancel_upload(cx);
+            self.dismiss_prompt(cx);
+            self.watch_input(cx);
+        }
         self.reschedule(cx);
         cx.invalidate();
     }
@@ -579,13 +604,7 @@ impl Browser {
                     tab.blocked = Blocker::pending(blockers).or(Some(Blocker::Busy));
                 }
             }
-            Change::Fallback => {
-                self.tabs[i].bitmap = true;
-                self.profile.gpu.store(false, Ordering::Release);
-                if active {
-                    self.clear_surface(cx);
-                }
-            }
+            Change::Fallback => return self.gpu_failed(i, cx),
             Change::Clear if active => self.clear_surface(cx),
             Change::Error { message } => {
                 let tab = &mut self.tabs[i];
@@ -632,6 +651,22 @@ impl crate::Page {
 mod tests {
     use super::*;
     use crate::window_test;
+
+    #[test]
+    fn a_view_losing_its_gpu_buffer_keeps_the_address_and_offers_reload() {
+        let Some(opened) = window_test::open("events::tests::a_view_losing_its_gpu_buffer_keeps_the_address_and_offers_reload") else { return };
+        opened.commit("https://example.org/ridge", "Ridge");
+        opened.with(|browser, cx| {
+            let id = Some(browser.tab().id);
+            browser.event(3, Event { id, view: 7, change: Change::Fallback }, cx);
+            assert!(!browser.showing_page());
+            assert!(matches!(browser.tab().reload_command(false), Some(Action::Navigate { url }) if url == "https://example.org/ridge"));
+        });
+        let nodes = olo_kit::lint::drawn(&opened.window, |cx| olo_kit::agent::tree(cx).nodes);
+        assert!(nodes.iter().any(|node| node.name.as_deref().is_some_and(|name| name.contains("GPU"))));
+        assert!(nodes.iter().any(|node| node.name.as_deref() == Some("Reload") && node.enabled));
+        opened.close();
+    }
 
     #[test]
     fn downloads_puts_away_the_link_preview_even_if_the_page_replies_late() {

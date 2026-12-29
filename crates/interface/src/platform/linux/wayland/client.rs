@@ -1823,8 +1823,11 @@ impl LinuxClient for WaylandClient {
 
     fn external_layouts(&self, fourcc: u32) -> crate::ExternalLayouts {
         let state = self.0.borrow();
-        let Globals { subcompositor: Some(_), viewporter: Some(_), linux_dmabuf: Some(dmabuf), .. } = &state.globals else {
+        let Globals { subcompositor: Some(_), viewporter: Some(_), linux_dmabuf, .. } = &state.globals else {
             return crate::ExternalLayouts::default();
+        };
+        let Some(dmabuf) = linux_dmabuf else {
+            return crate::ExternalLayouts { bitmap_only: true, ..Default::default() };
         };
         dmabuf.known.borrow().layouts(fourcc)
     }

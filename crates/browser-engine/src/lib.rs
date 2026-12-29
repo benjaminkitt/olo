@@ -31,6 +31,9 @@ pub struct Launch {
     pub dark: bool,
     /// The layouts the desktop reads, [`MAX_MODIFIERS`] at most.
     pub modifiers: Vec<u64>,
+    /// Only an explicitly software-rendered screen can omit the layouts.
+    #[serde(default)]
+    pub software: bool,
     /// The GPU the desktop draws with, which the modifiers are for: its
     /// DRM device number. Ladybird paints on it. With none it picks a
     /// GPU itself, and prefers a discrete one.
@@ -321,7 +324,6 @@ pub enum Action {
     Cancel {
         download: u64,
     },
-    Fallback,
     Release {
         lease: u64,
     },
@@ -462,6 +464,10 @@ pub enum Change {
     Ready {
         hub: u32,
         gpu: bool,
+    },
+    GpuUnsupported,
+    AppGpuPaintingChanged {
+        gpu_painting_enabled: bool,
     },
     Error {
         message: String,

@@ -116,7 +116,8 @@ impl Browser {
             style::fill_rect(g, bounds, style::c(palette.document_background));
             g.place_external(tab.surface, place);
             if !v.profile.private {
-                agent::record(g, agent::Node { role: "Document", name: Some(tab.label().into()), value: Some(tab.origin().into()), bounds, enabled: true, ..Default::default() });
+                let detail = tab.visible_frame.then(|| if tab.bitmap { "Shared bitmap" } else { "DMA-BUF" }.into());
+                agent::record(g, agent::Node { role: "Document", name: Some(tab.label().into()), value: Some(tab.origin().into()), detail, bounds, enabled: true, ..Default::default() });
             }
         });
         let body = if self.tab().state.editing {

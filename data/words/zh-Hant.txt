@@ -32749,6 +32749,18 @@ Browser 無法讀取文件樹。
 Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
 Browser 無法驗證 Ladybird。請重新安裝 Browser，然後再檢查一次。
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+此版本的 Ladybird 不支援 GPU。請更新 Olo 以使用 Browser。
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser 無法啟動 GPU 算繪。請檢查顯示卡驅動程式，然後重新載入網頁。
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser 無法使用 GPU 顯示此網頁。請重新載入網頁再試一次。
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser 無法使用 GPU 顯示影片。影片已回到原本的分頁。
+
 Browser couldn’t verify the site’s certificate.
 Browser 無法驗證網站憑證。
 

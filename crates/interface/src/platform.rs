@@ -745,6 +745,9 @@ impl std::fmt::Debug for ExternalBuffer {
 /// can have for the compositor to show them ([`crate::external_layouts`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExternalLayouts {
+    /// The connected compositor offers shared memory and no DMA-BUF
+    /// protocol. A failed query or an unsupported format leaves this false.
+    pub bitmap_only: bool,
     /// Their DRM format modifiers. Empty: such pictures can't be shown
     /// from the GPU.
     pub modifiers: Vec<u64>,

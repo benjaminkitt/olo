@@ -32749,6 +32749,18 @@ Browser は文書ツリーを読み取れませんでした。
 Browser couldn’t verify Ladybird. Reinstall Browser, then check again.
 Browser で Ladybird を検証できませんでした。Browser を再インストールして、もう一度確認してください。
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+この Ladybird ビルドは GPU に対応していません。Browser を使うには Olo を更新してください。
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser は GPU 描画を開始できませんでした。グラフィックドライバーを確認し、ページを再読み込みしてください。
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser は GPU でこのページを表示できませんでした。ページを再読み込みして、もう一度お試しください。
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser は GPU で動画を表示できませんでした。動画は元のタブに戻りました。
+
 Browser couldn’t verify the site’s certificate.
 Browser はサイトの証明書を検証できませんでした。
 

@@ -153,6 +153,7 @@ fn leave<E>(routes: &Mutex<Routes>, engine: &Mutex<Option<Running<E>>>, transfer
 
 pub struct Presentation {
     pub viewport: Viewport,
+    pub memory: ExternalMemory,
     pub frame: ExternalFrame,
     #[cfg(any(debug_assertions, feature = "development"))]
     pub ticket: Option<crate::trace::Ticket>,
@@ -284,13 +285,20 @@ impl Profile {
         seat(&self.engine, || self.start(check), |run| Command { id: Some(id), view: 0, request, action: open(run) })
     }
 
-    fn launch(&self, root: PathBuf, dark: bool) -> Launch {
+    fn launch(&self, root: PathBuf, dark: bool) -> io::Result<Launch> {
         // The pages are painted in another program and shown here from
         // GPU memory, so they need the desktop's own GPU and its layouts.
-        let olo_kit::ExternalLayouts { mut modifiers, gpu } = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
+        let olo_kit::ExternalLayouts { mut modifiers, gpu, bitmap_only } = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
+        // A hardware Agent Screen uses the same path as a local desktop.
+        // An unsupported format or a failed display query isn't permission
+        // to start the compositor in software.
+        let software = bitmap_only && (self.agent || std::env::var("OLO_HEADLESS_RENDERER").as_deref() == Ok("software"));
+        if modifiers.is_empty() && !software {
+            return Err(io::Error::other(gpu_start_error()));
+        }
         // The desktop's favourites come first.
         modifiers.truncate(olo_browser_engine::MAX_MODIFIERS);
-        Launch {
+        Ok(Launch {
             root,
             profile: self.directory.clone(),
             memory_limit_mib: 0,
@@ -300,15 +308,16 @@ impl Profile {
             dark,
             language: olo_kit::words::current().code.to_owned(),
             modifiers,
+            software,
             gpu,
-        }
+        })
     }
 
     // Called with the engine's lock held.
     fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<Running> {
         let root = engine_directory()?;
         let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
-        let options = self.launch(root, theme.dark);
+        let options = self.launch(root, theme.dark)?;
         let generation = next_id();
         let mut receiver = Receiver {
             _folder: self.folder.clone(),
@@ -421,18 +430,38 @@ fn other_browser(profile: &std::path::Path) -> Option<i32> {
     (born(worker).ok()?? == worker_id && born(hub).ok()?? == hub_id).then_some(browser)
 }
 
+fn gpu_start_error() -> &'static str {
+    olo_kit::words::tr("Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.")
+}
+
 impl Receiver {
     fn video(&self, event: crate::media::Event) -> bool {
         crate::app(crate::AppEvent::Video(self.owner.clone(), self.generation, event));
         true
     }
 
-    fn receive(&mut self, event: Event) -> bool {
+    fn receive(&mut self, mut event: Event) -> bool {
         let Some(owner) = self.owner.upgrade() else { return false };
         {
             let mut running = owner.engine.lock().unwrap();
             if running.as_ref().is_none_or(|r| r.generation != self.generation) {
                 return false;
+            }
+            match event.change {
+                Change::GpuUnsupported => {
+                    event.change = Change::Lost(olo_kit::words::tr("This Ladybird build lacks GPU support. Update Olo to use Browser.").into());
+                }
+                Change::Ready { gpu: false, .. } if !self.modifiers.is_empty() => {
+                    event.change = Change::Lost(gpu_start_error().into());
+                }
+                Change::AppGpuPaintingChanged { gpu_painting_enabled } => {
+                    if !self.modifiers.is_empty() && owner.gpu.swap(gpu_painting_enabled, Ordering::AcqRel) && !gpu_painting_enabled {
+                        drop(running);
+                        owner.broadcast(|| Msg::GpuStopped(self.generation));
+                    }
+                    return true;
+                }
+                _ => {}
             }
             if let Change::Lost(mut error) = event.change {
                 // The run ends under the lock that begins the next one, and its downloads
@@ -545,6 +574,12 @@ impl Receiver {
             return true;
         }
         if let (Some(id), Change::Frame(frame)) = (id, &change) {
+            // Ladybird can switch a single view to bitmaps without a
+            // compositor restart or a separate fallback event.
+            if !self.modifiers.is_empty() && (frame.fourcc.is_none() || !owner.gpu.load(Ordering::Acquire)) {
+                route.send(Msg::Event(self.generation, Box::new(Event { id: Some(id), view, change: Change::Fallback })));
+                return true;
+            }
             let memory = if frame.fourcc.is_some() { ExternalMemory::DmaBuf } else { ExternalMemory::Bitmap };
             let Change::Frame(frame) = change else { unreachable!() };
             let viewport = Viewport { width: frame.width, height: frame.height, scale: frame.scale };
@@ -619,6 +654,7 @@ impl Receiver {
         };
         Ok(Presentation {
             viewport,
+            memory,
             frame,
             #[cfg(any(debug_assertions, feature = "development"))]
             ticket,

@@ -155,7 +155,9 @@ fn desktop(socket: &Path, dmabuf_version: u32, layouts: Vec<u64>) {
         handle.create_global::<Desktop, WlSubcompositor, ()>(1, ());
         handle.create_global::<Desktop, WpViewporter, ()>(1, ());
         handle.create_global::<Desktop, XdgWmBase, ()>(6, ());
-        handle.create_global::<Desktop, ZwpLinuxDmabufV1, ()>(dmabuf_version, ());
+        if dmabuf_version > 0 {
+            handle.create_global::<Desktop, ZwpLinuxDmabufV1, ()>(dmabuf_version, ());
+        }
         loop {
             display.dispatch_clients(&mut desktop).unwrap();
             display.flush_clients().unwrap();
@@ -174,14 +176,17 @@ fn desktop(socket: &Path, dmabuf_version: u32, layouts: Vec<u64>) {
 /// What Browser starts its engine with on a desktop whose linux-dmabuf is
 /// of `dmabuf_version` and takes `layouts`. None in the test's own program,
 /// once the one that asks has passed.
-fn launched(test: &str, dmabuf_version: u32, layouts: Vec<u64>) -> Option<Launch> {
+fn launched(test: &str, dmabuf_version: u32, layouts: Vec<u64>, software: bool) -> Option<io::Result<Launch>> {
     let home = tempfile::tempdir().unwrap();
     let own = lint::own_program_with(test, |child| {
         for name in ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "TMPDIR"] {
             child.env(name, home.path());
         }
-        for name in ["OLO_SCREEN", "OLO_SESSION", "OLO_HEADLESS", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS"] {
+        for name in ["OLO_SCREEN", "OLO_SESSION", "OLO_HEADLESS", "OLO_HEADLESS_RENDERER", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS"] {
             child.env_remove(name);
+        }
+        if software {
+            child.env("OLO_HEADLESS_RENDERER", "software");
         }
         // (A socket's path has room for 107 bytes. The folder's own can
         // be longer.)
@@ -208,7 +213,9 @@ fn launched(test: &str, dmabuf_version: u32, layouts: Vec<u64>) -> Option<Launch
 /// frame crosses from there to the desktop's by way of the processor.
 #[test]
 fn the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads() {
-    let Some(launch) = launched("profile::gpu_tests::the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads", 4, vec![0, TILED]) else { return };
+    let Some(launch) = launched("profile::gpu_tests::the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads", 4, vec![0, TILED], false) else { return };
+    let launch = launch.unwrap();
+    assert!(!launch.software);
     assert_eq!((launch.gpu, launch.modifiers), (Some(INTEL), vec![0, TILED]));
 }
 
@@ -216,7 +223,8 @@ fn the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads() {
 /// says which GPU it draws with. Pages still come as GPU buffers there.
 #[test]
 fn a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu() {
-    let Some(launch) = launched("profile::gpu_tests::a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu", 3, vec![0, TILED]) else { return };
+    let Some(launch) = launched("profile::gpu_tests::a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu", 3, vec![0, TILED], false) else { return };
+    let launch = launch.unwrap();
     assert_eq!((launch.gpu, launch.modifiers), (None, vec![0, TILED]));
 }
 
@@ -225,6 +233,20 @@ fn a_desktop_that_names_no_gpu_still_takes_pages_from_the_gpu() {
 #[test]
 fn a_desktop_with_more_layouts_than_the_engine_holds_gives_it_its_favourites() {
     let many = (0..=olo_browser_engine::MAX_MODIFIERS as u64).collect::<Vec<_>>();
-    let Some(launch) = launched("profile::gpu_tests::a_desktop_with_more_layouts_than_the_engine_holds_gives_it_its_favourites", 4, many.clone()) else { return };
+    let Some(launch) = launched("profile::gpu_tests::a_desktop_with_more_layouts_than_the_engine_holds_gives_it_its_favourites", 4, many.clone(), false) else { return };
+    let launch = launch.unwrap();
     assert_eq!((launch.gpu, &launch.modifiers[..]), (Some(INTEL), &many[..256]));
+}
+
+#[test]
+fn an_ordinary_desktop_without_gpu_buffers_cannot_start_a_software_page() {
+    let Some(launch) = launched("profile::gpu_tests::an_ordinary_desktop_without_gpu_buffers_cannot_start_a_software_page", 0, vec![], false) else { return };
+    assert!(launch.is_err());
+}
+
+#[test]
+fn a_software_test_screen_asks_the_same_engine_for_bitmaps() {
+    let Some(launch) = launched("profile::gpu_tests::a_software_test_screen_asks_the_same_engine_for_bitmaps", 0, vec![], true) else { return };
+    let launch = launch.unwrap();
+    assert!(launch.software && launch.gpu.is_none() && launch.modifiers.is_empty());
 }
