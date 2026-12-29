@@ -37,6 +37,14 @@ If a confirmation needs an answer, the command leaves the windows alone.
 The Diagnostics window stays private. A Quick Terminal pinned to a screen
 edge has its own shortcut.
 
+## Move Activity
+
+Choose **View ▸ Activity Window** and drag the window by its title tab.
+It follows the workspace that opened it, even when you work in another
+Rex window. To give Activity more room in the sidebar, drag the sidebar’s
+right edge. The small preview that appears when you hover over a row
+stays beside that row.
+
 ## Sidebar text size
 
 Session and tab titles in the sidebar follow **Preferences ▸ Appearance ▸

@@ -229,6 +229,21 @@ Rust 1.98.0. Staging also needs `patchelf`, `strip` and Python 3.
 The commands below use `$TMPDIR/ladybird`. To keep the engine checkout
 elsewhere, export `OLO_LADYBIRD_SRC` as an absolute path.
 
+Build release engines against the oldest supported Fedora libraries.
+The publisher brings the prebuilt engine into its Fedora 44 container.
+It does not relink the engine there. On a host with glibc 2.44,
+`ladybird-gpu` and `libavutil-ladybird.so.61` can require the 2.44
+versions of `sinh` and `cosh`. Fedora 44 provides glibc 2.43.
+
+For v2026.12.29 the original object files worked. We repeated the two
+link steps with the Fedora 44 build image’s `libm.so.6` available as
+`libm.so` in a private directory, first on the linker’s `-L` search
+path. The resulting files refer to `libm.so.6` and request both
+functions at `GLIBC_2.2.5`. Check the versions with
+`readelf --dyn-syms --wide` before staging. Run `ldd -r` on the
+staged binaries and libraries in the target Fedora image. Keep the
+distribution’s math library out of the Browser package.
+
 ```sh
 tools/browser/build-engine
 tools/browser/build-fixtures "$TMPDIR/browser-fixtures"
