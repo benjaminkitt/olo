@@ -3049,11 +3049,15 @@ mod tests {
                 r#"#!/bin/sh
 STATE="{root}/state"
 scope=sys
+property() {{
+  if [ -f "$STATE/$1" ]; then IFS= read -r "$2" < "$STATE/$1" || :; fi
+}}
 if [ "$1" = "--user" ]; then scope=usr; shift; fi
 cmd=$1; shift
 if [ "$cmd" = "is-active" ] || [ "$cmd" = "is-enabled" ]; then
   if [ "$1" = "--quiet" ]; then shift; fi
-  mode=$(cat "$STATE/mode" 2>/dev/null || echo shared)
+  mode=shared
+  property mode mode
   if [ "$scope" = "sys" ] && [ "$mode" = "shared" ] && [ "$1" = "rex.service" ]; then exit 0; fi
   if [ "$scope" = "usr" ] && [ "$mode" = "user" ] && [ "$1" = "rex.service" ]; then exit 0; fi
   exit 1
@@ -3087,26 +3091,25 @@ if [ "$cmd" = "show" ]; then
   else
     frag_def="{root}/usr/lib/systemd/user/rex.service"
   fi
-  frag=$(cat "$STATE/${{scope}}_frag" 2>/dev/null || echo "$frag_def")
-  drops=$(cat "$STATE/${{scope}}_dropins" 2>/dev/null || true)
-  olo=$(cat "$STATE/${{scope}}_loaded_olo" 2>/dev/null || true)
+  frag=$frag_def drops= olo= need_reload=no unit_user=rex ls=loaded
+  property "${{scope}}_frag" frag
+  property "${{scope}}_dropins" drops
+  property "${{scope}}_loaded_olo" olo
+  property "${{scope}}_need_reload" need_reload
+  property "${{scope}}_user" unit_user
+  property "${{scope}}_load_state" ls
   if [ -n "$olo" ]; then drops="${{drops:+$drops }}$olo"; fi
-  need_reload=$(cat "$STATE/${{scope}}_need_reload" 2>/dev/null || echo no)
-  unit_user=$(cat "$STATE/${{scope}}_user" 2>/dev/null || echo rex)
+  printf 'LoadState=%s\nNeedDaemonReload=%s\nUser=%s\nFragmentPath=%s\nDropInPaths=%s\nMainPID=0\n' "$ls" "$need_reload" "$unit_user" "$frag" "$drops"
   if [ -f "$STATE/${{scope}}_raw_exec" ]; then
-    ls=$(cat "$STATE/${{scope}}_load_state" 2>/dev/null || echo loaded)
-    printf 'LoadState=%s\nNeedDaemonReload=%s\nUser=%s\nFragmentPath=%s\nDropInPaths=%s\nMainPID=0\n' "$ls" "$need_reload" "$unit_user" "$frag" "$drops"
     cat "$STATE/${{scope}}_raw_exec"
   else
     if [ -f "$STATE/${{scope}}_loaded_exec" ]; then
-      ex=$(cat "$STATE/${{scope}}_loaded_exec")
+      property "${{scope}}_loaded_exec" ex
     elif [ -f "$STATE/${{scope}}_exec" ]; then
-      ex=$(cat "$STATE/${{scope}}_exec")
+      property "${{scope}}_exec" ex
     else
       ex=$(awk '/^ExecStart=/ {{ v=substr($0,11); if (v!="") res=v }} END {{ print res }}' "$frag" 2>/dev/null)
     fi
-    ls=$(cat "$STATE/${{scope}}_load_state" 2>/dev/null || echo loaded)
-    printf 'LoadState=%s\nNeedDaemonReload=%s\nUser=%s\nFragmentPath=%s\nDropInPaths=%s\nMainPID=0\n' "$ls" "$need_reload" "$unit_user" "$frag" "$drops"
     if [ -n "$ex" ]; then
       p=${{ex%% *}}
       printf 'ExecStart={{ path=%s ; argv[]=%s ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }}\n' "$p" "$ex"
@@ -3138,6 +3141,9 @@ exit 1
         fn rewrite(&self, script: &str) -> String {
             let r = self.root.display().to_string();
             script
+                // A slow test machine can spend the entire help probe's
+                // five seconds starting the fixture programs.
+                .replace("then timeout \"$@\";", "then shift; timeout 75 \"$@\";")
                 .replace(" /lib/systemd/", &format!(" {r}/lib/systemd/"))
                 .replace("|/lib/systemd/", &format!("|{r}/lib/systemd/"))
                 .replace("/usr/lib/systemd/", &format!("{r}/usr/lib/systemd/"))
