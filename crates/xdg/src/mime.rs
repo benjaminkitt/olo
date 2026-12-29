@@ -617,11 +617,17 @@ pub fn type_for_extensions(extensions: &[String], kinds: &[OwnKind]) -> String {
     mime
 }
 
-/// The person's kind a file named `name` is, if it's one.
+/// Try each whole suffix, longest first, as the shared globs do.
 fn own_kind_of(name: &str) -> Option<String> {
     let lower = name.to_lowercase();
-    let (_, ext) = lower.rsplit_once('.')?;
-    own_kinds().iter().find(|k| k.extensions.iter().any(|e| e == ext)).map(|k| k.mime.clone())
+    let (_, mut ext) = lower.split_once('.')?;
+    let kinds = own_kinds();
+    loop {
+        if let Some(kind) = kinds.iter().find(|k| k.extensions.iter().any(|e| e == ext)) {
+            return Some(kind.mime.clone());
+        }
+        ext = ext.split_once('.')?.1;
+    }
 }
 
 #[cfg(test)]
@@ -630,6 +636,17 @@ mod own_kinds_tests {
 
     fn kind(name: &str, extensions: &[&str], mime: &str) -> OwnKind {
         OwnKind { name: name.into(), extensions: extensions.iter().map(|e| e.to_string()).collect(), mime: mime.into() }
+    }
+
+    #[test]
+    fn a_kind_with_a_compound_extension_wins_over_the_shorter_kind() {
+        crate::in_private_config(&["compound"], |_, _| {
+            let short = kind("Save", &["zqsave"], "application/x-olo-kind-zqsave");
+            let long = kind("World", &["world.zqsave"], "application/x-olo-kind-world-2ezqsave");
+            set_own_kinds(&[short.clone(), long.clone()]).unwrap();
+            assert_eq!(from_name("island.WORLD.ZQSAVE"), Some(long.mime));
+            assert_eq!(from_name("island.overworld.zqsave"), Some(short.mime));
+        });
     }
 
     #[test]
