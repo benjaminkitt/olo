@@ -3334,7 +3334,7 @@ impl PinsPane {
         let linked = self.linked(pin, &caption, MOST_ITEM, false);
         let caption = linked.text.clone();
         let caption_el = self.linked_words(cx, pin, place, linked, words::Look::small_dim(), width);
-        let ((w, h), device) = pin_pictures::fitted((pic.width, pic.height), width, olo_kit::scale_factor());
+        let ((w, h), device) = pin_pictures::fitted((pic.width, pic.height), width, self.pictures.scale());
         let shown = match (self.conn.clone(), self.tree.clone()) {
             (Some(conn), Some(tree_id)) => {
                 let (shown, start) = self.pictures.shown(&pic.sha256, &pic.item_id, device);
@@ -3343,8 +3343,9 @@ impl PinsPane {
                     // (Fetched on a thread of its own: a slow host never holds a worker.)
                     Start::Fetch => {
                         let (to, sha256, item_id) = (cx.messenger(), pic.sha256.clone(), pic.item_id.clone());
+                        let stop = self.pictures.preview_stop();
                         let fetching = std::thread::Builder::new().name("armada-pin-picture".into()).spawn(move || {
-                            let got = pin_pictures::fetch(&conn, &tree_id, &item_id, &sha256).map(Arc::new);
+                            let got = pin_pictures::fetch(&conn, &tree_id, &item_id, &sha256, stop.as_deref()).map(Arc::new);
                             to.send(H::pin_msg(PinsMsg::Fetched(sha256, got)));
                         });
                         if let Err(e) = fetching {
@@ -3438,7 +3439,7 @@ impl PinsPane {
             let said = olo_kit::tr!("This picture can’t be shown: {}.", why);
             picture = picture.flex().items_center().justify_center().p(px(m::TIGHT)).child(self.set.note(said).dim(true).wrap(true));
         }
-        let mut col = div().flex().flex_col().gap(px(4.0)).w_full();
+        let mut col = div().flex().flex_col().gap(px(m::TIGHT)).w_full();
         if let Some(mark) = mark {
             col = col.child(self.set.note(mark).bold(true).height(m::LABEL_ROW));
         }
@@ -3612,6 +3613,10 @@ fn table_number(text: &str) -> Option<f64> {
     let text = text.strip_suffix('%').unwrap_or(text).trim_end();
     text.strip_prefix('+').unwrap_or(text).parse::<f64>().ok().filter(|n| n.is_finite())
 }
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_socket.rs"]
+mod test_socket;
 
 #[cfg(test)]
 mod tests {
@@ -4294,6 +4299,82 @@ mod tests {
         ask(&window, move |app, cx| app.pin_draw_asked(1, Box::new(theirs), cx));
         assert_eq!(fetched.recv_timeout(WAIT).ok().as_deref(), Some("b/i-shot"), "its picture fetched from another project");
         window.close();
+    }
+
+    #[test]
+    fn closing_the_window_stops_a_stalled_pin_preview_read() {
+        use std::io::{BufRead as _, BufReader, Read as _};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-stalled");
+        let sock = dir.join("d.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let conn = conn_to(&sock);
+        let window = olo_kit::open_window(WindowOptions::new("Armada", 900.0, 600.0), |cx| on_pins(Vec::new(), None, cx));
+        let mut shot = pin("shot", "Shot", false, serde_json::json!({"type": "picture", "picture": "shot"}), Value::Null, 1);
+        shot.pictures.push(olo_armada_proto::PinPicture { key: "shot".into(), item_id: "i-shot".into(), name: "shot.png".into(), size: 80, sha256: "a".repeat(64), width: 8, height: 6 });
+        ask(&window, move |app, cx| app.pin_draw_on(conn, 9, Box::new(shot), None, cx));
+        let mut stream = BufReader::new(test_socket::accept(&listener, "the preview’s picture request"));
+        let mut line = String::new();
+        stream.read_line(&mut line).unwrap();
+        let header: FileHeader = serde_json::from_str(line.strip_prefix(FILES_HEADER).unwrap()).unwrap();
+        assert!(matches!(header.ask, FileAsk::Get { item_id, .. } if item_id == "i-shot"));
+        // Leave the host silent. The preview must close the stream itself.
+        window.close();
+        assert_eq!(stream.read(&mut [0]).expect("the preview left its download open"), 0);
+    }
+
+    #[test]
+    fn a_folded_pins_preview_fetches_its_twelve_pictures_once_for_both_widths() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-draw-folded");
+        let sock = dir.join("d.sock");
+        let mut shots = pin("palette", "Palette", true, Value::Null, Value::Null, 1);
+        shots.folds.insert(String::new(), true);
+        let mut items = Vec::new();
+        let mut blocks = Vec::new();
+        for i in 1..=12u8 {
+            let key = format!("colour-{i}");
+            let mut png = Vec::new();
+            image::RgbaImage::from_pixel(24, 16, image::Rgba([i * 16, 45, 209, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            let sha256 = sha2::Sha256::digest(&png).iter().map(|b| format!("{b:02x}")).collect();
+            blocks.push(serde_json::json!({ "type": "picture", "picture": key }));
+            shots.pictures.push(olo_armada_proto::PinPicture { key: key.clone(), item_id: key.clone(), name: format!("{key}.png"), size: png.len() as u64, sha256, width: 24, height: 16 });
+            items.push((key, png));
+        }
+        shots.view = serde_json::json!({ "type":"column", "children":blocks });
+        let mut wanted = items.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>();
+        let (asked, fetched) = pins_host(&sock, items, 0);
+        let conn = conn_to(&sock);
+        let folded = shots.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Armada", 1060.0, 760.0), move |cx| board_host(cx, vec![folded], Vec::new(), conn));
+        until_nodes(&window, "the folded palette", |nodes| !named(nodes, "Group", "Palette").is_empty());
+        ask(&window, move |app, cx| app.pin_draw_asked(12, Box::new(shots), cx));
+        let end = std::time::Instant::now() + WAIT;
+        let (drawn, error) = loop {
+            if let Request::PinDrawn { ask: 12, drawn, error } = asked.recv_timeout(end.saturating_duration_since(std::time::Instant::now())).expect("the completed preview") {
+                break (drawn, error);
+            }
+        };
+        window.close();
+        let mut got = fetched.try_iter().collect::<Vec<_>>();
+        wanted.sort();
+        got.sort();
+        assert_eq!(got, wanted, "the two widths should use the same picture bytes");
+        // The lint display lays each width out without a GPU. Where the display
+        // draws PNGs, both show all twelve swatches even with the tab folded.
+        if let Some(why) = error {
+            assert_eq!(why.matches("there is no display here to draw on").count(), 2, "{why}");
+        } else {
+            use base64::Engine as _;
+            assert_eq!(drawn.len(), 2);
+            for shot in drawn {
+                let png = base64::engine::general_purpose::STANDARD.decode(shot.png).unwrap();
+                let rgba = image::load_from_memory(&png).unwrap().into_rgba8();
+                for i in 1..=12u8 {
+                    assert!(rgba.pixels().any(|p| p[0].abs_diff(i * 16) <= 2 && p[1].abs_diff(45) <= 2 && p[2].abs_diff(209) <= 2), "missing swatch {i} at {} points", shot.width);
+                }
+            }
+        }
     }
 
     /// A grid's row's words and its buttons' labels stand on one line, to the device pixel,
@@ -5293,6 +5374,9 @@ mod tests {
         for name in ["in the grid", "in a column"] {
             let n = image(&nodes, name).unwrap();
             assert!((n.height - n.width * 500.0 / 800.0).abs() <= 1.0, "{name}: not shown whole, its shape ({} × {})", n.width, n.height);
+            let top = named(&nodes, "Label", name).first().expect("the picture's caption").y;
+            let gap = top - (n.y + n.height);
+            assert!(gap >= m::TIGHT, "{name}: only {gap} points between the picture and its caption");
         }
         let scale = olo_kit::scale_factor();
         let mut want: Vec<(u32, u32)> =

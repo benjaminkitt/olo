@@ -163,21 +163,31 @@ struct SshPictureGateState {
 }
 
 impl SshPictureGate {
-    pub(crate) fn acquire_slot(&self, limit: usize) {
+    pub(crate) fn acquire_slot(&self, limit: usize, stop: Option<&AtomicBool>) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while state.active >= limit {
+        loop {
+            if stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+                if state.active < limit {
+                    self.cv.notify_one();
+                }
+                return false;
+            }
+            if state.active < limit {
+                state.active += 1;
+                return true;
+            }
             #[cfg(test)]
             {
                 state.waiters += 1;
                 self.cv.notify_all();
             }
-            state = self.cv.wait(state).unwrap_or_else(|e| e.into_inner());
+            state =
+                if stop.is_some() { self.cv.wait_timeout(state, crate::transfers::STOP_HEARD).unwrap_or_else(|e| e.into_inner()).0 } else { self.cv.wait(state).unwrap_or_else(|e| e.into_inner()) };
             #[cfg(test)]
             {
                 state.waiters = state.waiters.saturating_sub(1);
             }
         }
-        state.active += 1;
     }
 
     pub(crate) fn release_slot(&self) {

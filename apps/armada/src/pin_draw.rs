@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use olo_armada_proto::{PIN_DRAWN_MAX_BYTES, PinDrawnPicture, PinInfo, Request};
@@ -27,12 +28,17 @@ pub(crate) const NARROWEST_COLUMN: f32 = 290.0;
 const WAITING_MOST: usize = 4;
 /// A width is drawn again only where it differs from the narrowest by this much.
 const WIDTHS_DIFFER: f32 = 8.0;
+/// Leave time for readback and the reply within pin look's five seconds.
+const PREPARE_FOR: Duration = Duration::from_secs(4);
 
 /// The asks to draw, and the one being drawn.
 #[derive(Default)]
 pub(crate) struct Drawing {
     waiting: VecDeque<Now>,
     now: Option<Now>,
+    /// Only the current request holds pictures. Widths share the checked
+    /// bytes and any image that already has the right number of pixels.
+    preparing: Option<olo_kit::Child<PinDrawing>>,
 }
 
 struct Now {
@@ -41,6 +47,7 @@ struct Now {
     conn: Arc<ArmadaConn>,
     owner: Option<(olo_armada_proto::CliKind, bool)>,
     ask: u64,
+    prepare_until: Instant,
     pin: Box<PinInfo>,
     /// The widths left to draw, the last first.
     widths: Vec<Width>,
@@ -81,12 +88,13 @@ impl ArmadaApp {
         if self.pin_drawing.waiting.len() >= WAITING_MOST {
             self.pin_drawing.waiting.pop_front();
         }
-        self.pin_drawing.waiting.push_back(Now { conn, owner, ask, pin, widths, drawn: Vec::new(), not_sent: Vec::new() });
+        self.pin_drawing.waiting.push_back(Now { conn, owner, ask, prepare_until: Instant::now() + PREPARE_FOR, pin, widths, drawn: Vec::new(), not_sent: Vec::new() });
         self.pin_draw_next(cx);
     }
 
     fn pin_draw_next(&mut self, cx: &mut Cx<Self>) {
         if self.pin_drawing.now.is_none() {
+            self.pin_drawing.preparing = None;
             self.pin_drawing.now = self.pin_drawing.waiting.pop_front();
             self.pin_draw_one(cx);
         }
@@ -95,7 +103,7 @@ impl ArmadaApp {
     /// The next width of the ask being drawn; once all are, the answer sent.
     fn pin_draw_one(&mut self, cx: &mut Cx<Self>) {
         let Some(now) = self.pin_drawing.now.as_mut() else { return };
-        let Some(Width { column, scale, past }) = now.widths.pop() else {
+        let Some(width) = now.widths.last() else {
             let Some(mut now) = self.pin_drawing.now.take() else { return };
             // (A width not sent: why, in the words of a picture that is; none sent, all of
             // why as the answer's error.)
@@ -110,13 +118,60 @@ impl ArmadaApp {
             self.pin_draw_next(cx);
             return;
         };
+        if now.pin.pictures.is_empty() {
+            self.pin_draw_ready(cx);
+            return;
+        }
+        if now.pin.pictures.len() > olo_armada_proto::PIN_PICTURES_MOST {
+            now.widths.clear();
+            now.not_sent.push("the pin has too many pictures to draw".into());
+            self.pin_draw_one(cx);
+            return;
+        }
+        if Instant::now() >= now.prepare_until {
+            self.pin_draw_unfinished(cx);
+            return;
+        }
+        // The tab may be folded or showing another project. Use the same
+        // layout as the preview to request only the pictures it will show.
+        // Offscreen readback has its own short deadline and may otherwise
+        // capture the placeholders while their bytes are still in flight.
+        let mut pictures = self.pin_drawing.preparing.take().map(|p| p.update(cx, |drawing, _| std::mem::take(&mut drawing.pane.pictures))).unwrap_or_default();
+        if self.conn.as_ref().is_some_and(|current| Arc::ptr_eq(current, &now.conn)) {
+            for pic in &now.pin.pictures {
+                if let Some(bytes) = self.pins_pane.pictures.bytes(&pic.sha256) {
+                    pictures.seed(&pic.sha256, &pic.item_id, bytes);
+                }
+            }
+        }
+        let parent = cx.view_ref();
+        self.pin_drawing.preparing = Some(cx.new_view(|cx| {
+            let mut drawing = PinDrawing::fresh(*now.pin.clone(), width.column, Vec::new(), Some(now.conn.clone()), Default::default());
+            drawing.pane.pictures = pictures;
+            drawing.pane.pictures.prepare(width.scale);
+            let alarm = cx.after_do(now.prepare_until.saturating_duration_since(Instant::now()), |drawing: &mut PinDrawing, cx| {
+                if let Some((parent, _)) = drawing.preparing.take() {
+                    parent.update(cx, Self::pin_draw_unfinished);
+                }
+            });
+            drawing.preparing = Some((parent, alarm));
+            drawing.prepare(cx);
+            drawing
+        }));
+    }
+
+    fn pin_draw_unfinished(&mut self, cx: &mut Cx<Self>) {
+        let Some(now) = self.pin_drawing.now.as_mut() else { return };
+        now.widths.clear();
+        now.not_sent.push("the pin’s pictures could not be prepared in time".into());
+        self.pin_draw_one(cx);
+    }
+
+    fn pin_draw_ready(&mut self, cx: &mut Cx<Self>) {
+        let Some(now) = self.pin_drawing.now.as_mut() else { return };
+        let Some(Width { column, scale, past }) = now.widths.pop() else { return };
         let (ask, pin) = (now.ask, now.pin.clone());
-        // A second host can have a pin with the same name, owner and picture IDs.
-        let seeds = if self.conn.as_ref().is_some_and(|current| Arc::ptr_eq(current, &now.conn)) {
-            pin.pictures.iter().filter_map(|p| self.pins_pane.pictures.bytes(&p.sha256).map(|bytes| (p.sha256.clone(), p.item_id.clone(), bytes))).collect()
-        } else {
-            Vec::new()
-        };
+        let pictures = self.pin_drawing.preparing.as_ref().map(|p| p.read(cx).pane.pictures.prepared()).unwrap_or_default();
         let conn = Some(now.conn.clone());
         let said: Rc<RefCell<Vec<String>>> = Rc::default();
         let decided = said.clone();
@@ -130,7 +185,11 @@ impl ArmadaApp {
             cx,
             column + 2.0 * PAD,
             scale,
-            move |_| PinDrawing::fresh(*pin, column, seeds, conn, decided).owned_by(owners),
+            move |_| {
+                let mut drawing = PinDrawing::fresh(*pin, column, Vec::new(), conn, decided).owned_by(owners);
+                drawing.pane.pictures = pictures;
+                drawing
+            },
             move |drawn| {
                 let mut decided = said.take();
                 if folded {
@@ -235,6 +294,7 @@ pub(crate) struct PinDrawing {
     column: f32,
     /// What its blocks decided to fit, for the agent.
     decided: Rc<RefCell<Vec<String>>>,
+    preparing: Option<(olo_kit::ViewRef<ArmadaApp>, olo_kit::TimerId)>,
 }
 
 impl PinDrawing {
@@ -256,7 +316,27 @@ impl PinDrawing {
         for (sha256, item_id, bytes) in seeds {
             pane.pictures.seed(&sha256, &item_id, bytes);
         }
-        PinDrawing { pane, pin, column, decided }
+        PinDrawing { pane, pin, column, decided, preparing: None }
+    }
+
+    /// The first pass starts the reads. One more pass once all have
+    /// answered gives the decoders the exact sizes this width needs.
+    fn prepare(&mut self, cx: &mut Cx<Self>) {
+        self.pane.decided = Some(Vec::new());
+        self.pane.pictures.begin_drawing();
+        let _ = self.pane.pin_box(cx, &self.pin, self.column - 2.0 * m::BOX_INSET, true, false);
+        self.pane.pictures.keep_drawn_sizes();
+        self.pane.make_pictures(cx);
+        self.check_ready(cx);
+    }
+
+    fn check_ready(&mut self, cx: &mut Cx<Self>) {
+        if !self.pane.pictures.waiting()
+            && let Some((parent, alarm)) = self.preparing.take()
+        {
+            cx.cancel(alarm);
+            parent.update(cx, ArmadaApp::pin_draw_ready);
+        }
     }
 
     /// Its owner as the app knows it (`owners`: handle, program, whether it runs), said as
@@ -279,7 +359,13 @@ impl View for PinDrawing {
     fn message(&mut self, msg: PinsMsg, cx: &mut Cx<Self>) {
         // (Its pictures coming; nothing pressed, typed or folded here is anyone's.)
         match msg {
-            PinsMsg::Fetched(sha256, got) => self.pane.pictures.fetched(&sha256, got),
+            PinsMsg::Fetched(sha256, got) => {
+                self.pane.pictures.fetched(&sha256, got);
+                if self.preparing.is_some() && !self.pane.pictures.fetching() {
+                    self.prepare(cx);
+                    return;
+                }
+            }
             PinsMsg::Made(sha256, device, img) => {
                 self.pane.pictures.made(&sha256, device, img);
                 self.pane.make_pictures(cx);
@@ -290,7 +376,11 @@ impl View for PinDrawing {
             }
             _ => return,
         }
-        cx.invalidate();
+        if self.preparing.is_some() {
+            self.check_ready(cx);
+        } else {
+            cx.invalidate();
+        }
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -366,7 +456,8 @@ mod tests {
         // (The narrowest drawn, the person's width not sent.)
         let (first, second) = (pin.clone(), picture.clone());
         window.update(move |app, cx| {
-            app.pin_drawing.now = Some(Now { conn: app.conn.clone().unwrap(), owner: None, ask: 7, pin: Box::new(first), widths: Vec::new(), drawn: vec![second], not_sent: Vec::new() });
+            app.pin_drawing.now =
+                Some(Now { conn: app.conn.clone().unwrap(), owner: None, ask: 7, prepare_until: Instant::now(), pin: Box::new(first), widths: Vec::new(), drawn: vec![second], not_sent: Vec::new() });
             app.message(Msg::Pins(PinsMsg::DrawnForAgent(7, Err(too_big.into()))), cx);
         });
         let (ask, drawn, error) = answer(&told);
@@ -375,7 +466,16 @@ mod tests {
         // (Neither sent: why each, as the error.)
         let narrowest = "at the narrowest column, 290 points: its PNG is 1200 KiB, more than 1024: none is sent";
         window.update(move |app, cx| {
-            app.pin_drawing.now = Some(Now { conn: app.conn.clone().unwrap(), owner: None, ask: 8, pin: Box::new(pin), widths: Vec::new(), drawn: Vec::new(), not_sent: vec![narrowest.into()] });
+            app.pin_drawing.now = Some(Now {
+                conn: app.conn.clone().unwrap(),
+                owner: None,
+                ask: 8,
+                prepare_until: Instant::now(),
+                pin: Box::new(pin),
+                widths: Vec::new(),
+                drawn: Vec::new(),
+                not_sent: vec![narrowest.into()],
+            });
             app.message(Msg::Pins(PinsMsg::DrawnForAgent(8, Err(too_big.into()))), cx);
         });
         let (ask, drawn, error) = answer(&told);
