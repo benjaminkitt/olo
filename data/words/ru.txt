@@ -43050,3 +43050,1386 @@ The connection failed during sign-in.
 
 The remote computer took too long to sign you in.
 Истекло время ожидания входа на удалённый компьютер.
+
+0 rows
+0 строк
+
+1 face found
+Найдено 1 начертание
+
+1 family
+1 семейство
+
+1 glyph
+1 глиф
+
+1 pixel differs
+Отличается 1 пиксель
+
+1920 × 1080 px
+1920 × 1080 пикс.
+
+512 × 512 px
+512 × 512 пикс.
+
+64 × 64 px
+64 × 64 пикс.
+
+640 × 400 px
+640 × 400 пикс.
+
+A or U+0041
+A или U+0041
+
+A quoted field has text after its closing quote.
+После закрывающей кавычки в поле есть текст.
+
+A quoted field is missing its closing quote.
+В поле нет закрывающей кавычки.
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+Лист вмещает до 524 288 полей и 8 МиБ текста в формате CSV.
+
+Actual Pixels
+Пиксель в пиксель
+
+Add Layer
+Добавить слой
+
+Add Row…
+Добавить строку…
+
+Add a row to “{}”
+Добавить строку в «{}»
+
+Aligning lines…
+Выравнивание строк…
+
+All Fonts
+Все шрифты
+
+Another file has replaced this database. Open it again.
+Другой файл заменил эту базу данных. Откройте её заново.
+
+Another program changed this file. Use Save As to keep both versions.
+Другая программа изменила этот файл. Чтобы оставить обе версии, выберите «Сохранить как».
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+Приложения потеряют доступ к этой копии. Файл можно восстановить в разделе «Удалённые» каталога шрифтов.
+
+Arrow
+Стрелка
+
+Ascender
+Верхний выносной элемент
+
+Average
+Среднее
+
+Axis
+Ось
+
+BLOB (hex)
+BLOB (шестнадцатеричный)
+
+BLOB · {} bytes
+BLOB · {} байт
+
+Both files are empty.
+Оба файла пусты.
+
+Both files have the same bytes.
+Файлы совпадают побайтно.
+
+Both folders are empty.
+Обе папки пусты.
+
+Bring to Front
+На передний план
+
+Browse
+Данные
+
+Cells
+Ячейки
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+В ячейке может быть до 32 КиБ текста. Нулевой символ недопустим.
+
+Change {} of {}
+Изменение {} из {}
+
+Changed
+Изменено
+
+Character width
+Ширина символа
+
+Characters
+Символы
+
+Check the files in this folder. A copy remains under “{}”.
+Проверьте файлы в этой папке. Копия осталась под именем «{}».
+
+Check the value in “{}”.
+Проверьте значение в столбце «{}».
+
+Checking font…
+Проверка шрифта…
+
+Checking {} items…
+Проверка элементов · {}…
+
+Checking “{}”…
+Проверка «{}»…
+
+Choose Left
+Выбрать слева
+
+Choose Left…
+Выбрать слева…
+
+Choose Right
+Выбрать справа
+
+Choose Right…
+Выбрать справа…
+
+Choose a CSV file up to 8 MiB.
+Выберите файл CSV размером до 8 МиБ.
+
+Choose a TrueType or OpenType font for this account.
+Выберите шрифт TrueType или OpenType для этой учётной записи.
+
+Choose a WAV file with up to 256 MiB of audio.
+Выберите WAV-файл, в котором не более 256 МиБ аудиоданных.
+
+Choose a database in the file panel.
+Выберите базу данных в окне выбора файла.
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+Выберите другой файл для PNG. В этом файле хранятся слои рисунка.
+
+Choose a different name for the SVG to keep your editable drawing.
+Задайте другое имя для SVG, чтобы сохранить редактируемый рисунок.
+
+Choose a drawing saved by Draw (.olodraw).
+Выберите рисунок, сохранённый в Draw (.olodraw).
+
+Choose a drawing tool
+Выберите инструмент рисования
+
+Choose a file name.
+Выберите имя файла.
+
+Choose a file smaller than 48 MiB.
+Выберите файл размером меньше 48 МиБ.
+
+Choose a folder for the new database.
+Выберите папку для новой базы данных.
+
+Choose a folder. “{}” is not a folder or is a link.
+Выберите папку. «{}» не является папкой или это ссылка.
+
+Choose a font for your account. Font Book can only change files in its own folders.
+Выберите шрифт для своей учётной записи. Каталог шрифтов может изменять файлы только в своих папках.
+
+Choose a font to preview without installing it.
+Выберите шрифт для просмотра без установки.
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+Выберите моно- или стереофайл WAV в формате PCM или с 32-битными числами с плавающей точкой.
+
+Choose a name ending in “.{}”.
+Выберите имя с окончанием «.{}».
+
+Choose a name that no file uses yet.
+Выберите свободное имя файла.
+
+Choose a regular SQLite file.
+Выберите обычный файл SQLite.
+
+Choose a regular file or a folder.
+Выберите обычный файл или папку.
+
+Choose a regular font file up to 64 MiB.
+Выберите обычный файл шрифта размером до 64 МиБ.
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+Выберите статичное изображение PNG. В Paint нельзя редактировать анимированные PNG.
+
+Choose a value type.
+Выберите тип значения.
+
+Choose a visible layer with opacity above zero to paint.
+Чтобы рисовать, выберите видимый слой с непрозрачностью выше нуля.
+
+Choose another name for the recording.
+Выберите другое имя для записи.
+
+Choose folders with at most 64 levels of subfolders.
+Выберите папки с глубиной вложения до 64 уровней.
+
+Choose one or two files or folders.
+Выберите один или два файла либо одну или две папки.
+
+Choose two files or two folders.
+Выберите два файла или две папки.
+
+Choosing a file…
+Выбор файла…
+
+Clear Layer
+Очистить слой
+
+Clear Selection
+Очистить выделенную область
+
+Clearing…
+Очистка…
+
+Click a character to copy it.
+Нажмите на символ, чтобы скопировать его.
+
+Click a shape to label it or click the page to add text.
+Щёлкните по фигуре, чтобы добавить подпись, или по странице, чтобы добавить текст.
+
+Click an object to select it or drag to move it.
+Щёлкните по объекту, чтобы выбрать его, или перетащите его в другое место.
+
+Collection
+Коллекция
+
+Column
+Столбец
+
+Columns:
+Столбцы:
+
+Compare
+Сравнить
+
+Compare Again
+Сравнить снова
+
+Compare as Files
+Сравнить как файлы
+
+Compare as Images
+Сравнить как изображения
+
+Compare the selected pair of files.
+Сравнить два выбранных файла.
+
+Compare two files
+Сравнить два файла
+
+Compare two folders
+Сравнить две папки
+
+Compare two images
+Сравнить изображения
+
+Comparing bytes · {} MiB
+Сравнение байтов · {} МиБ
+
+Comparing files…
+Сравнение файлов…
+
+Comparing folders…
+Сравнение папок…
+
+Comparing images…
+Сравнение изображений…
+
+Comparing line {}…
+Сравнение строки {}…
+
+Comparing pixels · {}%
+Сравнение пикселей · {} %
+
+Comparing “{}” · {} MiB
+Сравнение «{}» · {} МиБ
+
+Constraints
+Ограничения
+
+Copied {}
+Скопировано {}
+
+Copy Row
+Копировать строку
+
+Copy {}
+Копировать {}
+
+Couldn’t compare these items
+Не удалось сравнить эти объекты
+
+Couldn’t export “{}”.
+Не удалось экспортировать «{}».
+
+Couldn’t make a preview of these images.
+Не удалось создать предпросмотр изображений.
+
+Couldn’t open the file panel.
+Не удалось открыть окно выбора файлов.
+
+Couldn’t open “{}”.
+Не удалось открыть «{}».
+
+Couldn’t open “{}”. {}
+Не удалось открыть «{}». {}
+
+Couldn’t read
+Ошибка чтения
+
+Couldn’t read the left folder. {}
+Не удалось прочитать папку слева. {}
+
+Couldn’t read the right folder. {}
+Не удалось прочитать папку справа. {}
+
+Couldn’t read “{}” as an image. {}
+Не удалось прочитать «{}» как изображение. {}
+
+Couldn’t read “{}”. {}
+Не удалось прочитать «{}». {}
+
+Couldn’t save “{}”.
+Не удалось сохранить «{}».
+
+Count
+Количество
+
+Create Table
+Создать таблицу
+
+Create a table to start adding rows.
+Создайте таблицу, чтобы добавлять строки.
+
+Creating database…
+Создание базы данных…
+
+Cutting…
+Вырезание…
+
+Definition
+Определение
+
+Delete Row…
+Удалить строку…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+Удалить строку {} из «{}»?\n\n{}\n\nОтменить удаление будет нельзя.
+
+Descender
+Нижний выносной элемент
+
+Deselect
+Снять выделение
+
+Designer
+Автор
+
+Diamond
+Ромб
+
+Difference
+Различия
+
+Differences Only
+Только различия
+
+Differences only
+Только различия
+
+Discard the SQL query?
+Удалить текст запроса SQL?
+
+Discard the unfinished edit and the SQL query?
+Отменить незавершённые правки и удалить текст запроса SQL?
+
+Discard the unfinished edit?
+Отменить незавершённые правки?
+
+Drag a handle to resize. Double-click to edit a label.
+Потяните за маркер, чтобы изменить размер. Дважды щёлкните для правки подписи.
+
+Drag an end to change where the line meets a shape.
+Перетащите конец линии, чтобы изменить точку соединения с фигурой.
+
+Drag from one shape to another to connect them.
+Проведите от одной фигуры к другой, чтобы соединить их.
+
+Drag to draw a diamond. Press Escape to select it.
+Перетащите указатель, чтобы нарисовать ромб. Нажмите Esc, чтобы выбрать его.
+
+Drag to draw a rectangle. Hold Shift for a square.
+Перетащите указатель, чтобы нарисовать прямоугольник. С Shift получится квадрат.
+
+Drag to draw an ellipse. Hold Shift for a circle.
+Перетащите указатель, чтобы нарисовать эллипс. С Shift получится круг.
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+Выделите фрагмент мышью. Уточните границы выделения с помощью Shift и стрелок.
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+Рисунок
+
+Draw Line
+Линия
+
+Draw can open drawings up to 1 MiB.
+Draw открывает рисунки размером до 1 МиБ.
+
+Draw can’t open this version of the document or read all its shapes.
+Draw не поддерживает эту версию документа или не может прочитать некоторые фигуры.
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw не может записать данные в этот файл. Задайте другое имя через «Сохранить как».
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw не удалось безопасно сохранить файл здесь. Выберите другую папку.
+
+Drawing tools
+Инструменты рисования
+
+Duplicate Layer
+Создать копию слоя
+
+Edit Cell
+Изменить ячейку
+
+Edit Label…
+Изменить подпись…
+
+Edit Row…
+Изменить строку…
+
+Edit a row in “{}”
+Изменить строку в «{}»
+
+Ellipse
+Эллипс
+
+Enter a cell such as B4 or a range such as A1:C8.
+Введите адрес ячейки, например B4, или диапазон, например A1:C8.
+
+Enter a decimal number.
+Введите десятичное число.
+
+Enter a finite number.
+Введите конечное число.
+
+Enter a label
+Введите подпись
+
+Enter a table name of up to 256 bytes.
+Введите имя таблицы длиной до 256 байт.
+
+Enter a whole number.
+Введите целое число.
+
+Enter one short SELECT statement.
+Введите одну короткую инструкцию SELECT.
+
+Enter two hexadecimal digits per byte.
+Введите две шестнадцатеричные цифры на каждый байт.
+
+Exchange the left and right sides.
+Поменять местами левую и правую стороны.
+
+Export PNG
+Экспортировать в PNG
+
+Export PNG…
+Экспортировать в PNG…
+
+Export SVG
+Экспортировать в SVG
+
+Export SVG…
+Экспортировать в SVG…
+
+Exporting PNG…
+Экспорт в PNG…
+
+Exporting SVG…
+Экспорт в SVG…
+
+Face in collection
+Начертание в коллекции
+
+Family
+Семейство
+
+Files match · {}
+Файлы совпадают · {}
+
+Fill
+Заливка
+
+Fill Down
+Заполнить вниз
+
+Fill Right
+Заполнить вправо
+
+Filled
+С заливкой
+
+Filling…
+Заполнение…
+
+Find a font
+Найти шрифт
+
+Find changed and missing files, including those in subfolders.
+Найдите изменённые и недостающие файлы, в том числе в подпапках.
+
+Find character
+Найти символ
+
+Finding fonts…
+Поиск шрифтов…
+
+First difference at byte {} (0x{})
+Первое отличие в байте {} (0x{})
+
+Fit
+Вписать
+
+Fit to Window
+Вписать в окно
+
+Fixed Width
+Моноширинные
+
+Fixed width
+Фиксированная
+
+Folders match
+Папки совпадают
+
+Follow changes line by line, or see where the bytes first differ.
+Проверьте изменения по строкам или найдите первый отличающийся байт.
+
+Font Book
+Каталог шрифтов
+
+Font Book can remove and restore fonts in its own folders.
+Каталог шрифтов может удалять и восстанавливать шрифты в своих папках.
+
+Font Book couldn’t change this font.
+Каталогу шрифтов не удалось изменить этот шрифт.
+
+Font Book couldn’t locate your account’s data folder.
+Каталог шрифтов не нашёл папку данных вашей учётной записи.
+
+Font Book couldn’t open a file panel.
+Каталогу шрифтов не удалось открыть окно выбора файла.
+
+Font Book couldn’t open the confirmation window.
+Каталогу шрифтов не удалось открыть окно подтверждения.
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+Каталог шрифтов скопирует файл в папку шрифтов вашей учётной записи. Оригинал останется на месте.
+
+Font Book will move this file back into your account’s fonts folder.
+Каталог шрифтов вернёт файл в папку шрифтов вашей учётной записи.
+
+Font Info
+О шрифте
+
+Font weight
+Насыщенность
+
+Fonts
+Шрифты
+
+Formula bar
+Строка формул
+
+Full name
+Полное имя
+
+Generated
+Вычисляемый
+
+Glyphs
+Глифы
+
+Go to Cell…
+Перейти к ячейке…
+
+Go to cell
+Перейти к ячейке
+
+Hexadecimal bytes
+Байты в шестнадцатеричном виде
+
+Hidden
+Скрыт
+
+Hold Shift for a horizontal or vertical line.
+Удерживайте Shift, чтобы провести горизонтальную или вертикальную линию.
+
+Images
+Изображения
+
+Insert Row
+Вставить строку
+
+Insert a SUM formula for the selected range.
+Вставить формулу SUM для выделенного диапазона.
+
+Install Font
+Установить шрифт
+
+Install Font…
+Установить шрифт…
+
+Install “{} {}” for your account?
+Установить «{} {}» для вашей учётной записи?
+
+Integer
+Целое число
+
+Keep only the selected audio
+Оставить только выделенный фрагмент
+
+Label
+Подпись
+
+Label:
+Подпись:
+
+Large values are read-only.
+Большие значения доступны только для чтения.
+
+Layer
+Слой
+
+Layer name
+Имя слоя
+
+Layer name:
+Имя слоя:
+
+Layer {}
+Слой {}
+
+Layers
+Слои
+
+Leave blank for the column default
+Оставьте поле пустым, чтобы использовать значение столбца по умолчанию
+
+Left image
+Изображение слева
+
+Left only
+Только слева
+
+Left size
+Размер слева
+
+Left…
+Слева…
+
+License
+Лицензия
+
+Line Width
+Толщина линии
+
+Loading font…
+Загрузка шрифта…
+
+Manufacturer
+Производитель
+
+Maximum
+Максимум
+
+Minimum
+Минимум
+
+Missing row ID.
+Отсутствует идентификатор строки.
+
+Mono
+Моно
+
+My Fonts
+Мои шрифты
+
+New Canvas
+Новый холст
+
+New Database
+Новая база данных
+
+New Database…
+Новая база данных…
+
+New Recording
+Новая запись
+
+New Table…
+Новая таблица…
+
+New drawing
+Новый рисунок
+
+New table
+Новая таблица
+
+Next Change
+Следующее изменение
+
+No differences.
+Различий нет.
+
+No matching fonts
+Нет подходящих шрифтов
+
+No removed fonts
+Нет удалённых шрифтов
+
+No tables yet
+Таблиц пока нет
+
+No values have changed.
+Значения не изменились.
+
+Open Database
+Открыть базу данных
+
+Open Database…
+Открыть базу данных…
+
+Open Drawing
+Открыть рисунок
+
+Open Font
+Открыть шрифт
+
+Open WAV File
+Открыть WAV-файл
+
+Open a SQLite database to browse its tables and edit rows.
+Откройте базу данных SQLite для просмотра таблиц и изменения строк.
+
+Open a SQLite database to inspect its schema.
+Откройте базу данных SQLite для просмотра схемы.
+
+Open a SQLite database to inspect its tables, views and indexes.
+Откройте базу данных SQLite для просмотра таблиц, представлений и индексов.
+
+Open a SQLite database to run a read-only query.
+Откройте базу данных SQLite для выполнения запроса только на чтение.
+
+Open a drawing from the File menu.
+Откройте рисунок через меню «Файл».
+
+Opened file
+Открытый файл
+
+Opening database…
+Открытие базы данных…
+
+Opening drawing…
+Открытие рисунка…
+
+Opening file panel…
+Открытие окна выбора файла…
+
+Opening microphone…
+Подключение микрофона…
+
+Opening the file panel…
+Открытие окна выбора файлов…
+
+Opening “{}”…
+Открытие «{}»…
+
+Outline
+Контур
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint открывает изображения с шириной и высотой до 4096 пикселей. Общий объём данных пикселей всех слоёв не должен превышать 32 МиБ.
+
+Paint couldn’t find the file.
+В Paint не удалось найти файл.
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+В Paint не удалось завершить замену файла. Проверьте «{}» в той же папке.
+
+Paint couldn’t restore this painting.
+В Paint не удалось восстановить рисунок.
+
+Paint couldn’t save the file here. Choose another folder.
+В Paint не удалось сохранить файл здесь. Выберите другую папку.
+
+Painting
+Рисунок
+
+Pasting…
+Вставка…
+
+Path
+Путь
+
+Pixels match
+Пиксели совпадают
+
+Play the selection or start at the cursor
+Воспроизвести выделенный фрагмент или начать с позиции курсора
+
+Playback stopped because the output is unavailable.
+Воспроизведение остановлено. Устройство вывода звука недоступно.
+
+PostScript name
+Имя PostScript
+
+Press Enter to apply the label or Escape to cancel.
+Нажмите Enter, чтобы применить подпись, или Esc, чтобы отменить.
+
+Previous Change
+Предыдущее изменение
+
+Primary key {}
+Первичный ключ {}
+
+Proportional
+Пропорциональная
+
+Query
+Запрос
+
+Query results
+Результаты запроса
+
+Read-only query
+Запрос только на чтение
+
+Reading audio…
+Чтение аудиоданных…
+
+Reading database…
+Чтение базы данных…
+
+Reading folder…
+Чтение папки…
+
+Reading “{}”…
+Чтение «{}»…
+
+Ready to record
+Всё готово к записи
+
+Real
+Вещественное число
+
+Recalculate
+Пересчитать
+
+Recording stopped at 256 MiB. Save this take before starting another.
+Запись остановлена при достижении 256 МиБ. Сохраните её перед началом новой.
+
+Recording stopped because the audio could not be written fast enough.
+Запись остановлена. Не удалось записывать аудиоданные с нужной скоростью.
+
+Recording.wav
+Запись.wav
+
+Rectangle
+Прямоугольник
+
+Refresh the database to see the latest rows.
+Обновите базу данных, чтобы увидеть последние строки.
+
+Refresh the row before editing.
+Обновите строку перед редактированием.
+
+Remove Font
+Удалить шрифт
+
+Remove Font…
+Удалить шрифт…
+
+Remove Layer
+Удалить слой
+
+Remove “{} {}” from your account?
+Удалить «{} {}» из вашей учётной записи?
+
+Removed
+Удалённые
+
+Removed fonts appear here.
+Здесь появятся удалённые шрифты.
+
+Rename Layer…
+Переименовать слой…
+
+Required
+Обязательно
+
+Restore Font
+Восстановить шрифт
+
+Restore Font…
+Восстановить шрифт…
+
+Restore “{} {}” to your account?
+Восстановить «{} {}» для вашей учётной записи?
+
+Restoring recording…
+Восстановление записи…
+
+Return to the folder comparison.
+Вернуться к сравнению папок.
+
+Right image
+Изображение справа
+
+Right only
+Только справа
+
+Right size
+Размер справа
+
+Right…
+Справа…
+
+Row {}
+Строка {}
+
+Rows {} to {}
+Строки с {} по {}
+
+Run Query
+Выполнить запрос
+
+Run a read-only SELECT or WITH statement.
+Выполните инструкцию SELECT или WITH только для чтения.
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+Выполните одну инструкцию SELECT или WITH. Здесь появятся результаты по 64 строки на странице.
+
+Running query…
+Выполнение запроса…
+
+SELECT …
+SELECT …
+
+SQL definitions
+Определения SQL
+
+SQL query
+Запрос SQL
+
+SQL view
+Представление SQL
+
+SQLite computes this value.
+Это значение вычисляет SQLite.
+
+SQLite could not identify this row.
+SQLite не удалось определить эту строку.
+
+SQLite could not read the columns.
+SQLite не удалось прочитать столбцы.
+
+Same
+Совпадает
+
+Sample text
+Текст образца
+
+Save Drawing
+Сохранить рисунок
+
+Save Recording As
+Сохранить запись как
+
+Save Row
+Сохранить строку
+
+Save the CSV file as UTF-8 text before opening it.
+Перед открытием сохраните файл CSV в кодировке UTF-8.
+
+Saving changes…
+Сохранение изменений…
+
+Saving drawing…
+Сохранение рисунка…
+
+Schema
+Схема
+
+See both images at the same scale and mark pixels that differ.
+Сравните изображения в одном масштабе и отметьте различия.
+
+Select a range with an empty cell below it for the result.
+Выделите диапазон так, чтобы под ним была пустая ячейка для результата.
+
+Select fewer cells to copy.
+Выделите меньше ячеек для копирования.
+
+Separate columns with commas. The table gets an integer id automatically.
+Разделите столбцы запятыми. В таблицу автоматически добавится целочисленный столбец «id».
+
+Separate the columns with commas. Use one word for each column name.
+Разделите столбцы запятыми. Используйте одно слово для имени каждого столбца.
+
+Sheet
+Лист
+
+Show Difference
+Показать различия
+
+Show Formulas
+Показать формулы
+
+Show Waveform
+Показать форму волны
+
+Side by Side
+Рядом
+
+Skipped link
+Ссылка пропущена
+
+Slate
+Грифельный
+
+Sound Recorder
+Диктофон
+
+Special file
+Особый файл
+
+Specimen
+Образец
+
+Sphinx of black quartz, judge my vow.
+Съешь же ещё этих мягких французских булок да выпей чаю.
+
+Start recording from the default microphone
+Начать запись с микрофона по умолчанию
+
+Start the query with SELECT or WITH.
+Начните запрос с SELECT или WITH.
+
+Stereo
+Стерео
+
+Styles
+Начертания
+
+Sum
+Сумма
+
+Swap Sides
+Поменять местами
+
+Table name
+Имя таблицы
+
+Table name:
+Имя таблицы:
+
+Table or view
+Таблица или представление
+
+Tables
+Tables
+
+Tables and views
+Таблицы и представления
+
+Tables can’t safely save here. Choose a different folder.
+Здесь нельзя безопасно сохранить файл. Выберите другую папку.
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables сохраняет формулы в файле CSV. Другие программы могут вычислить их значения.
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables поддерживает до 65 536 строк и 1 024 столбцов.
+
+Tables with triggers are read-only.
+Таблицы с триггерами доступны только для чтения.
+
+That name is already in use. Choose a new file name.
+Это имя уже занято. Выберите другое имя файла.
+
+The WAV file contains no audio.
+В WAV-файле нет аудиоданных.
+
+The cell is outside the sheet.
+Ячейка находится за пределами листа.
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+Не удалось скопировать выделение в буфер обмена. Содержимое ячеек сохранено.
+
+The destination already has a file with that name. Font Book left both files in place.
+В папке назначения уже есть файл с таким именем. Каталог шрифтов оставил оба файла на месте.
+
+The destination changed. Choose the file again.
+Место сохранения изменилось. Выберите файл ещё раз.
+
+The destination no longer exists.
+Путь назначения больше не существует.
+
+The drawing contains a shape that can’t be saved.
+На рисунке есть фигура, которую нельзя сохранить.
+
+The file changed during comparison.
+Во время сравнения файл изменился.
+
+The file changed during the save. Check “{}” before saving again.
+Файл изменился во время сохранения. Проверьте «{}» перед повторным сохранением.
+
+The file changed during the save. Check “{}” before trying again.
+Файл изменился при сохранении. Проверьте «{}» и повторите попытку.
+
+The file changed on disk. Choose another name to keep both versions.
+Файл на диске изменился. Задайте другое имя, чтобы сохранить обе версии.
+
+The file changed on disk. Use Save As to choose where to save your changes.
+Файл на диске изменился. Выберите «Сохранить как», чтобы указать, куда сохранить изменения.
+
+The file changed while Draw was reading it. Open it again.
+Файл изменился во время чтения. Откройте его снова.
+
+The file changed while Paint was reading it. Open it again.
+Во время чтения в Paint файл изменился. Откройте его снова.
+
+The file changed while Tables was reading it. Open it again.
+Файл изменился во время чтения в Tables. Откройте его снова.
+
+The file no longer exists.
+Файл больше не существует.
+
+The font file changed. Refresh the list and try again.
+Файл шрифта изменился. Обновите список и повторите попытку.
+
+The item disappeared during comparison.
+Во время сравнения объект исчез.
+
+The microphone is off on a test desktop.
+На тестовом рабочем столе микрофон отключён.
+
+The microphone stopped sending audio.
+Микрофон перестал передавать звук.
+
+The new table already includes an id column.
+В новой таблице уже есть столбец «id».
+
+The query returned no rows.
+Запрос не вернул ни одной строки.
+
+The recording could not be restored.
+Не удалось восстановить запись.
+
+The recording ended before all the samples could be saved.
+Запись закончилась до того, как удалось сохранить все отсчёты.
+
+The recording is too large to restore.
+Запись слишком велика для восстановления.
+
+The row has changed. Refresh the table before editing it again.
+Строка изменилась. Обновите таблицу перед повторным редактированием строки.
+
+The schema has changed. Refresh the database before editing.
+Схема изменилась. Обновите базу данных перед редактированием.
+
+The table has changed since the window closed. Databases left it untouched.
+Таблица изменилась после закрытия окна. Приложение не вносило в неё изменений.
+
+The table no longer exists.
+Таблица больше не существует.
+
+The two images need more than 16 megapixels when aligned.
+После выравнивания изображений требуется более 16 мегапикселей.
+
+These folders are too large. Compare a pair of subfolders instead.
+Эти папки слишком велики. Сравните две подпапки.
+
+This WAV file contains invalid samples.
+Этот WAV-файл содержит некорректные отсчёты.
+
+This affects all {} faces in the collection.
+Это затронет все начертания коллекции ({}).
+
+This change would affect other rows. SQLite rolled it back.
+Это изменение затронуло бы другие строки. SQLite отменил его.
+
+This database has too many tables or an unusually long table name.
+В базе данных слишком много таблиц или у одной из них слишком длинное имя.
+
+This database is read-only.
+Эта база данных доступна только для чтения.
+
+This drawing exceeds the 1 MiB limit.
+Размер рисунка превышает 1 МиБ.
+
+This face has no matching character.
+В этом начертании нет нужного символа.
+
+This file changed while it was opening. Choose it again.
+Файл изменился при открытии. Выберите его ещё раз.
+
+This file doesn’t contain a readable TrueType or OpenType font.
+В файле нет шрифта TrueType или OpenType, который можно прочитать.
+
+This file is incomplete or uses a format Paint can’t read.
+Файл неполный или его формат не поддерживается в Paint.
+
+This file is read-only. Use Save As to choose another file.
+Файл доступен только для чтения. Воспользуйтесь командой «Сохранить как», чтобы выбрать другой файл.
+
+This file is read-only. Use Save As to save a copy.
+Файл доступен только для чтения. Выберите «Сохранить как», чтобы сохранить копию.
+
+This file no longer exists.
+Этот файл больше не существует.
+
+This font can’t be read.
+Не удалось прочитать этот шрифт.
+
+This page has 768 objects. Delete one to add another.
+На странице 768 объектов. Удалите один, чтобы добавить другой.
+
+This table has more than 256 columns.
+В этой таблице больше 256 столбцов.
+
+This table has no rows.
+В этой таблице нет строк.
+
+This table has too many definitions to show.
+У этой таблицы слишком много определений, чтобы показать их все.
+
+This table hides its row ID.
+В этой таблице скрыт идентификатор строки.
+
+Try another name or collection.
+Попробуйте другое имя или коллекцию.
+
+Type changed
+Тип изменён
+
+Type to replace NULL
+Введите значение вместо NULL
+
+Units per em
+Единиц на кегель
+
+Untitled.csv
+Без названия.csv
+
+Updating fonts…
+Обновление шрифтов…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+Используйте INTEGER, REAL, TEXT, BLOB или NUMERIC.
+
+Use at most 255 columns in addition to id.
+Помимо «id» можно добавить не более 255 столбцов.
+
+Use at most 4 KiB per value and 8 KiB per row.
+Используйте не более 4 КиБ на значение и 8 КиБ на строку.
+
+Use one read-only query without parameters.
+Используйте один запрос только на чтение без параметров.
+
+Use the .wav extension for a WAV file.
+Используйте расширение .wav для файлов WAV.
+
+Use the default microphone or open a WAV file.
+Используйте микрофон по умолчанию или откройте WAV-файл.
+
+Value or formula
+Значение или формула
+
+Value type
+Тип значения
+
+Views are read-only.
+Представления доступны только для чтения.
+
+Waiting for audio…
+Ожидание звука…
+
+Waveform
+Форма волны
+
+White marks changed pixels.
+Различия отмечены белым.
+
+name TEXT, price REAL
+название TEXT, цена REAL
+
+{} differ · {} skipped
+Отличаются · {}   Пропущено · {}
+
+{} faces found
+Найдено начертаний: {}
+
+{} families
+Семейств: {}
+
+{} glyphs
+Глифов: {}
+
+{} of {} differ
+Отличаются · {} из {}
+
+{} pixels differ
+Отличающихся пикселей · {}
+
+{} selected. Trim keeps the selection.
+Выделено {}. Команда «Обрезать» оставит только этот фрагмент.
+
+{} skipped
+Пропущено: {}
+
+{} · Modified
+{} · Изменён
+
+{} · Sum {} · Count {}
+{} · Сумма {} · Количество {}
+
+{} · Unsaved
+{} · Не сохранено
+
+{}… · {} bytes
+{}… · {} байт
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+Изображение «{}» слишком велико. Выберите изображение меньше 64 МиБ и 16 мегапикселей.
+
+Paint Background
+Фон
+
+Couldn’t open these items
+Не удалось открыть эти объекты
+
+Choose up to 32 items with absolute paths.
+Выберите до 32 объектов с абсолютными путями.
+
+Closing…
+Закрытие…
+
+This file isn’t a readable SQLite database.
+Не удалось прочитать этот файл как базу данных SQLite.

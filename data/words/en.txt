@@ -13976,3 +13976,464 @@ The remote computer has locked this account.
 The remote computer couldn’t verify this account.
 The connection failed during sign-in.
 The remote computer took too long to sign you in.
+0 rows
+1 face found
+1 family
+1 glyph
+1 pixel differs
+1920 × 1080 px
+512 × 512 px
+64 × 64 px
+640 × 400 px
+A or U+0041
+A quoted field has text after its closing quote.
+A quoted field is missing its closing quote.
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+Actual Pixels
+Add Layer
+Add Row…
+Add a row to “{}”
+Aligning lines…
+All Fonts
+Another file has replaced this database. Open it again.
+Another program changed this file. Use Save As to keep both versions.
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+Arrow
+Ascender
+Average
+Axis
+BLOB (hex)
+BLOB · {} bytes
+Both files are empty.
+Both files have the same bytes.
+Both folders are empty.
+Bring to Front
+Browse
+Cells
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+Change {} of {}
+Changed
+Character width
+Characters
+Check the files in this folder. A copy remains under “{}”.
+Check the value in “{}”.
+Checking font…
+Checking {} items…
+Checking “{}”…
+Choose Left
+Choose Left…
+Choose Right
+Choose Right…
+Choose a CSV file up to 8 MiB.
+Choose a TrueType or OpenType font for this account.
+Choose a WAV file with up to 256 MiB of audio.
+Choose a database in the file panel.
+Choose a different file for the PNG. This file holds your painting’s layers.
+Choose a different name for the SVG to keep your editable drawing.
+Choose a drawing saved by Draw (.olodraw).
+Choose a drawing tool
+Choose a file name.
+Choose a file smaller than 48 MiB.
+Choose a folder for the new database.
+Choose a folder. “{}” is not a folder or is a link.
+Choose a font for your account. Font Book can only change files in its own folders.
+Choose a font to preview without installing it.
+Choose a mono or stereo PCM or 32-bit float WAV file.
+Choose a name ending in “.{}”.
+Choose a name that no file uses yet.
+Choose a regular SQLite file.
+Choose a regular file or a folder.
+Choose a regular font file up to 64 MiB.
+Choose a still PNG image. Paint can’t edit animated PNGs.
+Choose a value type.
+Choose a visible layer with opacity above zero to paint.
+Choose another name for the recording.
+Choose folders with at most 64 levels of subfolders.
+Choose one or two files or folders.
+Choose two files or two folders.
+Choosing a file…
+Clear Layer
+Clear Selection
+Clearing…
+Click a character to copy it.
+Click a shape to label it or click the page to add text.
+Click an object to select it or drag to move it.
+Collection
+Column
+Columns:
+Compare
+Compare Again
+Compare as Files
+Compare as Images
+Compare the selected pair of files.
+Compare two files
+Compare two folders
+Compare two images
+Comparing bytes · {} MiB
+Comparing files…
+Comparing folders…
+Comparing images…
+Comparing line {}…
+Comparing pixels · {}%
+Comparing “{}” · {} MiB
+Constraints
+Copied {}
+Copy Row
+Copy {}
+Couldn’t compare these items
+Couldn’t export “{}”.
+Couldn’t make a preview of these images.
+Couldn’t open the file panel.
+Couldn’t open “{}”.
+Couldn’t open “{}”. {}
+Couldn’t read
+Couldn’t read the left folder. {}
+Couldn’t read the right folder. {}
+Couldn’t read “{}” as an image. {}
+Couldn’t read “{}”. {}
+Couldn’t save “{}”.
+Count
+Create Table
+Create a table to start adding rows.
+Creating database…
+Cutting…
+Definition
+Delete Row…
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+Descender
+Deselect
+Designer
+Diamond
+Difference
+Differences Only
+Differences only
+Discard the SQL query?
+Discard the unfinished edit and the SQL query?
+Discard the unfinished edit?
+Drag a handle to resize. Double-click to edit a label.
+Drag an end to change where the line meets a shape.
+Drag from one shape to another to connect them.
+Drag to draw a diamond. Press Escape to select it.
+Drag to draw a rectangle. Hold Shift for a square.
+Drag to draw an ellipse. Hold Shift for a circle.
+Drag to select audio. Shift and the arrow keys adjust the selection.
+Draw (otalk)
+Draw Document
+Draw Line
+Draw can open drawings up to 1 MiB.
+Draw can’t open this version of the document or read all its shapes.
+Draw can’t write to this file. Use Save As to choose another name.
+Draw couldn’t save the file safely here. Choose another folder.
+Drawing tools
+Duplicate Layer
+Edit Cell
+Edit Label…
+Edit Row…
+Edit a row in “{}”
+Ellipse
+Enter a cell such as B4 or a range such as A1:C8.
+Enter a decimal number.
+Enter a finite number.
+Enter a label
+Enter a table name of up to 256 bytes.
+Enter a whole number.
+Enter one short SELECT statement.
+Enter two hexadecimal digits per byte.
+Exchange the left and right sides.
+Export PNG
+Export PNG…
+Export SVG
+Export SVG…
+Exporting PNG…
+Exporting SVG…
+Face in collection
+Family
+Files match · {}
+Fill
+Fill Down
+Fill Right
+Filled
+Filling…
+Find a font
+Find changed and missing files, including those in subfolders.
+Find character
+Finding fonts…
+First difference at byte {} (0x{})
+Fit
+Fit to Window
+Fixed Width
+Fixed width
+Folders match
+Follow changes line by line, or see where the bytes first differ.
+Font Book
+Font Book can remove and restore fonts in its own folders.
+Font Book couldn’t change this font.
+Font Book couldn’t locate your account’s data folder.
+Font Book couldn’t open a file panel.
+Font Book couldn’t open the confirmation window.
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+Font Book will move this file back into your account’s fonts folder.
+Font Info
+Font weight
+Fonts
+Formula bar
+Full name
+Generated
+Glyphs
+Go to Cell…
+Go to cell
+Hexadecimal bytes
+Hidden
+Hold Shift for a horizontal or vertical line.
+Images
+Insert Row
+Insert a SUM formula for the selected range.
+Install Font
+Install Font…
+Install “{} {}” for your account?
+Integer
+Keep only the selected audio
+Label
+Label:
+Large values are read-only.
+Layer
+Layer name
+Layer name:
+Layer {}
+Layers
+Leave blank for the column default
+Left image
+Left only
+Left size
+Left…
+License
+Line Width
+Loading font…
+Manufacturer
+Maximum
+Minimum
+Missing row ID.
+Mono
+My Fonts
+New Canvas
+New Database
+New Database…
+New Recording
+New Table…
+New drawing
+New table
+Next Change
+No differences.
+No matching fonts
+No removed fonts
+No tables yet
+No values have changed.
+Open Database
+Open Database…
+Open Drawing
+Open Font
+Open WAV File
+Open a SQLite database to browse its tables and edit rows.
+Open a SQLite database to inspect its schema.
+Open a SQLite database to inspect its tables, views and indexes.
+Open a SQLite database to run a read-only query.
+Open a drawing from the File menu.
+Opened file
+Opening database…
+Opening drawing…
+Opening file panel…
+Opening microphone…
+Opening the file panel…
+Opening “{}”…
+Outline
+Paint
+Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint couldn’t find the file.
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint couldn’t restore this painting.
+Paint couldn’t save the file here. Choose another folder.
+Painting
+Pasting…
+Path
+Pixels match
+Play the selection or start at the cursor
+Playback stopped because the output is unavailable.
+PostScript name
+Press Enter to apply the label or Escape to cancel.
+Previous Change
+Primary key {}
+Proportional
+Query
+Query results
+Read-only query
+Reading audio…
+Reading database…
+Reading folder…
+Reading “{}”…
+Ready to record
+Real
+Recalculate
+Recording stopped at 256 MiB. Save this take before starting another.
+Recording stopped because the audio could not be written fast enough.
+Recording.wav
+Rectangle
+Refresh the database to see the latest rows.
+Refresh the row before editing.
+Remove Font
+Remove Font…
+Remove Layer
+Remove “{} {}” from your account?
+Removed
+Removed fonts appear here.
+Rename Layer…
+Required
+Restore Font
+Restore Font…
+Restore “{} {}” to your account?
+Restoring recording…
+Return to the folder comparison.
+Right image
+Right only
+Right size
+Right…
+Row {}
+Rows {} to {}
+Run Query
+Run a read-only SELECT or WITH statement.
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+Running query…
+SELECT …
+SQL definitions
+SQL query
+SQL view
+SQLite computes this value.
+SQLite could not identify this row.
+SQLite could not read the columns.
+Same
+Sample text
+Save Drawing
+Save Recording As
+Save Row
+Save the CSV file as UTF-8 text before opening it.
+Saving changes…
+Saving drawing…
+Schema
+See both images at the same scale and mark pixels that differ.
+Select a range with an empty cell below it for the result.
+Select fewer cells to copy.
+Separate columns with commas. The table gets an integer id automatically.
+Separate the columns with commas. Use one word for each column name.
+Sheet
+Show Difference
+Show Formulas
+Show Waveform
+Side by Side
+Skipped link
+Slate
+Sound Recorder
+Special file
+Specimen
+Sphinx of black quartz, judge my vow.
+Start recording from the default microphone
+Start the query with SELECT or WITH.
+Stereo
+Styles
+Sum
+Swap Sides
+Table name
+Table name:
+Table or view
+Tables
+Tables and views
+Tables can’t safely save here. Choose a different folder.
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables supports 65,536 rows and 1,024 columns.
+Tables with triggers are read-only.
+That name is already in use. Choose a new file name.
+The WAV file contains no audio.
+The cell is outside the sheet.
+The clipboard couldn’t accept the selection. No cells were cleared.
+The destination already has a file with that name. Font Book left both files in place.
+The destination changed. Choose the file again.
+The destination no longer exists.
+The drawing contains a shape that can’t be saved.
+The file changed during comparison.
+The file changed during the save. Check “{}” before saving again.
+The file changed during the save. Check “{}” before trying again.
+The file changed on disk. Choose another name to keep both versions.
+The file changed on disk. Use Save As to choose where to save your changes.
+The file changed while Draw was reading it. Open it again.
+The file changed while Paint was reading it. Open it again.
+The file changed while Tables was reading it. Open it again.
+The file no longer exists.
+The font file changed. Refresh the list and try again.
+The item disappeared during comparison.
+The microphone is off on a test desktop.
+The microphone stopped sending audio.
+The new table already includes an id column.
+The query returned no rows.
+The recording could not be restored.
+The recording ended before all the samples could be saved.
+The recording is too large to restore.
+The row has changed. Refresh the table before editing it again.
+The schema has changed. Refresh the database before editing.
+The table has changed since the window closed. Databases left it untouched.
+The table no longer exists.
+The two images need more than 16 megapixels when aligned.
+These folders are too large. Compare a pair of subfolders instead.
+This WAV file contains invalid samples.
+This affects all {} faces in the collection.
+This change would affect other rows. SQLite rolled it back.
+This database has too many tables or an unusually long table name.
+This database is read-only.
+This drawing exceeds the 1 MiB limit.
+This face has no matching character.
+This file changed while it was opening. Choose it again.
+This file doesn’t contain a readable TrueType or OpenType font.
+This file is incomplete or uses a format Paint can’t read.
+This file is read-only. Use Save As to choose another file.
+This file is read-only. Use Save As to save a copy.
+This file no longer exists.
+This font can’t be read.
+This page has 768 objects. Delete one to add another.
+This table has more than 256 columns.
+This table has no rows.
+This table has too many definitions to show.
+This table hides its row ID.
+Try another name or collection.
+Type changed
+Type to replace NULL
+Units per em
+Untitled.csv
+Updating fonts…
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+Use at most 255 columns in addition to id.
+Use at most 4 KiB per value and 8 KiB per row.
+Use one read-only query without parameters.
+Use the .wav extension for a WAV file.
+Use the default microphone or open a WAV file.
+Value or formula
+Value type
+Views are read-only.
+Waiting for audio…
+Waveform
+White marks changed pixels.
+name TEXT, price REAL
+{} differ · {} skipped
+{} faces found
+{} families
+{} glyphs
+{} of {} differ
+{} pixels differ
+{} selected. Trim keeps the selection.
+{} skipped
+{} · Modified
+{} · Sum {} · Count {}
+{} · Unsaved
+{}… · {} bytes
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+Paint Background
+Couldn’t open these items
+Choose up to 32 items with absolute paths.
+Closing…
+This file isn’t a readable SQLite database.

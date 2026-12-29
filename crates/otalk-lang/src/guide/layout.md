@@ -549,6 +549,13 @@ an explanation in place of a native view.
 | DiskUsage | `VolumePicker` and `UsageMap` share one scan. Show one at a time. | `initial-collector` sets the Collector’s initial visibility. |
 | Activity | `ActivityBrowser` reports the selected section. | `page-order` lists the sections to put first. |
 | Remote Desktop (`rdp`) | `RemoteDisplay` reports the connection phase. | `display-options` changes the toolbar. |
+| Draw (`draw`) | `VectorCanvas` reports the drawing tool. | `drawing-tools` chooses tools and grid snapping. |
+| Sound Recorder (`recorder`) | `WaveEditor` reports the waveform scale. | `waveform-options` sets the scale. |
+| Tables (`tables`) | `SheetEditor` switches between results and formulas. | `display-options` sets the display and hint. |
+| Compare (`compare`) | `ComparisonView` shows files, folders or images. | `comparison-options` selects the comparison. |
+| Databases (`databases`) | `DatabaseBrowser` shows rows, definitions or query results. | `database-views` selects a view or goes back. |
+| Font Book (`fontbook`) | `FontBrowser` shows a specimen, glyphs or font details. | `font-views` chooses the page. |
+| Paint (`paint`) | `PaintCanvas` reports the painting tool. | `paint-tools` sets the tool and brush size. |
 | Screenshot | Keep `CapturePreview`, `CaptureDestination` and `CaptureActions` together. | `delay-preset` adds a button for a delay of 0 to 60 seconds. |
 | Rex | `TerminalLayout` binds the navigator, panes, status, menus, keys, commands and settings to one workspace. | `workspace-navigator` sets the list order and preview sizes. |
 
@@ -569,6 +576,31 @@ key handlers. The `change` handler receives the phase when the view
 opens, when a live edit takes effect and when the phase changes. Its
 values are `"idle"`, `"connecting"`, `"certificate"`, `"authenticating"`,
 `"connected"` and `"failed"`.
+
+For the seven file apps, keep one native view at the root or as the
+last child of a `Panel`. A single `Toolbar` can precede it. Use plain
+`Choices`, `Check`, `Switch`, `Button`, `Text`, `Space` and `Icon` children.
+Leave focus, file commands, keyboard shortcuts and the remaining space
+to the native view. Changing a toolbar can select a tool. It cannot
+open a path, start recording, run SQL or read the document.
+
+Pass a mode as the first argument. Keep the `change` callback so
+the toolbar follows a choice made in a native menu. The callback
+receives one of the following strings.
+
+| Control | Choices |
+| --- | --- |
+| `VectorCanvas` | `select`, `rectangle`, `ellipse`, `diamond`, `line`, `arrow`, `text` |
+| `WaveEditor` | `linear`, `auto`, `quiet` |
+| `SheetEditor` | `values`, `formulas` |
+| `ComparisonView` | `files`, `folders`, `images` |
+| `DatabaseBrowser` | `browse`, `schema`, `query` |
+| `FontBrowser` | `specimen`, `glyphs`, `info` |
+| `PaintCanvas` | `brush`, `pixel`, `line`, `box`, `erase`, `fill`, `pick`, `select` |
+
+Draw can append `:grid` to the input mode to enable snapping.
+Paint must append a slash and a width of 1, 3, 5, 9, 15, 25 or 49,
+as in `"brush/5"`. Both controls send back only the tool name.
 
 In Rex, leave the terminal mounted when a tool opens. Keep the same
 `TerminalLayout` id and change the panels around it. Place the tab strip,

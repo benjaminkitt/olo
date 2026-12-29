@@ -2,7 +2,9 @@
 //! A live layer can arrange a component and receive its documented events.
 //! Menu commands, file paths, process handles and pictures stay here.
 
+pub(crate) use documents::component as document;
 pub(crate) use themes::Target as ThemeTarget;
+mod documents;
 mod themes;
 
 use super::*;
@@ -20,7 +22,7 @@ pub(crate) struct Platform {
     pending: Option<String>,
     menu_choice: Option<Box<(Instant, ToolChoice)>>,
     pub(crate) workspace: Option<olo_rex::NewWorkspace>,
-    action: String,
+    requested: String,
     capture_on_open: bool,
     terminal_editor: bool,
     pane_scroll: Option<(String, ScrollHandle)>,
@@ -32,12 +34,14 @@ enum Session {
     Files(Child<olo_tracker::FolderPane>),
     Activity(Child<olo_activity::Activity>),
     RemoteDisplay(Child<olo_remote_display::RemoteDisplay>),
+    Workspace(documents::Workspace),
     Disk(Child<olo_disk_usage::UsagePane>),
     Capture(olo_screenshot::CaptureParts),
 }
 
 pub(super) fn component(n: &Node) -> bool {
     matches!(n.kind.as_str(), "FolderView" | "ActivityBrowser" | "RemoteDisplay" | "TerminalLayout" | "VolumePicker" | "UsageMap" | "CapturePreview" | "CaptureDestination" | "CaptureActions")
+        || document(&n.kind)
 }
 
 // A native child belongs to a single visible slot. An enclosing script
@@ -45,6 +49,9 @@ pub(super) fn component(n: &Node) -> bool {
 fn safe(n: &Node, host: Foundation, blocked: bool, seen: &mut HashSet<String>) -> bool {
     let blocked = blocked || n.flag("away") || n.flag("disabled") || host == Foundation::RemoteDisplay && (n.flag("hidden") || n.props.contains_key("drag"));
     if component(n) {
+        if document(&n.kind) {
+            return false;
+        }
         if host == Foundation::RemoteDisplay && (n.kind != "RemoteDisplay" || !n.children.is_empty() || !n.callbacks.contains_key("change")) {
             return false;
         }
@@ -57,6 +64,9 @@ fn safe(n: &Node, host: Foundation, blocked: bool, seen: &mut HashSet<String>) -
 pub(crate) fn slot(view: &View, host: Foundation) -> Option<&Node> {
     if matches!(host, Foundation::None | Foundation::Calculator) {
         return None;
+    }
+    if let Some(kind) = host.workspace() {
+        return documents::slot(view, kind);
     }
     let mut seen = HashSet::new();
     if !view.nodes.iter().all(|n| safe(n, host, false, &mut seen)) {
@@ -191,11 +201,17 @@ impl Platform {
     // These panes set the title on navigation. Folder names stay in
     // native code, outside the app’s state and callbacks.
     pub(crate) fn owns_title(&self) -> bool {
-        matches!(self.session, Some(Session::Files(_) | Session::Disk(_)))
+        matches!(self.session, Some(Session::Files(_) | Session::Disk(_) | Session::Workspace(_)))
     }
 
     pub(crate) fn new_folder(&mut self, state: String) {
         self.pending = Some(state);
+    }
+
+    pub(crate) fn open_files(&self, files: Vec<std::path::PathBuf>, cx: &mut WindowCx) {
+        if let Some(Session::Workspace(p)) = &self.session {
+            p.open_files(files, cx);
+        }
     }
 
     fn forward(w: &mut Window, binding: &Arc<()>, event: &str, cx: &mut Cx<Window>) {
@@ -225,7 +241,7 @@ impl Platform {
             self.binding = None;
             self.menu_choice = None;
             self.session = None;
-            self.action.clear();
+            self.requested.clear();
             return;
         };
         // Validate the full description before changing the running surface.
@@ -296,6 +312,7 @@ impl Platform {
                     cx.subscribe(&parts.session, move |w, e: &olo_screenshot::CaptureChanged, cx| Self::forward(w, &id, &e.0, cx));
                     Session::Capture(parts)
                 }
+                host if host.workspace().is_some() => Session::Workspace(documents::Workspace::mount(host, &id, saved, cx)),
                 _ => unreachable!(),
             });
         }
@@ -338,6 +355,15 @@ impl Platform {
                 let sections = n.props.get("sections").and_then(Value::as_array).into_iter().flatten().take(32).filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
                 c.update(cx, |p, cx| p.configure(n.string("section"), &sections, cx));
             }
+            Session::Workspace(c) => {
+                // A resize can finish while the child is reporting a new
+                // mode. Replaying the old mode would clear Compare's files.
+                let mode = n.string("mode");
+                if mounting || self.requested != mode {
+                    mode.clone_into(&mut self.requested);
+                    c.configure(mode, cx);
+                }
+            }
             Session::RemoteDisplay(c) => c.update(cx, |p, cx| {
                 p.configure(n.string("resolution"), n.flag("fit"), cx);
                 // A new VM may have restored a phase from before the upgrade.
@@ -348,8 +374,8 @@ impl Platform {
             Session::Disk(c) => {
                 c.update(cx, |p, cx| p.configure(n.flag("collector"), cx));
                 let action = n.string("action");
-                if self.action != action {
-                    self.action = action.to_owned();
+                if self.requested != action {
+                    self.requested = action.to_owned();
                     if matches!(action, "scan-folder" | "rescan" | "up" | "volumes" | "stop") {
                         c.update(cx, |p, cx| p.otalk_action(action, cx));
                         let id = self.binding.clone().unwrap();
@@ -382,6 +408,7 @@ impl Platform {
             Some(Session::Terminal(c)) => serde_json::json!({"workspace":c.snapshot(cx)}),
             Some(Session::Files(pane)) => serde_json::json!({"folder":pane.read(cx).opaque_state()}),
             Some(Session::RemoteDisplay(pane)) => serde_json::json!({"display":pane.read(cx).snapshot(cx)}),
+            Some(Session::Workspace(pane)) => pane.state(cx),
             Some(Session::Disk(pane)) => serde_json::json!({"disk":pane.read(cx).otalk_save()}),
             _ => Value::Null,
         }
@@ -442,6 +469,7 @@ impl Platform {
             (Some(Session::Files(p)), "FolderView") => p.element(),
             (Some(Session::Activity(p)), "ActivityBrowser") => p.element(),
             (Some(Session::RemoteDisplay(p)), "RemoteDisplay") => p.element(),
+            (Some(Session::Workspace(p)), kind) if p.kind() == kind => p.element(),
             (Some(Session::Disk(p)), "VolumePicker" | "UsageMap") => p.element(),
             (Some(Session::Capture(p)), "CapturePreview") => p.preview(),
             (Some(Session::Capture(p)), "CaptureDestination") => return p.folder(),
@@ -458,6 +486,7 @@ impl Platform {
             Some(Session::Activity(p)) => p.read(cx).otalk_menus(),
             Some(Session::Disk(p)) => p.read(cx).otalk_menus(),
             Some(Session::Capture(p)) => p.session.read(cx).otalk_menus(),
+            Some(Session::Workspace(p)) => p.menus(cx),
             _ => Vec::new(),
         }
     }
@@ -469,7 +498,7 @@ impl Platform {
 
     pub(crate) fn accepts_key(&self, key: &olo_kit::Keystroke) -> bool {
         match self.session {
-            Some(Session::Files(_) | Session::Capture(_) | Session::Terminal(_) | Session::RemoteDisplay(_)) => false,
+            Some(Session::Files(_) | Session::Capture(_) | Session::Terminal(_) | Session::RemoteDisplay(_) | Session::Workspace(_)) => false,
             Some(Session::Activity(_)) => key.modifiers.alt && matches!(key.key.as_str(), "left" | "right"),
             Some(Session::Disk(_)) => matches!(key.key.as_str(), "escape" | "backspace") || key.modifiers.control && key.key == "up",
             _ => true,
@@ -484,6 +513,7 @@ impl Platform {
             Some(Session::Disk(p)) => p.update(cx, |p, cx| p.otalk_command(cmd, cx)),
             Some(Session::Capture(p)) => p.session.update(cx, |p, cx| p.otalk_command(cmd, cx)),
             Some(Session::RemoteDisplay(p)) => p.update(cx, |p, cx| p.command(cmd, cx)),
+            Some(Session::Workspace(p)) => p.command(cmd, cx),
             None => false,
         }
     }
@@ -512,6 +542,9 @@ impl Platform {
 
     pub(crate) fn active(&mut self, active: bool, cx: &mut WindowCx) {
         self.finish_menu(active, cx);
+        if let Some(Session::Workspace(p)) = &self.session {
+            p.active(active, cx);
+        }
         if !active && let Some(Session::RemoteDisplay(p)) = &self.session {
             p.update(cx, olo_remote_display::RemoteDisplay::release_input);
         }
@@ -522,7 +555,37 @@ impl Platform {
             p.update(cx, |p, cx| p.window_activated(active, cx))
         }
     }
+
+    pub(crate) fn shown(&self, shown: bool, cx: &mut WindowCx) {
+        if let Some(Session::Workspace(p)) = &self.session {
+            p.shown(shown, cx);
+        }
+    }
+
+    pub(crate) fn suspend(&self, cx: &mut WindowCx) -> bool {
+        let Some(Session::Workspace(p)) = &self.session else { return false };
+        olo_kit::menu::put_away(cx);
+        p.suspend(cx);
+        true
+    }
+
+    pub(crate) fn close_requested(&self, cx: &mut WindowCx) -> bool {
+        match &self.session {
+            Some(Session::Workspace(p)) => p.close_requested(cx),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn session_blocked(&self, cx: &WindowCx) -> bool {
+        matches!(&self.session, Some(Session::Workspace(p)) if p.session_blocked(cx))
+    }
+
     pub(crate) fn remove_display(&mut self, cx: &mut WindowCx) {
+        if let Some(Session::Workspace(p)) = &self.session {
+            self.binding = None;
+            p.close(cx);
+            self.session = None;
+        }
         if let Some(Session::RemoteDisplay(p)) = &self.session {
             p.update(cx, olo_remote_display::RemoteDisplay::release_input);
             self.binding = None;
@@ -547,6 +610,9 @@ impl Platform {
     }
 
     pub(crate) fn prepare_upgrade(&self, cx: &mut WindowCx) {
+        if let Some(Session::Workspace(p)) = &self.session {
+            p.prepare_upgrade(cx);
+        }
         if let Some(Session::Terminal(p)) = &self.session {
             p.prepare_upgrade(cx);
         }

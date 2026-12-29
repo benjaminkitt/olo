@@ -41934,3 +41934,1386 @@ The connection failed during sign-in.
 
 The remote computer took too long to sign you in.
 登入遠端電腦逾時。
+
+0 rows
+0 列
+
+1 face found
+找到 1 種字型樣式
+
+1 family
+1 個字型家族
+
+1 glyph
+1 個字形
+
+1 pixel differs
+有 1 個像素不同
+
+1920 × 1080 px
+1920 × 1080 像素
+
+512 × 512 px
+512 × 512 像素
+
+64 × 64 px
+64 × 64 像素
+
+640 × 400 px
+640 × 400 像素
+
+A or U+0041
+A 或 U+0041
+
+A quoted field has text after its closing quote.
+欄位的結尾引號後還有文字。
+
+A quoted field is missing its closing quote.
+欄位缺少結尾引號。
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+每張工作表最多可容納 524,288 個欄位和 8 MiB 的 CSV 文字。
+
+Actual Pixels
+實際像素
+
+Add Layer
+新增圖層
+
+Add Row…
+新增資料列…
+
+Add a row to “{}”
+在「{}」新增資料列
+
+Aligning lines…
+正在對齊各行…
+
+All Fonts
+所有字型
+
+Another file has replaced this database. Open it again.
+其他檔案已取代這個資料庫。請重新開啟。
+
+Another program changed this file. Use Save As to keep both versions.
+其他程式已修改這個檔案。請使用「另存新檔」保留兩個版本。
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+應用程式將無法再使用這份副本。你可以從「字型簿」的「已移除」還原檔案。
+
+Arrow
+箭頭
+
+Ascender
+上伸部
+
+Average
+平均值
+
+Axis
+軸
+
+BLOB (hex)
+BLOB（十六進位）
+
+BLOB · {} bytes
+BLOB · {} 位元組
+
+Both files are empty.
+兩個檔案都是空的。
+
+Both files have the same bytes.
+兩個檔案的所有位元組都相同。
+
+Both folders are empty.
+兩個資料夾都是空的。
+
+Bring to Front
+置於頂層
+
+Browse
+瀏覽
+
+Cells
+儲存格
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+每個儲存格最多可容納 32 KiB 的文字，且不得包含空字元。
+
+Change {} of {}
+第 {} 處變更，共 {} 處
+
+Changed
+已變更
+
+Character width
+字元寬度
+
+Characters
+字元
+
+Check the files in this folder. A copy remains under “{}”.
+請檢查此檔案夾中的檔案。仍有一份名為「{}」的拷貝。
+
+Check the value in “{}”.
+請檢查「{}」中的值。
+
+Checking font…
+正在檢查字型…
+
+Checking {} items…
+正在檢查 {} 個項目…
+
+Checking “{}”…
+正在檢查「{}」…
+
+Choose Left
+選擇左側項目
+
+Choose Left…
+選擇左側項目…
+
+Choose Right
+選擇右側項目
+
+Choose Right…
+選擇右側項目…
+
+Choose a CSV file up to 8 MiB.
+請選擇不超過 8 MiB 的 CSV 檔案。
+
+Choose a TrueType or OpenType font for this account.
+請為這個帳號選擇 TrueType 或 OpenType 字型。
+
+Choose a WAV file with up to 256 MiB of audio.
+請選擇音訊資料不超過 256 MiB 的 WAV 檔案。
+
+Choose a database in the file panel.
+請在檔案選擇視窗中選取資料庫。
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+請選擇其他檔案來儲存 PNG。這個檔案存有繪圖的各個圖層。
+
+Choose a different name for the SVG to keep your editable drawing.
+請為 SVG 另取檔名，以保留可編輯的原圖。
+
+Choose a drawing saved by Draw (.olodraw).
+請選擇用 Draw 儲存的圖稿（.olodraw）。
+
+Choose a drawing tool
+選擇繪圖工具
+
+Choose a file name.
+請選擇檔名。
+
+Choose a file smaller than 48 MiB.
+請選擇小於 48 MiB 的檔案。
+
+Choose a folder for the new database.
+請選擇存放新資料庫的資料夾。
+
+Choose a folder. “{}” is not a folder or is a link.
+請選擇資料夾。「{}」不是資料夾或是連結。
+
+Choose a font for your account. Font Book can only change files in its own folders.
+請為你的帳號選擇字型。「字型簿」只能更改自己資料夾裡的檔案。
+
+Choose a font to preview without installing it.
+選擇要預覽的字型，無須安裝。
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+請選擇 PCM 或 32 位元浮點格式的單聲道或立體聲 WAV 檔案。
+
+Choose a name ending in “.{}”.
+請選擇以「.{}」結尾的名稱。
+
+Choose a name that no file uses yet.
+請選擇尚未使用的檔名。
+
+Choose a regular SQLite file.
+請選擇一般的 SQLite 檔案。
+
+Choose a regular file or a folder.
+請選擇一般檔案或資料夾。
+
+Choose a regular font file up to 64 MiB.
+請選擇不超過 64 MiB 的一般字型檔。
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+請選擇靜態 PNG 影像。Paint 無法編輯動態 PNG。
+
+Choose a value type.
+請選擇值的類型。
+
+Choose a visible layer with opacity above zero to paint.
+請選擇可見且不透明度大於零的圖層來繪製。
+
+Choose another name for the recording.
+請為錄音選擇其他名稱。
+
+Choose folders with at most 64 levels of subfolders.
+請選擇子資料夾不超過 64 層的資料夾。
+
+Choose one or two files or folders.
+請選擇一至兩個檔案或資料夾。
+
+Choose two files or two folders.
+請選擇兩個檔案或兩個資料夾。
+
+Choosing a file…
+正在選擇檔案…
+
+Clear Layer
+清空圖層
+
+Clear Selection
+清除選取範圍內的內容
+
+Clearing…
+正在清除…
+
+Click a character to copy it.
+按一下字元即可拷貝。
+
+Click a shape to label it or click the page to add text.
+按一下形狀可加入標籤，按一下頁面可加入文字。
+
+Click an object to select it or drag to move it.
+按一下物件即可選取，拖移即可移動。
+
+Collection
+字型集
+
+Column
+欄
+
+Columns:
+欄：
+
+Compare
+比較
+
+Compare Again
+重新比較
+
+Compare as Files
+以檔案方式比較
+
+Compare as Images
+以影像方式比較
+
+Compare the selected pair of files.
+比較所選的兩個檔案。
+
+Compare two files
+比較兩個檔案
+
+Compare two folders
+比較兩個資料夾
+
+Compare two images
+比較兩張影像
+
+Comparing bytes · {} MiB
+正在比較位元組 · {} MiB
+
+Comparing files…
+正在比較檔案…
+
+Comparing folders…
+正在比較資料夾…
+
+Comparing images…
+正在比較影像…
+
+Comparing line {}…
+正在比較第 {} 行…
+
+Comparing pixels · {}%
+正在比較像素 · {}%
+
+Comparing “{}” · {} MiB
+正在比較「{}」 · {} MiB
+
+Constraints
+條件約束
+
+Copied {}
+已拷貝 {}
+
+Copy Row
+複製資料列
+
+Copy {}
+拷貝 {}
+
+Couldn’t compare these items
+無法比較這些項目
+
+Couldn’t export “{}”.
+無法匯出「{}」。
+
+Couldn’t make a preview of these images.
+無法產生這些影像的預覽。
+
+Couldn’t open the file panel.
+無法開啟檔案選擇視窗。
+
+Couldn’t open “{}”.
+無法開啟「{}」。
+
+Couldn’t open “{}”. {}
+無法開啟「{}」。{}
+
+Couldn’t read
+無法讀取
+
+Couldn’t read the left folder. {}
+無法讀取左側資料夾。{}
+
+Couldn’t read the right folder. {}
+無法讀取右側資料夾。{}
+
+Couldn’t read “{}” as an image. {}
+無法將「{}」當作影像讀取。{}
+
+Couldn’t read “{}”. {}
+無法讀取「{}」。{}
+
+Couldn’t save “{}”.
+無法儲存「{}」。
+
+Count
+計數
+
+Create Table
+建立資料表
+
+Create a table to start adding rows.
+請先建立資料表，再新增資料列。
+
+Creating database…
+正在建立資料庫…
+
+Cutting…
+正在剪下…
+
+Definition
+定義
+
+Delete Row…
+刪除資料列…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+要刪除第 {} 列（位於「{}」中）嗎？\n\n{}\n\n刪除後無法復原。
+
+Descender
+下伸部
+
+Deselect
+取消選取
+
+Designer
+設計師
+
+Diamond
+菱形
+
+Difference
+差異
+
+Differences Only
+只顯示差異
+
+Differences only
+只顯示差異
+
+Discard the SQL query?
+要捨棄 SQL 查詢嗎？
+
+Discard the unfinished edit and the SQL query?
+要捨棄尚未完成的編輯和 SQL 查詢嗎？
+
+Discard the unfinished edit?
+要捨棄尚未完成的編輯嗎？
+
+Drag a handle to resize. Double-click to edit a label.
+拖移控點可調整大小，按兩下可編輯標籤。
+
+Drag an end to change where the line meets a shape.
+拖移線段端點可更改與形狀的連接位置。
+
+Drag from one shape to another to connect them.
+從一個形狀拖移至另一個形狀即可連接兩者。
+
+Drag to draw a diamond. Press Escape to select it.
+拖移可畫出菱形。按 Esc 鍵即可選取。
+
+Drag to draw a rectangle. Hold Shift for a square.
+拖移可畫出矩形，按住 Shift 鍵可畫出正方形。
+
+Drag to draw an ellipse. Hold Shift for a circle.
+拖移可畫出橢圓，按住 Shift 鍵可畫出正圓。
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+拖移即可選取音訊。按住 Shift 並使用方向鍵可調整選取範圍。
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+圖稿
+
+Draw Line
+直線
+
+Draw can open drawings up to 1 MiB.
+Draw 可開啟不超過 1 MiB 的圖稿。
+
+Draw can’t open this version of the document or read all its shapes.
+Draw 不支援此文件版本，或無法讀取其中的部分形狀。
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw 無法寫入此檔案。請用「另存新檔」指定其他檔名。
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw 無法在此位置安全地儲存檔案。請選擇其他資料夾。
+
+Drawing tools
+繪圖工具
+
+Duplicate Layer
+複製圖層
+
+Edit Cell
+編輯儲存格
+
+Edit Label…
+編輯標籤…
+
+Edit Row…
+編輯資料列…
+
+Edit a row in “{}”
+編輯「{}」中的資料列
+
+Ellipse
+橢圓
+
+Enter a cell such as B4 or a range such as A1:C8.
+請輸入儲存格位址（如 B4）或範圍（如 A1:C8）。
+
+Enter a decimal number.
+請輸入小數。
+
+Enter a finite number.
+請輸入有限數值。
+
+Enter a label
+輸入標籤
+
+Enter a table name of up to 256 bytes.
+請輸入資料表名稱，最多 256 位元組。
+
+Enter a whole number.
+請輸入整數。
+
+Enter one short SELECT statement.
+請輸入一個簡短的 SELECT 陳述式。
+
+Enter two hexadecimal digits per byte.
+請為每個位元組輸入兩位十六進位數字。
+
+Exchange the left and right sides.
+對調左右兩側的內容。
+
+Export PNG
+匯出為 PNG
+
+Export PNG…
+匯出為 PNG…
+
+Export SVG
+匯出 SVG
+
+Export SVG…
+匯出 SVG…
+
+Exporting PNG…
+正在匯出 PNG…
+
+Exporting SVG…
+正在匯出 SVG…
+
+Face in collection
+字型集中的樣式
+
+Family
+字型家族
+
+Files match · {}
+檔案相同 · {}
+
+Fill
+填色
+
+Fill Down
+向下填滿
+
+Fill Right
+向右填滿
+
+Filled
+已填色
+
+Filling…
+正在填滿…
+
+Find a font
+尋找字型
+
+Find changed and missing files, including those in subfolders.
+找出變更或遺漏的檔案，包括子資料夾中的檔案。
+
+Find character
+尋找字元
+
+Finding fonts…
+正在尋找字型…
+
+First difference at byte {} (0x{})
+第一個不同的位元組位於 {}（0x{}）
+
+Fit
+符合視窗
+
+Fit to Window
+符合視窗大小
+
+Fixed Width
+等寬
+
+Fixed width
+等寬
+
+Folders match
+資料夾相同
+
+Follow changes line by line, or see where the bytes first differ.
+逐行查看變更，或找出第一個不同的位元組。
+
+Font Book
+字型簿
+
+Font Book can remove and restore fonts in its own folders.
+「字型簿」可以移除及還原自己資料夾裡的字型。
+
+Font Book couldn’t change this font.
+「字型簿」無法更改這個字型。
+
+Font Book couldn’t locate your account’s data folder.
+「字型簿」找不到你的帳號資料夾。
+
+Font Book couldn’t open a file panel.
+「字型簿」無法打開檔案選擇視窗。
+
+Font Book couldn’t open the confirmation window.
+「字型簿」無法打開確認視窗。
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+「字型簿」會將這個檔案拷貝到你帳號的字型資料夾。原始檔案會留在原處。
+
+Font Book will move this file back into your account’s fonts folder.
+「字型簿」會將這個檔案移回你帳號的字型資料夾。
+
+Font Info
+字型資訊
+
+Font weight
+字重
+
+Fonts
+字型
+
+Formula bar
+資料編輯列
+
+Full name
+完整名稱
+
+Generated
+產生的欄位
+
+Glyphs
+字形
+
+Go to Cell…
+移至儲存格…
+
+Go to cell
+移至儲存格
+
+Hexadecimal bytes
+十六進位位元組
+
+Hidden
+已隱藏
+
+Hold Shift for a horizontal or vertical line.
+按住 Shift 鍵可畫出水平線或垂直線。
+
+Images
+影像
+
+Insert Row
+插入資料列
+
+Insert a SUM formula for the selected range.
+插入 SUM 公式，計算所選範圍的總和。
+
+Install Font
+安裝字型
+
+Install Font…
+安裝字型…
+
+Install “{} {}” for your account?
+要為你的帳號安裝「{} {}」嗎？
+
+Integer
+整數
+
+Keep only the selected audio
+只保留選取的音訊
+
+Label
+標籤
+
+Label:
+標籤：
+
+Large values are read-only.
+大型值僅供讀取。
+
+Layer
+圖層
+
+Layer name
+圖層名稱
+
+Layer name:
+圖層名稱：
+
+Layer {}
+圖層 {}
+
+Layers
+圖層
+
+Leave blank for the column default
+留空可使用該欄的預設值
+
+Left image
+左側影像
+
+Left only
+僅左側有
+
+Left size
+左側大小
+
+Left…
+左側…
+
+License
+授權條款
+
+Line Width
+線條粗細
+
+Loading font…
+正在載入字型…
+
+Manufacturer
+廠商
+
+Maximum
+最大值
+
+Minimum
+最小值
+
+Missing row ID.
+缺少資料列 ID。
+
+Mono
+單聲道
+
+My Fonts
+我的字型
+
+New Canvas
+新增畫布
+
+New Database
+新增資料庫
+
+New Database…
+新增資料庫…
+
+New Recording
+新增錄音
+
+New Table…
+新增資料表…
+
+New drawing
+新增圖稿
+
+New table
+新資料表
+
+Next Change
+下一處變更
+
+No differences.
+沒有差異。
+
+No matching fonts
+找不到符合的字型
+
+No removed fonts
+沒有已移除的字型
+
+No tables yet
+尚無資料表
+
+No values have changed.
+沒有任何值變更。
+
+Open Database
+開啟資料庫
+
+Open Database…
+開啟資料庫…
+
+Open Drawing
+開啟圖稿
+
+Open Font
+打開字型
+
+Open WAV File
+開啟 WAV 檔案
+
+Open a SQLite database to browse its tables and edit rows.
+開啟 SQLite 資料庫，即可瀏覽資料表及編輯資料列。
+
+Open a SQLite database to inspect its schema.
+開啟 SQLite 資料庫以查看結構描述。
+
+Open a SQLite database to inspect its tables, views and indexes.
+開啟 SQLite 資料庫以查看資料表、檢視表及索引。
+
+Open a SQLite database to run a read-only query.
+開啟 SQLite 資料庫以執行唯讀查詢。
+
+Open a drawing from the File menu.
+從「檔案」選單開啟圖稿。
+
+Opened file
+已打開的檔案
+
+Opening database…
+正在開啟資料庫…
+
+Opening drawing…
+正在開啟圖稿…
+
+Opening file panel…
+正在開啟檔案選擇視窗…
+
+Opening microphone…
+正在開啟麥克風…
+
+Opening the file panel…
+正在開啟檔案選擇視窗…
+
+Opening “{}”…
+正在開啟「{}」…
+
+Outline
+外框
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint 可開啟寬度和高度均不超過 4,096 像素的影像。所有圖層的像素資料總量不得超過 32 MiB。
+
+Paint couldn’t find the file.
+Paint 找不到這個檔案。
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint 無法完成檔案取代作業。請檢查同一資料夾中的「{}」。
+
+Paint couldn’t restore this painting.
+Paint 無法還原這幅圖。
+
+Paint couldn’t save the file here. Choose another folder.
+Paint 無法在這裡儲存檔案。請選擇其他資料夾。
+
+Painting
+繪圖
+
+Pasting…
+正在貼上…
+
+Path
+路徑
+
+Pixels match
+像素相同
+
+Play the selection or start at the cursor
+播放選取範圍或從游標位置開始播放
+
+Playback stopped because the output is unavailable.
+無法使用音訊輸出，已停止播放。
+
+PostScript name
+PostScript 名稱
+
+Press Enter to apply the label or Escape to cancel.
+按 Enter 鍵套用標籤，按 Esc 鍵取消。
+
+Previous Change
+上一處變更
+
+Primary key {}
+主索引鍵 {}
+
+Proportional
+變寬
+
+Query
+查詢
+
+Query results
+查詢結果
+
+Read-only query
+唯讀查詢
+
+Reading audio…
+正在讀取音訊…
+
+Reading database…
+正在讀取資料庫…
+
+Reading folder…
+正在讀取資料夾…
+
+Reading “{}”…
+正在讀取「{}」…
+
+Ready to record
+已準備好錄音
+
+Real
+實數
+
+Recalculate
+重新計算
+
+Recording stopped at 256 MiB. Save this take before starting another.
+錄音已達 256 MiB，已停止錄音。請先儲存這次的錄音，再開始下一次錄音。
+
+Recording stopped because the audio could not be written fast enough.
+音訊寫入速度不足，已停止錄音。
+
+Recording.wav
+錄音.wav
+
+Rectangle
+矩形
+
+Refresh the database to see the latest rows.
+請重新整理資料庫以查看最新的資料列。
+
+Refresh the row before editing.
+編輯前請先重新整理資料列。
+
+Remove Font
+移除字型
+
+Remove Font…
+移除字型…
+
+Remove Layer
+刪除圖層
+
+Remove “{} {}” from your account?
+要從你的帳號移除「{} {}」嗎？
+
+Removed
+已移除
+
+Removed fonts appear here.
+移除的字型會顯示在這裡。
+
+Rename Layer…
+重新命名圖層…
+
+Required
+必填
+
+Restore Font
+還原字型
+
+Restore Font…
+還原字型…
+
+Restore “{} {}” to your account?
+要為你的帳號還原「{} {}」嗎？
+
+Restoring recording…
+正在還原錄音…
+
+Return to the folder comparison.
+返回資料夾比較。
+
+Right image
+右側影像
+
+Right only
+僅右側有
+
+Right size
+右側大小
+
+Right…
+右側…
+
+Row {}
+第 {} 列
+
+Rows {} to {}
+第 {} 至 {} 列
+
+Run Query
+執行查詢
+
+Run a read-only SELECT or WITH statement.
+請執行唯讀的 SELECT 或 WITH 陳述式。
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+請執行一個 SELECT 或 WITH 陳述式。結果會在這裡分頁顯示，每頁 64 列。
+
+Running query…
+正在執行查詢…
+
+SELECT …
+SELECT …
+
+SQL definitions
+SQL 定義
+
+SQL query
+SQL 查詢
+
+SQL view
+SQL 檢視表
+
+SQLite computes this value.
+這個值由 SQLite 計算。
+
+SQLite could not identify this row.
+SQLite 無法識別這個資料列。
+
+SQLite could not read the columns.
+SQLite 無法讀取欄位。
+
+Same
+相同
+
+Sample text
+範例文字
+
+Save Drawing
+儲存圖稿
+
+Save Recording As
+將錄音另存新檔
+
+Save Row
+儲存資料列
+
+Save the CSV file as UTF-8 text before opening it.
+請先將 CSV 檔案儲存為 UTF-8 文字，再開啟檔案。
+
+Saving changes…
+正在儲存變更…
+
+Saving drawing…
+正在儲存圖稿…
+
+Schema
+結構描述
+
+See both images at the same scale and mark pixels that differ.
+以相同比例查看兩張影像，並標示不同的像素。
+
+Select a range with an empty cell below it for the result.
+請選取下方有空白儲存格的範圍，以便顯示結果。
+
+Select fewer cells to copy.
+請減少要複製的儲存格數量。
+
+Separate columns with commas. The table gets an integer id automatically.
+請用半形逗號分隔各欄。系統會自動加入整數類型的「id」欄。
+
+Separate the columns with commas. Use one word for each column name.
+請用半形逗號分隔各欄。每個欄名只能使用一個詞。
+
+Sheet
+工作表
+
+Show Difference
+顯示差異
+
+Show Formulas
+顯示公式
+
+Show Waveform
+顯示波形
+
+Side by Side
+並排顯示
+
+Skipped link
+已略過連結
+
+Slate
+石板灰
+
+Sound Recorder
+錄音機
+
+Special file
+特殊檔案
+
+Specimen
+字型樣張
+
+Sphinx of black quartz, judge my vow.
+清晨的陽光穿過樹梢，照亮了湖面。
+
+Start recording from the default microphone
+使用預設麥克風開始錄音
+
+Start the query with SELECT or WITH.
+請以 SELECT 或 WITH 開始查詢。
+
+Stereo
+立體聲
+
+Styles
+樣式
+
+Sum
+加總
+
+Swap Sides
+左右對調
+
+Table name
+資料表名稱
+
+Table name:
+資料表名稱：
+
+Table or view
+資料表或檢視表
+
+Tables
+Tables
+
+Tables and views
+資料表和檢視表
+
+Tables can’t safely save here. Choose a different folder.
+Tables 無法在此處安全地儲存檔案。請選擇其他檔案夾。
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables 會將公式儲存在 CSV 檔案中。其他程式可能會計算這些公式。
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables 最多支援 65,536 列和 1,024 欄。
+
+Tables with triggers are read-only.
+含觸發程序的資料表為唯讀。
+
+That name is already in use. Choose a new file name.
+這個名稱已有人使用。請選擇其他檔名。
+
+The WAV file contains no audio.
+WAV 檔案中沒有音訊。
+
+The cell is outside the sheet.
+儲存格超出工作表範圍。
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+無法將所選內容複製到剪貼簿。儲存格內容已保留。
+
+The destination already has a file with that name. Font Book left both files in place.
+目的地已有同名檔案。「字型簿」將兩個檔案都留在原處。
+
+The destination changed. Choose the file again.
+目的地已變更。請重新選擇檔案。
+
+The destination no longer exists.
+目的地已不存在。
+
+The drawing contains a shape that can’t be saved.
+圖稿中有一個形狀無法儲存。
+
+The file changed during comparison.
+檔案在比較期間有變更。
+
+The file changed during the save. Check “{}” before saving again.
+儲存時檔案已變更。請先檢查「{}」，再重新儲存。
+
+The file changed during the save. Check “{}” before trying again.
+儲存時檔案有變更。請檢查「{}」後再試一次。
+
+The file changed on disk. Choose another name to keep both versions.
+磁碟上的檔案已變更。請另取檔名以保留兩個版本。
+
+The file changed on disk. Use Save As to choose where to save your changes.
+磁碟上的檔案已變更。請使用「另存新檔」選擇儲存變更的位置。
+
+The file changed while Draw was reading it. Open it again.
+Draw 讀取檔案時，檔案已變更。請重新開啟。
+
+The file changed while Paint was reading it. Open it again.
+Paint 讀取檔案時，檔案已遭修改。請重新開啟。
+
+The file changed while Tables was reading it. Open it again.
+Tables 讀取檔案時，檔案有變更。請重新開啟檔案。
+
+The file no longer exists.
+檔案已不存在。
+
+The font file changed. Refresh the list and try again.
+字型檔已更改。請重新整理列表後再試一次。
+
+The item disappeared during comparison.
+比較期間該項目已不存在。
+
+The microphone is off on a test desktop.
+測試桌面上的麥克風已關閉。
+
+The microphone stopped sending audio.
+麥克風已停止傳送音訊。
+
+The new table already includes an id column.
+新資料表已包含「id」欄。
+
+The query returned no rows.
+查詢未傳回任何資料列。
+
+The recording could not be restored.
+無法還原錄音。
+
+The recording ended before all the samples could be saved.
+尚未儲存所有取樣，錄音就已結束。
+
+The recording is too large to restore.
+錄音太大，無法還原。
+
+The row has changed. Refresh the table before editing it again.
+資料列已變更。請重新整理資料表後再編輯這一列。
+
+The schema has changed. Refresh the database before editing.
+結構描述已變更。請重新整理資料庫後再編輯。
+
+The table has changed since the window closed. Databases left it untouched.
+關閉視窗後，資料表已變更。應用程式未修改這個資料表。
+
+The table no longer exists.
+這個資料表已不存在。
+
+The two images need more than 16 megapixels when aligned.
+兩張影像對齊後需要超過 1,600 萬個像素。
+
+These folders are too large. Compare a pair of subfolders instead.
+這些資料夾太大。請改為比較兩個子資料夾。
+
+This WAV file contains invalid samples.
+這個 WAV 檔案包含無效的取樣。
+
+This affects all {} faces in the collection.
+這會影響字型集中的全部 {} 種樣式。
+
+This change would affect other rows. SQLite rolled it back.
+這項變更會影響其他資料列，SQLite 已將其復原。
+
+This database has too many tables or an unusually long table name.
+這個資料庫的資料表過多，或某個資料表的名稱過長。
+
+This database is read-only.
+這個資料庫為唯讀。
+
+This drawing exceeds the 1 MiB limit.
+此圖稿超過 1 MiB 的大小上限。
+
+This face has no matching character.
+這個樣式不含符合的字元。
+
+This file changed while it was opening. Choose it again.
+開啟檔案時，檔案已變更。請重新選擇。
+
+This file doesn’t contain a readable TrueType or OpenType font.
+這個檔案沒有可讀取的 TrueType 或 OpenType 字型。
+
+This file is incomplete or uses a format Paint can’t read.
+這個檔案不完整，或使用了 Paint 無法讀取的格式。
+
+This file is read-only. Use Save As to choose another file.
+這個檔案是唯讀的。請使用「另存新檔」選擇其他檔案。
+
+This file is read-only. Use Save As to save a copy.
+此檔案為唯讀。請使用「另存新檔」儲存副本。
+
+This file no longer exists.
+這個檔案已不存在。
+
+This font can’t be read.
+無法讀取這個字型。
+
+This page has 768 objects. Delete one to add another.
+此頁已有 768 個物件。請先刪除一個，再加入新物件。
+
+This table has more than 256 columns.
+這個資料表超過 256 欄。
+
+This table has no rows.
+這個資料表中沒有資料列。
+
+This table has too many definitions to show.
+這個資料表的定義太多，無法全部顯示。
+
+This table hides its row ID.
+這個資料表隱藏了資料列 ID。
+
+Try another name or collection.
+請嘗試其他名稱或字型集。
+
+Type changed
+類型不同
+
+Type to replace NULL
+輸入內容即可取代 NULL
+
+Units per em
+每個 em 的單位數
+
+Untitled.csv
+未命名.csv
+
+Updating fonts…
+正在更新字型…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+請使用 INTEGER、REAL、TEXT、BLOB 或 NUMERIC。
+
+Use at most 255 columns in addition to id.
+除了「id」以外，最多可使用 255 欄。
+
+Use at most 4 KiB per value and 8 KiB per row.
+每個值最多 4 KiB，每列最多 8 KiB。
+
+Use one read-only query without parameters.
+請使用一個不含參數的唯讀查詢。
+
+Use the .wav extension for a WAV file.
+WAV 檔案請使用 .wav 副檔名。
+
+Use the default microphone or open a WAV file.
+使用預設麥克風，或開啟 WAV 檔案。
+
+Value or formula
+值或公式
+
+Value type
+值的類型
+
+Views are read-only.
+檢視表為唯讀。
+
+Waiting for audio…
+正在等候音訊…
+
+Waveform
+波形
+
+White marks changed pixels.
+白色代表不同的像素。
+
+name TEXT, price REAL
+名稱 TEXT, 價格 REAL
+
+{} differ · {} skipped
+{} 項不同 · 已略過 {} 項
+
+{} faces found
+找到 {} 種字型樣式
+
+{} families
+{} 個字型家族
+
+{} glyphs
+{} 個字形
+
+{} of {} differ
+{} 項不同，共 {} 項
+
+{} pixels differ
+有 {} 個像素不同
+
+{} selected. Trim keeps the selection.
+已選取 {}。按一下「修剪」即可只保留選取範圍。
+
+{} skipped
+已略過 {} 項
+
+{} · Modified
+{} · 已修改
+
+{} · Sum {} · Count {}
+{} · 加總 {} · 計數 {}
+
+{} · Unsaved
+{} · 尚未儲存
+
+{}… · {} bytes
+{}… · {} 位元組
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+「{}」太大。請選擇小於 64 MiB 且低於 1,600 萬像素的影像。
+
+Paint Background
+背景
+
+Couldn’t open these items
+無法打開這些項目
+
+Choose up to 32 items with absolute paths.
+請選取最多 32 個使用絕對路徑的項目。
+
+Closing…
+正在關閉…
+
+This file isn’t a readable SQLite database.
+無法將此檔案讀取為 SQLite 資料庫。

@@ -175,6 +175,17 @@ pub fn from_name(name: &str) -> Option<String> {
     if let Some(m) = own_kind_of(name) {
         return Some(m);
     }
+    if lower.ends_with(".olodraw") {
+        return Some("application/x-olo-draw".into());
+    }
+    if lower.ends_with(".olopaint") {
+        return Some("application/x-olo-paint".into());
+    }
+    // Shared MIME databases can list only .sqlite3. Databases saves
+    // .sqlite too. Leave generic .db files to content detection.
+    if lower.ends_with(".sqlite") || lower.ends_with(".sqlite3") {
+        return Some("application/vnd.sqlite3".into());
+    }
     from_name_globs(name)
 }
 
@@ -251,6 +262,7 @@ pub fn for_path(path: &Path) -> String {
 fn sniff(head: &[u8]) -> &'static str {
     const MAGIC: &[(&[u8], &str)] = &[
         (b"%PDF-", "application/pdf"),
+        (b"SQLite format 3\0", "application/vnd.sqlite3"),
         (b"\x89PNG\r\n\x1a\n", "image/png"),
         (b"\xff\xd8\xff", "image/jpeg"),
         (b"GIF8", "image/gif"),
@@ -314,6 +326,7 @@ mod tests {
     #[test]
     fn sniffing() {
         assert_eq!(sniff(b"%PDF-1.7"), "application/pdf");
+        assert_eq!(sniff(b"SQLite format 3\0\x10\0"), "application/vnd.sqlite3");
         assert_eq!(sniff(b"hello\n"), "text/plain");
         assert_eq!(sniff(b"\x00\x01\x02"), "application/octet-stream");
         assert_eq!(sniff("héllo".as_bytes()), "text/plain");

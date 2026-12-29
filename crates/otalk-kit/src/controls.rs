@@ -334,6 +334,13 @@ impl Controls {
             | Control::FolderView
             | Control::ActivityBrowser
             | Control::RemoteDisplay
+            | Control::VectorCanvas
+            | Control::WaveEditor
+            | Control::SheetEditor
+            | Control::ComparisonView
+            | Control::DatabaseBrowser
+            | Control::FontBrowser
+            | Control::PaintCanvas
             | Control::TerminalLayout
             | Control::CapturePreview
             | Control::CaptureDestination

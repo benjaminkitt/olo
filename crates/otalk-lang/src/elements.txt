@@ -147,3 +147,10 @@ ReportBook() { } | Define one to four protected report pages in a terminal works
 ReportPage(title: Text) { } | requires title | Put a group of report values on a tab. The first available tab opens first.
 ReportValue(label: Text, source: Text) | requires label source | Label a native report value. The app never receives its contents.
 RemoteDisplay(resolution: Text, fit: Bool, change: (Text) -> Nothing) | requires resolution fit change | Show the native connection form and remote desktop in the installed rdp app. Use 1280x800, 1600x900 or 1920x1080. Set fit to true to fit the desktop to the window. The callback receives only the connection phase.
+VectorCanvas(mode: Text, change: (Text) -> Nothing) | requires mode change | Edit Draw shapes and diagrams. Use select, rectangle, ellipse, diamond, line, arrow or text. Append :grid to snap to the grid. Changes report the tool name.
+WaveEditor(mode: Text, change: (Text) -> Nothing) | requires mode change | Show Sound Recorder's waveform at linear, auto or quiet scale. Recording, playback and file actions belong to the native editor.
+SheetEditor(mode: Text, change: (Text) -> Nothing) | requires mode change | Edit a spreadsheet in Tables. Choose values or formulas. Only the display mode goes to the app.
+ComparisonView(mode: Text, change: (Text) -> Nothing) | requires mode change | Choose files, folders or images in Compare. The native view handles both sources and shows the differences.
+DatabaseBrowser(mode: Text, change: (Text) -> Nothing) | requires mode change | Use browse, schema or query in Databases. The native view owns the SQLite connection and edits.
+FontBrowser(mode: Text, change: (Text) -> Nothing) | requires mode change | Choose specimen, glyphs or info in Font Book. The native browser handles fonts and previews.
+PaintCanvas(mode: Text, change: (Text) -> Nothing) | requires mode change | Edit a layered bitmap in Paint. Pair brush, pixel, line, box, erase, fill, pick or select with a width of 1, 3, 5, 9, 15, 25 or 49 pixels, as in brush/5. Changes report the tool name.

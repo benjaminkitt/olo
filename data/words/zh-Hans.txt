@@ -41934,3 +41934,1386 @@ The connection failed during sign-in.
 
 The remote computer took too long to sign you in.
 登录远程电脑超时。
+
+0 rows
+0 行
+
+1 face found
+找到 1 种字体样式
+
+1 family
+1 个字体家族
+
+1 glyph
+1 个字形
+
+1 pixel differs
+有 1 个像素不同
+
+1920 × 1080 px
+1920 × 1080 像素
+
+512 × 512 px
+512 × 512 像素
+
+64 × 64 px
+64 × 64 像素
+
+640 × 400 px
+640 × 400 像素
+
+A or U+0041
+A 或 U+0041
+
+A quoted field has text after its closing quote.
+字段的结束引号后还有文本。
+
+A quoted field is missing its closing quote.
+字段缺少结束引号。
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+每张工作表最多可容纳 524,288 个字段和 8 MiB 的 CSV 文本。
+
+Actual Pixels
+实际像素
+
+Add Layer
+添加图层
+
+Add Row…
+添加行…
+
+Add a row to “{}”
+向“{}”添加一行
+
+Aligning lines…
+正在对齐各行…
+
+All Fonts
+所有字体
+
+Another file has replaced this database. Open it again.
+此数据库已被其他文件替换。请重新打开。
+
+Another program changed this file. Use Save As to keep both versions.
+其他程序已修改此文件。请使用“另存为”保留两个版本。
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+应用将无法再使用这个副本。你可以在字体册的“已移除”中恢复文件。
+
+Arrow
+箭头
+
+Ascender
+上升部
+
+Average
+平均值
+
+Axis
+轴
+
+BLOB (hex)
+BLOB（十六进制）
+
+BLOB · {} bytes
+BLOB · {} 字节
+
+Both files are empty.
+两个文件都是空的。
+
+Both files have the same bytes.
+两个文件的所有字节都相同。
+
+Both folders are empty.
+两个文件夹都是空的。
+
+Bring to Front
+置于顶层
+
+Browse
+浏览
+
+Cells
+单元格
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+每个单元格最多可容纳 32 KiB 的文本，不能包含空字符。
+
+Change {} of {}
+第 {} 处更改，共 {} 处
+
+Changed
+已更改
+
+Character width
+字符宽度
+
+Characters
+字符
+
+Check the files in this folder. A copy remains under “{}”.
+请检查此文件夹中的文件。仍有一份名为“{}”的副本。
+
+Check the value in “{}”.
+请检查“{}”中的值。
+
+Checking font…
+正在检查字体…
+
+Checking {} items…
+正在检查 {} 项…
+
+Checking “{}”…
+正在检查“{}”…
+
+Choose Left
+选择左侧项
+
+Choose Left…
+选择左侧项…
+
+Choose Right
+选择右侧项
+
+Choose Right…
+选择右侧项…
+
+Choose a CSV file up to 8 MiB.
+请选择不超过 8 MiB 的 CSV 文件。
+
+Choose a TrueType or OpenType font for this account.
+请为此账户选择 TrueType 或 OpenType 字体。
+
+Choose a WAV file with up to 256 MiB of audio.
+请选择音频数据不超过 256 MiB 的 WAV 文件。
+
+Choose a database in the file panel.
+请在文件选择窗口中选择数据库。
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+请选择其他文件来保存 PNG。此文件中保存了绘图的各个图层。
+
+Choose a different name for the SVG to keep your editable drawing.
+请为 SVG 另取文件名，以保留可编辑的原图。
+
+Choose a drawing saved by Draw (.olodraw).
+请选择用 Draw 保存的图形文件 (.olodraw)。
+
+Choose a drawing tool
+选择绘图工具
+
+Choose a file name.
+请选择文件名。
+
+Choose a file smaller than 48 MiB.
+请选择小于 48 MiB 的文件。
+
+Choose a folder for the new database.
+请选择存放新数据库的文件夹。
+
+Choose a folder. “{}” is not a folder or is a link.
+请选择文件夹。“{}”不是文件夹或是链接。
+
+Choose a font for your account. Font Book can only change files in its own folders.
+请为你的账户选择字体。字体册只能更改自己文件夹中的文件。
+
+Choose a font to preview without installing it.
+选择字体进行预览，无需安装。
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+请选择 PCM 或 32 位浮点格式的单声道或立体声 WAV 文件。
+
+Choose a name ending in “.{}”.
+请选择以“.{}”结尾的名称。
+
+Choose a name that no file uses yet.
+请选择尚未使用的文件名。
+
+Choose a regular SQLite file.
+请选择常规 SQLite 文件。
+
+Choose a regular file or a folder.
+请选择普通文件或文件夹。
+
+Choose a regular font file up to 64 MiB.
+请选择不超过 64 MiB 的常规字体文件。
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+请选择静态 PNG 图像。Paint 无法编辑动态 PNG。
+
+Choose a value type.
+请选择值的类型。
+
+Choose a visible layer with opacity above zero to paint.
+请选择一个可见且不透明度大于零的图层来绘制。
+
+Choose another name for the recording.
+请为录音选择其他名称。
+
+Choose folders with at most 64 levels of subfolders.
+请选择子文件夹不超过 64 层的文件夹。
+
+Choose one or two files or folders.
+请选择一个或两个文件或文件夹。
+
+Choose two files or two folders.
+请选择两个文件或两个文件夹。
+
+Choosing a file…
+正在选择文件…
+
+Clear Layer
+清空图层
+
+Clear Selection
+清除选区内容
+
+Clearing…
+正在清除…
+
+Click a character to copy it.
+点按字符即可复制。
+
+Click a shape to label it or click the page to add text.
+点按形状可添加标签，点按页面可添加文本。
+
+Click an object to select it or drag to move it.
+点按可选中对象，拖移可移动对象。
+
+Collection
+字体集
+
+Column
+列
+
+Columns:
+列：
+
+Compare
+比较
+
+Compare Again
+重新比较
+
+Compare as Files
+按文件比较
+
+Compare as Images
+按图像比较
+
+Compare the selected pair of files.
+比较选中的两个文件。
+
+Compare two files
+比较两个文件
+
+Compare two folders
+比较两个文件夹
+
+Compare two images
+比较两张图像
+
+Comparing bytes · {} MiB
+正在比较字节 · {} MiB
+
+Comparing files…
+正在比较文件…
+
+Comparing folders…
+正在比较文件夹…
+
+Comparing images…
+正在比较图像…
+
+Comparing line {}…
+正在比较第 {} 行…
+
+Comparing pixels · {}%
+正在比较像素 · {}%
+
+Comparing “{}” · {} MiB
+正在比较“{}” · {} MiB
+
+Constraints
+约束
+
+Copied {}
+已复制 {}
+
+Copy Row
+复制行
+
+Copy {}
+复制 {}
+
+Couldn’t compare these items
+无法比较这些项目
+
+Couldn’t export “{}”.
+无法导出“{}”。
+
+Couldn’t make a preview of these images.
+无法生成这些图像的预览。
+
+Couldn’t open the file panel.
+无法打开文件选择窗口。
+
+Couldn’t open “{}”.
+无法打开“{}”。
+
+Couldn’t open “{}”. {}
+无法打开“{}”。{}
+
+Couldn’t read
+无法读取
+
+Couldn’t read the left folder. {}
+无法读取左侧文件夹。{}
+
+Couldn’t read the right folder. {}
+无法读取右侧文件夹。{}
+
+Couldn’t read “{}” as an image. {}
+无法将“{}”作为图像读取。{}
+
+Couldn’t read “{}”. {}
+无法读取“{}”。{}
+
+Couldn’t save “{}”.
+无法保存“{}”。
+
+Count
+计数
+
+Create Table
+创建表
+
+Create a table to start adding rows.
+请先创建表，再添加行。
+
+Creating database…
+正在创建数据库…
+
+Cutting…
+正在剪切…
+
+Definition
+定义
+
+Delete Row…
+删除行…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+要删除第 {} 行（位于“{}”中）吗？\n\n{}\n\n此操作无法撤销。
+
+Descender
+下降部
+
+Deselect
+取消选择
+
+Designer
+设计师
+
+Diamond
+菱形
+
+Difference
+差异
+
+Differences Only
+仅显示差异
+
+Differences only
+仅显示差异
+
+Discard the SQL query?
+要舍弃 SQL 查询吗？
+
+Discard the unfinished edit and the SQL query?
+要舍弃未完成的编辑和 SQL 查询吗？
+
+Discard the unfinished edit?
+要舍弃未完成的编辑吗？
+
+Drag a handle to resize. Double-click to edit a label.
+拖移控制柄可调整大小，连按两下可编辑标签。
+
+Drag an end to change where the line meets a shape.
+拖移线段的端点可更改它与形状的连接位置。
+
+Drag from one shape to another to connect them.
+从一个形状拖移到另一个形状即可将两者连接。
+
+Drag to draw a diamond. Press Escape to select it.
+拖移可绘制菱形。按 Esc 键可选中它。
+
+Drag to draw a rectangle. Hold Shift for a square.
+拖移可绘制矩形，按住 Shift 键可绘制正方形。
+
+Drag to draw an ellipse. Hold Shift for a circle.
+拖移可绘制椭圆，按住 Shift 键可绘制正圆。
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+拖动可选择音频。按住 Shift 并使用方向键可调整选区。
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+图形
+
+Draw Line
+直线
+
+Draw can open drawings up to 1 MiB.
+Draw 可打开不超过 1 MiB 的图形文件。
+
+Draw can’t open this version of the document or read all its shapes.
+Draw 不支持此文稿版本，或无法读取其中的部分形状。
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw 无法写入此文件。请用“另存为”选择其他文件名。
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw 无法在此位置安全地保存文件。请选择其他文件夹。
+
+Drawing tools
+绘图工具
+
+Duplicate Layer
+复制图层
+
+Edit Cell
+编辑单元格
+
+Edit Label…
+编辑标签…
+
+Edit Row…
+编辑行…
+
+Edit a row in “{}”
+编辑“{}”中的行
+
+Ellipse
+椭圆
+
+Enter a cell such as B4 or a range such as A1:C8.
+请输入单元格地址（如 B4）或范围（如 A1:C8）。
+
+Enter a decimal number.
+请输入小数。
+
+Enter a finite number.
+请输入有限数值。
+
+Enter a label
+输入标签
+
+Enter a table name of up to 256 bytes.
+请输入表名，最多 256 字节。
+
+Enter a whole number.
+请输入整数。
+
+Enter one short SELECT statement.
+请输入一条简短的 SELECT 语句。
+
+Enter two hexadecimal digits per byte.
+请为每个字节输入两位十六进制数。
+
+Exchange the left and right sides.
+交换左右两侧的内容。
+
+Export PNG
+导出为 PNG
+
+Export PNG…
+导出为 PNG…
+
+Export SVG
+导出 SVG
+
+Export SVG…
+导出 SVG…
+
+Exporting PNG…
+正在导出 PNG…
+
+Exporting SVG…
+正在导出 SVG…
+
+Face in collection
+字体集中的样式
+
+Family
+字体家族
+
+Files match · {}
+文件相同 · {}
+
+Fill
+填充
+
+Fill Down
+向下填充
+
+Fill Right
+向右填充
+
+Filled
+已填充
+
+Filling…
+正在填充…
+
+Find a font
+查找字体
+
+Find changed and missing files, including those in subfolders.
+查找已更改或缺失的文件，包括子文件夹中的文件。
+
+Find character
+查找字符
+
+Finding fonts…
+正在查找字体…
+
+First difference at byte {} (0x{})
+首个差异位于字节 {}（0x{}）
+
+Fit
+适合
+
+Fit to Window
+适合窗口
+
+Fixed Width
+等宽
+
+Fixed width
+等宽
+
+Folders match
+文件夹相同
+
+Follow changes line by line, or see where the bytes first differ.
+逐行查看更改，或找到第一个不同的字节。
+
+Font Book
+字体册
+
+Font Book can remove and restore fonts in its own folders.
+字体册可以移除和恢复自己文件夹中的字体。
+
+Font Book couldn’t change this font.
+字体册无法更改此字体。
+
+Font Book couldn’t locate your account’s data folder.
+字体册找不到你的账户数据文件夹。
+
+Font Book couldn’t open a file panel.
+字体册无法打开文件选择窗口。
+
+Font Book couldn’t open the confirmation window.
+字体册无法打开确认窗口。
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+字体册会将此文件复制到你的账户的字体文件夹中。原文件将保留在原处。
+
+Font Book will move this file back into your account’s fonts folder.
+字体册会将此文件移回你的账户的字体文件夹。
+
+Font Info
+字体信息
+
+Font weight
+字重
+
+Fonts
+字体
+
+Formula bar
+公式栏
+
+Full name
+全名
+
+Generated
+生成列
+
+Glyphs
+字形
+
+Go to Cell…
+转到单元格…
+
+Go to cell
+转到单元格
+
+Hexadecimal bytes
+十六进制字节
+
+Hidden
+已隐藏
+
+Hold Shift for a horizontal or vertical line.
+按住 Shift 键可绘制水平线或垂直线。
+
+Images
+图像
+
+Insert Row
+插入行
+
+Insert a SUM formula for the selected range.
+插入 SUM 公式，计算所选范围的总和。
+
+Install Font
+安装字体
+
+Install Font…
+安装字体…
+
+Install “{} {}” for your account?
+要为你的账户安装“{} {}”吗？
+
+Integer
+整数
+
+Keep only the selected audio
+仅保留选中的音频
+
+Label
+标签
+
+Label:
+标签：
+
+Large values are read-only.
+大值仅供读取。
+
+Layer
+图层
+
+Layer name
+图层名称
+
+Layer name:
+图层名称：
+
+Layer {}
+图层 {}
+
+Layers
+图层
+
+Leave blank for the column default
+留空以使用列的默认值
+
+Left image
+左侧图像
+
+Left only
+仅左侧有
+
+Left size
+左侧大小
+
+Left…
+左侧…
+
+License
+许可证
+
+Line Width
+线宽
+
+Loading font…
+正在载入字体…
+
+Manufacturer
+厂商
+
+Maximum
+最大值
+
+Minimum
+最小值
+
+Missing row ID.
+缺少行 ID。
+
+Mono
+单声道
+
+My Fonts
+我的字体
+
+New Canvas
+新建画布
+
+New Database
+新建数据库
+
+New Database…
+新建数据库…
+
+New Recording
+新建录音
+
+New Table…
+新建表…
+
+New drawing
+新建图形
+
+New table
+新表
+
+Next Change
+下一处更改
+
+No differences.
+没有差异。
+
+No matching fonts
+没有匹配的字体
+
+No removed fonts
+没有已移除的字体
+
+No tables yet
+尚无表
+
+No values have changed.
+值未更改。
+
+Open Database
+打开数据库
+
+Open Database…
+打开数据库…
+
+Open Drawing
+打开图形
+
+Open Font
+打开字体
+
+Open WAV File
+打开 WAV 文件
+
+Open a SQLite database to browse its tables and edit rows.
+打开 SQLite 数据库，即可浏览表和编辑行。
+
+Open a SQLite database to inspect its schema.
+打开 SQLite 数据库以查看架构。
+
+Open a SQLite database to inspect its tables, views and indexes.
+打开 SQLite 数据库以查看表、视图和索引。
+
+Open a SQLite database to run a read-only query.
+打开 SQLite 数据库以运行只读查询。
+
+Open a drawing from the File menu.
+从“文件”菜单打开图形。
+
+Opened file
+已打开的文件
+
+Opening database…
+正在打开数据库…
+
+Opening drawing…
+正在打开图形…
+
+Opening file panel…
+正在打开文件选择窗口…
+
+Opening microphone…
+正在打开麦克风…
+
+Opening the file panel…
+正在打开文件选择窗口…
+
+Opening “{}”…
+正在打开“{}”…
+
+Outline
+轮廓
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint 可打开宽度和高度均不超过 4,096 像素的图像。所有图层的像素数据总量不能超过 32 MiB。
+
+Paint couldn’t find the file.
+Paint 找不到此文件。
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint 未能完成文件替换。请检查同一文件夹中的“{}”。
+
+Paint couldn’t restore this painting.
+Paint 无法恢复这幅图。
+
+Paint couldn’t save the file here. Choose another folder.
+Paint 无法在此处保存文件。请选择其他文件夹。
+
+Painting
+绘图
+
+Pasting…
+正在粘贴…
+
+Path
+路径
+
+Pixels match
+像素相同
+
+Play the selection or start at the cursor
+播放选区或从光标处开始播放
+
+Playback stopped because the output is unavailable.
+音频输出不可用，播放已停止。
+
+PostScript name
+PostScript 名称
+
+Press Enter to apply the label or Escape to cancel.
+按 Enter 键应用标签，按 Esc 键取消。
+
+Previous Change
+上一处更改
+
+Primary key {}
+主键 {}
+
+Proportional
+比例宽度
+
+Query
+查询
+
+Query results
+查询结果
+
+Read-only query
+只读查询
+
+Reading audio…
+正在读取音频…
+
+Reading database…
+正在读取数据库…
+
+Reading folder…
+正在读取文件夹…
+
+Reading “{}”…
+正在读取“{}”…
+
+Ready to record
+可以开始录音了
+
+Real
+实数
+
+Recalculate
+重新计算
+
+Recording stopped at 256 MiB. Save this take before starting another.
+录音已达 256 MiB，已停止录音。请先保存本次录音，再开始下一次录音。
+
+Recording stopped because the audio could not be written fast enough.
+音频写入速度不足，录音已停止。
+
+Recording.wav
+录音.wav
+
+Rectangle
+矩形
+
+Refresh the database to see the latest rows.
+请刷新数据库以查看最新的行。
+
+Refresh the row before editing.
+请先刷新此行再编辑。
+
+Remove Font
+移除字体
+
+Remove Font…
+移除字体…
+
+Remove Layer
+删除图层
+
+Remove “{} {}” from your account?
+要从你的账户中移除“{} {}”吗？
+
+Removed
+已移除
+
+Removed fonts appear here.
+移除的字体会显示在这里。
+
+Rename Layer…
+重命名图层…
+
+Required
+必填
+
+Restore Font
+恢复字体
+
+Restore Font…
+恢复字体…
+
+Restore “{} {}” to your account?
+要为你的账户恢复“{} {}”吗？
+
+Restoring recording…
+正在恢复录音…
+
+Return to the folder comparison.
+返回文件夹比较。
+
+Right image
+右侧图像
+
+Right only
+仅右侧有
+
+Right size
+右侧大小
+
+Right…
+右侧…
+
+Row {}
+第 {} 行
+
+Rows {} to {}
+第 {} 至 {} 行
+
+Run Query
+运行查询
+
+Run a read-only SELECT or WITH statement.
+请运行只读的 SELECT 或 WITH 语句。
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+请运行一条 SELECT 或 WITH 语句。结果将在此处分页显示，每页 64 行。
+
+Running query…
+正在运行查询…
+
+SELECT …
+SELECT …
+
+SQL definitions
+SQL 定义
+
+SQL query
+SQL 查询
+
+SQL view
+SQL 视图
+
+SQLite computes this value.
+此值由 SQLite 计算。
+
+SQLite could not identify this row.
+SQLite 无法识别此行。
+
+SQLite could not read the columns.
+SQLite 无法读取列。
+
+Same
+相同
+
+Sample text
+示例文本
+
+Save Drawing
+保存图形
+
+Save Recording As
+将录音另存为
+
+Save Row
+保存行
+
+Save the CSV file as UTF-8 text before opening it.
+请先将 CSV 文件保存为 UTF-8 文本，再打开文件。
+
+Saving changes…
+正在保存更改…
+
+Saving drawing…
+正在保存图形…
+
+Schema
+架构
+
+See both images at the same scale and mark pixels that differ.
+以相同比例查看两张图像，并标出不同的像素。
+
+Select a range with an empty cell below it for the result.
+请选择下方有空白单元格的范围，以便显示结果。
+
+Select fewer cells to copy.
+请减少要复制的单元格数量。
+
+Separate columns with commas. The table gets an integer id automatically.
+请用英文逗号分隔各列。表中会自动添加整数类型的“id”列。
+
+Separate the columns with commas. Use one word for each column name.
+请用英文逗号分隔各列。每个列名只能使用一个词。
+
+Sheet
+工作表
+
+Show Difference
+显示差异
+
+Show Formulas
+显示公式
+
+Show Waveform
+显示波形
+
+Side by Side
+并排查看
+
+Skipped link
+已跳过链接
+
+Slate
+石板灰
+
+Sound Recorder
+录音机
+
+Special file
+特殊文件
+
+Specimen
+字体样张
+
+Sphinx of black quartz, judge my vow.
+清晨的阳光穿过树梢，照亮了湖面。
+
+Start recording from the default microphone
+使用默认麦克风开始录音
+
+Start the query with SELECT or WITH.
+请以 SELECT 或 WITH 开始查询。
+
+Stereo
+立体声
+
+Styles
+样式
+
+Sum
+求和
+
+Swap Sides
+交换左右
+
+Table name
+表名
+
+Table name:
+表名：
+
+Table or view
+表或视图
+
+Tables
+Tables
+
+Tables and views
+表和视图
+
+Tables can’t safely save here. Choose a different folder.
+Tables 无法在此处安全保存文件。请选择其他文件夹。
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables 会将公式保存在 CSV 文件中。其他程序可能会计算这些公式。
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables 最多支持 65,536 行和 1,024 列。
+
+Tables with triggers are read-only.
+包含触发器的表为只读。
+
+That name is already in use. Choose a new file name.
+此名称已被使用。请选择其他文件名。
+
+The WAV file contains no audio.
+WAV 文件中没有音频。
+
+The cell is outside the sheet.
+单元格超出了工作表范围。
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+无法将所选内容复制到剪贴板。单元格内容已保留。
+
+The destination already has a file with that name. Font Book left both files in place.
+目标位置已有同名文件。字体册已将两个文件保留在原处。
+
+The destination changed. Choose the file again.
+目标位置已更改。请重新选择文件。
+
+The destination no longer exists.
+目标位置已不存在。
+
+The drawing contains a shape that can’t be saved.
+图中有一个形状无法保存。
+
+The file changed during comparison.
+文件在比较过程中发生了更改。
+
+The file changed during the save. Check “{}” before saving again.
+文件在保存期间已更改。请先检查“{}”，再重新保存。
+
+The file changed during the save. Check “{}” before trying again.
+文件在保存时发生了更改。请检查“{}”后重试。
+
+The file changed on disk. Choose another name to keep both versions.
+磁盘上的文件已更改。请换一个文件名，以保留两个版本。
+
+The file changed on disk. Use Save As to choose where to save your changes.
+磁盘上的文件已更改。请使用“另存为”选择保存更改的位置。
+
+The file changed while Draw was reading it. Open it again.
+Draw 读取文件期间，文件已更改。请重新打开。
+
+The file changed while Paint was reading it. Open it again.
+Paint 读取文件时，文件已被修改。请重新打开。
+
+The file changed while Tables was reading it. Open it again.
+文件在 Tables 读取时发生了更改。请重新打开文件。
+
+The file no longer exists.
+文件已不存在。
+
+The font file changed. Refresh the list and try again.
+字体文件已更改。请刷新列表后重试。
+
+The item disappeared during comparison.
+该项目在比较过程中消失了。
+
+The microphone is off on a test desktop.
+测试桌面上的麦克风已关闭。
+
+The microphone stopped sending audio.
+麦克风已停止传送音频。
+
+The new table already includes an id column.
+新表已包含“id”列。
+
+The query returned no rows.
+查询未返回任何行。
+
+The recording could not be restored.
+无法恢复录音。
+
+The recording ended before all the samples could be saved.
+尚未保存所有采样，录音就已结束。
+
+The recording is too large to restore.
+录音太大，无法恢复。
+
+The row has changed. Refresh the table before editing it again.
+此行已更改。请刷新表后再编辑此行。
+
+The schema has changed. Refresh the database before editing.
+架构已更改。请刷新数据库后再编辑。
+
+The table has changed since the window closed. Databases left it untouched.
+窗口关闭后，此表已更改。应用未修改此表。
+
+The table no longer exists.
+此表已不存在。
+
+The two images need more than 16 megapixels when aligned.
+两张图像对齐后需要超过 1600 万个像素。
+
+These folders are too large. Compare a pair of subfolders instead.
+这些文件夹太大。请改为比较两个子文件夹。
+
+This WAV file contains invalid samples.
+此 WAV 文件包含无效的采样。
+
+This affects all {} faces in the collection.
+这会影响字体集中的全部 {} 种样式。
+
+This change would affect other rows. SQLite rolled it back.
+此项更改会影响其他行，SQLite 已将其回滚。
+
+This database has too many tables or an unusually long table name.
+此数据库中的表过多，或有表名过长。
+
+This database is read-only.
+此数据库为只读。
+
+This drawing exceeds the 1 MiB limit.
+此图形文件超过 1 MiB 的大小限制。
+
+This face has no matching character.
+此样式中没有匹配的字符。
+
+This file changed while it was opening. Choose it again.
+打开文件时，文件已发生更改。请重新选择。
+
+This file doesn’t contain a readable TrueType or OpenType font.
+此文件不含可读取的 TrueType 或 OpenType 字体。
+
+This file is incomplete or uses a format Paint can’t read.
+此文件不完整，或使用了 Paint 无法读取的格式。
+
+This file is read-only. Use Save As to choose another file.
+此文件为只读。请使用“另存为”选择其他文件。
+
+This file is read-only. Use Save As to save a copy.
+此文件为只读文件。请使用“另存为”保存副本。
+
+This file no longer exists.
+此文件已不存在。
+
+This font can’t be read.
+无法读取此字体。
+
+This page has 768 objects. Delete one to add another.
+此页已有 768 个对象。请先删除一个，再添加新对象。
+
+This table has more than 256 columns.
+此表的列数超过 256。
+
+This table has no rows.
+此表中没有行。
+
+This table has too many definitions to show.
+此表的定义过多，无法全部显示。
+
+This table hides its row ID.
+此表隐藏了行 ID。
+
+Try another name or collection.
+请尝试其他名称或字体集。
+
+Type changed
+类型不同
+
+Type to replace NULL
+输入内容即可替换 NULL
+
+Units per em
+每 em 的单位数
+
+Untitled.csv
+未命名.csv
+
+Updating fonts…
+正在更新字体…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+请使用 INTEGER、REAL、TEXT、BLOB 或 NUMERIC。
+
+Use at most 255 columns in addition to id.
+除“id”外，最多可使用 255 列。
+
+Use at most 4 KiB per value and 8 KiB per row.
+每个值最多 4 KiB，每行最多 8 KiB。
+
+Use one read-only query without parameters.
+请使用一条不带参数的只读查询。
+
+Use the .wav extension for a WAV file.
+WAV 文件请使用 .wav 扩展名。
+
+Use the default microphone or open a WAV file.
+使用默认麦克风或打开 WAV 文件。
+
+Value or formula
+值或公式
+
+Value type
+值类型
+
+Views are read-only.
+视图为只读。
+
+Waiting for audio…
+正在等待音频…
+
+Waveform
+波形
+
+White marks changed pixels.
+白色表示不同的像素。
+
+name TEXT, price REAL
+名称 TEXT, 价格 REAL
+
+{} differ · {} skipped
+{} 项不同 · 已跳过 {} 项
+
+{} faces found
+找到 {} 种字体样式
+
+{} families
+{} 个字体家族
+
+{} glyphs
+{} 个字形
+
+{} of {} differ
+{} 项不同，共 {} 项
+
+{} pixels differ
+有 {} 个像素不同
+
+{} selected. Trim keeps the selection.
+已选择 {}。点按“修剪”可仅保留选区。
+
+{} skipped
+已跳过 {} 项
+
+{} · Modified
+{} · 已修改
+
+{} · Sum {} · Count {}
+{} · 求和 {} · 计数 {}
+
+{} · Unsaved
+{} · 未保存
+
+{}… · {} bytes
+{}… · {} 字节
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+“{}”太大。请选择小于 64 MiB 且低于 1600 万像素的图像。
+
+Paint Background
+背景
+
+Couldn’t open these items
+无法打开这些项目
+
+Choose up to 32 items with absolute paths.
+请选择最多 32 个使用绝对路径的项目。
+
+Closing…
+正在关闭…
+
+This file isn’t a readable SQLite database.
+无法将此文件作为 SQLite 数据库读取。

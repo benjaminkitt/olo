@@ -1,0 +1,18 @@
+[package]
+name = "olo-sound-recorder"
+description = "A microphone recorder and WAV editor for Olo kit views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hound = "3.5"
+olo-kit.workspace = true
+olo-system.workspace = true
+olo-preview.workspace = true
+olo-xdg.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }

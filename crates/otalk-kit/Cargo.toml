@@ -13,6 +13,13 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 libc = "0.2"
 olo-agent-screen.workspace = true
 olo-activity = { path = "../../apps/activity" }
+olo-compare = { path = "../compare" }
+olo-databases = { path = "../databases" }
+olo-draw = { path = "../draw" }
+olo-font-book = { path = "../font-book" }
+olo-paint = { path = "../paint" }
+olo-sound-recorder = { path = "../sound-recorder" }
+olo-tables = { path = "../tables" }
 olo-disk-usage = { path = "../../apps/disk-usage" }
 olo-tracker = { path = "../../apps/tracker" }
 olo-screenshot = { path = "../../apps/screenshot" }

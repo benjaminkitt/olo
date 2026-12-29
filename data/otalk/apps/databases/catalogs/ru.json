@@ -1,0 +1,8 @@
+{
+  "browser.name": "База данных",
+  "previous.label": "Предыдущий вид",
+  "view-mode.name": "Вид",
+  "view-mode.options.0": "Данные",
+  "view-mode.options.1": "Схема",
+  "view-mode.options.2": "Запрос"
+}

@@ -51,9 +51,12 @@ fn packed_apps_match_the_editable_sources() -> Result<()> {
         }
         let catalog = |locale: &str| serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&disk.files[&format!("catalogs/{locale}.json")]);
         let en = catalog("en")?;
-        let de = catalog("de")?;
-        assert!(!en.is_empty() && en.keys().eq(de.keys()), "Check the English and German catalogs for {id}.");
-        assert!(de.values().all(|s| !s.trim().is_empty() && !s.contains(char::is_control)));
+        assert!(!en.is_empty() && disk.files.contains_key("catalogs/de.json"));
+        for path in disk.files.keys().filter(|path| path.starts_with("catalogs/")) {
+            let words = catalog(path.trim_start_matches("catalogs/").trim_end_matches(".json"))?;
+            assert!(en.keys().eq(words.keys()), "Check the keys in {id}/{path} against the English catalog.");
+            assert!(words.values().all(|s| !s.trim().is_empty() && !s.contains(char::is_control)), "Check the translations in {id}/{path}.");
+        }
         let path = temp.path().join(id);
         package.pack(&path)?;
         assert!(Package::open(&path)? == disk, "Packing changed the {id} package.");

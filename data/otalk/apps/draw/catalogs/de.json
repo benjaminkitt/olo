@@ -1,0 +1,12 @@
+{
+  "drawing.name": "Zeichnung",
+  "snap.label": "Am Raster ausrichten",
+  "tool.name": "Zeichenwerkzeug",
+  "tool.options.0": "Auswählen",
+  "tool.options.1": "Rechteck",
+  "tool.options.2": "Ellipse",
+  "tool.options.3": "Raute",
+  "tool.options.4": "Linie",
+  "tool.options.5": "Pfeil",
+  "tool.options.6": "Text"
+}

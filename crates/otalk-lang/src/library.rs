@@ -18,6 +18,30 @@ pub const MAX_CONTEXT_LABEL_BYTES: usize = 160;
 pub const MAX_DRAG_BYTES: usize = 1024;
 pub const REMOTE_RESOLUTIONS: [&str; 3] = ["1280x800", "1600x900", "1920x1080"];
 
+/// The only values a native editor can report to an OTalk layer.
+pub fn workspace_choice(kind: &str, choice: &str) -> bool {
+    match kind {
+        "VectorCanvas" => matches!(choice, "select" | "rectangle" | "ellipse" | "diamond" | "line" | "arrow" | "text"),
+        "WaveEditor" => matches!(choice, "linear" | "auto" | "quiet"),
+        "SheetEditor" => matches!(choice, "values" | "formulas"),
+        "ComparisonView" => matches!(choice, "files" | "folders" | "images"),
+        "DatabaseBrowser" => matches!(choice, "browse" | "schema" | "query"),
+        "FontBrowser" => matches!(choice, "specimen" | "glyphs" | "info"),
+        "PaintCanvas" => matches!(choice, "brush" | "pixel" | "line" | "box" | "erase" | "fill" | "pick" | "select"),
+        _ => false,
+    }
+}
+
+/// Draw and Paint keep the grid and stroke width in their toolbars.
+/// Changing the tool on the canvas leaves those settings alone.
+pub fn workspace_mode(kind: &str, mode: &str) -> bool {
+    match kind {
+        "VectorCanvas" => workspace_choice(kind, mode.strip_suffix(":grid").unwrap_or(mode)),
+        "PaintCanvas" => mode.split_once('/').is_some_and(|(tool, width)| workspace_choice(kind, tool) && matches!(width, "1" | "3" | "5" | "9" | "15" | "25" | "49")),
+        _ => workspace_choice(kind, mode),
+    }
+}
+
 /// The compiler checks literals. The kit checks values computed by a view.
 pub fn valid_context_label(label: &str) -> bool {
     label.len() <= MAX_CONTEXT_LABEL_BYTES && !label.trim().is_empty() && !label.contains(char::is_control)

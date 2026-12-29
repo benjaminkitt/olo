@@ -104,6 +104,8 @@ fn a_label_names_direct_fields_and_editors_only() {
         (r#"Split(balance: .compact) { Text("Page") }"#, "PaneBalance has no case"),
         (r#"Text("Page", style: .regular)"#, "TextStyle has no case"),
         (r#"RemoteDisplay("3840x2160", true, change: phase => {})"#, "1280x800"),
+        (r#"PaintCanvas("brush/0", change: tool => {})"#, "brush/5"),
+        (r#"WaveEditor("record", change: mode => {})"#, "linear"),
     ] {
         let source = format!("app Forms {{ view {{ {body} }} }}");
         let error = compile(Inputs { app: &source, ..Default::default() }).unwrap_err().show();

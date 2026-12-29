@@ -21,6 +21,21 @@ fn acknowledge(flags: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Only these installed native views accept files directly from Tracker.
+/// Registration offers Open With and leaves the user's defaults alone.
+pub(super) fn document(id: &str) -> Option<(Foundation, &'static str)> {
+    Some(match id {
+        "draw" => (Foundation::VectorCanvas, "application/x-olo-draw;"),
+        "recorder" => (Foundation::WaveEditor, "audio/vnd.wave;audio/x-wav;"),
+        "tables" => (Foundation::SheetEditor, "text/csv;"),
+        "compare" => (Foundation::ComparisonView, "inode/directory;text/plain;image/png;image/jpeg;image/gif;image/bmp;image/webp;image/tiff;"),
+        "databases" => (Foundation::DatabaseBrowser, "application/vnd.sqlite3;"),
+        "fontbook" => (Foundation::FontBrowser, "font/ttf;font/otf;font/collection;"),
+        "paint" => (Foundation::PaintCanvas, "application/x-olo-paint;image/png;"),
+        _ => return None,
+    })
+}
+
 fn foundation(id: &str, base: &otalk_package::Package) -> Result<Foundation> {
     let kind = match id {
         "tracker" => Foundation::Files,
@@ -30,7 +45,10 @@ fn foundation(id: &str, base: &otalk_package::Package) -> Result<Foundation> {
         "diskusage" => Foundation::Storage,
         "screenshot" => Foundation::Capture,
         "calculator" => Foundation::Calculator,
-        _ => return Ok(Foundation::None),
+        _ => match document(id) {
+            Some((host, _)) => host,
+            None => return Ok(Foundation::None),
+        },
     };
     Ok(if otalk_examples::matches_demo_base(id, base)? { kind } else { Foundation::None })
 }
@@ -44,6 +62,9 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     let terminal = id == "rex" && !flags.contains(&"--private") && !flags.contains(&"--safe");
     anyhow::ensure!(!quick || terminal && flags == ["--quick-terminal"], "Open Quick Terminal on its own in the installed Rex profile.");
     let mut files = Vec::new();
+    // A restarted editor restores each window from its own handoff.
+    // Its original launch path may now name a different file or be gone.
+    let restoring_document = document(id).is_some() && crate::restarting();
     let mut args = flags.iter();
     while let Some(&flag) = args.next() {
         let file = match flag {
@@ -51,11 +72,17 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
             file if file.starts_with('/') => file,
             _ => continue,
         };
+        if restoring_document {
+            continue;
+        }
         let path = std::path::Path::new(file);
         anyhow::ensure!(files.len() < 32, "Open at most 32 items together.");
         if terminal {
             anyhow::ensure!(path.is_absolute() && path.is_dir(), "Choose an existing local folder by its absolute path.");
             files.push(path.canonicalize()?);
+        } else if id == "compare" {
+            anyhow::ensure!(path.is_absolute() && (path.is_file() || path.is_dir()), "Choose an existing file or folder by its absolute path.");
+            files.push(path.to_owned());
         } else {
             anyhow::ensure!(path.is_absolute() && path.is_file(), "Choose an existing file by its absolute path.");
             files.push(path.to_owned());
@@ -69,6 +96,15 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     crate::reserve_launch()?;
     let instance = crate::launcher::instance(&profile, id, safe, private);
     let lease = lease(&profile, id, safe)?;
+    // Validate file launches before forwarding them to an existing window.
+    let checked = if !files.is_empty() && document(id).is_some() {
+        anyhow::ensure!(!safe && !private, "Open files in a regular window of the installed app.");
+        let draft = broker::load(&profile, id, false)?;
+        anyhow::ensure!(otalk_examples::matches_demo_base(id, &draft.base)?, "Only the installed app can open these files.");
+        Some(draft)
+    } else {
+        None
+    };
     let mut args = files.iter().map(|p| p.to_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("Choose a path that can be passed as text."))).collect::<Result<Vec<_>>>()?;
     if quick {
         args.push("--quick-terminal".into());
@@ -79,7 +115,10 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     if olo_kit::instance::forward(&instance, &args) {
         return acknowledge(flags);
     }
-    let draft = broker::load(&profile, id, safe)?;
+    let draft = match checked {
+        Some(draft) => draft,
+        None => broker::load(&profile, id, safe)?,
+    };
     let native = if private || safe { Foundation::None } else { foundation(id, &draft.base)? };
     anyhow::ensure!(!terminal || args.is_empty() || native == Foundation::Rex, "This workspace needs the installed Rex package.");
     if native == Foundation::Files {
@@ -238,7 +277,7 @@ mod tests {
 
     #[test]
     fn the_id_alone_cannot_mount_a_desktop_component() -> Result<()> {
-        for id in ["calculator", "activity", "diskusage", "screenshot", "tracker", "rex", "rdp"] {
+        for id in ["calculator", "activity", "diskusage", "screenshot", "tracker", "rex", "rdp", "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint"] {
             let mut base = otalk_examples::demo(id)?;
             assert!(foundation(id, &base)? != Foundation::None);
             base.files.get_mut("app.otalk").unwrap().push(b' ');

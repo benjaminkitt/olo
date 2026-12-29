@@ -1,0 +1,17 @@
+[package]
+name = "olo-tables"
+description = "Spreadsheet editor for OTalk Tables"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+csv = "1.4"
+olo-kit.workspace = true
+olo-xdg.workspace = true
+rpds = "1.2.1"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }

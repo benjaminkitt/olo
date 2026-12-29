@@ -1,0 +1,8 @@
+{
+  "display.name": "Tonen",
+  "display.options.0": "Waarden",
+  "display.options.1": "Formules",
+  "hint.content.case.0": "Selecteer een cel om het resultaat onderaan te zien.",
+  "hint.content.case.1": "Begin een formule met =, bijvoorbeeld =SUM(A1:A4).",
+  "sheet.name": "Spreadsheet"
+}

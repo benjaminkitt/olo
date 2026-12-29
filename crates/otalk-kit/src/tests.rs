@@ -17,6 +17,8 @@ mod ime;
 mod multiline;
 #[path = "tests/pointer.rs"]
 mod pointer;
+#[path = "tests/workspaces.rs"]
+mod workspaces;
 
 use super::*;
 use crate::{Desktop, Hub};
@@ -784,11 +786,14 @@ fn resident_quit_waits_for_all_window_drafts_and_a_failed_write_can_be_retried()
     let ended = lint::program_that_ends(|_| olo_kit::background_app());
     let desktop = Desktop::new("olo.otalk-resident", "Counter", || counter(1)).drafts(&dir);
     let (tx, closed) = mpsc::channel();
-    let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(move |msg| {
-        if let HubEvent::Closed(id) = *msg.downcast::<HubEvent>().unwrap() {
-            let _ = tx.send(id);
-        }
-    }));
+    let mut hub = Hub::new(
+        Arc::new(desktop.options),
+        Proxy::new(move |msg| {
+            if let HubEvent::Closed(id) = *msg.downcast::<HubEvent>().unwrap() {
+                let _ = tx.send(id);
+            }
+        }),
+    );
     for _ in 0..2 {
         hub.open(None);
     }

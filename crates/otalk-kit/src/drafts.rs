@@ -129,7 +129,7 @@ impl Options {
         }
         let mut ready = Vec::with_capacity(windows.len());
         for data in windows {
-            let Ok(saved) = serde_json::from_str::<Snapshot>(&data) else {
+            let Ok(mut saved) = serde_json::from_str::<Snapshot>(&data) else {
                 if self.authoring.as_ref().is_some_and(|(_, id)| serde_json::from_str::<author::Work>(&data).is_ok_and(|work| work.app == *id)) {
                     ready.push(Handoff { window: None, data });
                 }
@@ -150,10 +150,20 @@ impl Options {
             if !self.protection.permits(saved.window, saved.access_epoch) {
                 continue;
             }
-            if let Some(path) = self.draft_path(saved.window)
-                && let Err(error) = replace(&path, data.as_bytes())
-            {
-                eprintln!("Could not save the window draft before restart. {error}");
+            if let Some(path) = self.draft_path(saved.window) {
+                // The private kit handoff keeps the document. A later
+                // launch restores only the app's public toolbar settings.
+                let draft;
+                let bytes = if self.foundation.workspace().is_some() {
+                    saved.native = serde_json::Value::Null;
+                    draft = serde_json::to_vec(&saved).ok()?;
+                    draft.as_slice()
+                } else {
+                    data.as_bytes()
+                };
+                if let Err(error) = replace(&path, bytes) {
+                    eprintln!("Could not save the window draft before restart. {error}");
+                }
             }
             ready.push(Handoff { window: Some((saved.window, saved.access_epoch)), data });
         }

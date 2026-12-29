@@ -8593,6 +8593,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-compare"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "olo-kit",
+ "rustix 1.1.5",
+ "serde_json",
+ "similar",
+ "tempfile",
+]
+
+[[package]]
 name = "olo-complete"
 version = "0.1.0"
 dependencies = [
@@ -8618,6 +8630,18 @@ name = "olo-crash"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "tempfile",
+]
+
+[[package]]
+name = "olo-databases"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "olo-kit",
+ "rusqlite",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -8818,6 +8842,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-draw"
+version = "0.1.0"
+dependencies = [
+ "olo-kit",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "olo-drive-setup"
 version = "0.1.0"
 dependencies = [
@@ -9008,6 +9042,21 @@ dependencies = [
  "tempfile",
  "tracing",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "olo-font-book"
+version = "0.1.0"
+dependencies = [
+ "olo-kit",
+ "olo-xdg",
+ "rustix 1.1.5",
+ "rustybuzz",
+ "serde_json",
+ "skrifa 0.44.0",
+ "swash",
+ "tempfile",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -9592,6 +9641,18 @@ dependencies = [
  "tempfile",
  "ureq",
  "zstd 0.14.3",
+]
+
+[[package]]
+name = "olo-paint"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "olo-kit",
+ "png 0.18.1",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -10471,6 +10532,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-sound-recorder"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "olo-kit",
+ "olo-preview",
+ "olo-system",
+ "olo-xdg",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "olo-speedtest"
 version = "0.1.0"
 dependencies = [
@@ -10673,6 +10747,18 @@ dependencies = [
  "zbus",
  "zeroize",
  "zvariant",
+]
+
+[[package]]
+name = "olo-tables"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "olo-kit",
+ "olo-xdg",
+ "rpds",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -11265,8 +11351,13 @@ dependencies = [
  "libc",
  "olo-activity",
  "olo-agent-screen",
+ "olo-compare",
+ "olo-databases",
  "olo-disk-usage",
+ "olo-draw",
+ "olo-font-book",
  "olo-kit",
+ "olo-paint",
  "olo-protocol",
  "olo-remote-display",
  "olo-rex",
@@ -11276,6 +11367,8 @@ dependencies = [
  "olo-rex-term",
  "olo-rex-vt",
  "olo-screenshot",
+ "olo-sound-recorder",
+ "olo-tables",
  "olo-tracker",
  "olo-watch",
  "olo-xdg",

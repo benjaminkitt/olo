@@ -15,9 +15,20 @@ import time
 
 helper = Path(__file__).with_name("otalk")
 otalk = runpy.run_path(str(helper if helper.is_file() else Path.cwd() / "tools/dev/otalk"))
+# Switch a native editor in a wide window and check the same choice
+# after its toolbar folds into a menu. Leave files and devices alone.
+WORKSPACES = {
+    "draw": ("Drawing tool", "Rectangle", "Ellipse"),
+    "recorder": ("Waveform scale", "Full scale", "Fit peaks"),
+    "tables": ("Show", "Values", "Formulas"),
+    "compare": ("Compare", "Files", "Folders"),
+    "databases": ("View", "Browse", "Schema"),
+    "fontbook": ("View", "Specimen", "Glyphs"),
+    "paint": ("Tool", "Brush", "Pixel"),
+}
 DEMOS = ("mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
-         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex", "rdp")
-GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot", "rex", "rdp")
+         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex", "rdp", *WORKSPACES)
+GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot", "rex", "rdp", *WORKSPACES)
 APPS = ("hours", "billing", "notebook", "planner", "availability", "starter", "roster", *DEMOS)
 THEMES = ("light", "dark", "night")
 SCALES = (1, 1.25, 1.5, 1.75, 2)
@@ -164,8 +175,8 @@ def options():
     parser.add_argument("--theme", choices=THEMES, default="light")
     parser.add_argument("--scale", type=float, choices=SCALES, default=1)
     parser.add_argument("--matrix", action="store_true", help="use all three themes at all five scales")
-    parser.add_argument("--language", choices=("en", "de"), default="en",
-                        help="German checks cover " + ", ".join(GERMAN))
+    parser.add_argument("--language", choices=("en", "de", "es", "fr", "hi", "it", "ja", "ko", "nl", "pt-BR", "ru", "zh-Hans", "zh-Hant"), default="en",
+                        help="German checks cover " + ", ".join(GERMAN) + ". Other translations cover " + ", ".join(WORKSPACES))
     parser.add_argument("--size", type=dimensions, default="840x560", help="content size in points for the picture")
     parser.add_argument("--screen", type=dimensions, default="2560x1600", help="desktop size in pixels")
     parser.add_argument("--tiles", action="store_true", help="also review the six ui-lint tiling layouts")
@@ -173,7 +184,7 @@ def options():
                         help="also review 330x207 and 408x204 points, or 360x220 and 408x220 for apps with a larger minimum")
     parser.add_argument("--all-sizes", action="store_true", help="save a picture at every size, including tiles")
     args = parser.parse_args()
-    available = GERMAN if args.language == "de" else APPS
+    available = {"en": APPS, "de": GERMAN}.get(args.language, tuple(WORKSPACES))
     args.apps = list(dict.fromkeys(args.apps)) or available
     if set(args.apps) - set(available):
         parser.error("Choose from " + ", ".join(available) + f" for --language {args.language}.")
@@ -1035,7 +1046,17 @@ def check_controls(app, nodes, content, text, *, opening=False):
             yield f"Cannot reach the {name} editor."
         elif not opening and (editor.get("value") != ("Ferry" if app == "notebook-search" else DRAFT) or not editor.get("focused")):
             yield f"The {name} editor lost the draft or keyboard focus."
-    if app == "clatter":
+    if app in WORKSPACES:
+        name, first, next_choice = WORKSPACES[app]
+        current = text(first if opening else next_choice)
+        if control(nodes, "ComboBox", text(name)):
+            yield from require("ComboBox", name)
+            yield from value(text(name), current, "ComboBox")
+        else:
+            segment = control(nodes, "Segment", current)
+            if not visible(segment, content) or not pressed(segment):
+                yield f"Expected {text(name)} to show “{current}”."
+    elif app == "clatter":
         yield from require("Button", "Play", "Rhythm")
         yield from value(text("Tempo"), text("Medium"), "ComboBox")
         yield from clatter_errors(nodes, content, text, opening)
@@ -1592,6 +1613,22 @@ class Layouts(otalk["Session"]):
             n["role"] == role and n.get("name") == name and n.get("value") == expected
             and visible(n, w["content"]) for n in tree))
 
+    def choose_popup(self, label, choice, expected=None):
+        self.activate(label, "ComboBox")
+        target = self.text(choice)
+        # The popup may open under the pointer with a row already highlighted.
+        for _ in range(32):
+            trees = self.menu(tree_after_input=True).get("trees", [])
+            items = [n for tree in trees for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+            names = [n.get("name") for n in items]
+            if target not in names or expected is not None and names != expected:
+                raise RuntimeError(f"Unexpected choices for {label}: {names}")
+            if items[names.index(target)].get("selected"):
+                self.kit("key", 57)  # Space chooses the highlighted item.
+                return self.reading(label, target, "ComboBox")
+            self.kit("key", 108)  # Down wraps to the first item.
+        raise RuntimeError(f"Cannot choose {target} in the {label} menu.")
+
     def rdp(self, mode):
         self.settled("840x560", mode, self.scale)
         for field, draft in RDP_FIELDS.items():
@@ -1599,21 +1636,7 @@ class Layouts(otalk["Session"]):
             self.ipc("insert_text", text=draft)
             self.reading(field, draft, "TextInput")
 
-        self.activate("Resolution", "ComboBox")
-        choices = list(map(self.text, RDP_RESOLUTIONS))
-        # The popup may open under the pointer with a row already highlighted.
-        for _ in range(len(choices) + 1):
-            trees = self.menu(tree_after_input=True).get("trees", [])
-            items = [n for tree in trees for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
-            if [n.get("name") for n in items] != choices:
-                raise RuntimeError("The resolution menu should offer all three desktop sizes.")
-            if items[-1].get("selected"):
-                self.kit("key", 57)  # Space chooses the highlighted size.
-                break
-            self.kit("key", 103)  # Up wraps to the last choice.
-        else:
-            raise RuntimeError(f"Cannot choose {choices[-1]} in the resolution menu.")
-        _, nodes = self.reading("Resolution", choices[-1], "ComboBox")
+        _, nodes = self.choose_popup("Resolution", RDP_RESOLUTIONS[-1], list(map(self.text, RDP_RESOLUTIONS)))
         if control(nodes, "Button", self.text("Connect")):
             raise RuntimeError("Connect became available without a password.")
 
@@ -2395,6 +2418,14 @@ class Layouts(otalk["Session"]):
             self.wait_for("the edited draft", lambda w, n: (control(n, "TextInput", name) or {}).get("value") == DRAFT
                           and (app != "hours" or control(n, "Button", self.text("Save Entry"))))
             self.kit("key", 29, 30)
+        elif app in WORKSPACES:
+            name, _, choice = WORKSPACES[app]
+            _, toolbar = self.settled("1060x620", mode, self.scale)
+            if control(toolbar, "ComboBox", self.text(name)):
+                self.choose_popup(name, choice)
+            else:
+                self.activate(choice, "Segment")
+                self.wait_for(choice, lambda w, n: pressed(control(n, "Segment", self.text(choice))))
         elif app == "billing":
             click(next((n for n in nodes if n["role"] == "CheckBox" and n.get("name", "").startswith("Bill ")
                         and n["enabled"] and not n.get("offscreen")), None))
@@ -2596,6 +2627,9 @@ class Layouts(otalk["Session"]):
                 return any(n["role"] == "Terminal" for n in nodes)
             if app == "rdp":
                 return control(nodes, "TextInput", self.text("Computer"))
+            if app in WORKSPACES:
+                name, first, _ = WORKSPACES[app]
+                return control(nodes, "Segment", self.text(first)) or control(nodes, "ComboBox", self.text(name))
             if app in DEMOS:
                 role, name = {"mixer": ("CheckBox", "Mute"), "departures": ("Button", "Last"),
                               "quiz": ("Button", "Reveal"), "convert": ("Button", "Swap"),
@@ -2620,7 +2654,7 @@ class Layouts(otalk["Session"]):
         layouts = ["360x560", "480x560", "720x560", "840x560"]
         if args.small:
             layouts.extend(("330x207", "408x204"))
-        if app in ("activity", "diskusage", "rex", "rdp"):
+        if app in ("activity", "diskusage", "rex", "rdp", *WORKSPACES):
             layouts = ["360x220" if layout == "330x207" else "408x220" if layout == "408x204" else layout for layout in layouts]
         layouts = list(dict.fromkeys((*layouts, native, requested)))
         if args.tiles:

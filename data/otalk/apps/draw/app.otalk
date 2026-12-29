@@ -1,0 +1,32 @@
+app Draw {
+    title "Draw (otalk)"
+    icon "ruler"
+    width 960
+    height 690
+
+    state tool = "rectangle"
+    keep snap = true "Snap shapes and line ends to the grid"
+
+    view for lines draw.tools, draw.grid, draw.canvas {
+        let tools = ["select", "rectangle", "ellipse", "diamond", "line", "arrow", "text"]
+        let index = tools.index_of(tool) ?? 0
+        let active = tools[index]
+        let mode = if snap { "{active}:grid" } else { active }
+        Panel(density: .compact) {
+            drawingTools(tools, index)
+            VectorCanvas(mode, id: "drawing", name: "Drawing", value: mode,
+                change: next => tool = next)
+        }
+    }
+}
+
+// @id drawing-tools
+view drawingTools(tools: List<Text>, index: Int) for lines draw.tools, draw.grid {
+    Toolbar {
+        Choices(["Select", "Rectangle", "Ellipse", "Diamond", "Line", "Arrow", "Text"], index,
+            name: "Drawing tool", id: "tool", presentation: if window.roomy { .segments } else { .menu },
+            change: i => tool = tools[i])
+        Check(snap, label: "Snap to grid", id: "snap", change: on => snap = on)
+    }
+}
+// @end

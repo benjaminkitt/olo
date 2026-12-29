@@ -1955,6 +1955,46 @@ to exchange real RDP input and bitmaps over loopback. Run
 with the [dev programs](#finding-the-dev-programs-for-tsession) to check
 the form on a private desktop. That check never submits the password.
 
+The [seven file apps](otalk/PILOT.md#open-and-edit-files) use the
+same kit views from Rust and OTalk. Each crate exports a `Workspace`
+that owns its document, worker jobs and file panels.
+
+| Crate | OTalk control | Native work |
+| --- | --- | --- |
+| `olo-draw` | `VectorCanvas` | Shapes, connectors, labels and SVG export |
+| `olo-sound-recorder` | `WaveEditor` | Capture, playback, waveform selection and WAV editing |
+| `olo-tables` | `SheetEditor` | CSV, formulas and a grid with pinned headers |
+| `olo-compare` | `ComparisonView` | Read-only file, directory and pixel comparisons |
+| `olo-databases` | `DatabaseBrowser` | SQLite schema, queries and row transactions |
+| `olo-font-book` | `FontBrowser` | Font discovery, preview, installation and removal |
+| `olo-paint` | `PaintCanvas` | Tiled layer pixels, bitmap tools and PNG export |
+
+Create a child with `cx.new_view(olo_draw::Workspace::new)`. Mount
+`child.element()`, call `configure` with a
+[mode](../crates/otalk-lang/src/guide/layout.md#built-in-desktop-views)
+and subscribe to the child's `String` events to update the toolbar.
+Use `menus` and `command` on the same child. Forward activation,
+visibility and close requests. On logout, ask each editable view
+whether `session_blocked` is true. Keep the windows open if anyone
+still has work to save. On upgrade, preserve `snapshot` in the
+window's private handoff and call `restore` once on the new child.
+Stop Recorder's audio streams before saving its state.
+
+[The OTalk host](../crates/otalk-kit/src/controls/platform/documents.rs)
+checks the installed base and the visible layout before it attaches a
+native view. A layer can change the toolbar. Its callbacks receive
+only checked mode names. Keep file paths, document bytes, queries,
+microphone samples and pending edits out of the worker and app logs.
+Tracker sends files to the native window through `open_files`. Compare
+opens one pair per window. A restored window uses its handoff and
+ignores the original launch arguments.
+
+Run `/usr/bin/python3 tools/dev/otalk-layouts draw recorder tables compare databases fontbook paint --small --tiles --matrix`
+with the dev programs. The script changes a toolbar choice and checks
+that it survives a resize. Use `--language de` to check translated
+labels. For a populated view, open a disposable profile on the private
+desktop and pass `--file` as shown in the pilot guide.
+
 The OTalk worker re-execs the host. In dev builds its read-only code and
 assets can exceed 512 MiB before it reads any app source. Linux counts
 those mappings against `RLIMIT_AS`. For debug builds only, the worker
@@ -7776,6 +7816,9 @@ it.
   keeping the drag, and Red/Green/Blue fields following the colour unless
   typed in; `on_change` gets each new colour) and `ColorWell::new(color,
   size)`, its sample; `color_control_height()` sizes a well beside it.
+  The three fields share the widest translated label. If a label
+  needs more than 56 points, the ramps narrow to leave room for
+  three digits in every field. The total width stays the same.
   `pictures::thumbnail(cx, path, px)`: a picture file no bigger than `px`
   device pixels, decoded on a thread of its own and kept by path, mtime
   and size; None until it's ready, then every window is drawn again (so

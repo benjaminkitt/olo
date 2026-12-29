@@ -18,10 +18,11 @@ use olo_interface::{
 };
 use olo_kit_base::metrics as m;
 
-use super::{TextControl, TextField, TextFieldEvent};
+use super::{TextControl, TextField, TextFieldEvent, divider_for};
 use crate::{style, theme};
 
-/// Width of the number fields with their labels.
+/// Room for each three-digit value and the usual width of the entire column.
+const NUMBER_W: f32 = 40.0;
 const FIELD_W: f32 = 96.0;
 /// Three rows of fields: the control's height.
 fn height() -> f32 {
@@ -53,7 +54,8 @@ impl ColorControl {
         ColorControl { id: id.into(), rgb, ramp_width: 256.0 + 4.0, enabled: true, on_change: None }
     }
 
-    /// Width of the ramps (the fields come after).
+    /// Width of the ramps. Long labels borrow space from the ramps
+    /// so all three fields keep their full width and line up.
     pub fn ramp_width(mut self, w: f32) -> Self {
         self.ramp_width = w;
         self
@@ -105,6 +107,10 @@ impl ColorControl {
             }
         }
         let ColorControl { id, rgb, ramp_width, enabled, on_change } = self;
+        let labels = ["Red:", "Green:", "Blue:"];
+        let divider = divider_for(&labels).max(FIELD_W - NUMBER_W);
+        let column = divider + NUMBER_W;
+        let ramp_width = (ramp_width - (column - FIELD_W)).max(m::TIGHT);
         // The fields follow the colour unless one is being typed in.
         state.rgb.set(rgb);
         *state.on_change.borrow_mut() = on_change;
@@ -160,9 +166,12 @@ impl ColorControl {
                 })
                 .on_window_mouse_up(move |_, _| up.lane.set(None));
         }
-        let numbers = div().flex().flex_col().gap(px(m::TIGHT)).w(px(FIELD_W)).children(
-            state.fields.iter().zip(["Red:", "Green:", "Blue:"]).map(|(f, label)| TextControl::new(cx, f).label(label).divider(FIELD_W - 40.0).width(FIELD_W).into_element()).collect::<Vec<_>>(),
-        );
+        let numbers = div()
+            .flex()
+            .flex_col()
+            .gap(px(m::TIGHT))
+            .w(px(column))
+            .children(state.fields.iter().zip(labels).map(|(f, label)| TextControl::new(cx, f).label(label).divider(divider).width(column).into_element()).collect::<Vec<_>>());
         let _ = id;
         div().flex().flex_row().gap(px(m::SPACING)).child(ramps).child(numbers)
     }
@@ -241,4 +250,40 @@ impl IntoElement for ColorWell {
 /// The control's height (three rows of fields), for a well beside it.
 pub fn color_control_height() -> f32 {
     height()
+}
+
+#[cfg(all(test, feature = "lint"))]
+mod tests {
+    use super::*;
+    use crate::{Cx, View, WindowOptions, lint, open_window};
+
+    struct Picker;
+
+    impl View for Picker {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            div().size_full().p(px(m::WINDOW_INSET)).child(ColorControl::new("paint", [255, 180, 128]).ramp_width(116.).build(cx))
+        }
+    }
+
+    #[test]
+    fn portuguese_rgb_fields_line_up_and_fit_three_digits_in_paint() {
+        crate::test_language::in_language("pt-BR", || {
+            let _lint = lint::Lint::new();
+            let window = open_window(WindowOptions::new("Paint", 256., 116.), |_| Picker);
+            for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                lint::until_drawn(&window, "the scaled RGB fields", move |_, cx| cx.scale_factor() == scale);
+                let fields: Vec<_> = lint::nodes(&window).into_iter().filter(|n| n.role == "TextInput").collect();
+                assert_eq!(fields.len(), 3);
+                let right = 256. - m::WINDOW_INSET - m::TEXT_INSET;
+                for field in &fields {
+                    assert_eq!(field.x, fields[0].x, "{scale}×");
+                    assert!(field.width >= 24. && (field.x + field.width - right).abs() <= 1., "{field:?} at {scale}×");
+                }
+            }
+            window.close();
+        });
+    }
 }

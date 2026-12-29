@@ -57,7 +57,15 @@ fn entry(p: &Profile, id: &str, key: &str) -> Result<String> {
     let m = &draft.base.manifest;
     let program = otalk_tools::compile(&p.registry(), &draft)?;
     let files = m.operations.iter().any(|op| op == "open") && program.ons.iter().any(|on| on.event.as_ref() == "open_file");
-    let (code, mime) = if files { (" %f", "MimeType=text/plain;text/markdown;\n") } else { ("", "") };
+    let (code, mime) = if let Some((_, types)) = crate::desktop::document(id)
+        && otalk_examples::matches_demo_base(id, &draft.base)?
+    {
+        (" %F", format!("MimeType={types}\n"))
+    } else if files {
+        (" %f", "MimeType=text/plain;text/markdown;\n".to_owned())
+    } else {
+        ("", String::new())
+    };
     let name = &m.name;
     ensure!(!name.chars().any(char::is_control), "Remove control characters from the app name.");
     let program_path = std::env::current_exe()?;

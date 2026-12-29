@@ -208,6 +208,27 @@ fn deskbar_registration_is_explicit_per_profile_and_never_takes_the_default() {
     assert!(file.takes_files() && file.mime_types.contains(&"text/plain".into()));
     assert_eq!(file.startup_wm_class.as_deref(), b["desktop"].as_str());
     assert_eq!(file.id, b["desktop"]);
+    // Tracker must be able to pass a pair to Compare and distinguish a
+    // layered Paint document from the PNG that Paint can also import.
+    for (id, names) in [
+        ("compare", &["paths.txt", "a.png"][..]),
+        ("paint", &["layers.olopaint", "a.png"]),
+        ("draw", &["shapes.olodraw"]),
+        ("tables", &["orders.csv"]),
+        ("recorder", &["voice.wav"]),
+        ("databases", &["Library.sqlite", "Library.sqlite3"]),
+        ("fontbook", &["Face.ttf", "Family.ttc"]),
+    ] {
+        pilot.ok(id, &["demo", id, "--no-open"]);
+        let registration = pilot.ok(id, &["register", id]);
+        olo_xdg::experimental::set_otalk_enabled(true);
+        let entry = olo_xdg::desktop_entry::parse_file(Path::new(registration["path"].as_str().unwrap())).unwrap();
+        olo_xdg::experimental::set_otalk_enabled(false);
+        assert!(entry.takes_files());
+        for name in names {
+            assert!(entry.mime_types.contains(&olo_xdg::mime::from_name(name).unwrap()), "{name}");
+        }
+    }
     pilot.ok("one", &["disable", "notebook"]);
     assert!(!one.exists() && two.is_file());
     assert!(!pilot.run("one", &["register", "notebook"], None).status.success());

@@ -1,0 +1,20 @@
+[package]
+name = "olo-font-book"
+description = "Browse font families, preview individual faces and manage fonts for one account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+olo-kit.workspace = true
+olo-xdg.workspace = true
+rustix = { version = "1.1", features = ["fs", "process"] }
+rustybuzz = "0.20"
+serde_json.workspace = true
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+swash = "0.2"
+tempfile = "3"
+ttf-parser = "0.25"

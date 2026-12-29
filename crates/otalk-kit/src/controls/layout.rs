@@ -261,6 +261,8 @@ fn natural(n: &Node) -> f32 {
         "TerminalTool" => button_width(platform::terminal_title(n), false),
         "Button" => button_width_of(if n.string("label").is_empty() { n.label() } else { n.string("label") }.to_owned(), false),
         "Check" | "Switch" => check_box_width(n.string("label")),
+        // Reserve the widest menu option before fitting neighboring segments.
+        "Choices" if n.string("presentation") == "menu" => components::menu_width(n),
         "Stepper" => stepper::width(n),
         "DatePicker" => date_picker::width(),
         "Icon" => n.number("size").unwrap_or(m::LABEL_ROW),
@@ -545,7 +547,8 @@ fn fills(n: &Node) -> bool {
             | "Table"
             | "DataTable"
             | "Workspace"
-    ) || n.flag("many_lines")
+    ) || platform::document(&n.kind)
+        || n.flag("many_lines")
         || (n.kind == "Panel" && children(n).any(|c| c.kind == "Space" || c.number("grow").is_some_and(|g| g > 0.) || automatic(c) && fills(c)))
         || ((matches!(n.kind.as_str(), "Pane" | "Form" | "Section") || (matches!(n.kind.as_str(), "Row" | "Column") && !scrolls(n))) && children(n).any(|c| automatic(c) && fills(c)))
 }

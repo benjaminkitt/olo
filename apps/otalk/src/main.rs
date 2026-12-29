@@ -47,6 +47,7 @@ const HELP: &str = "\
   provider-demo planner|availability   Use synthetic records
   probe APP [--safe]          Render once without returning any record values
   open APP [--safe] [--private] [--new-window] [--file /path] [--timings]
+  open compare --file /left --file /right   Compare two files or folders
   new-app [ID]                Ask a local agent to build an app or resume a draft
   new-apps | review-app ID    List drafts or inspect a checked submission
   discard-app ID             Retire a new app request and keep its source

@@ -1,0 +1,17 @@
+[package]
+name = "olo-databases"
+description = "SQLite browser and row editor for Olo kit windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+olo-kit.workspace = true
+rusqlite = { version = "0.39", features = ["bundled", "hooks", "limits"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }

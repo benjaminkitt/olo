@@ -1,0 +1,12 @@
+{
+  "drawing.name": "図面",
+  "snap.label": "グリッドに合わせる",
+  "tool.name": "描画ツール",
+  "tool.options.0": "選択",
+  "tool.options.1": "長方形",
+  "tool.options.2": "楕円",
+  "tool.options.3": "ひし形",
+  "tool.options.4": "直線",
+  "tool.options.5": "矢印",
+  "tool.options.6": "テキスト"
+}

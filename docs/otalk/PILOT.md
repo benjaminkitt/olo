@@ -138,7 +138,8 @@ other apps. The desktop utilities leave the existing apps, default
 handlers and shortcuts in place.
 
 ```sh
-for app in mixer departures quiz convert pantry fieldbook upkeep clatter calculator diskusage tracker activity screenshot rdp
+for app in mixer departures quiz convert pantry fieldbook upkeep clatter calculator diskusage tracker activity screenshot rdp \
+           draw recorder tables compare databases fontbook paint
 do
     bin/otalk --profile "$HOME/.local/share/olo/otalk-demo-$app" demo "$app" --no-open
 done
@@ -224,6 +225,57 @@ doesn’t mount these desktop components.
 Run `bin/otalk guide layout` for working examples of the controls these
 apps use. A new version of the pilot leaves the installed source in
 existing profiles alone. Use a fresh profile to see the new layouts.
+
+## Open and edit files
+
+The seven apps below work on local files. After the `demo` step above,
+use **File** to open a document or pass its absolute path to `open`.
+For example, compare two drafts in one window or open a spreadsheet.
+
+```sh
+profiles="$HOME/.local/share/olo"
+bin/otalk --profile "$profiles/otalk-demo-compare" open compare \
+    --file "$HOME/Drafts/notes.txt" --file "$HOME/Final/notes.txt"
+bin/otalk --profile "$profiles/otalk-demo-tables" open tables \
+    --file "$HOME/Documents/orders.csv"
+```
+
+Run `bin/otalk --profile "$profiles/otalk-demo-tables" register tables`
+to add Tables to Deskbar and Tracker’s **Open With** choices. This
+keeps the current default app for CSV files. Use `unregister tables`
+with the same profile to remove the launcher.
+
+* **Draw** (`draw`) draws rectangles, ellipses, diamonds, lines, arrows
+  and text. Drag an arrow from one shape to another, then move a shape
+  with **Select**. The arrow stays attached. Save the editable drawing
+  as `.olodraw`. Export SVG to share the picture.
+* **Sound Recorder** (`recorder`) records from the default microphone.
+  **Play** previews a selection. **Trim** keeps the selected sound.
+  Undo a trim before saving if you need the ends back. The editor opens
+  mono and stereo WAV files and holds up to 256 MiB of audio. Recording
+  uses 48 kHz mono. Test desktops leave the microphone off.
+* **Tables** (`tables`) keeps formulas in the CSV file. Type
+  `=SUM(B2:D2)` in E2, then fill down to total more rows. Switch
+  between **Values** and **Formulas** to check the references. A sheet
+  holds up to 524,288 fields and 8 MiB of CSV text.
+* **Compare** (`compare`) shows changed lines side by side. Choose
+  **Folders** to compare a directory tree by content. Select a changed
+  file and choose **Inspect**. **Images** can show pixel differences.
+  Compare leaves both originals untouched.
+* **Databases** (`databases`) opens SQLite files. Use **Browse** to
+  add, edit or delete rows. Review changes before you apply them.
+  **Schema** shows definitions. **Query** runs a single read-only
+  `SELECT` or `WITH` statement. Views and tables with triggers are
+  read-only in the editor.
+* **Font Book** (`fontbook`) previews a font file before you install
+  it. Type a sample, inspect the glyphs and check the font information.
+  Font Book can remove and restore fonts it installed for you.
+  It leaves system fonts alone.
+* **Paint** (`paint`) creates layered bitmaps and opens still PNGs.
+  Name, reorder and hide layers or adjust their opacity. Save as
+  `.olopaint` to keep layers. Export PNG for a single flattened image.
+  Paint accepts up to 16 layers, 4,096 pixels per side and 32 MiB of
+  layer pixels in total.
 
 ## Try Olo Rex Client in OTalk
 

@@ -42306,3 +42306,1386 @@ The connection failed during sign-in.
 
 The remote computer took too long to sign you in.
 रिमोट कंप्यूटर पर लॉगिन करने में बहुत समय लगा।
+
+0 rows
+0 पंक्तियाँ
+
+1 face found
+1 शैली मिली
+
+1 family
+1 फ़ॉन्ट परिवार
+
+1 glyph
+1 ग्लिफ़
+
+1 pixel differs
+1 पिक्सेल अलग है
+
+1920 × 1080 px
+1920 × 1080 px
+
+512 × 512 px
+512 × 512 px
+
+64 × 64 px
+64 × 64 px
+
+640 × 400 px
+640 × 400 px
+
+A or U+0041
+A या U+0041
+
+A quoted field has text after its closing quote.
+किसी फ़ील्ड के बंद उद्धरण चिह्न के बाद भी टेक्स्ट है।
+
+A quoted field is missing its closing quote.
+किसी फ़ील्ड के अंत में उद्धरण चिह्न नहीं है।
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+एक शीट में 5,24,288 फ़ील्ड और 8 MiB तक का CSV टेक्स्ट हो सकता है।
+
+Actual Pixels
+वास्तविक पिक्सेल
+
+Add Layer
+परत जोड़ें
+
+Add Row…
+पंक्ति जोड़ें…
+
+Add a row to “{}”
+“{}” में पंक्ति जोड़ें
+
+Aligning lines…
+पंक्तियाँ मिलाई जा रही हैं…
+
+All Fonts
+सभी फ़ॉन्ट
+
+Another file has replaced this database. Open it again.
+इस डेटाबेस की जगह दूसरी फ़ाइल आ गई है। इसे फिर से खोलें।
+
+Another program changed this file. Use Save As to keep both versions.
+किसी दूसरे प्रोग्राम ने यह फ़ाइल बदल दी। दोनों संस्करण रखने के लिए “इस नाम से सहेजें” का उपयोग करें।
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+ऐप इस कॉपी का इस्तेमाल नहीं कर पाएँगे। आप फ़ॉन्ट संग्रह में “हटाए गए” से फ़ाइल बहाल कर सकते हैं।
+
+Arrow
+तीर
+
+Ascender
+अक्षर का ऊपरी विस्तार
+
+Average
+औसत
+
+Axis
+अक्ष
+
+BLOB (hex)
+BLOB (हेक्स)
+
+BLOB · {} bytes
+BLOB · {} बाइट
+
+Both files are empty.
+दोनों फ़ाइलें खाली हैं।
+
+Both files have the same bytes.
+दोनों फ़ाइलों के सभी बाइट समान हैं।
+
+Both folders are empty.
+दोनों फ़ोल्डर खाली हैं।
+
+Bring to Front
+सबसे आगे लाएँ
+
+Browse
+डेटा
+
+Cells
+सेल
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+हर सेल में 32 KiB तक का टेक्स्ट हो सकता है। नल कैरेक्टर की अनुमति नहीं है।
+
+Change {} of {}
+बदलाव {} / {}
+
+Changed
+बदला हुआ
+
+Character width
+अक्षर की चौड़ाई
+
+Characters
+अक्षर
+
+Check the files in this folder. A copy remains under “{}”.
+इस फ़ोल्डर की फ़ाइलें जाँचें। एक प्रति “{}” नाम से मौजूद है।
+
+Check the value in “{}”.
+“{}” का मान जाँचें।
+
+Checking font…
+फ़ॉन्ट की जाँच हो रही है…
+
+Checking {} items…
+{} आइटम की जाँच जारी है…
+
+Checking “{}”…
+“{}” की जाँच जारी है…
+
+Choose Left
+बाईं ओर चुनें
+
+Choose Left…
+बाईं ओर चुनें…
+
+Choose Right
+दाईं ओर चुनें
+
+Choose Right…
+दाईं ओर चुनें…
+
+Choose a CSV file up to 8 MiB.
+8 MiB तक की CSV फ़ाइल चुनें।
+
+Choose a TrueType or OpenType font for this account.
+इस खाते के लिए कोई TrueType या OpenType फ़ॉन्ट चुनें।
+
+Choose a WAV file with up to 256 MiB of audio.
+अधिकतम 256 MiB ऑडियो वाली WAV फ़ाइल चुनें।
+
+Choose a database in the file panel.
+फ़ाइल चयन विंडो में डेटाबेस चुनें।
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+PNG के लिए दूसरी फ़ाइल चुनें। इस फ़ाइल में आपके चित्र की परतें हैं।
+
+Choose a different name for the SVG to keep your editable drawing.
+चित्र को संपादन योग्य रखने के लिए SVG का कोई दूसरा नाम चुनें।
+
+Choose a drawing saved by Draw (.olodraw).
+Draw में सहेजा गया चित्र (.olodraw) चुनें।
+
+Choose a drawing tool
+चित्र बनाने का टूल चुनें
+
+Choose a file name.
+फ़ाइल का नाम चुनें।
+
+Choose a file smaller than 48 MiB.
+48 MiB से छोटी फ़ाइल चुनें।
+
+Choose a folder for the new database.
+नए डेटाबेस के लिए फ़ोल्डर चुनें।
+
+Choose a folder. “{}” is not a folder or is a link.
+फ़ोल्डर चुनें। “{}” फ़ोल्डर नहीं है या कोई लिंक है।
+
+Choose a font for your account. Font Book can only change files in its own folders.
+अपने खाते के लिए फ़ॉन्ट चुनें। फ़ॉन्ट संग्रह सिर्फ़ अपने फ़ोल्डर की फ़ाइलें बदल सकता है।
+
+Choose a font to preview without installing it.
+इंस्टॉल किए बिना नमूना देखने के लिए फ़ॉन्ट चुनें।
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+मोनो या स्टीरियो WAV फ़ाइल चुनें जिसका फ़ॉर्मैट PCM या 32-बिट फ़्लोट हो।
+
+Choose a name ending in “.{}”.
+ऐसा नाम चुनें जिसके अंत में “.{}” हो।
+
+Choose a name that no file uses yet.
+फ़ाइल के लिए ऐसा नाम चुनें जो पहले से इस्तेमाल में न हो।
+
+Choose a regular SQLite file.
+कोई सामान्य SQLite फ़ाइल चुनें।
+
+Choose a regular file or a folder.
+कोई सामान्य फ़ाइल या फ़ोल्डर चुनें।
+
+Choose a regular font file up to 64 MiB.
+64 MiB तक की सामान्य फ़ॉन्ट फ़ाइल चुनें।
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+स्थिर PNG चित्र चुनें। Paint में ऐनिमेटेड PNG संपादित नहीं किए जा सकते।
+
+Choose a value type.
+मान का प्रकार चुनें।
+
+Choose a visible layer with opacity above zero to paint.
+चित्र बनाने के लिए ऐसी परत चुनें जो दिखाई देती हो और जिसकी अपारदर्शिता शून्य से ज़्यादा हो।
+
+Choose another name for the recording.
+रिकॉर्डिंग के लिए कोई दूसरा नाम चुनें।
+
+Choose folders with at most 64 levels of subfolders.
+ऐसे फ़ोल्डर चुनें जिनमें सबफ़ोल्डर के अधिकतम 64 स्तर हों।
+
+Choose one or two files or folders.
+एक या दो फ़ाइलें या फ़ोल्डर चुनें।
+
+Choose two files or two folders.
+दो फ़ाइलें या दो फ़ोल्डर चुनें।
+
+Choosing a file…
+फ़ाइल चुनी जा रही है…
+
+Clear Layer
+परत खाली करें
+
+Clear Selection
+चुना भाग मिटाएँ
+
+Clearing…
+साफ़ किया जा रहा है…
+
+Click a character to copy it.
+अक्षर कॉपी करने के लिए उस पर क्लिक करें।
+
+Click a shape to label it or click the page to add text.
+लेबल लगाने के लिए आकृति पर या टेक्स्ट जोड़ने के लिए पेज पर क्लिक करें।
+
+Click an object to select it or drag to move it.
+ऑब्जेक्ट चुनने के लिए उस पर क्लिक करें या उसे खिसकाने के लिए खींचें।
+
+Collection
+संग्रह
+
+Column
+कॉलम
+
+Columns:
+कॉलम:
+
+Compare
+तुलना करें
+
+Compare Again
+फिर तुलना करें
+
+Compare as Files
+फ़ाइलों की तरह तुलना करें
+
+Compare as Images
+छवियों की तरह तुलना करें
+
+Compare the selected pair of files.
+चुनी गई दोनों फ़ाइलों की तुलना करें।
+
+Compare two files
+दो फ़ाइलों की तुलना
+
+Compare two folders
+दो फ़ोल्डरों की तुलना
+
+Compare two images
+दो छवियों की तुलना
+
+Comparing bytes · {} MiB
+बाइट की तुलना · {} MiB
+
+Comparing files…
+फ़ाइलों की तुलना जारी है…
+
+Comparing folders…
+फ़ोल्डर की तुलना जारी है…
+
+Comparing images…
+छवियों की तुलना जारी है…
+
+Comparing line {}…
+पंक्ति {} की तुलना जारी है…
+
+Comparing pixels · {}%
+पिक्सेल की तुलना · {}%
+
+Comparing “{}” · {} MiB
+“{}” की तुलना · {} MiB
+
+Constraints
+बाधाएँ
+
+Copied {}
+{} कॉपी किया गया
+
+Copy Row
+पंक्ति कॉपी करें
+
+Copy {}
+{} कॉपी करें
+
+Couldn’t compare these items
+इन आइटम की तुलना नहीं हो सकी
+
+Couldn’t export “{}”.
+“{}” निर्यात नहीं कर सके।
+
+Couldn’t make a preview of these images.
+इन छवियों का पूर्वावलोकन नहीं बन सका।
+
+Couldn’t open the file panel.
+फ़ाइल चयन का पैनल नहीं खुल सका।
+
+Couldn’t open “{}”.
+“{}” खोल नहीं सके।
+
+Couldn’t open “{}”. {}
+“{}” नहीं खुल सका। {}
+
+Couldn’t read
+अपठनीय
+
+Couldn’t read the left folder. {}
+बायाँ फ़ोल्डर नहीं पढ़ा जा सका। {}
+
+Couldn’t read the right folder. {}
+दायाँ फ़ोल्डर नहीं पढ़ा जा सका। {}
+
+Couldn’t read “{}” as an image. {}
+“{}” को छवि के रूप में नहीं पढ़ा जा सका। {}
+
+Couldn’t read “{}”. {}
+“{}” को पढ़ा नहीं जा सका। {}
+
+Couldn’t save “{}”.
+“{}” सहेज नहीं सके।
+
+Count
+गिनती
+
+Create Table
+तालिका बनाएँ
+
+Create a table to start adding rows.
+पंक्तियाँ जोड़ने के लिए पहले एक तालिका बनाएँ।
+
+Creating database…
+डेटाबेस बनाया जा रहा है…
+
+Cutting…
+काटा जा रहा है…
+
+Definition
+परिभाषा
+
+Delete Row…
+पंक्ति हटाएँ…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+पंक्ति {} को “{}” से हटाएँ?\n\n{}\n\nइसे हटाने के बाद वापस नहीं लाया जा सकेगा।
+
+Descender
+अक्षर का निचला विस्तार
+
+Deselect
+चयन हटाएँ
+
+Designer
+डिज़ाइनर
+
+Diamond
+समचतुर्भुज
+
+Difference
+अंतर
+
+Differences Only
+केवल अंतर
+
+Differences only
+केवल अंतर
+
+Discard the SQL query?
+SQL क्वेरी छोड़ें?
+
+Discard the unfinished edit and the SQL query?
+अधूरे बदलाव और SQL क्वेरी छोड़ें?
+
+Discard the unfinished edit?
+अधूरे बदलाव छोड़ें?
+
+Drag a handle to resize. Double-click to edit a label.
+आकार बदलने के लिए हैंडल खींचें। लेबल संपादित करने के लिए डबल-क्लिक करें।
+
+Drag an end to change where the line meets a shape.
+रेखा का सिरा खींचकर बदलें कि वह आकृति से कहाँ जुड़े।
+
+Drag from one shape to another to connect them.
+दो आकृतियाँ जोड़ने के लिए एक से दूसरी तक खींचें।
+
+Drag to draw a diamond. Press Escape to select it.
+समचतुर्भुज बनाने के लिए खींचें। उसे चुनने के लिए Esc दबाएँ।
+
+Drag to draw a rectangle. Hold Shift for a square.
+आयत बनाने के लिए खींचें। वर्ग के लिए शिफ़्ट दबाए रखें।
+
+Drag to draw an ellipse. Hold Shift for a circle.
+दीर्घवृत्त बनाने के लिए खींचें। वृत्त के लिए शिफ़्ट दबाए रखें।
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+ऑडियो चुनने के लिए खींचें। चयन बदलने के लिए शिफ़्ट और तीर कुंजियाँ दबाएँ।
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+चित्र
+
+Draw Line
+रेखा
+
+Draw can open drawings up to 1 MiB.
+Draw में 1 MiB तक के चित्र खुलते हैं।
+
+Draw can’t open this version of the document or read all its shapes.
+Draw दस्तावेज़ का यह संस्करण नहीं खोल सकता या इसकी सभी आकृतियाँ नहीं पढ़ सकता।
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw इस फ़ाइल में लिख नहीं सकता। “इस नाम से सहेजें” से कोई दूसरा नाम चुनें।
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw यहाँ फ़ाइल सुरक्षित रूप से सहेज नहीं सका। कोई दूसरा फ़ोल्डर चुनें।
+
+Drawing tools
+चित्र बनाने के टूल
+
+Duplicate Layer
+परत की नकल बनाएँ
+
+Edit Cell
+सेल संपादित करें
+
+Edit Label…
+लेबल संपादित करें…
+
+Edit Row…
+पंक्ति संपादित करें…
+
+Edit a row in “{}”
+“{}” में पंक्ति संपादित करें
+
+Ellipse
+दीर्घवृत्त
+
+Enter a cell such as B4 or a range such as A1:C8.
+B4 जैसा सेल पता या A1:C8 जैसी रेंज दर्ज करें।
+
+Enter a decimal number.
+दशमलव संख्या दर्ज करें।
+
+Enter a finite number.
+परिमित संख्या दर्ज करें।
+
+Enter a label
+लेबल दर्ज करें
+
+Enter a table name of up to 256 bytes.
+तालिका का नाम दर्ज करें। इसमें अधिकतम 256 बाइट हो सकते हैं।
+
+Enter a whole number.
+पूर्णांक दर्ज करें।
+
+Enter one short SELECT statement.
+एक छोटा SELECT कथन दर्ज करें।
+
+Enter two hexadecimal digits per byte.
+हर बाइट के लिए दो हेक्साडेसिमल अंक दर्ज करें।
+
+Exchange the left and right sides.
+बाएँ और दाएँ की जगह बदलें।
+
+Export PNG
+PNG निर्यात करें
+
+Export PNG…
+PNG निर्यात करें…
+
+Export SVG
+SVG निर्यात करें
+
+Export SVG…
+SVG निर्यात करें…
+
+Exporting PNG…
+PNG निर्यात हो रहा है…
+
+Exporting SVG…
+SVG निर्यात हो रहा है…
+
+Face in collection
+संग्रह में शैली
+
+Family
+परिवार
+
+Files match · {}
+फ़ाइलें समान हैं · {}
+
+Fill
+भराव
+
+Fill Down
+नीचे भरें
+
+Fill Right
+दाईं ओर भरें
+
+Filled
+भरा हुआ
+
+Filling…
+भरा जा रहा है…
+
+Find a font
+फ़ॉन्ट ढूँढ़ें
+
+Find changed and missing files, including those in subfolders.
+सबफ़ोल्डर में भी बदली हुई और ग़ायब फ़ाइलें खोजें।
+
+Find character
+अक्षर ढूँढ़ें
+
+Finding fonts…
+फ़ॉन्ट ढूँढ़े जा रहे हैं…
+
+First difference at byte {} (0x{})
+पहला अंतर बाइट {} (0x{}) पर है
+
+Fit
+फ़िट करें
+
+Fit to Window
+विंडो में फ़िट करें
+
+Fixed Width
+एक समान चौड़ाई
+
+Fixed width
+एक समान चौड़ाई
+
+Folders match
+फ़ोल्डर समान हैं
+
+Follow changes line by line, or see where the bytes first differ.
+हर पंक्ति में बदलाव देखें या पहला अलग बाइट खोजें।
+
+Font Book
+फ़ॉन्ट संग्रह
+
+Font Book can remove and restore fonts in its own folders.
+फ़ॉन्ट संग्रह अपने फ़ोल्डर के फ़ॉन्ट हटा और बहाल कर सकता है।
+
+Font Book couldn’t change this font.
+फ़ॉन्ट संग्रह इस फ़ॉन्ट को बदल नहीं सका।
+
+Font Book couldn’t locate your account’s data folder.
+फ़ॉन्ट संग्रह को आपके खाते का डेटा फ़ोल्डर नहीं मिला।
+
+Font Book couldn’t open a file panel.
+फ़ॉन्ट संग्रह फ़ाइल चुनने की विंडो नहीं खोल सका।
+
+Font Book couldn’t open the confirmation window.
+फ़ॉन्ट संग्रह पुष्टि की विंडो नहीं खोल सका।
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+फ़ॉन्ट संग्रह यह फ़ाइल आपके खाते के फ़ॉन्ट फ़ोल्डर में कॉपी करेगा। मूल फ़ाइल अपनी जगह रहेगी।
+
+Font Book will move this file back into your account’s fonts folder.
+फ़ॉन्ट संग्रह यह फ़ाइल आपके खाते के फ़ॉन्ट फ़ोल्डर में वापस ले जाएगा।
+
+Font Info
+फ़ॉन्ट की जानकारी
+
+Font weight
+फ़ॉन्ट की मोटाई
+
+Fonts
+फ़ॉन्ट
+
+Formula bar
+फ़ॉर्मूला बार
+
+Full name
+पूरा नाम
+
+Generated
+परिकलित
+
+Glyphs
+ग्लिफ़
+
+Go to Cell…
+सेल पर जाएँ…
+
+Go to cell
+सेल पर जाएँ
+
+Hexadecimal bytes
+हेक्साडेसिमल में बाइट
+
+Hidden
+छिपी हुई
+
+Hold Shift for a horizontal or vertical line.
+क्षैतिज या लंबवत रेखा के लिए शिफ़्ट दबाए रखें।
+
+Images
+छवियाँ
+
+Insert Row
+पंक्ति डालें
+
+Insert a SUM formula for the selected range.
+चुनी गई रेंज के लिए SUM फ़ॉर्मूला डालें।
+
+Install Font
+फ़ॉन्ट इंस्टॉल करें
+
+Install Font…
+फ़ॉन्ट इंस्टॉल करें…
+
+Install “{} {}” for your account?
+अपने खाते के लिए “{} {}” इंस्टॉल करें?
+
+Integer
+पूर्णांक
+
+Keep only the selected audio
+केवल चुना हुआ ऑडियो रखें
+
+Label
+लेबल
+
+Label:
+लेबल:
+
+Large values are read-only.
+बड़े मान केवल पढ़े जा सकते हैं।
+
+Layer
+परत
+
+Layer name
+परत का नाम
+
+Layer name:
+परत का नाम:
+
+Layer {}
+परत {}
+
+Layers
+परतें
+
+Leave blank for the column default
+कॉलम का डिफ़ॉल्ट मान रखने के लिए खाली छोड़ें
+
+Left image
+बाईं छवि
+
+Left only
+केवल बाएँ
+
+Left size
+बायाँ आकार
+
+Left…
+बाएँ…
+
+License
+लाइसेंस
+
+Line Width
+रेखा की मोटाई
+
+Loading font…
+फ़ॉन्ट लोड हो रहा है…
+
+Manufacturer
+निर्माता
+
+Maximum
+अधिकतम
+
+Minimum
+न्यूनतम
+
+Missing row ID.
+पंक्ति की आईडी नहीं मिली।
+
+Mono
+मोनो
+
+My Fonts
+मेरे फ़ॉन्ट
+
+New Canvas
+नया कैनवास
+
+New Database
+नया डेटाबेस
+
+New Database…
+नया डेटाबेस…
+
+New Recording
+नई रिकॉर्डिंग
+
+New Table…
+नई तालिका…
+
+New drawing
+नया चित्र
+
+New table
+नई तालिका
+
+Next Change
+अगला बदलाव
+
+No differences.
+कोई अंतर नहीं।
+
+No matching fonts
+कोई मेल खाता फ़ॉन्ट नहीं मिला
+
+No removed fonts
+कोई फ़ॉन्ट नहीं हटाया गया
+
+No tables yet
+अभी कोई तालिका नहीं है
+
+No values have changed.
+कोई मान नहीं बदला है।
+
+Open Database
+डेटाबेस खोलें
+
+Open Database…
+डेटाबेस खोलें…
+
+Open Drawing
+चित्र खोलें
+
+Open Font
+फ़ॉन्ट खोलें
+
+Open WAV File
+WAV फ़ाइल खोलें
+
+Open a SQLite database to browse its tables and edit rows.
+तालिकाएँ देखने और पंक्तियाँ संपादित करने के लिए SQLite डेटाबेस खोलें।
+
+Open a SQLite database to inspect its schema.
+स्कीमा देखने के लिए SQLite डेटाबेस खोलें।
+
+Open a SQLite database to inspect its tables, views and indexes.
+तालिकाएँ, व्यू और इंडेक्स देखने के लिए SQLite डेटाबेस खोलें।
+
+Open a SQLite database to run a read-only query.
+केवल पढ़ने वाली क्वेरी चलाने के लिए SQLite डेटाबेस खोलें।
+
+Open a drawing from the File menu.
+फ़ाइल मेनू से चित्र खोलें।
+
+Opened file
+खुली फ़ाइल
+
+Opening database…
+डेटाबेस खोला जा रहा है…
+
+Opening drawing…
+चित्र खुल रहा है…
+
+Opening file panel…
+फ़ाइल चयन विंडो खुल रही है…
+
+Opening microphone…
+माइक्रोफ़ोन चालू हो रहा है…
+
+Opening the file panel…
+फ़ाइल चयन का पैनल खुल रहा है…
+
+Opening “{}”…
+“{}” खुल रहा है…
+
+Outline
+रूपरेखा
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint में चित्र की चौड़ाई और ऊँचाई 4,096 पिक्सेल तक हो सकती हैं। सभी परतों के पिक्सेल डेटा की कुल सीमा 32 MiB है।
+
+Paint couldn’t find the file.
+Paint को फ़ाइल नहीं मिली।
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint फ़ाइल बदलने का काम पूरा नहीं कर सका। उसी फ़ोल्डर में “{}” की जाँच करें।
+
+Paint couldn’t restore this painting.
+Paint इस चित्र को बहाल नहीं कर सका।
+
+Paint couldn’t save the file here. Choose another folder.
+Paint यहाँ फ़ाइल नहीं सहेज सका। दूसरा फ़ोल्डर चुनें।
+
+Painting
+चित्र
+
+Pasting…
+पेस्ट किया जा रहा है…
+
+Path
+पथ
+
+Pixels match
+पिक्सेल समान हैं
+
+Play the selection or start at the cursor
+चयन चलाएँ या कर्सर से शुरू करें
+
+Playback stopped because the output is unavailable.
+ऑडियो आउटपुट उपलब्ध न होने के कारण प्लेबैक रुक गया।
+
+PostScript name
+PostScript नाम
+
+Press Enter to apply the label or Escape to cancel.
+लेबल लागू करने के लिए एंटर दबाएँ या रद्द करने के लिए Esc दबाएँ।
+
+Previous Change
+पिछला बदलाव
+
+Primary key {}
+प्राथमिक कुंजी {}
+
+Proportional
+आनुपातिक
+
+Query
+क्वेरी
+
+Query results
+क्वेरी के परिणाम
+
+Read-only query
+केवल पढ़ने वाली क्वेरी
+
+Reading audio…
+ऑडियो पढ़ा जा रहा है…
+
+Reading database…
+डेटाबेस पढ़ा जा रहा है…
+
+Reading folder…
+फ़ोल्डर पढ़ा जा रहा है…
+
+Reading “{}”…
+“{}” पढ़ा जा रहा है…
+
+Ready to record
+रिकॉर्ड करने के लिए तैयार
+
+Real
+वास्तविक संख्या
+
+Recalculate
+फिर से गणना करें
+
+Recording stopped at 256 MiB. Save this take before starting another.
+256 MiB पर रिकॉर्डिंग रुक गई। अगली रिकॉर्डिंग शुरू करने से पहले इसे सहेजें।
+
+Recording stopped because the audio could not be written fast enough.
+ऑडियो पर्याप्त तेज़ी से नहीं लिखा जा सका, इसलिए रिकॉर्डिंग रुक गई।
+
+Recording.wav
+रिकॉर्डिंग.wav
+
+Rectangle
+आयत
+
+Refresh the database to see the latest rows.
+नवीनतम पंक्तियाँ देखने के लिए डेटाबेस रीफ़्रेश करें।
+
+Refresh the row before editing.
+पंक्ति संपादित करने से पहले उसे रीफ़्रेश करें।
+
+Remove Font
+फ़ॉन्ट हटाएँ
+
+Remove Font…
+फ़ॉन्ट हटाएँ…
+
+Remove Layer
+परत हटाएँ
+
+Remove “{} {}” from your account?
+अपने खाते से “{} {}” हटाएँ?
+
+Removed
+हटाए गए
+
+Removed fonts appear here.
+हटाए गए फ़ॉन्ट यहाँ दिखेंगे।
+
+Rename Layer…
+परत का नाम बदलें…
+
+Required
+ज़रूरी
+
+Restore Font
+फ़ॉन्ट बहाल करें
+
+Restore Font…
+फ़ॉन्ट बहाल करें…
+
+Restore “{} {}” to your account?
+अपने खाते में “{} {}” बहाल करें?
+
+Restoring recording…
+रिकॉर्डिंग बहाल हो रही है…
+
+Return to the folder comparison.
+फ़ोल्डर की तुलना पर वापस जाएँ।
+
+Right image
+दाईं छवि
+
+Right only
+केवल दाएँ
+
+Right size
+दायाँ आकार
+
+Right…
+दाएँ…
+
+Row {}
+पंक्ति {}
+
+Rows {} to {}
+पंक्ति {} से {} तक
+
+Run Query
+क्वेरी चलाएँ
+
+Run a read-only SELECT or WITH statement.
+केवल पढ़ने वाला SELECT या WITH कथन चलाएँ।
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+एक SELECT या WITH कथन चलाएँ। यहाँ हर पेज पर परिणामों की 64 पंक्तियाँ दिखेंगी।
+
+Running query…
+क्वेरी चल रही है…
+
+SELECT …
+SELECT …
+
+SQL definitions
+SQL परिभाषाएँ
+
+SQL query
+SQL क्वेरी
+
+SQL view
+SQL व्यू
+
+SQLite computes this value.
+SQLite इस मान की गणना करता है।
+
+SQLite could not identify this row.
+SQLite इस पंक्ति की पहचान नहीं कर सका।
+
+SQLite could not read the columns.
+SQLite कॉलम नहीं पढ़ सका।
+
+Same
+समान
+
+Sample text
+नमूना पाठ
+
+Save Drawing
+चित्र सहेजें
+
+Save Recording As
+रिकॉर्डिंग इस नाम से सहेजें
+
+Save Row
+पंक्ति सहेजें
+
+Save the CSV file as UTF-8 text before opening it.
+CSV फ़ाइल खोलने से पहले उसे UTF-8 टेक्स्ट के रूप में सहेजें।
+
+Saving changes…
+बदलाव सहेजे जा रहे हैं…
+
+Saving drawing…
+चित्र सहेजा जा रहा है…
+
+Schema
+स्कीमा
+
+See both images at the same scale and mark pixels that differ.
+दोनों छवियाँ एक ही पैमाने पर देखें और अलग पिक्सेल चिह्नित करें।
+
+Select a range with an empty cell below it for the result.
+ऐसी रेंज चुनें जिसके नीचे परिणाम के लिए एक खाली सेल हो।
+
+Select fewer cells to copy.
+कॉपी करने के लिए कम सेल चुनें।
+
+Separate columns with commas. The table gets an integer id automatically.
+कॉलम के बीच कॉमा लगाएँ। तालिका में पूर्णांक वाला “id” कॉलम अपने आप जुड़ जाएगा।
+
+Separate the columns with commas. Use one word for each column name.
+कॉलम के बीच कॉमा लगाएँ। हर कॉलम का नाम एक शब्द में रखें।
+
+Sheet
+शीट
+
+Show Difference
+अंतर दिखाएँ
+
+Show Formulas
+फ़ॉर्मूले दिखाएँ
+
+Show Waveform
+तरंगरूप दिखाएँ
+
+Side by Side
+साथ-साथ
+
+Skipped link
+लिंक छोड़ा गया
+
+Slate
+स्लेटी
+
+Sound Recorder
+ध्वनि रिकॉर्डर
+
+Special file
+विशेष फ़ाइल
+
+Specimen
+नमूना
+
+Sphinx of black quartz, judge my vow.
+खिली धूप में हरी घास पर ओस की बूँदें चमक उठीं।
+
+Start recording from the default microphone
+डिफ़ॉल्ट माइक्रोफ़ोन से रिकॉर्डिंग शुरू करें
+
+Start the query with SELECT or WITH.
+क्वेरी की शुरुआत SELECT या WITH से करें।
+
+Stereo
+स्टीरियो
+
+Styles
+शैलियाँ
+
+Sum
+योग
+
+Swap Sides
+स्थान बदलें
+
+Table name
+तालिका का नाम
+
+Table name:
+तालिका का नाम:
+
+Table or view
+तालिका या व्यू
+
+Tables
+Tables
+
+Tables and views
+तालिकाएँ और व्यू
+
+Tables can’t safely save here. Choose a different folder.
+Tables यहाँ सुरक्षित रूप से फ़ाइल नहीं सहेज सकता। दूसरा फ़ोल्डर चुनें।
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables फ़ॉर्मूले CSV फ़ाइल में सहेजता है। दूसरे प्रोग्राम भी इनसे गणना कर सकते हैं।
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables में 65,536 पंक्तियाँ और 1,024 कॉलम हो सकते हैं।
+
+Tables with triggers are read-only.
+ट्रिगर वाली तालिकाएँ केवल पढ़ी जा सकती हैं।
+
+That name is already in use. Choose a new file name.
+यह नाम पहले से इस्तेमाल में है। फ़ाइल के लिए दूसरा नाम चुनें।
+
+The WAV file contains no audio.
+WAV फ़ाइल में ऑडियो नहीं है।
+
+The cell is outside the sheet.
+सेल शीट के बाहर है।
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+चुना हुआ हिस्सा क्लिपबोर्ड पर कॉपी नहीं हो सका। किसी सेल का डेटा नहीं मिटा।
+
+The destination already has a file with that name. Font Book left both files in place.
+उस जगह इस नाम की फ़ाइल पहले से है। फ़ॉन्ट संग्रह ने दोनों फ़ाइलें अपनी जगह पर छोड़ दी हैं।
+
+The destination changed. Choose the file again.
+गंतव्य बदल गया है। फ़ाइल फिर से चुनें।
+
+The destination no longer exists.
+गंतव्य अब मौजूद नहीं है।
+
+The drawing contains a shape that can’t be saved.
+चित्र में एक ऐसी आकृति है जिसे सहेजा नहीं जा सकता।
+
+The file changed during comparison.
+तुलना के दौरान फ़ाइल बदल गई।
+
+The file changed during the save. Check “{}” before saving again.
+सहेजते समय फ़ाइल बदल गई। दोबारा सहेजने से पहले “{}” जाँचें।
+
+The file changed during the save. Check “{}” before trying again.
+सहेजने के दौरान फ़ाइल बदल गई। फिर से कोशिश करने से पहले “{}” की जाँच करें।
+
+The file changed on disk. Choose another name to keep both versions.
+डिस्क पर फ़ाइल बदल गई है। दोनों संस्करण रखने के लिए दूसरा नाम चुनें।
+
+The file changed on disk. Use Save As to choose where to save your changes.
+डिस्क पर फ़ाइल बदल गई है। बदलाव कहाँ सहेजने हैं, यह चुनने के लिए “इस नाम से सहेजें” का इस्तेमाल करें।
+
+The file changed while Draw was reading it. Open it again.
+Draw में पढ़ते समय फ़ाइल बदल गई। इसे दोबारा खोलें।
+
+The file changed while Paint was reading it. Open it again.
+Paint के पढ़ते समय फ़ाइल बदल गई। इसे फिर से खोलें।
+
+The file changed while Tables was reading it. Open it again.
+जब Tables फ़ाइल पढ़ रहा था, तब वह बदल गई। उसे फिर से खोलें।
+
+The file no longer exists.
+यह फ़ाइल अब मौजूद नहीं है।
+
+The font file changed. Refresh the list and try again.
+फ़ॉन्ट फ़ाइल बदल गई है। सूची रीफ़्रेश करके फिर कोशिश करें।
+
+The item disappeared during comparison.
+तुलना के दौरान आइटम ग़ायब हो गया।
+
+The microphone is off on a test desktop.
+परीक्षण डेस्कटॉप पर माइक्रोफ़ोन बंद है।
+
+The microphone stopped sending audio.
+माइक्रोफ़ोन से ऑडियो आना बंद हो गया।
+
+The new table already includes an id column.
+नई तालिका में “id” कॉलम पहले से मौजूद है।
+
+The query returned no rows.
+क्वेरी के परिणाम में कोई पंक्ति नहीं मिली।
+
+The recording could not be restored.
+रिकॉर्डिंग बहाल नहीं की जा सकी।
+
+The recording ended before all the samples could be saved.
+सभी सैंपल सहेजे जाने से पहले ही रिकॉर्डिंग समाप्त हो गई।
+
+The recording is too large to restore.
+रिकॉर्डिंग बहुत बड़ी है, इसलिए इसे बहाल नहीं किया जा सकता।
+
+The row has changed. Refresh the table before editing it again.
+पंक्ति बदल गई है। इसे दोबारा संपादित करने से पहले तालिका रीफ़्रेश करें।
+
+The schema has changed. Refresh the database before editing.
+स्कीमा बदल गया है। संपादित करने से पहले डेटाबेस रीफ़्रेश करें।
+
+The table has changed since the window closed. Databases left it untouched.
+विंडो बंद होने के बाद तालिका बदल गई है। ऐप ने इसमें कोई बदलाव नहीं किया।
+
+The table no longer exists.
+यह तालिका अब मौजूद नहीं है।
+
+The two images need more than 16 megapixels when aligned.
+दोनों छवियों को मिलाने के लिए 16 मेगापिक्सेल से अधिक जगह चाहिए।
+
+These folders are too large. Compare a pair of subfolders instead.
+ये फ़ोल्डर बहुत बड़े हैं। दो सबफ़ोल्डर की तुलना करें।
+
+This WAV file contains invalid samples.
+इस WAV फ़ाइल में अमान्य सैंपल हैं।
+
+This affects all {} faces in the collection.
+इससे संग्रह की सभी {} शैलियों पर असर पड़ेगा।
+
+This change would affect other rows. SQLite rolled it back.
+इस बदलाव का असर दूसरी पंक्तियों पर भी पड़ता। SQLite ने बदलाव वापस ले लिया।
+
+This database has too many tables or an unusually long table name.
+इस डेटाबेस में बहुत ज़्यादा तालिकाएँ हैं या किसी तालिका का नाम बहुत लंबा है।
+
+This database is read-only.
+यह डेटाबेस केवल पढ़ा जा सकता है।
+
+This drawing exceeds the 1 MiB limit.
+यह चित्र 1 MiB की सीमा से बड़ा है।
+
+This face has no matching character.
+इस शैली में वह अक्षर नहीं है।
+
+This file changed while it was opening. Choose it again.
+खोलते समय फ़ाइल बदल गई। इसे फिर से चुनें।
+
+This file doesn’t contain a readable TrueType or OpenType font.
+इस फ़ाइल में पढ़ने लायक कोई TrueType या OpenType फ़ॉन्ट नहीं है।
+
+This file is incomplete or uses a format Paint can’t read.
+यह फ़ाइल अधूरी है या इसका फ़ॉर्मैट Paint नहीं पढ़ सकता।
+
+This file is read-only. Use Save As to choose another file.
+इस फ़ाइल को केवल पढ़ सकते हैं। दूसरी फ़ाइल चुनने के लिए “इस नाम से सहेजें” का उपयोग करें।
+
+This file is read-only. Use Save As to save a copy.
+यह फ़ाइल सिर्फ़ पढ़ी जा सकती है। कॉपी सहेजने के लिए “इस नाम से सहेजें” चुनें।
+
+This file no longer exists.
+यह फ़ाइल अब मौजूद नहीं है।
+
+This font can’t be read.
+यह फ़ॉन्ट पढ़ा नहीं जा सका।
+
+This page has 768 objects. Delete one to add another.
+इस पेज पर 768 ऑब्जेक्ट हैं। एक और जोड़ने के लिए पहले एक हटाएँ।
+
+This table has more than 256 columns.
+इस तालिका में 256 से ज़्यादा कॉलम हैं।
+
+This table has no rows.
+इस तालिका में कोई पंक्ति नहीं है।
+
+This table has too many definitions to show.
+इस तालिका की परिभाषाएँ इतनी ज़्यादा हैं कि सभी को दिखाया नहीं जा सकता।
+
+This table hides its row ID.
+इस तालिका में पंक्ति की आईडी छिपी हुई है।
+
+Try another name or collection.
+कोई दूसरा नाम या संग्रह आज़माएँ।
+
+Type changed
+प्रकार बदला
+
+Type to replace NULL
+NULL की जगह नया मान लिखें
+
+Units per em
+प्रति एम इकाइयाँ
+
+Untitled.csv
+शीर्षकहीन.csv
+
+Updating fonts…
+फ़ॉन्ट अपडेट हो रहे हैं…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+INTEGER, REAL, TEXT, BLOB या NUMERIC इस्तेमाल करें।
+
+Use at most 255 columns in addition to id.
+“id” के अलावा अधिकतम 255 कॉलम रखें।
+
+Use at most 4 KiB per value and 8 KiB per row.
+हर मान के लिए अधिकतम 4 KiB और हर पंक्ति के लिए अधिकतम 8 KiB इस्तेमाल करें।
+
+Use one read-only query without parameters.
+बिना पैरामीटर वाली एक ही क्वेरी इस्तेमाल करें जो केवल डेटा पढ़ती हो।
+
+Use the .wav extension for a WAV file.
+WAV फ़ाइल के लिए .wav एक्सटेंशन इस्तेमाल करें।
+
+Use the default microphone or open a WAV file.
+डिफ़ॉल्ट माइक्रोफ़ोन इस्तेमाल करें या WAV फ़ाइल खोलें।
+
+Value or formula
+मान या फ़ॉर्मूला
+
+Value type
+मान का प्रकार
+
+Views are read-only.
+व्यू केवल पढ़े जा सकते हैं।
+
+Waiting for audio…
+ऑडियो की प्रतीक्षा है…
+
+Waveform
+तरंगरूप
+
+White marks changed pixels.
+अलग पिक्सेल सफ़ेद दिखते हैं।
+
+name TEXT, price REAL
+नाम TEXT, कीमत REAL
+
+{} differ · {} skipped
+{} अलग · {} छोड़े गए
+
+{} faces found
+{} शैलियाँ मिलीं
+
+{} families
+{} फ़ॉन्ट परिवार
+
+{} glyphs
+{} ग्लिफ़
+
+{} of {} differ
+अलग · {} / {}
+
+{} pixels differ
+{} पिक्सेल अलग हैं
+
+{} selected. Trim keeps the selection.
+{} चुना गया। “काट-छाँट” से केवल चुना हुआ हिस्सा बचेगा।
+
+{} skipped
+{} छोड़े गए
+
+{} · Modified
+{} · संशोधित
+
+{} · Sum {} · Count {}
+{} · योग {} · गिनती {}
+
+{} · Unsaved
+{} · सहेजा नहीं गया
+
+{}… · {} bytes
+{}… · {} बाइट
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+“{}” बहुत बड़ा है। 64 MiB और 16 मेगापिक्सेल से छोटी छवि चुनें।
+
+Paint Background
+पृष्ठभूमि
+
+Couldn’t open these items
+ये आइटम नहीं खोले जा सके
+
+Choose up to 32 items with absolute paths.
+पूरे पथ वाले ज़्यादा से ज़्यादा 32 आइटम चुनें।
+
+Closing…
+बंद किया जा रहा है…
+
+This file isn’t a readable SQLite database.
+इस फ़ाइल को SQLite डेटाबेस के रूप में नहीं पढ़ा जा सकता।

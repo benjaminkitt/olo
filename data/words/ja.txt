@@ -41934,3 +41934,1386 @@ The connection failed during sign-in.
 
 The remote computer took too long to sign you in.
 リモートコンピューターへのサインインがタイムアウトしました。
+
+0 rows
+0 行
+
+1 face found
+書体が 1 件見つかりました
+
+1 family
+1 ファミリー
+
+1 glyph
+1 グリフ
+
+1 pixel differs
+1 ピクセルが異なります
+
+1920 × 1080 px
+1920 × 1080 px
+
+512 × 512 px
+512 × 512 px
+
+64 × 64 px
+64 × 64 px
+
+640 × 400 px
+640 × 400 px
+
+A or U+0041
+A または U+0041
+
+A quoted field has text after its closing quote.
+フィールドを閉じる引用符の後に文字があります。
+
+A quoted field is missing its closing quote.
+フィールドを閉じる引用符がありません。
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+1 枚のシートには、最大 524,288 個のフィールドと 8 MiB の CSV テキストを保存できます。
+
+Actual Pixels
+ピクセル等倍
+
+Add Layer
+レイヤーを追加
+
+Add Row…
+行を追加…
+
+Add a row to “{}”
+「{}」に行を追加
+
+Aligning lines…
+行を揃えています…
+
+All Fonts
+すべてのフォント
+
+Another file has replaced this database. Open it again.
+このデータベースは別のファイルに置き換えられました。もう一度開いてください。
+
+Another program changed this file. Use Save As to keep both versions.
+別のプログラムがファイルを変更しました。両方のバージョンを残すには「名前を付けて保存」を使ってください。
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+アプリでこのコピーを使えなくなります。フォントブックの「削除済み」からファイルを復元できます。
+
+Arrow
+矢印
+
+Ascender
+アセンダー
+
+Average
+平均
+
+Axis
+軸
+
+BLOB (hex)
+BLOB（16進数）
+
+BLOB · {} bytes
+BLOB · {} バイト
+
+Both files are empty.
+どちらのファイルも空です。
+
+Both files have the same bytes.
+両方のファイルの全バイトが一致します。
+
+Both folders are empty.
+どちらのフォルダも空です。
+
+Bring to Front
+最前面に移動
+
+Browse
+データ
+
+Cells
+セル
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+各セルに入力できるテキストは最大 32 KiB です。ヌル文字は使用できません。
+
+Change {} of {}
+変更 {} / {}
+
+Changed
+変更あり
+
+Character width
+文字幅
+
+Characters
+文字
+
+Check the files in this folder. A copy remains under “{}”.
+このフォルダのファイルを確認してください。「{}」という名前でコピーが残っています。
+
+Check the value in “{}”.
+「{}」の値を確認してください。
+
+Checking font…
+フォントを確認中…
+
+Checking {} items…
+{} 項目を確認中…
+
+Checking “{}”…
+「{}」を確認中…
+
+Choose Left
+左側を選択
+
+Choose Left…
+左側を選択…
+
+Choose Right
+右側を選択
+
+Choose Right…
+右側を選択…
+
+Choose a CSV file up to 8 MiB.
+8 MiB 以下の CSV ファイルを選択してください。
+
+Choose a TrueType or OpenType font for this account.
+このアカウントで使う TrueType または OpenType フォントを選んでください。
+
+Choose a WAV file with up to 256 MiB of audio.
+音声データが 256 MiB 以下の WAV ファイルを選んでください。
+
+Choose a database in the file panel.
+ファイル選択画面でデータベースを選んでください。
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+PNG の保存先には別のファイルを選んでください。このファイルには画像のレイヤーが保存されています。
+
+Choose a different name for the SVG to keep your editable drawing.
+編集用の図面を残すには、SVG に別の名前を付けてください。
+
+Choose a drawing saved by Draw (.olodraw).
+Draw で保存した図面（.olodraw）を選んでください。
+
+Choose a drawing tool
+描画ツールを選択
+
+Choose a file name.
+ファイル名を選んでください。
+
+Choose a file smaller than 48 MiB.
+48 MiB 未満のファイルを選んでください。
+
+Choose a folder for the new database.
+新しいデータベースの保存先フォルダを選んでください。
+
+Choose a folder. “{}” is not a folder or is a link.
+フォルダを選んでください。「{}」はフォルダではないか、リンクです。
+
+Choose a font for your account. Font Book can only change files in its own folders.
+自分のアカウント用のフォントを選んでください。フォントブックで変更できるのは専用フォルダー内のファイルのみです。
+
+Choose a font to preview without installing it.
+インストールせずにプレビューするフォントを選んでください。
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+モノラルまたはステレオで、PCM か 32 ビット浮動小数点形式の WAV ファイルを選んでください。
+
+Choose a name ending in “.{}”.
+末尾が「.{}」の名前を指定してください。
+
+Choose a name that no file uses yet.
+まだ使われていないファイル名を選んでください。
+
+Choose a regular SQLite file.
+通常の SQLite ファイルを選んでください。
+
+Choose a regular file or a folder.
+通常のファイルまたはフォルダを選んでください。
+
+Choose a regular font file up to 64 MiB.
+64 MiB 以下の通常のフォントファイルを選んでください。
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+静止画の PNG を選んでください。Paint ではアニメーション PNG を編集できません。
+
+Choose a value type.
+値の型を選んでください。
+
+Choose a visible layer with opacity above zero to paint.
+描画するには、表示中のレイヤーで不透明度が 0 より大きいものを選んでください。
+
+Choose another name for the recording.
+録音に別の名前を付けてください。
+
+Choose folders with at most 64 levels of subfolders.
+サブフォルダが 64 階層以内のフォルダを選んでください。
+
+Choose one or two files or folders.
+ファイルかフォルダを 1 つまたは 2 つ選んでください。
+
+Choose two files or two folders.
+ファイルを 2 つ、またはフォルダを 2 つ選んでください。
+
+Choosing a file…
+ファイルを選択中…
+
+Clear Layer
+レイヤーを消去
+
+Clear Selection
+選択範囲を消去
+
+Clearing…
+消去中…
+
+Click a character to copy it.
+文字をクリックするとコピーできます。
+
+Click a shape to label it or click the page to add text.
+図形をクリックしてラベルを付けるか、ページをクリックしてテキストを追加します。
+
+Click an object to select it or drag to move it.
+オブジェクトをクリックして選択するか、ドラッグして移動します。
+
+Collection
+コレクション
+
+Column
+列
+
+Columns:
+列：
+
+Compare
+比較
+
+Compare Again
+再比較
+
+Compare as Files
+ファイルとして比較
+
+Compare as Images
+画像として比較
+
+Compare the selected pair of files.
+選択した 2 つのファイルを比較します。
+
+Compare two files
+2 つのファイルを比較
+
+Compare two folders
+2 つのフォルダを比較
+
+Compare two images
+2 枚の画像を比較
+
+Comparing bytes · {} MiB
+バイトを比較中 · {} MiB
+
+Comparing files…
+ファイルを比較中…
+
+Comparing folders…
+フォルダを比較中…
+
+Comparing images…
+画像を比較中…
+
+Comparing line {}…
+{} 行目を比較中…
+
+Comparing pixels · {}%
+ピクセルを比較中 · {}%
+
+Comparing “{}” · {} MiB
+「{}」を比較中 · {} MiB
+
+Constraints
+制約
+
+Copied {}
+{} をコピーしました
+
+Copy Row
+行をコピー
+
+Copy {}
+{} をコピー
+
+Couldn’t compare these items
+項目を比較できませんでした
+
+Couldn’t export “{}”.
+「{}」をエクスポートできませんでした。
+
+Couldn’t make a preview of these images.
+画像のプレビューを作成できませんでした。
+
+Couldn’t open the file panel.
+ファイル選択画面を開けませんでした。
+
+Couldn’t open “{}”.
+「{}」を開けませんでした。
+
+Couldn’t open “{}”. {}
+「{}」を開けませんでした。{}
+
+Couldn’t read
+読み取り不可
+
+Couldn’t read the left folder. {}
+左のフォルダを読み取れませんでした。{}
+
+Couldn’t read the right folder. {}
+右のフォルダを読み取れませんでした。{}
+
+Couldn’t read “{}” as an image. {}
+「{}」を画像として読み取れませんでした。{}
+
+Couldn’t read “{}”. {}
+「{}」を読み取れませんでした。{}
+
+Couldn’t save “{}”.
+「{}」を保存できませんでした。
+
+Count
+個数
+
+Create Table
+テーブルを作成
+
+Create a table to start adding rows.
+テーブルを作成すると行を追加できます。
+
+Creating database…
+データベースを作成中…
+
+Cutting…
+切り取り中…
+
+Definition
+定義
+
+Delete Row…
+行を削除…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+行 {} を「{}」から削除しますか？\n\n{}\n\nこの削除は取り消せません。
+
+Descender
+ディセンダー
+
+Deselect
+選択を解除
+
+Designer
+デザイナー
+
+Diamond
+ひし形
+
+Difference
+差分
+
+Differences Only
+差分のみ
+
+Differences only
+差分のみ
+
+Discard the SQL query?
+SQL クエリを破棄しますか？
+
+Discard the unfinished edit and the SQL query?
+編集中の内容と SQL クエリを破棄しますか？
+
+Discard the unfinished edit?
+編集中の内容を破棄しますか？
+
+Drag a handle to resize. Double-click to edit a label.
+ハンドルをドラッグしてサイズを変更します。ダブルクリックでラベルを編集できます。
+
+Drag an end to change where the line meets a shape.
+線の端をドラッグすると、図形との接続位置が変わります。
+
+Drag from one shape to another to connect them.
+図形から別の図形までドラッグしてつなぎます。
+
+Drag to draw a diamond. Press Escape to select it.
+ドラッグしてひし形を描きます。Esc キーで選択します。
+
+Drag to draw a rectangle. Hold Shift for a square.
+ドラッグして長方形を描きます。Shift キーを押しながら描くと正方形になります。
+
+Drag to draw an ellipse. Hold Shift for a circle.
+ドラッグして楕円を描きます。Shift キーを押しながら描くと正円になります。
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+ドラッグして音声を選択します。Shift キーと矢印キーで選択範囲を調整できます。
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+図面
+
+Draw Line
+直線
+
+Draw can open drawings up to 1 MiB.
+Draw で開ける図面は 1 MiB までです。
+
+Draw can’t open this version of the document or read all its shapes.
+Draw はこの書類のバージョンに対応していないか、一部の図形を読み取れません。
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw はこのファイルに書き込めません。「名前を付けて保存」で別の名前を指定してください。
+
+Draw couldn’t save the file safely here. Choose another folder.
+この場所ではファイルを安全に保存できませんでした。別のフォルダを選んでください。
+
+Drawing tools
+描画ツール
+
+Duplicate Layer
+レイヤーを複製
+
+Edit Cell
+セルを編集
+
+Edit Label…
+ラベルを編集…
+
+Edit Row…
+行を編集…
+
+Edit a row in “{}”
+「{}」の行を編集
+
+Ellipse
+楕円
+
+Enter a cell such as B4 or a range such as A1:C8.
+B4 などのセル番地、または A1:C8 などの範囲を入力してください。
+
+Enter a decimal number.
+小数を入力してください。
+
+Enter a finite number.
+有限の数値を入力してください。
+
+Enter a label
+ラベルを入力
+
+Enter a table name of up to 256 bytes.
+テーブル名は 256 バイト以内で入力してください。
+
+Enter a whole number.
+整数を入力してください。
+
+Enter one short SELECT statement.
+短い SELECT 文を 1 つ入力してください。
+
+Enter two hexadecimal digits per byte.
+1 バイトにつき 16 進数を 2 桁入力してください。
+
+Exchange the left and right sides.
+左右を入れ替えます。
+
+Export PNG
+PNG 形式でエクスポート
+
+Export PNG…
+PNG 形式でエクスポート…
+
+Export SVG
+SVG でエクスポート
+
+Export SVG…
+SVG でエクスポート…
+
+Exporting PNG…
+PNG 形式でエクスポート中…
+
+Exporting SVG…
+SVG でエクスポート中…
+
+Face in collection
+コレクション内の書体
+
+Family
+ファミリー
+
+Files match · {}
+ファイルは一致 · {}
+
+Fill
+塗りつぶし
+
+Fill Down
+下方向にコピー
+
+Fill Right
+右方向にコピー
+
+Filled
+塗りつぶしあり
+
+Filling…
+フィル処理中…
+
+Find a font
+フォントを検索
+
+Find changed and missing files, including those in subfolders.
+サブフォルダも含めて、変更のあるファイルや片側にないファイルを探します。
+
+Find character
+文字を検索
+
+Finding fonts…
+フォントを検索中…
+
+First difference at byte {} (0x{})
+最初の差分のバイト位置 {}（0x{}）
+
+Fit
+全体表示
+
+Fit to Window
+ウィンドウに合わせる
+
+Fixed Width
+等幅
+
+Fixed width
+等幅
+
+Folders match
+フォルダは一致
+
+Follow changes line by line, or see where the bytes first differ.
+行ごとの変更を確認するか、最初に異なるバイトを探します。
+
+Font Book
+フォントブック
+
+Font Book can remove and restore fonts in its own folders.
+フォントブックでは専用フォルダー内のフォントを削除、復元できます。
+
+Font Book couldn’t change this font.
+フォントブックでこのフォントを変更できませんでした。
+
+Font Book couldn’t locate your account’s data folder.
+フォントブックでアカウントのデータフォルダーが見つかりませんでした。
+
+Font Book couldn’t open a file panel.
+フォントブックでファイル選択画面を開けませんでした。
+
+Font Book couldn’t open the confirmation window.
+フォントブックで確認ウィンドウを開けませんでした。
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+フォントブックがこのファイルをアカウントのフォントフォルダーにコピーします。元のファイルはそのまま残ります。
+
+Font Book will move this file back into your account’s fonts folder.
+フォントブックがこのファイルをアカウントのフォントフォルダーに戻します。
+
+Font Info
+フォント情報
+
+Font weight
+太さ
+
+Fonts
+フォント
+
+Formula bar
+数式バー
+
+Full name
+フルネーム
+
+Generated
+生成列
+
+Glyphs
+グリフ
+
+Go to Cell…
+セルに移動…
+
+Go to cell
+セルに移動
+
+Hexadecimal bytes
+バイト列（16進数）
+
+Hidden
+非表示
+
+Hold Shift for a horizontal or vertical line.
+Shift キーを押しながら描くと、水平線または垂直線になります。
+
+Images
+画像
+
+Insert Row
+行を挿入
+
+Insert a SUM formula for the selected range.
+選択範囲の合計を求める SUM 関数を挿入します。
+
+Install Font
+フォントをインストール
+
+Install Font…
+フォントをインストール…
+
+Install “{} {}” for your account?
+このアカウントに「{} {}」をインストールしますか？
+
+Integer
+整数
+
+Keep only the selected audio
+選択した音声だけを残す
+
+Label
+ラベル
+
+Label:
+ラベル：
+
+Large values are read-only.
+大きな値は読み取り専用です。
+
+Layer
+レイヤー
+
+Layer name
+レイヤー名
+
+Layer name:
+レイヤー名：
+
+Layer {}
+レイヤー {}
+
+Layers
+レイヤー
+
+Leave blank for the column default
+空欄にすると列の既定値を使います
+
+Left image
+左の画像
+
+Left only
+左のみ
+
+Left size
+左のサイズ
+
+Left…
+左…
+
+License
+ライセンス
+
+Line Width
+線の太さ
+
+Loading font…
+フォントを読み込み中…
+
+Manufacturer
+メーカー
+
+Maximum
+最大値
+
+Minimum
+最小値
+
+Missing row ID.
+行 ID がありません。
+
+Mono
+モノラル
+
+My Fonts
+マイフォント
+
+New Canvas
+新規キャンバス
+
+New Database
+新規データベース
+
+New Database…
+新規データベース…
+
+New Recording
+新規録音
+
+New Table…
+新規テーブル…
+
+New drawing
+新しい図面
+
+New table
+新規テーブル
+
+Next Change
+次の変更
+
+No differences.
+差分はありません。
+
+No matching fonts
+一致するフォントがありません
+
+No removed fonts
+削除済みのフォントはありません
+
+No tables yet
+まだテーブルがありません
+
+No values have changed.
+値は変更されていません。
+
+Open Database
+データベースを開く
+
+Open Database…
+データベースを開く…
+
+Open Drawing
+図面を開く
+
+Open Font
+フォントを開く
+
+Open WAV File
+WAV ファイルを開く
+
+Open a SQLite database to browse its tables and edit rows.
+SQLite データベースを開いて、テーブルの閲覧や行の編集ができます。
+
+Open a SQLite database to inspect its schema.
+SQLite データベースを開いてスキーマを確認できます。
+
+Open a SQLite database to inspect its tables, views and indexes.
+SQLite データベースを開いて、テーブル、ビュー、インデックスを確認できます。
+
+Open a SQLite database to run a read-only query.
+SQLite データベースを開いて、読み取り専用のクエリを実行できます。
+
+Open a drawing from the File menu.
+「ファイル」メニューから図面を開きます。
+
+Opened file
+開いたファイル
+
+Opening database…
+データベースを開いています…
+
+Opening drawing…
+図面を開いています…
+
+Opening file panel…
+ファイル選択画面を開いています…
+
+Opening microphone…
+マイクに接続中…
+
+Opening the file panel…
+ファイル選択画面を開いています…
+
+Opening “{}”…
+「{}」を開いています…
+
+Outline
+輪郭のみ
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint で開ける画像は、縦横ともに 4,096 ピクセルまでです。全レイヤーのピクセルデータは合計 32 MiB までです。
+
+Paint couldn’t find the file.
+Paint でファイルが見つかりませんでした。
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint でファイルの置き換えを完了できませんでした。同じフォルダーの「{}」を確認してください。
+
+Paint couldn’t restore this painting.
+Paint でこの画像を復元できませんでした。
+
+Paint couldn’t save the file here. Choose another folder.
+Paint でここにファイルを保存できませんでした。別のフォルダーを選んでください。
+
+Painting
+画像
+
+Pasting…
+貼り付け中…
+
+Path
+パス
+
+Pixels match
+ピクセルは一致
+
+Play the selection or start at the cursor
+選択範囲を再生、またはカーソル位置から再生
+
+Playback stopped because the output is unavailable.
+出力先が使えないため、再生を停止しました。
+
+PostScript name
+PostScript 名
+
+Press Enter to apply the label or Escape to cancel.
+Enter キーでラベルを適用し、Esc キーでキャンセルします。
+
+Previous Change
+前の変更
+
+Primary key {}
+主キー {}
+
+Proportional
+プロポーショナル
+
+Query
+クエリ
+
+Query results
+クエリ結果
+
+Read-only query
+読み取り専用クエリ
+
+Reading audio…
+音声を読み込み中…
+
+Reading database…
+データベースを読み込み中…
+
+Reading folder…
+フォルダを読み込み中…
+
+Reading “{}”…
+「{}」を読み取り中…
+
+Ready to record
+録音の準備ができました
+
+Real
+実数
+
+Recalculate
+再計算
+
+Recording stopped at 256 MiB. Save this take before starting another.
+256 MiB に達したため録音を停止しました。次の録音を始める前に保存してください。
+
+Recording stopped because the audio could not be written fast enough.
+音声の書き込みが追いつかないため、録音を停止しました。
+
+Recording.wav
+録音.wav
+
+Rectangle
+長方形
+
+Refresh the database to see the latest rows.
+最新の行を表示するには、データベースを再読み込みしてください。
+
+Refresh the row before editing.
+編集する前に行を再読み込みしてください。
+
+Remove Font
+フォントを削除
+
+Remove Font…
+フォントを削除…
+
+Remove Layer
+レイヤーを削除
+
+Remove “{} {}” from your account?
+このアカウントから「{} {}」を削除しますか？
+
+Removed
+削除済み
+
+Removed fonts appear here.
+削除したフォントがここに表示されます。
+
+Rename Layer…
+レイヤー名を変更…
+
+Required
+必須
+
+Restore Font
+フォントを復元
+
+Restore Font…
+フォントを復元…
+
+Restore “{} {}” to your account?
+このアカウントに「{} {}」を復元しますか？
+
+Restoring recording…
+録音を復元中…
+
+Return to the folder comparison.
+フォルダの比較に戻ります。
+
+Right image
+右の画像
+
+Right only
+右のみ
+
+Right size
+右のサイズ
+
+Right…
+右…
+
+Row {}
+行 {}
+
+Rows {} to {}
+{} 行目から {} 行目まで
+
+Run Query
+クエリを実行
+
+Run a read-only SELECT or WITH statement.
+読み取り専用の SELECT 文または WITH 文を実行してください。
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+SELECT 文または WITH 文を 1 つ実行してください。結果はここに 64 行ずつ表示されます。
+
+Running query…
+クエリを実行中…
+
+SELECT …
+SELECT …
+
+SQL definitions
+SQL 定義
+
+SQL query
+SQL クエリ
+
+SQL view
+SQL ビュー
+
+SQLite computes this value.
+この値は SQLite が計算します。
+
+SQLite could not identify this row.
+SQLite がこの行を特定できませんでした。
+
+SQLite could not read the columns.
+SQLite が列を読み取れませんでした。
+
+Same
+一致
+
+Sample text
+サンプルテキスト
+
+Save Drawing
+図面を保存
+
+Save Recording As
+名前を付けて録音を保存
+
+Save Row
+行を保存
+
+Save the CSV file as UTF-8 text before opening it.
+CSV ファイルを開く前に、UTF-8 のテキストとして保存してください。
+
+Saving changes…
+変更を保存中…
+
+Saving drawing…
+図面を保存中…
+
+Schema
+スキーマ
+
+See both images at the same scale and mark pixels that differ.
+2 枚の画像を同じ縮尺で表示し、異なるピクセルを確認します。
+
+Select a range with an empty cell below it for the result.
+結果を表示する空のセルが直下にある範囲を選択してください。
+
+Select fewer cells to copy.
+コピーするセルの数を減らしてください。
+
+Separate columns with commas. The table gets an integer id automatically.
+列はコンマで区切ります。整数型の「id」列は自動的に追加されます。
+
+Separate the columns with commas. Use one word for each column name.
+列はコンマで区切り、各列の名前には空白を含めないでください。
+
+Sheet
+シート
+
+Show Difference
+差分を表示
+
+Show Formulas
+数式を表示
+
+Show Waveform
+波形を表示
+
+Side by Side
+左右に並べる
+
+Skipped link
+リンクを除外
+
+Slate
+スレートグレー
+
+Sound Recorder
+サウンドレコーダー
+
+Special file
+特殊ファイル
+
+Specimen
+書体見本
+
+Sphinx of black quartz, judge my vow.
+春の風に桜が舞い、青い空をツバメが飛ぶ。
+
+Start recording from the default microphone
+既定のマイクで録音を開始
+
+Start the query with SELECT or WITH.
+クエリは SELECT または WITH で始めてください。
+
+Stereo
+ステレオ
+
+Styles
+スタイル
+
+Sum
+合計
+
+Swap Sides
+左右を入れ替え
+
+Table name
+テーブル名
+
+Table name:
+テーブル名：
+
+Table or view
+テーブルまたはビュー
+
+Tables
+Tables
+
+Tables and views
+テーブルとビュー
+
+Tables can’t safely save here. Choose a different folder.
+ここには安全に保存できません。別のフォルダを選択してください。
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables は数式を CSV ファイルに保存します。他のプログラムで数式が計算されることがあります。
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables では最大 65,536 行、1,024 列を使用できます。
+
+Tables with triggers are read-only.
+トリガーのあるテーブルは読み取り専用です。
+
+That name is already in use. Choose a new file name.
+この名前は使用中です。別のファイル名を選んでください。
+
+The WAV file contains no audio.
+WAV ファイルに音声がありません。
+
+The cell is outside the sheet.
+セルがシートの範囲外です。
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+選択範囲をクリップボードにコピーできませんでした。セルの内容はそのままです。
+
+The destination already has a file with that name. Font Book left both files in place.
+保存先に同名のファイルがあります。どちらのファイルも元の場所に残っています。
+
+The destination changed. Choose the file again.
+保存先が変更されました。ファイルを選び直してください。
+
+The destination no longer exists.
+保存先がなくなりました。
+
+The drawing contains a shape that can’t be saved.
+保存できない図形が図面に含まれています。
+
+The file changed during comparison.
+比較中にファイルが変更されました。
+
+The file changed during the save. Check “{}” before saving again.
+保存中にファイルが変更されました。もう一度保存する前に「{}」を確認してください。
+
+The file changed during the save. Check “{}” before trying again.
+保存中にファイルが変更されました。「{}」を確認してから、もう一度お試しください。
+
+The file changed on disk. Choose another name to keep both versions.
+ディスク上のファイルが変更されました。両方の版を残すには別の名前を付けてください。
+
+The file changed on disk. Use Save As to choose where to save your changes.
+ディスク上のファイルが変更されました。「名前を付けて保存」で変更内容の保存先を選択してください。
+
+The file changed while Draw was reading it. Open it again.
+Draw で読み込んでいる間にファイルが変更されました。もう一度開いてください。
+
+The file changed while Paint was reading it. Open it again.
+Paint での読み込み中にファイルが変更されました。もう一度開いてください。
+
+The file changed while Tables was reading it. Open it again.
+Tables が読み込んでいる間にファイルが変更されました。もう一度開いてください。
+
+The file no longer exists.
+ファイルはもう存在しません。
+
+The font file changed. Refresh the list and try again.
+フォントファイルが変更されました。一覧を更新してやり直してください。
+
+The item disappeared during comparison.
+比較中に項目がなくなりました。
+
+The microphone is off on a test desktop.
+テスト用デスクトップではマイクが無効です。
+
+The microphone stopped sending audio.
+マイクからの音声が途切れました。
+
+The new table already includes an id column.
+新しいテーブルにはすでに「id」列があります。
+
+The query returned no rows.
+クエリに該当する行はありません。
+
+The recording could not be restored.
+録音を復元できませんでした。
+
+The recording ended before all the samples could be saved.
+すべてのサンプルを保存する前に録音が終了しました。
+
+The recording is too large to restore.
+録音が大きすぎるため復元できません。
+
+The row has changed. Refresh the table before editing it again.
+行が変更されました。再編集する前にテーブルを再読み込みしてください。
+
+The schema has changed. Refresh the database before editing.
+スキーマが変更されました。編集する前にデータベースを再読み込みしてください。
+
+The table has changed since the window closed. Databases left it untouched.
+ウィンドウを閉じた後にテーブルが変更されました。このアプリはテーブルに変更を加えていません。
+
+The table no longer exists.
+このテーブルは存在しません。
+
+The two images need more than 16 megapixels when aligned.
+2 枚の画像の位置を揃えると 1,600 万画素を超えます。
+
+These folders are too large. Compare a pair of subfolders instead.
+フォルダが大きすぎます。サブフォルダを 2 つ選んで比較してください。
+
+This WAV file contains invalid samples.
+この WAV ファイルには無効なサンプルが含まれています。
+
+This affects all {} faces in the collection.
+コレクション内の全 {} 書体が対象です。
+
+This change would affect other rows. SQLite rolled it back.
+他の行にも影響するため、SQLite が変更を取り消しました。
+
+This database has too many tables or an unusually long table name.
+このデータベースはテーブル数が多すぎるか、テーブル名が長すぎます。
+
+This database is read-only.
+このデータベースは読み取り専用です。
+
+This drawing exceeds the 1 MiB limit.
+この図面は上限の 1 MiB を超えています。
+
+This face has no matching character.
+この書体には該当する文字がありません。
+
+This file changed while it was opening. Choose it again.
+開いている間にファイルが変更されました。選び直してください。
+
+This file doesn’t contain a readable TrueType or OpenType font.
+このファイルに読み取れる TrueType または OpenType フォントがありません。
+
+This file is incomplete or uses a format Paint can’t read.
+ファイルが不完全か、Paint で読み取れない形式です。
+
+This file is read-only. Use Save As to choose another file.
+このファイルは読み取り専用です。「名前を付けて保存」で別のファイルを選んでください。
+
+This file is read-only. Use Save As to save a copy.
+このファイルは読み取り専用です。「名前を付けて保存」でコピーを保存してください。
+
+This file no longer exists.
+このファイルはもう存在しません。
+
+This font can’t be read.
+このフォントを読み取れません。
+
+This page has 768 objects. Delete one to add another.
+このページには 768 個のオブジェクトがあります。追加するには一つ削除してください。
+
+This table has more than 256 columns.
+このテーブルの列数は 256 を超えています。
+
+This table has no rows.
+このテーブルには行がありません。
+
+This table has too many definitions to show.
+このテーブルは定義が多すぎてすべてを表示できません。
+
+This table hides its row ID.
+このテーブルでは行 ID が非表示です。
+
+Try another name or collection.
+別の名前またはコレクションをお試しください。
+
+Type changed
+種類が異なる
+
+Type to replace NULL
+入力して NULL を置き換えます
+
+Units per em
+em あたりの単位数
+
+Untitled.csv
+名称未設定.csv
+
+Updating fonts…
+フォントを更新中…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+INTEGER、REAL、TEXT、BLOB、NUMERIC のいずれかを使ってください。
+
+Use at most 255 columns in addition to id.
+「id」以外の列は 255 列までにしてください。
+
+Use at most 4 KiB per value and 8 KiB per row.
+値ごとに 4 KiB 以内、行ごとに 8 KiB 以内にしてください。
+
+Use one read-only query without parameters.
+パラメータのない読み取り専用クエリを 1 つ指定してください。
+
+Use the .wav extension for a WAV file.
+WAV ファイルの拡張子は .wav にしてください。
+
+Use the default microphone or open a WAV file.
+既定のマイクを使うか、WAV ファイルを開いてください。
+
+Value or formula
+値または数式
+
+Value type
+値の型
+
+Views are read-only.
+ビューは読み取り専用です。
+
+Waiting for audio…
+音声入力を待機中…
+
+Waveform
+波形
+
+White marks changed pixels.
+異なるピクセルは白で表示されます。
+
+name TEXT, price REAL
+名前 TEXT, 価格 REAL
+
+{} differ · {} skipped
+差分 {} 件 · 除外 {} 件
+
+{} faces found
+書体が {} 件見つかりました
+
+{} families
+{} ファミリー
+
+{} glyphs
+{} グリフ
+
+{} of {} differ
+差分 {} 件 / 全 {} 件
+
+{} pixels differ
+{} ピクセルが異なります
+
+{} selected. Trim keeps the selection.
+{} を選択中。「トリム」で選択範囲だけを残します。
+
+{} skipped
+{} 件をスキップ
+
+{} · Modified
+{} · 変更あり
+
+{} · Sum {} · Count {}
+{} · 合計 {} · 個数 {}
+
+{} · Unsaved
+{} · 未保存
+
+{}… · {} bytes
+{}… · {} バイト
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+「{}」は大きすぎます。64 MiB 未満、1,600 万画素未満の画像を選んでください。
+
+Paint Background
+背景
+
+Couldn’t open these items
+項目を開けませんでした
+
+Choose up to 32 items with absolute paths.
+絶対パスで指定した項目を 32 個まで選択してください。
+
+Closing…
+閉じています…
+
+This file isn’t a readable SQLite database.
+このファイルは SQLite データベースとして読み込めません。

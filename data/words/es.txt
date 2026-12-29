@@ -42310,3 +42310,1386 @@ La conexión falló al iniciar sesión.
 
 The remote computer took too long to sign you in.
 El ordenador remoto tardó demasiado en iniciar sesión.
+
+0 rows
+0 filas
+
+1 face found
+1 estilo encontrado
+
+1 family
+1 familia
+
+1 glyph
+1 glifo
+
+1 pixel differs
+1 píxel distinto
+
+1920 × 1080 px
+1920 × 1080 px
+
+512 × 512 px
+512 × 512 px
+
+64 × 64 px
+64 × 64 px
+
+640 × 400 px
+640 × 400 px
+
+A or U+0041
+A o U+0041
+
+A quoted field has text after its closing quote.
+Hay texto después de las comillas de cierre de un campo.
+
+A quoted field is missing its closing quote.
+Faltan las comillas de cierre de un campo.
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+Una hoja admite 524.288 campos y 8 MiB de texto CSV.
+
+Actual Pixels
+Píxeles reales
+
+Add Layer
+Añadir capa
+
+Add Row…
+Añadir fila…
+
+Add a row to “{}”
+Añadir una fila a «{}»
+
+Aligning lines…
+Alineando líneas…
+
+All Fonts
+Todas las fuentes
+
+Another file has replaced this database. Open it again.
+Otro archivo ha sustituido a esta base de datos. Vuelve a abrirla.
+
+Another program changed this file. Use Save As to keep both versions.
+Otro programa ha cambiado este archivo. Usa «Guardar como» para conservar ambas versiones.
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+Las apps dejarán de tener acceso a esta copia. Puedes restaurar el archivo desde «Quitadas» en el Catálogo de fuentes.
+
+Arrow
+Flecha
+
+Ascender
+Ascendente
+
+Average
+Promedio
+
+Axis
+Eje
+
+BLOB (hex)
+BLOB (hexadecimal)
+
+BLOB · {} bytes
+BLOB · {} bytes
+
+Both files are empty.
+Ambos archivos están vacíos.
+
+Both files have the same bytes.
+Ambos archivos tienen los mismos bytes.
+
+Both folders are empty.
+Ambas carpetas están vacías.
+
+Bring to Front
+Traer al frente
+
+Browse
+Datos
+
+Cells
+Celdas
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+Cada celda admite hasta 32 KiB de texto y no puede contener el carácter nulo.
+
+Change {} of {}
+Cambio {} de {}
+
+Changed
+Modificado
+
+Character width
+Ancho de carácter
+
+Characters
+Caracteres
+
+Check the files in this folder. A copy remains under “{}”.
+Revisa los archivos de esta carpeta. Queda una copia con el nombre “{}”.
+
+Check the value in “{}”.
+Comprueba el valor de «{}».
+
+Checking font…
+Comprobando la fuente…
+
+Checking {} items…
+Comprobando {} elementos…
+
+Checking “{}”…
+Comprobando «{}»…
+
+Choose Left
+Elegir a la izquierda
+
+Choose Left…
+Elegir a la izquierda…
+
+Choose Right
+Elegir a la derecha
+
+Choose Right…
+Elegir a la derecha…
+
+Choose a CSV file up to 8 MiB.
+Elige un archivo CSV de hasta 8 MiB.
+
+Choose a TrueType or OpenType font for this account.
+Elige una fuente TrueType u OpenType para esta cuenta.
+
+Choose a WAV file with up to 256 MiB of audio.
+Elige un archivo WAV con un máximo de 256 MiB de audio.
+
+Choose a database in the file panel.
+Elige una base de datos en el selector de archivos.
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+Elige otro archivo para el PNG. Este archivo contiene las capas de la imagen.
+
+Choose a different name for the SVG to keep your editable drawing.
+Para conservar el dibujo editable, dale otro nombre al SVG.
+
+Choose a drawing saved by Draw (.olodraw).
+Elige un dibujo guardado con Draw (.olodraw).
+
+Choose a drawing tool
+Elige una herramienta de dibujo
+
+Choose a file name.
+Elige un nombre de archivo.
+
+Choose a file smaller than 48 MiB.
+Elige un archivo de menos de 48 MiB.
+
+Choose a folder for the new database.
+Elige una carpeta para la nueva base de datos.
+
+Choose a folder. “{}” is not a folder or is a link.
+Elige una carpeta. «{}» no es una carpeta o es un enlace.
+
+Choose a font for your account. Font Book can only change files in its own folders.
+Elige una fuente para tu cuenta. El Catálogo de fuentes solo puede modificar archivos de sus propias carpetas.
+
+Choose a font to preview without installing it.
+Elige una fuente para verla sin instalarla.
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+Elige un WAV mono o estéreo en PCM o en coma flotante de 32 bits.
+
+Choose a name ending in “.{}”.
+Elige un nombre que termine en «.{}».
+
+Choose a name that no file uses yet.
+Elige un nombre de archivo disponible.
+
+Choose a regular SQLite file.
+Elige un archivo SQLite normal.
+
+Choose a regular file or a folder.
+Elige un archivo normal o una carpeta.
+
+Choose a regular font file up to 64 MiB.
+Elige un archivo de fuente normal de hasta 64 MiB.
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+Elige una imagen PNG fija. Paint no puede editar archivos PNG animados.
+
+Choose a value type.
+Elige un tipo de valor.
+
+Choose a visible layer with opacity above zero to paint.
+Para pintar, elige una capa visible con una opacidad superior a cero.
+
+Choose another name for the recording.
+Elige otro nombre para la grabación.
+
+Choose folders with at most 64 levels of subfolders.
+Elige carpetas con un máximo de 64 niveles de subcarpetas.
+
+Choose one or two files or folders.
+Elige uno o dos archivos o carpetas.
+
+Choose two files or two folders.
+Elige dos archivos o dos carpetas.
+
+Choosing a file…
+Eligiendo archivo…
+
+Clear Layer
+Vaciar capa
+
+Clear Selection
+Borrar selección
+
+Clearing…
+Borrando…
+
+Click a character to copy it.
+Haz clic en un carácter para copiarlo.
+
+Click a shape to label it or click the page to add text.
+Haz clic en una forma para etiquetarla o en la página para añadir texto.
+
+Click an object to select it or drag to move it.
+Haz clic en un objeto para seleccionarlo o arrástralo para moverlo.
+
+Collection
+Colección
+
+Column
+Columna
+
+Columns:
+Columnas:
+
+Compare
+Comparar
+
+Compare Again
+Volver a comparar
+
+Compare as Files
+Comparar como archivos
+
+Compare as Images
+Comparar como imágenes
+
+Compare the selected pair of files.
+Comparar los dos archivos seleccionados.
+
+Compare two files
+Comparar dos archivos
+
+Compare two folders
+Comparar dos carpetas
+
+Compare two images
+Comparar dos imágenes
+
+Comparing bytes · {} MiB
+Comparando bytes · {} MiB
+
+Comparing files…
+Comparando archivos…
+
+Comparing folders…
+Comparando carpetas…
+
+Comparing images…
+Comparando imágenes…
+
+Comparing line {}…
+Comparando la línea {}…
+
+Comparing pixels · {}%
+Comparando píxeles · {} %
+
+Comparing “{}” · {} MiB
+Comparando «{}» · {} MiB
+
+Constraints
+Restricciones
+
+Copied {}
+Se ha copiado {}
+
+Copy Row
+Copiar fila
+
+Copy {}
+Copiar {}
+
+Couldn’t compare these items
+No se pudieron comparar estos elementos
+
+Couldn’t export “{}”.
+No se pudo exportar «{}».
+
+Couldn’t make a preview of these images.
+No se pudo crear una vista previa de estas imágenes.
+
+Couldn’t open the file panel.
+No se pudo abrir el selector de archivos.
+
+Couldn’t open “{}”.
+No se pudo abrir «{}».
+
+Couldn’t open “{}”. {}
+No se pudo abrir «{}». {}
+
+Couldn’t read
+No se pudo leer
+
+Couldn’t read the left folder. {}
+No se pudo leer la carpeta izquierda. {}
+
+Couldn’t read the right folder. {}
+No se pudo leer la carpeta derecha. {}
+
+Couldn’t read “{}” as an image. {}
+No se pudo leer «{}» como imagen. {}
+
+Couldn’t read “{}”. {}
+No se pudo leer «{}». {}
+
+Couldn’t save “{}”.
+No se pudo guardar «{}».
+
+Count
+Recuento
+
+Create Table
+Crear tabla
+
+Create a table to start adding rows.
+Crea una tabla para empezar a añadir filas.
+
+Creating database…
+Creando la base de datos…
+
+Cutting…
+Cortando…
+
+Definition
+Definición
+
+Delete Row…
+Eliminar fila…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+¿Eliminar la fila {} de «{}»?\n\n{}\n\nNo podrás deshacer esta eliminación.
+
+Descender
+Descendente
+
+Deselect
+Deseleccionar
+
+Designer
+Diseñador
+
+Diamond
+Rombo
+
+Difference
+Diferencia
+
+Differences Only
+Solo diferencias
+
+Differences only
+Solo diferencias
+
+Discard the SQL query?
+¿Descartar la consulta SQL?
+
+Discard the unfinished edit and the SQL query?
+¿Descartar los cambios sin guardar y la consulta SQL?
+
+Discard the unfinished edit?
+¿Descartar los cambios sin guardar?
+
+Drag a handle to resize. Double-click to edit a label.
+Arrastra un tirador para cambiar el tamaño. Haz doble clic para editar la etiqueta.
+
+Drag an end to change where the line meets a shape.
+Arrastra un extremo para cambiar el punto de unión con la forma.
+
+Drag from one shape to another to connect them.
+Arrastra de una forma a otra para conectarlas.
+
+Drag to draw a diamond. Press Escape to select it.
+Arrastra para dibujar un rombo. Pulsa Esc para seleccionarlo.
+
+Drag to draw a rectangle. Hold Shift for a square.
+Arrastra para dibujar un rectángulo. Mantén pulsada Mayús para hacer un cuadrado.
+
+Drag to draw an ellipse. Hold Shift for a circle.
+Arrastra para dibujar una elipse. Mantén pulsada Mayús para hacer un círculo.
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+Arrastra para seleccionar audio. Ajusta la selección con Mayús y las flechas.
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+Dibujo
+
+Draw Line
+Línea
+
+Draw can open drawings up to 1 MiB.
+Draw abre dibujos de hasta 1 MiB.
+
+Draw can’t open this version of the document or read all its shapes.
+Draw no admite esta versión del documento o no puede leer todas las formas.
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw no puede escribir en este archivo. Elige otro nombre con «Guardar como».
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw no pudo guardar el archivo aquí de forma segura. Elige otra carpeta.
+
+Drawing tools
+Herramientas de dibujo
+
+Duplicate Layer
+Duplicar capa
+
+Edit Cell
+Editar celda
+
+Edit Label…
+Editar etiqueta…
+
+Edit Row…
+Editar fila…
+
+Edit a row in “{}”
+Editar una fila de «{}»
+
+Ellipse
+Elipse
+
+Enter a cell such as B4 or a range such as A1:C8.
+Introduce una celda como B4 o un rango como A1:C8.
+
+Enter a decimal number.
+Introduce un número decimal.
+
+Enter a finite number.
+Introduce un número finito.
+
+Enter a label
+Escribe una etiqueta
+
+Enter a table name of up to 256 bytes.
+Introduce un nombre de tabla de hasta 256 bytes.
+
+Enter a whole number.
+Introduce un número entero.
+
+Enter one short SELECT statement.
+Introduce una sola sentencia SELECT breve.
+
+Enter two hexadecimal digits per byte.
+Introduce dos dígitos hexadecimales por byte.
+
+Exchange the left and right sides.
+Intercambiar los lados izquierdo y derecho.
+
+Export PNG
+Exportar PNG
+
+Export PNG…
+Exportar PNG…
+
+Export SVG
+Exportar SVG
+
+Export SVG…
+Exportar SVG…
+
+Exporting PNG…
+Exportando PNG…
+
+Exporting SVG…
+Exportando SVG…
+
+Face in collection
+Estilo en la colección
+
+Family
+Familia
+
+Files match · {}
+Archivos idénticos · {}
+
+Fill
+Relleno
+
+Fill Down
+Rellenar hacia abajo
+
+Fill Right
+Rellenar hacia la derecha
+
+Filled
+Con relleno
+
+Filling…
+Rellenando…
+
+Find a font
+Buscar una fuente
+
+Find changed and missing files, including those in subfolders.
+Busca archivos modificados o ausentes, también en subcarpetas.
+
+Find character
+Buscar carácter
+
+Finding fonts…
+Buscando fuentes…
+
+First difference at byte {} (0x{})
+Primera diferencia en el byte {} (0x{})
+
+Fit
+Ajustar
+
+Fit to Window
+Ajustar a la ventana
+
+Fixed Width
+Ancho fijo
+
+Fixed width
+Ancho fijo
+
+Folders match
+Carpetas idénticas
+
+Follow changes line by line, or see where the bytes first differ.
+Revisa los cambios línea a línea o localiza el primer byte distinto.
+
+Font Book
+Catálogo de fuentes
+
+Font Book can remove and restore fonts in its own folders.
+El Catálogo de fuentes puede quitar y restaurar fuentes en sus propias carpetas.
+
+Font Book couldn’t change this font.
+El Catálogo de fuentes no ha podido modificar esta fuente.
+
+Font Book couldn’t locate your account’s data folder.
+El Catálogo de fuentes no ha encontrado la carpeta de datos de tu cuenta.
+
+Font Book couldn’t open a file panel.
+El Catálogo de fuentes no ha podido abrir el selector de archivos.
+
+Font Book couldn’t open the confirmation window.
+El Catálogo de fuentes no ha podido abrir la ventana de confirmación.
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+El Catálogo de fuentes copiará el archivo en la carpeta de fuentes de tu cuenta. El original seguirá en su sitio.
+
+Font Book will move this file back into your account’s fonts folder.
+El Catálogo de fuentes devolverá el archivo a la carpeta de fuentes de tu cuenta.
+
+Font Info
+Información
+
+Font weight
+Grosor de la fuente
+
+Fonts
+Fuentes
+
+Formula bar
+Barra de fórmulas
+
+Full name
+Nombre completo
+
+Generated
+Calculada
+
+Glyphs
+Glifos
+
+Go to Cell…
+Ir a la celda…
+
+Go to cell
+Ir a la celda
+
+Hexadecimal bytes
+Bytes en hexadecimal
+
+Hidden
+Oculta
+
+Hold Shift for a horizontal or vertical line.
+Mantén pulsada Mayús para trazar una línea horizontal o vertical.
+
+Images
+Imágenes
+
+Insert Row
+Insertar fila
+
+Insert a SUM formula for the selected range.
+Insertar una fórmula SUM para el rango seleccionado.
+
+Install Font
+Instalar fuente
+
+Install Font…
+Instalar fuente…
+
+Install “{} {}” for your account?
+¿Instalar «{} {}» en tu cuenta?
+
+Integer
+Entero
+
+Keep only the selected audio
+Conservar solo el audio seleccionado
+
+Label
+Etiqueta
+
+Label:
+Etiqueta:
+
+Large values are read-only.
+Los valores grandes son de solo lectura.
+
+Layer
+Capa
+
+Layer name
+Nombre de la capa
+
+Layer name:
+Nombre de la capa:
+
+Layer {}
+Capa {}
+
+Layers
+Capas
+
+Leave blank for the column default
+Deja el campo vacío para usar el valor predeterminado de la columna
+
+Left image
+Imagen izquierda
+
+Left only
+Solo a la izquierda
+
+Left size
+Tamaño izq.
+
+Left…
+Izquierda…
+
+License
+Licencia
+
+Line Width
+Grosor de línea
+
+Loading font…
+Cargando fuente…
+
+Manufacturer
+Fabricante
+
+Maximum
+Máximo
+
+Minimum
+Mínimo
+
+Missing row ID.
+Falta el ID de la fila.
+
+Mono
+Monofónico
+
+My Fonts
+Mis fuentes
+
+New Canvas
+Lienzo nuevo
+
+New Database
+Nueva base de datos
+
+New Database…
+Nueva base de datos…
+
+New Recording
+Nueva grabación
+
+New Table…
+Nueva tabla…
+
+New drawing
+Nuevo dibujo
+
+New table
+Nueva tabla
+
+Next Change
+Cambio siguiente
+
+No differences.
+Sin diferencias.
+
+No matching fonts
+No hay fuentes que coincidan
+
+No removed fonts
+No hay fuentes quitadas
+
+No tables yet
+Aún no hay tablas
+
+No values have changed.
+No ha cambiado ningún valor.
+
+Open Database
+Abrir base de datos
+
+Open Database…
+Abrir base de datos…
+
+Open Drawing
+Abrir dibujo
+
+Open Font
+Abrir fuente
+
+Open WAV File
+Abrir archivo WAV
+
+Open a SQLite database to browse its tables and edit rows.
+Abre una base de datos SQLite para explorar sus tablas y editar filas.
+
+Open a SQLite database to inspect its schema.
+Abre una base de datos SQLite para ver su esquema.
+
+Open a SQLite database to inspect its tables, views and indexes.
+Abre una base de datos SQLite para ver sus tablas, vistas e índices.
+
+Open a SQLite database to run a read-only query.
+Abre una base de datos SQLite para ejecutar una consulta de solo lectura.
+
+Open a drawing from the File menu.
+Abre un dibujo desde el menú Archivo.
+
+Opened file
+Archivo abierto
+
+Opening database…
+Abriendo la base de datos…
+
+Opening drawing…
+Abriendo dibujo…
+
+Opening file panel…
+Abriendo el selector de archivos…
+
+Opening microphone…
+Abriendo el micrófono…
+
+Opening the file panel…
+Abriendo el selector de archivos…
+
+Opening “{}”…
+Abriendo «{}»…
+
+Outline
+Contorno
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint admite imágenes de hasta 4096 píxeles por lado y un total de 32 MiB de datos de píxeles entre todas las capas.
+
+Paint couldn’t find the file.
+Paint no ha encontrado el archivo.
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint no ha podido terminar de sustituir el archivo. Comprueba «{}» en la misma carpeta.
+
+Paint couldn’t restore this painting.
+Paint no ha podido restaurar la imagen.
+
+Paint couldn’t save the file here. Choose another folder.
+Paint no ha podido guardar el archivo aquí. Elige otra carpeta.
+
+Painting
+Imagen
+
+Pasting…
+Pegando…
+
+Path
+Ruta
+
+Pixels match
+Píxeles idénticos
+
+Play the selection or start at the cursor
+Reproducir la selección o empezar en el cursor
+
+Playback stopped because the output is unavailable.
+La reproducción se detuvo porque la salida de audio no está disponible.
+
+PostScript name
+Nombre PostScript
+
+Press Enter to apply the label or Escape to cancel.
+Pulsa Intro para aplicar la etiqueta o Esc para cancelar.
+
+Previous Change
+Cambio anterior
+
+Primary key {}
+Clave primaria {}
+
+Proportional
+Proporcional
+
+Query
+Consulta
+
+Query results
+Resultados de la consulta
+
+Read-only query
+Consulta de solo lectura
+
+Reading audio…
+Leyendo audio…
+
+Reading database…
+Leyendo la base de datos…
+
+Reading folder…
+Leyendo la carpeta…
+
+Reading “{}”…
+Leyendo «{}»…
+
+Ready to record
+Listo para grabar
+
+Real
+Número real
+
+Recalculate
+Recalcular
+
+Recording stopped at 256 MiB. Save this take before starting another.
+La grabación se detuvo al alcanzar los 256 MiB. Guarda esta toma antes de empezar otra.
+
+Recording stopped because the audio could not be written fast enough.
+La grabación se detuvo porque no se pudo escribir el audio con suficiente rapidez.
+
+Recording.wav
+Grabación.wav
+
+Rectangle
+Rectángulo
+
+Refresh the database to see the latest rows.
+Actualiza la base de datos para ver las últimas filas.
+
+Refresh the row before editing.
+Actualiza la fila antes de editarla.
+
+Remove Font
+Quitar fuente
+
+Remove Font…
+Quitar fuente…
+
+Remove Layer
+Eliminar capa
+
+Remove “{} {}” from your account?
+¿Quitar «{} {}» de tu cuenta?
+
+Removed
+Quitadas
+
+Removed fonts appear here.
+Aquí aparecerán las fuentes que quites.
+
+Rename Layer…
+Cambiar nombre de capa…
+
+Required
+Obligatorio
+
+Restore Font
+Restaurar fuente
+
+Restore Font…
+Restaurar fuente…
+
+Restore “{} {}” to your account?
+¿Restaurar «{} {}» en tu cuenta?
+
+Restoring recording…
+Restaurando la grabación…
+
+Return to the folder comparison.
+Volver a la comparación de carpetas.
+
+Right image
+Imagen derecha
+
+Right only
+Solo a la derecha
+
+Right size
+Tamaño der.
+
+Right…
+Derecha…
+
+Row {}
+Fila {}
+
+Rows {} to {}
+Filas {} a {}
+
+Run Query
+Ejecutar consulta
+
+Run a read-only SELECT or WITH statement.
+Ejecuta una sentencia SELECT o WITH de solo lectura.
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+Ejecuta una sola sentencia SELECT o WITH. Aquí verás los resultados en páginas de 64 filas.
+
+Running query…
+Ejecutando la consulta…
+
+SELECT …
+SELECT …
+
+SQL definitions
+Definiciones SQL
+
+SQL query
+Consulta SQL
+
+SQL view
+Vista SQL
+
+SQLite computes this value.
+SQLite calcula este valor.
+
+SQLite could not identify this row.
+SQLite no ha podido identificar esta fila.
+
+SQLite could not read the columns.
+SQLite no ha podido leer las columnas.
+
+Same
+Idéntico
+
+Sample text
+Texto de muestra
+
+Save Drawing
+Guardar dibujo
+
+Save Recording As
+Guardar grabación como
+
+Save Row
+Guardar fila
+
+Save the CSV file as UTF-8 text before opening it.
+Guarda el archivo CSV como texto UTF-8 antes de abrirlo.
+
+Saving changes…
+Guardando cambios…
+
+Saving drawing…
+Guardando dibujo…
+
+Schema
+Esquema
+
+See both images at the same scale and mark pixels that differ.
+Compara ambas imágenes a la misma escala y marca los píxeles distintos.
+
+Select a range with an empty cell below it for the result.
+Selecciona un rango con una celda vacía debajo para el resultado.
+
+Select fewer cells to copy.
+Selecciona menos celdas para copiar.
+
+Separate columns with commas. The table gets an integer id automatically.
+Separa las columnas con comas. La tabla tendrá automáticamente una columna de enteros llamada «id».
+
+Separate the columns with commas. Use one word for each column name.
+Separa las columnas con comas. Usa una sola palabra para el nombre de cada columna.
+
+Sheet
+Hoja
+
+Show Difference
+Mostrar diferencia
+
+Show Formulas
+Mostrar fórmulas
+
+Show Waveform
+Mostrar forma de onda
+
+Side by Side
+En paralelo
+
+Skipped link
+Enlace omitido
+
+Slate
+Gris pizarra
+
+Sound Recorder
+Grabadora de sonido
+
+Special file
+Archivo especial
+
+Specimen
+Muestra
+
+Sphinx of black quartz, judge my vow.
+El veloz murciélago hindú comía feliz cardillo y kiwi.
+
+Start recording from the default microphone
+Grabar con el micrófono predeterminado
+
+Start the query with SELECT or WITH.
+Empieza la consulta con SELECT o WITH.
+
+Stereo
+Estéreo
+
+Styles
+Estilos
+
+Sum
+Suma
+
+Swap Sides
+Intercambiar lados
+
+Table name
+Nombre de la tabla
+
+Table name:
+Nombre de la tabla:
+
+Table or view
+Tabla o vista
+
+Tables
+Tables
+
+Tables and views
+Tablas y vistas
+
+Tables can’t safely save here. Choose a different folder.
+Tables no puede guardar aquí de forma segura. Elige otra carpeta.
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables guarda las fórmulas en el archivo CSV. Otros programas pueden calcular sus resultados.
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables admite 65.536 filas y 1.024 columnas.
+
+Tables with triggers are read-only.
+Las tablas con disparadores son de solo lectura.
+
+That name is already in use. Choose a new file name.
+Ese nombre ya está en uso. Elige otro nombre de archivo.
+
+The WAV file contains no audio.
+El archivo WAV no contiene audio.
+
+The cell is outside the sheet.
+La celda está fuera de la hoja.
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+No se pudo copiar la selección al portapapeles. Las celdas conservan su contenido.
+
+The destination already has a file with that name. Font Book left both files in place.
+Ya hay un archivo con ese nombre en el destino. El Catálogo de fuentes ha dejado ambos archivos en su sitio.
+
+The destination changed. Choose the file again.
+El destino cambió. Vuelve a elegir el archivo.
+
+The destination no longer exists.
+El destino ya no existe.
+
+The drawing contains a shape that can’t be saved.
+El dibujo contiene una forma que no se puede guardar.
+
+The file changed during comparison.
+El archivo cambió durante la comparación.
+
+The file changed during the save. Check “{}” before saving again.
+El archivo cambió mientras se guardaba. Revisa «{}» antes de volver a guardar.
+
+The file changed during the save. Check “{}” before trying again.
+El archivo cambió mientras se guardaba. Revisa «{}» antes de volver a intentarlo.
+
+The file changed on disk. Choose another name to keep both versions.
+El archivo ha cambiado en el disco. Elige otro nombre para conservar ambas versiones.
+
+The file changed on disk. Use Save As to choose where to save your changes.
+El archivo cambió en el disco. Usa «Guardar como» para elegir dónde guardar los cambios.
+
+The file changed while Draw was reading it. Open it again.
+El archivo cambió mientras Draw lo leía. Vuelve a abrirlo.
+
+The file changed while Paint was reading it. Open it again.
+El archivo ha cambiado mientras Paint lo leía. Vuelve a abrirlo.
+
+The file changed while Tables was reading it. Open it again.
+El archivo cambió mientras Tables lo leía. Vuelve a abrirlo.
+
+The file no longer exists.
+El archivo ya no existe.
+
+The font file changed. Refresh the list and try again.
+El archivo de fuente ha cambiado. Actualiza la lista e inténtalo de nuevo.
+
+The item disappeared during comparison.
+El elemento desapareció durante la comparación.
+
+The microphone is off on a test desktop.
+El micrófono está desactivado en el escritorio de prueba.
+
+The microphone stopped sending audio.
+El micrófono dejó de enviar audio.
+
+The new table already includes an id column.
+La nueva tabla ya incluye una columna «id».
+
+The query returned no rows.
+La consulta no ha devuelto ninguna fila.
+
+The recording could not be restored.
+No se pudo restaurar la grabación.
+
+The recording ended before all the samples could be saved.
+La grabación terminó antes de que se guardaran todas las muestras.
+
+The recording is too large to restore.
+La grabación es demasiado grande para restaurarla.
+
+The row has changed. Refresh the table before editing it again.
+La fila ha cambiado. Actualiza la tabla antes de volver a editarla.
+
+The schema has changed. Refresh the database before editing.
+El esquema ha cambiado. Actualiza la base de datos antes de editarla.
+
+The table has changed since the window closed. Databases left it untouched.
+La tabla ha cambiado desde que se cerró la ventana. La aplicación no la ha modificado.
+
+The table no longer exists.
+La tabla ya no existe.
+
+The two images need more than 16 megapixels when aligned.
+Al alinear ambas imágenes se superan los 16 megapíxeles.
+
+These folders are too large. Compare a pair of subfolders instead.
+Las carpetas son demasiado grandes. Compara dos subcarpetas.
+
+This WAV file contains invalid samples.
+Este archivo WAV contiene muestras no válidas.
+
+This affects all {} faces in the collection.
+Esto afecta a los {} estilos de la colección.
+
+This change would affect other rows. SQLite rolled it back.
+Este cambio afectaría a otras filas. SQLite lo ha revertido.
+
+This database has too many tables or an unusually long table name.
+Esta base de datos tiene demasiadas tablas o una tabla con un nombre demasiado largo.
+
+This database is read-only.
+Esta base de datos es de solo lectura.
+
+This drawing exceeds the 1 MiB limit.
+El dibujo supera el límite de 1 MiB.
+
+This face has no matching character.
+Este estilo no contiene el carácter que buscas.
+
+This file changed while it was opening. Choose it again.
+El archivo cambió mientras se abría. Vuelve a elegirlo.
+
+This file doesn’t contain a readable TrueType or OpenType font.
+El archivo no contiene ninguna fuente TrueType u OpenType legible.
+
+This file is incomplete or uses a format Paint can’t read.
+El archivo está incompleto o tiene un formato que Paint no puede leer.
+
+This file is read-only. Use Save As to choose another file.
+Este archivo es de solo lectura. Usa «Guardar como» para elegir otro archivo.
+
+This file is read-only. Use Save As to save a copy.
+El archivo es de solo lectura. Usa «Guardar como» para guardar una copia.
+
+This file no longer exists.
+Este archivo ya no existe.
+
+This font can’t be read.
+No se puede leer esta fuente.
+
+This page has 768 objects. Delete one to add another.
+La página contiene 768 objetos. Elimina uno para añadir otro.
+
+This table has more than 256 columns.
+Esta tabla tiene más de 256 columnas.
+
+This table has no rows.
+Esta tabla no contiene filas.
+
+This table has too many definitions to show.
+Esta tabla tiene demasiadas definiciones para mostrarlas todas.
+
+This table hides its row ID.
+Esta tabla oculta el ID de fila.
+
+Try another name or collection.
+Prueba con otro nombre u otra colección.
+
+Type changed
+Tipo distinto
+
+Type to replace NULL
+Escribe para sustituir NULL
+
+Units per em
+Unidades por cuadratín
+
+Untitled.csv
+Sin título.csv
+
+Updating fonts…
+Actualizando fuentes…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+Usa INTEGER, REAL, TEXT, BLOB o NUMERIC.
+
+Use at most 255 columns in addition to id.
+Usa como máximo 255 columnas además de «id».
+
+Use at most 4 KiB per value and 8 KiB per row.
+Usa como máximo 4 KiB por valor y 8 KiB por fila.
+
+Use one read-only query without parameters.
+Usa una sola consulta de solo lectura sin parámetros.
+
+Use the .wav extension for a WAV file.
+Usa la extensión .wav para los archivos WAV.
+
+Use the default microphone or open a WAV file.
+Usa el micrófono predeterminado o abre un WAV.
+
+Value or formula
+Valor o fórmula
+
+Value type
+Tipo de valor
+
+Views are read-only.
+Las vistas son de solo lectura.
+
+Waiting for audio…
+Esperando audio…
+
+Waveform
+Forma de onda
+
+White marks changed pixels.
+El blanco indica los píxeles distintos.
+
+name TEXT, price REAL
+nombre TEXT, precio REAL
+
+{} differ · {} skipped
+Distintos · {}   Omitidos · {}
+
+{} faces found
+{} estilos encontrados
+
+{} families
+{} familias
+
+{} glyphs
+{} glifos
+
+{} of {} differ
+Diferencias · {} de {}
+
+{} pixels differ
+{} píxeles distintos
+
+{} selected. Trim keeps the selection.
+Selección de {}. “Recortar” conserva solo la selección.
+
+{} skipped
+{} sin procesar
+
+{} · Modified
+{} · Modificado
+
+{} · Sum {} · Count {}
+{} · Suma {} · Recuento {}
+
+{} · Unsaved
+{} · Sin guardar
+
+{}… · {} bytes
+{}… · {} bytes
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+«{}» es demasiado grande. Elige una imagen de menos de 64 MiB y 16 megapíxeles.
+
+Paint Background
+Fondo
+
+Couldn’t open these items
+No se pudieron abrir estos elementos
+
+Choose up to 32 items with absolute paths.
+Elige hasta 32 elementos con rutas absolutas.
+
+Closing…
+Cerrando…
+
+This file isn’t a readable SQLite database.
+No se puede leer este archivo como una base de datos SQLite.

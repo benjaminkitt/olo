@@ -344,6 +344,37 @@ fn review_waits_for_the_worker_to_choose_the_panes_for_this_width() {
 }
 
 #[test]
+fn tool_segments_fold_before_the_width_menu_leaves_its_caption() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Tools {
+        state tool = 0
+        state width = 0
+        view { Panel(density: .compact) {
+            Toolbar {
+                Choices(["Pinsel", "Pixel", "Linie", "Rechteck", "Radierer", "Füllen", "Pipette", "Auswahl"],
+                    tool, name: "Werkzeug", presentation: .segments, change: i => tool = i)
+                Text("Breite", align: .end)
+                Choices(["1 px", "49 px"], width, name: "Strichstärke", presentation: .menu, change: i => width = i)
+            }
+        } }
+    }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for width in [720, 976] {
+            let nodes = room(w, width, 560, scale);
+            let field = named(&nodes, "Strichstärke");
+            let tool = named(&nodes, if width == 720 { "Werkzeug" } else { "Pinsel" });
+            near(field.y, tool.y, "tool and stroke width");
+            let caption = named(&nodes, "Breite");
+            assert!(caption.y >= field.y && caption.y < field.y + field.height);
+        }
+    }
+    w.close();
+}
+
+#[test]
 fn wrapped_toolbars_give_choices_the_width_of_the_longest_option() {
     let _lint = Lint::new();
     let hub = open_source(
@@ -2281,6 +2312,13 @@ const COMPONENTS: &str = r#"app Components {
             ThemeTool("load", data: "current", name: "Load", change: s => label=s)
             ActivityBrowser("Overview", ["Overview", "CPU"], change: s => label=s)
             RemoteDisplay("1280x800", true, change: s => label=s)
+            VectorCanvas("select", change: s => label=s)
+            WaveEditor("linear", change: s => label=s)
+            SheetEditor("values", change: s => label=s)
+            ComparisonView("files", change: s => label=s)
+            DatabaseBrowser("browse", change: s => label=s)
+            FontBrowser("specimen", change: s => label=s)
+            PaintCanvas("brush/5", change: s => label=s)
             TerminalTool("devices")
             TerminalTool("quick-apply", data: to_text(label), name: "Apply")
             TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", change: s => label=s) {

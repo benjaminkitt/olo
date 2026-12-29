@@ -1,0 +1,8 @@
+{
+  "editor.name": "Запись",
+  "scale.name": "Масштаб формы волны",
+  "scale.options.0": "Полная шкала",
+  "scale.options.1": "По пикам",
+  "scale.options.2": "Тихие звуки",
+  "scale-label.content": "Форма волны"
+}

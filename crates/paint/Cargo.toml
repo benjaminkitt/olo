@@ -1,0 +1,17 @@
+[package]
+name = "olo-paint"
+description = "A layered bitmap editor for Olo kit views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+olo-kit.workspace = true
+png = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
+tempfile = "3"

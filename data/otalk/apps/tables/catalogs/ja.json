@@ -1,0 +1,8 @@
+{
+  "display.name": "表示",
+  "display.options.0": "値",
+  "display.options.1": "数式",
+  "hint.content.case.0": "セルを選択すると、結果が下に表示されます。",
+  "hint.content.case.1": "数式は =SUM(A1:A4) のように = で始めます。",
+  "sheet.name": "スプレッドシート"
+}

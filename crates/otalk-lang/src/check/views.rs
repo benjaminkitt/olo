@@ -63,6 +63,14 @@ impl Checker<'_> {
                 ("resolution", K::Text(size)) if el.control == Control::RemoteDisplay && !library::REMOTE_RESOLUTIONS.contains(&size.as_ref()) => {
                     self.say(v.at, "Choose 1280x800, 1600x900 or 1920x1080 for `RemoteDisplay`.");
                 }
+                ("mode", K::Text(mode))
+                    if matches!(
+                        el.control,
+                        Control::VectorCanvas | Control::WaveEditor | Control::SheetEditor | Control::ComparisonView | Control::DatabaseBrowser | Control::FontBrowser | Control::PaintCanvas
+                    ) && !library::workspace_mode(&el.name, mode) =>
+                {
+                    self.say(v.at, format!("Choose a mode for `{}`. {}", el.name, el.doc));
+                }
                 ("label", K::Text(label)) if el.control == Control::Labeled && label.trim().is_empty() => {
                     self.say(v.at, "Give `Labeled` a visible label.");
                 }

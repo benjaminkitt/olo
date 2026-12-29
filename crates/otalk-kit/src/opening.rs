@@ -76,6 +76,7 @@ impl Plan {
         use Control::*;
         match control {
             Workspace | Split | Editor | Table | DataTable | Playfield => self.wide = true,
+            kind if crate::controls::platform::document(kind.name()) => self.wide = true,
             Preview | CapturePreview => {
                 self.preview = true;
                 self.other += 1;

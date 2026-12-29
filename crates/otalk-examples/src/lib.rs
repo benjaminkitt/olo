@@ -37,13 +37,19 @@ pub fn embedded() -> Result<Vec<Package>> {
 }
 
 macro_rules! standalone {
-    ($($id:literal $(=> [$($extra:literal),+ $(,)?])?),+ $(,)?) => {
-        pub const DEMOS: &[&str] = &[$($id),+];
+    ($($id:literal $(=> [$($extra:literal),+ $(,)?])?),+ $(,)? ; workspaces: $($editor:literal),+ $(,)?) => {
+        pub const DEMOS: &[&str] = &[$($id),+, $($editor),+];
 
         /// Each demo runs in its own empty profile without grants.
         pub fn demo(id: &str) -> Result<Package> {
             let package = match id {
                 $($id => package!($id, "app.otalk", "checks.otalk", "spec.md" $(, $($extra),+)?),)+
+                $($editor => package!(
+                    $editor, "app.otalk", "checks.otalk", "spec.md",
+                    "catalogs/es.json", "catalogs/fr.json", "catalogs/hi.json", "catalogs/it.json",
+                    "catalogs/ja.json", "catalogs/ko.json", "catalogs/nl.json", "catalogs/pt-BR.json",
+                    "catalogs/ru.json", "catalogs/zh-Hans.json", "catalogs/zh-Hant.json",
+                ),)+
                 _ => anyhow::bail!("Choose a demo from {}.", DEMOS.join(", ")),
             };
             checked_demo(id, package)
@@ -63,7 +69,8 @@ standalone!(
         "about.otalk", "animals.otalk", "beach.otalk", "encounters.otalk", "finish.otalk",
         "lab.otalk", "lab-poses.otalk", "treats.otalk", "levels.otalk", "motion.otalk", "sound.otalk", "trail.otalk",
         "treasures.otalk", "assets/sir-samwise.png",
-    ],
+    ];
+    workspaces: "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint",
 );
 
 fn checked_demo(id: &str, package: Package) -> Result<Package> {

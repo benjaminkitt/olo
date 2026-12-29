@@ -6,6 +6,62 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-28
 
+### Paint with named layers
+
+*18:07*
+
+The lighthouse, headlands and evening sky sit on separate layers. Paint keeps layer order, visibility and opacity in the .olopaint file. Export PNG combines the visible layers.
+
+![Paint with named layers](2026-12-28/180704-paint-with-named-layers.png)
+
+### Preview a font before installing it
+
+*18:07*
+
+Font Book shows Sora from the opened file. Try a sample at another weight or choose Glyphs to see the characters in this face. Font Book can restore fonts it removed.
+
+![Preview a font before installing it](2026-12-28/180704-preview-a-font-before-installing-it.png)
+
+### Browse a SQLite library in Databases
+
+*18:07*
+
+Select a table to edit rows. Schema shows how SQLite defines the table. Query runs a read-only statement and shows the results in pages.
+
+![Browse a SQLite library in Databases](2026-12-28/180704-browse-a-sqlite-library-in-databases.png)
+
+### Compare files, folders and pictures
+
+*18:07*
+
+Compare marks additions and removals on the same line. Open two folders to find changed files or compare two pictures to see which pixels differ.
+
+![Compare files, folders and pictures](2026-12-28/180703-compare-files-folders-and-pictures.png)
+
+### Formulas in Tables
+
+*18:07*
+
+The quarter and variance columns recalculate when a monthly figure changes. Choose Formulas to check each reference. Tables preserves the formulas in the CSV file.
+
+![Formulas in Tables](2026-12-28/180703-formulas-in-tables.png)
+
+### Trim a selection in Sound Recorder
+
+*18:07*
+
+Drag across a waveform and press Play to hear the selected interval. Trim keeps those frames. Save As writes the edited audio to a WAV file.
+
+![Trim a selection in Sound Recorder](2026-12-28/180703-trim-a-selection-in-sound-recorder.png)
+
+### Connect shapes in Draw
+
+*18:07*
+
+An OTalk toolbar chooses the drawing tool and snaps objects to the grid. Drag the draft map and the arrows follow it. The .olodraw file keeps those connections.
+
+![Connect shapes in Draw](2026-12-28/180703-connect-shapes-in-draw.png)
+
 ### Activity fits its panes to the window
 
 *17:44*

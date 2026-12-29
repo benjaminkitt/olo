@@ -42305,3 +42305,1386 @@ De verbinding is tijdens het aanmelden mislukt.
 
 The remote computer took too long to sign you in.
 Het aanmelden bij de externe computer duurde te lang.
+
+0 rows
+0 rijen
+
+1 face found
+1 stijl gevonden
+
+1 family
+1 lettertypefamilie
+
+1 glyph
+1 glief
+
+1 pixel differs
+1 afwijkende pixel
+
+1920 × 1080 px
+1920 × 1080 px
+
+512 × 512 px
+512 × 512 px
+
+64 × 64 px
+64 × 64 px
+
+640 × 400 px
+640 × 400 px
+
+A or U+0041
+A of U+0041
+
+A quoted field has text after its closing quote.
+Na het afsluitende aanhalingsteken van een veld staat nog tekst.
+
+A quoted field is missing its closing quote.
+Het afsluitende aanhalingsteken van een veld ontbreekt.
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+Een werkblad kan 524.288 velden en 8 MiB aan CSV-tekst bevatten.
+
+Actual Pixels
+Ware grootte
+
+Add Layer
+Laag toevoegen
+
+Add Row…
+Rij toevoegen…
+
+Add a row to “{}”
+Rij toevoegen aan ‘{}’
+
+Aligning lines…
+Regels uitlijnen…
+
+All Fonts
+Alle lettertypen
+
+Another file has replaced this database. Open it again.
+Een ander bestand heeft deze database vervangen. Open de database opnieuw.
+
+Another program changed this file. Use Save As to keep both versions.
+Een ander programma heeft dit bestand gewijzigd. Gebruik ‘Opslaan als’ om beide versies te bewaren.
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+Apps kunnen deze kopie niet meer gebruiken. Je kunt het bestand herstellen via ‘Verwijderd’ in de Lettertypecatalogus.
+
+Arrow
+Pijl
+
+Ascender
+Stokhoogte
+
+Average
+Gemiddelde
+
+Axis
+As
+
+BLOB (hex)
+BLOB (hexadecimaal)
+
+BLOB · {} bytes
+BLOB · {} bytes
+
+Both files are empty.
+Beide bestanden zijn leeg.
+
+Both files have the same bytes.
+Beide bestanden zijn byte voor byte gelijk.
+
+Both folders are empty.
+Beide mappen zijn leeg.
+
+Bring to Front
+Naar de voorgrond
+
+Browse
+Gegevens
+
+Cells
+Cellen
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+Een cel kan maximaal 32 KiB tekst bevatten. Het nulteken is niet toegestaan.
+
+Change {} of {}
+Wijziging {} van {}
+
+Changed
+Gewijzigd
+
+Character width
+Tekenbreedte
+
+Characters
+Tekens
+
+Check the files in this folder. A copy remains under “{}”.
+Controleer de bestanden in deze map. Er staat nog een kopie met de naam ‘{}’.
+
+Check the value in “{}”.
+Controleer de waarde in ‘{}’.
+
+Checking font…
+Lettertype controleren…
+
+Checking {} items…
+{} onderdelen controleren…
+
+Checking “{}”…
+‘{}’ controleren…
+
+Choose Left
+Links kiezen
+
+Choose Left…
+Links kiezen…
+
+Choose Right
+Rechts kiezen
+
+Choose Right…
+Rechts kiezen…
+
+Choose a CSV file up to 8 MiB.
+Kies een CSV-bestand van maximaal 8 MiB.
+
+Choose a TrueType or OpenType font for this account.
+Kies een TrueType- of OpenType-lettertype voor dit account.
+
+Choose a WAV file with up to 256 MiB of audio.
+Kies een WAV-bestand met maximaal 256 MiB aan audio.
+
+Choose a database in the file panel.
+Kies een database in het bestandsvenster.
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+Kies een ander bestand voor de PNG. Dit bestand bevat de lagen van je afbeelding.
+
+Choose a different name for the SVG to keep your editable drawing.
+Geef het SVG-bestand een andere naam om de bewerkbare tekening te behouden.
+
+Choose a drawing saved by Draw (.olodraw).
+Kies een tekening die met Draw is opgeslagen (.olodraw).
+
+Choose a drawing tool
+Kies tekengereedschap
+
+Choose a file name.
+Kies een bestandsnaam.
+
+Choose a file smaller than 48 MiB.
+Kies een bestand dat kleiner is dan 48 MiB.
+
+Choose a folder for the new database.
+Kies een map voor de nieuwe database.
+
+Choose a folder. “{}” is not a folder or is a link.
+Kies een map. ‘{}’ is geen map of is een koppeling.
+
+Choose a font for your account. Font Book can only change files in its own folders.
+Kies een lettertype voor je account. De Lettertypecatalogus kan alleen bestanden in de eigen mappen wijzigen.
+
+Choose a font to preview without installing it.
+Kies een lettertype om het te bekijken zonder het te installeren.
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+Kies een mono- of stereo-WAV-bestand met PCM of 32-bits drijvende komma.
+
+Choose a name ending in “.{}”.
+Kies een naam die eindigt op ‘.{}’.
+
+Choose a name that no file uses yet.
+Kies een bestandsnaam die nog vrij is.
+
+Choose a regular SQLite file.
+Kies een gewoon SQLite-bestand.
+
+Choose a regular file or a folder.
+Kies een gewoon bestand of een map.
+
+Choose a regular font file up to 64 MiB.
+Kies een gewoon lettertypebestand van maximaal 64 MiB.
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+Kies een stilstaande PNG-afbeelding. Paint kan geen bewegende PNG’s bewerken.
+
+Choose a value type.
+Kies een gegevenstype.
+
+Choose a visible layer with opacity above zero to paint.
+Kies een zichtbare laag met een dekking van meer dan nul om te schilderen.
+
+Choose another name for the recording.
+Kies een andere naam voor de opname.
+
+Choose folders with at most 64 levels of subfolders.
+Kies mappen met maximaal 64 niveaus aan submappen.
+
+Choose one or two files or folders.
+Kies een of twee bestanden of mappen.
+
+Choose two files or two folders.
+Kies twee bestanden of twee mappen.
+
+Choosing a file…
+Bestand kiezen…
+
+Clear Layer
+Laag wissen
+
+Clear Selection
+Selectie wissen
+
+Clearing…
+Wissen…
+
+Click a character to copy it.
+Klik op een teken om het te kopiëren.
+
+Click a shape to label it or click the page to add text.
+Klik op een vorm voor een bijschrift of op de pagina voor losse tekst.
+
+Click an object to select it or drag to move it.
+Klik op een object om het te selecteren of versleep het om het te verplaatsen.
+
+Collection
+Verzameling
+
+Column
+Kolom
+
+Columns:
+Kolommen:
+
+Compare
+Vergelijken
+
+Compare Again
+Opnieuw vergelijken
+
+Compare as Files
+Als bestanden vergelijken
+
+Compare as Images
+Als afbeeldingen vergelijken
+
+Compare the selected pair of files.
+Vergelijk de twee geselecteerde bestanden.
+
+Compare two files
+Vergelijk 2 bestanden
+
+Compare two folders
+Vergelijk 2 mappen
+
+Compare two images
+Vergelijk 2 afbeeldingen
+
+Comparing bytes · {} MiB
+Bytes vergelijken · {} MiB
+
+Comparing files…
+Bestanden vergelijken…
+
+Comparing folders…
+Mappen vergelijken…
+
+Comparing images…
+Afbeeldingen vergelijken…
+
+Comparing line {}…
+Regel {} vergelijken…
+
+Comparing pixels · {}%
+Pixels vergelijken · {}%
+
+Comparing “{}” · {} MiB
+‘{}’ vergelijken · {} MiB
+
+Constraints
+Beperkingen
+
+Copied {}
+{} gekopieerd
+
+Copy Row
+Rij kopiëren
+
+Copy {}
+{} kopiëren
+
+Couldn’t compare these items
+Kan deze onderdelen niet vergelijken
+
+Couldn’t export “{}”.
+Kan ‘{}’ niet exporteren.
+
+Couldn’t make a preview of these images.
+Kan geen voorvertoning van deze afbeeldingen maken.
+
+Couldn’t open the file panel.
+Kan het bestandsvenster niet openen.
+
+Couldn’t open “{}”.
+Kan ‘{}’ niet openen.
+
+Couldn’t open “{}”. {}
+Kan ‘{}’ niet openen. {}
+
+Couldn’t read
+Onleesbaar
+
+Couldn’t read the left folder. {}
+Kan de linkermap niet lezen. {}
+
+Couldn’t read the right folder. {}
+Kan de rechtermap niet lezen. {}
+
+Couldn’t read “{}” as an image. {}
+Kan ‘{}’ niet als afbeelding lezen. {}
+
+Couldn’t read “{}”. {}
+Kan ‘{}’ niet lezen. {}
+
+Couldn’t save “{}”.
+Kan ‘{}’ niet opslaan.
+
+Count
+Aantal
+
+Create Table
+Tabel maken
+
+Create a table to start adding rows.
+Maak een tabel om rijen toe te voegen.
+
+Creating database…
+Database aanmaken…
+
+Cutting…
+Knippen…
+
+Definition
+Definitie
+
+Delete Row…
+Rij verwijderen…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+Rij {} uit ‘{}’ verwijderen?\n\n{}\n\nJe kunt dit niet ongedaan maken.
+
+Descender
+Staartlengte
+
+Deselect
+Deselecteren
+
+Designer
+Ontwerper
+
+Diamond
+Ruit
+
+Difference
+Verschil
+
+Differences Only
+Alleen verschillen
+
+Differences only
+Alleen verschillen
+
+Discard the SQL query?
+SQL-query verwerpen?
+
+Discard the unfinished edit and the SQL query?
+De onvoltooide bewerking en de SQL-query verwerpen?
+
+Discard the unfinished edit?
+De onvoltooide bewerking verwerpen?
+
+Drag a handle to resize. Double-click to edit a label.
+Versleep een greep om de grootte aan te passen. Dubbelklik om een bijschrift te bewerken.
+
+Drag an end to change where the line meets a shape.
+Versleep een uiteinde om het verbindingspunt op de vorm te verplaatsen.
+
+Drag from one shape to another to connect them.
+Sleep van de ene vorm naar de andere om ze te verbinden.
+
+Drag to draw a diamond. Press Escape to select it.
+Sleep om een ruit te tekenen. Druk op Esc om deze te selecteren.
+
+Drag to draw a rectangle. Hold Shift for a square.
+Sleep om een rechthoek te tekenen. Houd Shift ingedrukt voor een vierkant.
+
+Drag to draw an ellipse. Hold Shift for a circle.
+Sleep om een ellips te tekenen. Houd Shift ingedrukt voor een cirkel.
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+Sleep om audio te selecteren. Pas de selectie aan met Shift en de pijltoetsen.
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+Tekening
+
+Draw Line
+Lijn
+
+Draw can open drawings up to 1 MiB.
+Draw kan tekeningen tot 1 MiB openen.
+
+Draw can’t open this version of the document or read all its shapes.
+Draw ondersteunt deze documentversie niet of kan niet alle vormen lezen.
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw kan niet naar dit bestand schrijven. Kies een andere naam via ‘Opslaan als’.
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw kon het bestand hier niet veilig opslaan. Kies een andere map.
+
+Drawing tools
+Tekengereedschappen
+
+Duplicate Layer
+Laag dupliceren
+
+Edit Cell
+Cel bewerken
+
+Edit Label…
+Bijschrift bewerken…
+
+Edit Row…
+Rij bewerken…
+
+Edit a row in “{}”
+Rij in ‘{}’ bewerken
+
+Ellipse
+Ellips
+
+Enter a cell such as B4 or a range such as A1:C8.
+Voer een cel in zoals B4 of een bereik zoals A1:C8.
+
+Enter a decimal number.
+Voer een decimaal getal in.
+
+Enter a finite number.
+Voer een eindig getal in.
+
+Enter a label
+Voer een bijschrift in
+
+Enter a table name of up to 256 bytes.
+Voer een tabelnaam van maximaal 256 bytes in.
+
+Enter a whole number.
+Voer een geheel getal in.
+
+Enter one short SELECT statement.
+Voer één korte SELECT-instructie in.
+
+Enter two hexadecimal digits per byte.
+Voer voor elke byte twee hexadecimale cijfers in.
+
+Exchange the left and right sides.
+Wissel de linker- en rechterkant om.
+
+Export PNG
+Exporteren als PNG
+
+Export PNG…
+Exporteren als PNG…
+
+Export SVG
+SVG exporteren
+
+Export SVG…
+SVG exporteren…
+
+Exporting PNG…
+Exporteren als PNG…
+
+Exporting SVG…
+SVG wordt geëxporteerd…
+
+Face in collection
+Stijl in de verzameling
+
+Family
+Familie
+
+Files match · {}
+Bestanden gelijk · {}
+
+Fill
+Vulling
+
+Fill Down
+Omlaag vullen
+
+Fill Right
+Naar rechts vullen
+
+Filled
+Gevuld
+
+Filling…
+Vullen…
+
+Find a font
+Lettertype zoeken
+
+Find changed and missing files, including those in subfolders.
+Zoek ook in submappen naar gewijzigde en ontbrekende bestanden.
+
+Find character
+Teken zoeken
+
+Finding fonts…
+Lettertypen zoeken…
+
+First difference at byte {} (0x{})
+Eerste verschil bij byte {} (0x{})
+
+Fit
+Passend
+
+Fit to Window
+Aan venster aanpassen
+
+Fixed Width
+Vaste breedte
+
+Fixed width
+Vaste breedte
+
+Folders match
+Mappen gelijk
+
+Follow changes line by line, or see where the bytes first differ.
+Bekijk elke gewijzigde regel of zoek de eerste afwijkende byte.
+
+Font Book
+Lettertypecatalogus
+
+Font Book can remove and restore fonts in its own folders.
+De Lettertypecatalogus kan lettertypen in de eigen mappen verwijderen en herstellen.
+
+Font Book couldn’t change this font.
+De Lettertypecatalogus kon dit lettertype niet wijzigen.
+
+Font Book couldn’t locate your account’s data folder.
+De Lettertypecatalogus kon de gegevensmap van je account niet vinden.
+
+Font Book couldn’t open a file panel.
+De Lettertypecatalogus kon de bestandskiezer niet openen.
+
+Font Book couldn’t open the confirmation window.
+De Lettertypecatalogus kon het bevestigingsvenster niet openen.
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+De Lettertypecatalogus kopieert dit bestand naar de lettertypemap van je account. Het origineel blijft staan.
+
+Font Book will move this file back into your account’s fonts folder.
+De Lettertypecatalogus zet dit bestand terug in de lettertypemap van je account.
+
+Font Info
+Lettertype-info
+
+Font weight
+Letterdikte
+
+Fonts
+Lettertypen
+
+Formula bar
+Formulebalk
+
+Full name
+Volledige naam
+
+Generated
+Berekend
+
+Glyphs
+Gliefen
+
+Go to Cell…
+Ga naar cel…
+
+Go to cell
+Ga naar cel
+
+Hexadecimal bytes
+Hexadecimale bytes
+
+Hidden
+Verborgen
+
+Hold Shift for a horizontal or vertical line.
+Houd Shift ingedrukt voor een horizontale of verticale lijn.
+
+Images
+Afbeeldingen
+
+Insert Row
+Rij invoegen
+
+Insert a SUM formula for the selected range.
+Voeg een SUM-formule toe voor het geselecteerde bereik.
+
+Install Font
+Lettertype installeren
+
+Install Font…
+Lettertype installeren…
+
+Install “{} {}” for your account?
+‘{} {}’ installeren voor je account?
+
+Integer
+Geheel getal
+
+Keep only the selected audio
+Alleen de geselecteerde audio behouden
+
+Label
+Bijschrift
+
+Label:
+Bijschrift:
+
+Large values are read-only.
+Grote waarden zijn alleen-lezen.
+
+Layer
+Laag
+
+Layer name
+Laagnaam
+
+Layer name:
+Laagnaam:
+
+Layer {}
+Laag {}
+
+Layers
+Lagen
+
+Leave blank for the column default
+Laat dit leeg voor de standaardwaarde van de kolom
+
+Left image
+Linkerafbeelding
+
+Left only
+Alleen links
+
+Left size
+Grootte links
+
+Left…
+Links…
+
+License
+Licentie
+
+Line Width
+Lijndikte
+
+Loading font…
+Lettertype laden…
+
+Manufacturer
+Fabrikant
+
+Maximum
+Maximum
+
+Minimum
+Minimum
+
+Missing row ID.
+De rij-ID ontbreekt.
+
+Mono
+Monogeluid
+
+My Fonts
+Mijn lettertypen
+
+New Canvas
+Nieuw canvas
+
+New Database
+Nieuwe database
+
+New Database…
+Nieuwe database…
+
+New Recording
+Nieuwe opname
+
+New Table…
+Nieuwe tabel…
+
+New drawing
+Nieuwe tekening
+
+New table
+Nieuwe tabel
+
+Next Change
+Volgende wijziging
+
+No differences.
+Geen verschillen.
+
+No matching fonts
+Geen overeenkomende lettertypen
+
+No removed fonts
+Geen verwijderde lettertypen
+
+No tables yet
+Nog geen tabellen
+
+No values have changed.
+Er zijn geen waarden gewijzigd.
+
+Open Database
+Database openen
+
+Open Database…
+Database openen…
+
+Open Drawing
+Tekening openen
+
+Open Font
+Lettertype openen
+
+Open WAV File
+WAV-bestand openen
+
+Open a SQLite database to browse its tables and edit rows.
+Open een SQLite-database om tabellen te bekijken en rijen te bewerken.
+
+Open a SQLite database to inspect its schema.
+Open een SQLite-database om het schema te bekijken.
+
+Open a SQLite database to inspect its tables, views and indexes.
+Open een SQLite-database om de tabellen, weergaven en indexen te bekijken.
+
+Open a SQLite database to run a read-only query.
+Open een SQLite-database om een alleen-lezenquery uit te voeren.
+
+Open a drawing from the File menu.
+Open een tekening via het menu Bestand.
+
+Opened file
+Geopend bestand
+
+Opening database…
+Database openen…
+
+Opening drawing…
+Tekening wordt geopend…
+
+Opening file panel…
+Bestandskiezer openen…
+
+Opening microphone…
+Microfoon openen…
+
+Opening the file panel…
+Bestandsvenster openen…
+
+Opening “{}”…
+‘{}’ openen…
+
+Outline
+Omtrek
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.
+Paint kan afbeeldingen openen van maximaal 4.096 pixels per zijde, met in totaal maximaal 32 MiB aan pixelgegevens voor alle lagen.
+
+Paint couldn’t find the file.
+Paint kon het bestand niet vinden.
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint kon het vervangen van het bestand niet voltooien. Controleer ‘{}’ in dezelfde map.
+
+Paint couldn’t restore this painting.
+Paint kon deze afbeelding niet herstellen.
+
+Paint couldn’t save the file here. Choose another folder.
+Paint kon het bestand hier niet opslaan. Kies een andere map.
+
+Painting
+Afbeelding
+
+Pasting…
+Plakken…
+
+Path
+Pad
+
+Pixels match
+Pixels gelijk
+
+Play the selection or start at the cursor
+De selectie afspelen of bij de cursor beginnen
+
+Playback stopped because the output is unavailable.
+Het afspelen is gestopt omdat de geluidsuitgang niet beschikbaar is.
+
+PostScript name
+PostScript-naam
+
+Press Enter to apply the label or Escape to cancel.
+Druk op Enter om het bijschrift toe te passen of op Esc om te annuleren.
+
+Previous Change
+Vorige wijziging
+
+Primary key {}
+Primaire sleutel {}
+
+Proportional
+Proportioneel
+
+Query
+Query
+
+Query results
+Queryresultaten
+
+Read-only query
+Alleen-lezenquery
+
+Reading audio…
+Audio lezen…
+
+Reading database…
+Database lezen…
+
+Reading folder…
+Map lezen…
+
+Reading “{}”…
+‘{}’ lezen…
+
+Ready to record
+Klaar voor opname
+
+Real
+Kommagetal
+
+Recalculate
+Opnieuw berekenen
+
+Recording stopped at 256 MiB. Save this take before starting another.
+De opname is gestopt bij 256 MiB. Sla deze opname op voordat je een nieuwe begint.
+
+Recording stopped because the audio could not be written fast enough.
+De opname is gestopt omdat de audio niet snel genoeg kon worden weggeschreven.
+
+Recording.wav
+Opname.wav
+
+Rectangle
+Rechthoek
+
+Refresh the database to see the latest rows.
+Vernieuw de database om de nieuwste rijen te zien.
+
+Refresh the row before editing.
+Vernieuw de rij voordat je die bewerkt.
+
+Remove Font
+Lettertype verwijderen
+
+Remove Font…
+Lettertype verwijderen…
+
+Remove Layer
+Laag verwijderen
+
+Remove “{} {}” from your account?
+‘{} {}’ uit je account verwijderen?
+
+Removed
+Verwijderd
+
+Removed fonts appear here.
+Verwijderde lettertypen verschijnen hier.
+
+Rename Layer…
+Laag hernoemen…
+
+Required
+Vereist
+
+Restore Font
+Lettertype herstellen
+
+Restore Font…
+Lettertype herstellen…
+
+Restore “{} {}” to your account?
+‘{} {}’ voor je account herstellen?
+
+Restoring recording…
+Opname herstellen…
+
+Return to the folder comparison.
+Terug naar de mapvergelijking.
+
+Right image
+Rechterafbeelding
+
+Right only
+Alleen rechts
+
+Right size
+Grootte rechts
+
+Right…
+Rechts…
+
+Row {}
+Rij {}
+
+Rows {} to {}
+Rijen {} tot en met {}
+
+Run Query
+Query uitvoeren
+
+Run a read-only SELECT or WITH statement.
+Voer een SELECT- of WITH-instructie uit die alleen gegevens leest.
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+Voer één SELECT- of WITH-instructie uit. De resultaten verschijnen hier met 64 rijen per pagina.
+
+Running query…
+Query uitvoeren…
+
+SELECT …
+SELECT …
+
+SQL definitions
+SQL-definities
+
+SQL query
+SQL-query
+
+SQL view
+SQL-weergave
+
+SQLite computes this value.
+SQLite berekent deze waarde.
+
+SQLite could not identify this row.
+SQLite kon deze rij niet identificeren.
+
+SQLite could not read the columns.
+SQLite kon de kolommen niet lezen.
+
+Same
+Gelijk
+
+Sample text
+Voorbeeldtekst
+
+Save Drawing
+Tekening opslaan
+
+Save Recording As
+Opname opslaan als
+
+Save Row
+Rij opslaan
+
+Save the CSV file as UTF-8 text before opening it.
+Sla het CSV-bestand op als UTF-8-tekst voordat je het opent.
+
+Saving changes…
+Wijzigingen opslaan…
+
+Saving drawing…
+Tekening wordt opgeslagen…
+
+Schema
+Schema
+
+See both images at the same scale and mark pixels that differ.
+Bekijk beide afbeeldingen op dezelfde schaal en markeer afwijkende pixels.
+
+Select a range with an empty cell below it for the result.
+Selecteer een bereik met daaronder een lege cel voor het resultaat.
+
+Select fewer cells to copy.
+Selecteer minder cellen om te kopiëren.
+
+Separate columns with commas. The table gets an integer id automatically.
+Scheid kolommen met komma’s. De tabel krijgt automatisch een kolom ‘id’ voor gehele getallen.
+
+Separate the columns with commas. Use one word for each column name.
+Scheid kolommen met komma’s. Gebruik één woord per kolomnaam.
+
+Sheet
+Werkblad
+
+Show Difference
+Verschil tonen
+
+Show Formulas
+Formules tonen
+
+Show Waveform
+Golfvorm tonen
+
+Side by Side
+Naast elkaar
+
+Skipped link
+Link overgeslagen
+
+Slate
+Leigrijs
+
+Sound Recorder
+Geluidsrecorder
+
+Special file
+Speciaal bestand
+
+Specimen
+Letterproef
+
+Sphinx of black quartz, judge my vow.
+Pa’s wijze lynx bezag vroom het fikse aquaduct.
+
+Start recording from the default microphone
+Opnemen met de standaardmicrofoon
+
+Start the query with SELECT or WITH.
+Begin de query met SELECT of WITH.
+
+Stereo
+Stereogeluid
+
+Styles
+Stijlen
+
+Sum
+Som
+
+Swap Sides
+Kanten wisselen
+
+Table name
+Tabelnaam
+
+Table name:
+Tabelnaam:
+
+Table or view
+Tabel of weergave
+
+Tables
+Tables
+
+Tables and views
+Tabellen en weergaven
+
+Tables can’t safely save here. Choose a different folder.
+Tables kan hier niet veilig opslaan. Kies een andere map.
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables slaat formules op in het CSV-bestand. Andere programma’s kunnen die formules berekenen.
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables ondersteunt 65.536 rijen en 1.024 kolommen.
+
+Tables with triggers are read-only.
+Tabellen met triggers zijn alleen-lezen.
+
+That name is already in use. Choose a new file name.
+Deze naam is al in gebruik. Kies een andere bestandsnaam.
+
+The WAV file contains no audio.
+Het WAV-bestand bevat geen audio.
+
+The cell is outside the sheet.
+De cel valt buiten het werkblad.
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+De selectie kon niet naar het klembord worden gekopieerd. De inhoud van de cellen is behouden.
+
+The destination already has a file with that name. Font Book left both files in place.
+Er staat al een bestand met die naam in de doelmap. De Lettertypecatalogus heeft beide bestanden laten staan.
+
+The destination changed. Choose the file again.
+De bestemming is gewijzigd. Kies het bestand opnieuw.
+
+The destination no longer exists.
+De bestemming bestaat niet meer.
+
+The drawing contains a shape that can’t be saved.
+De tekening bevat een vorm die niet kan worden opgeslagen.
+
+The file changed during comparison.
+Het bestand is tijdens het vergelijken gewijzigd.
+
+The file changed during the save. Check “{}” before saving again.
+Het bestand is tijdens het opslaan gewijzigd. Controleer ‘{}’ voordat je opnieuw opslaat.
+
+The file changed during the save. Check “{}” before trying again.
+Het bestand is tijdens het opslaan gewijzigd. Controleer ‘{}’ en probeer het opnieuw.
+
+The file changed on disk. Choose another name to keep both versions.
+Het bestand op de schijf is gewijzigd. Kies een andere naam om beide versies te behouden.
+
+The file changed on disk. Use Save As to choose where to save your changes.
+Het bestand op de schijf is gewijzigd. Kies met ‘Opslaan als’ waar je de wijzigingen wilt opslaan.
+
+The file changed while Draw was reading it. Open it again.
+Het bestand is gewijzigd terwijl Draw het las. Open het opnieuw.
+
+The file changed while Paint was reading it. Open it again.
+Het bestand is gewijzigd terwijl Paint het las. Open het opnieuw.
+
+The file changed while Tables was reading it. Open it again.
+Het bestand is gewijzigd terwijl Tables het las. Open het opnieuw.
+
+The file no longer exists.
+Het bestand bestaat niet meer.
+
+The font file changed. Refresh the list and try again.
+Het lettertypebestand is gewijzigd. Vernieuw de lijst en probeer het opnieuw.
+
+The item disappeared during comparison.
+Het onderdeel is tijdens het vergelijken verdwenen.
+
+The microphone is off on a test desktop.
+Op een testbureaublad is de microfoon uitgeschakeld.
+
+The microphone stopped sending audio.
+De microfoon geeft geen geluid meer door.
+
+The new table already includes an id column.
+De nieuwe tabel heeft al een kolom ‘id’.
+
+The query returned no rows.
+De query heeft geen rijen opgeleverd.
+
+The recording could not be restored.
+De opname kon niet worden hersteld.
+
+The recording ended before all the samples could be saved.
+De opname eindigde voordat alle samples waren opgeslagen.
+
+The recording is too large to restore.
+De opname is te groot om te herstellen.
+
+The row has changed. Refresh the table before editing it again.
+De rij is gewijzigd. Vernieuw de tabel voordat je deze rij opnieuw bewerkt.
+
+The schema has changed. Refresh the database before editing.
+Het schema is gewijzigd. Vernieuw de database voordat je verdergaat met bewerken.
+
+The table has changed since the window closed. Databases left it untouched.
+De tabel is gewijzigd nadat het venster werd gesloten. De app heeft de tabel ongemoeid gelaten.
+
+The table no longer exists.
+De tabel bestaat niet meer.
+
+The two images need more than 16 megapixels when aligned.
+Na uitlijning zijn de twee afbeeldingen samen groter dan 16 megapixels.
+
+These folders are too large. Compare a pair of subfolders instead.
+Deze mappen zijn te groot. Vergelijk twee submappen.
+
+This WAV file contains invalid samples.
+Dit WAV-bestand bevat ongeldige samples.
+
+This affects all {} faces in the collection.
+Dit geldt voor alle {} stijlen in de verzameling.
+
+This change would affect other rows. SQLite rolled it back.
+Deze wijziging zou ook andere rijen aanpassen. SQLite heeft de wijziging teruggedraaid.
+
+This database has too many tables or an unusually long table name.
+Deze database heeft te veel tabellen of een ongewoon lange tabelnaam.
+
+This database is read-only.
+Deze database is alleen-lezen.
+
+This drawing exceeds the 1 MiB limit.
+Deze tekening is groter dan 1 MiB.
+
+This face has no matching character.
+Deze stijl bevat het gezochte teken niet.
+
+This file changed while it was opening. Choose it again.
+Het bestand is tijdens het openen gewijzigd. Kies het opnieuw.
+
+This file doesn’t contain a readable TrueType or OpenType font.
+Dit bestand bevat geen leesbaar TrueType- of OpenType-lettertype.
+
+This file is incomplete or uses a format Paint can’t read.
+Dit bestand is onvolledig of heeft een indeling die Paint niet kan lezen.
+
+This file is read-only. Use Save As to choose another file.
+Dit bestand is alleen-lezen. Kies met ‘Opslaan als’ een ander bestand.
+
+This file is read-only. Use Save As to save a copy.
+Dit bestand is alleen-lezen. Gebruik ‘Opslaan als’ om een kopie op te slaan.
+
+This file no longer exists.
+Dit bestand bestaat niet meer.
+
+This font can’t be read.
+Dit lettertype is niet leesbaar.
+
+This page has 768 objects. Delete one to add another.
+Deze pagina bevat 768 objecten. Verwijder er een om een ander toe te voegen.
+
+This table has more than 256 columns.
+Deze tabel heeft meer dan 256 kolommen.
+
+This table has no rows.
+Deze tabel bevat geen rijen.
+
+This table has too many definitions to show.
+Deze tabel heeft te veel definities om ze allemaal te tonen.
+
+This table hides its row ID.
+Deze tabel verbergt de rij-ID.
+
+Try another name or collection.
+Probeer een andere naam of verzameling.
+
+Type changed
+Ander type
+
+Type to replace NULL
+Typ om NULL te vervangen
+
+Units per em
+Eenheden per em
+
+Untitled.csv
+Naamloos.csv
+
+Updating fonts…
+Lettertypen bijwerken…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+Gebruik INTEGER, REAL, TEXT, BLOB of NUMERIC.
+
+Use at most 255 columns in addition to id.
+Gebruik naast ‘id’ maximaal 255 kolommen.
+
+Use at most 4 KiB per value and 8 KiB per row.
+Gebruik maximaal 4 KiB per waarde en 8 KiB per rij.
+
+Use one read-only query without parameters.
+Gebruik één query zonder parameters die alleen gegevens leest.
+
+Use the .wav extension for a WAV file.
+Gebruik de extensie .wav voor een WAV-bestand.
+
+Use the default microphone or open a WAV file.
+Gebruik de standaardmicrofoon of open een WAV-bestand.
+
+Value or formula
+Waarde of formule
+
+Value type
+Gegevenstype
+
+Views are read-only.
+Weergaven zijn alleen-lezen.
+
+Waiting for audio…
+Wachten op audio…
+
+Waveform
+Golfvorm
+
+White marks changed pixels.
+Afwijkende pixels zijn wit.
+
+name TEXT, price REAL
+naam TEXT, prijs REAL
+
+{} differ · {} skipped
+{} afwijkend · {} overgeslagen
+
+{} faces found
+{} stijlen gevonden
+
+{} families
+{} lettertypefamilies
+
+{} glyphs
+{} gliefen
+
+{} of {} differ
+{} van {} afwijkend
+
+{} pixels differ
+{} afwijkende pixels
+
+{} selected. Trim keeps the selection.
+{} geselecteerd. Met ‘Bijsnijden’ behoud je alleen de selectie.
+
+{} skipped
+{} overgeslagen
+
+{} · Modified
+{} · Gewijzigd
+
+{} · Sum {} · Count {}
+{} · Som {} · Aantal {}
+
+{} · Unsaved
+{} · Niet opgeslagen
+
+{}… · {} bytes
+{}… · {} bytes
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+‘{}’ is te groot. Kies een afbeelding van minder dan 64 MiB en 16 megapixels.
+
+Paint Background
+Achtergrond
+
+Couldn’t open these items
+Kan deze onderdelen niet openen
+
+Choose up to 32 items with absolute paths.
+Kies maximaal 32 onderdelen met absolute paden.
+
+Closing…
+Sluiten…
+
+This file isn’t a readable SQLite database.
+Dit bestand is niet als SQLite-database te lezen.

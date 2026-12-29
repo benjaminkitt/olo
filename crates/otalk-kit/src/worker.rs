@@ -30,8 +30,8 @@ use crate::{
     files::{Cancellation, Choices},
 };
 
-// A preview beside a terminal or a layer around Remote Desktop cannot
-// take the keyboard or claim Return while someone is signing in.
+// A preview or a toolbar around a native view cannot take the keyboard
+// or claim Return while someone is typing in the native view.
 fn keep_native_focus(nodes: &mut [otalk_runtime::Node], preview: bool) {
     for n in nodes {
         if preview && n.props.get("secret") == Some(&Value::Bool(true)) {
@@ -68,7 +68,7 @@ pub(crate) enum Task {
     Action { key: String, kind: String, name: &'static str, args: Vec<Value>, guard: gestures::Guard, owner: Option<Arc<()>> },
     Edit { key: String, kind: String, origin: Option<(u32, u32)>, secret: bool, deferred: bool, text: Option<String> },
     Event(&'static str, Vec<Value>),
-    Native { host: crate::Foundation, owner: Arc<()>, binding: std::sync::Weak<()>, event: String },
+    Native { host: crate::Foundation, owner: Arc<()>, binding: std::sync::Weak<()>, target: Option<(String, u32, u32)>, event: String },
     Offer(Offer),
     Files { paths: Vec<PathBuf>, dropped: bool },
     Visible { key: String, rows: Range<usize>, columns: Range<usize> },
@@ -368,8 +368,16 @@ impl Request {
                 vm.catalog.refresh(|language| Catalog::load(profile, app, &vm.revision, language));
             }
             vm.catalog.translate(&mut view, vm.vm.program());
-            if self.options.embedded || self.options.foundation == crate::Foundation::RemoteDisplay {
+            if self.options.embedded || self.options.foundation.native_keyboard() {
                 keep_native_focus(&mut view.nodes, self.options.embedded);
+            }
+            // Reject an unsafe layer before publishing the revision. Dropping
+            // the old child here could lose an unsaved document or recording.
+            if !self.options.private
+                && !self.options.preview
+                && let Some(kind) = self.options.foundation.workspace()
+            {
+                ensure!(crate::controls::platform::slot(&view, self.options.foundation).is_some(), "Keep one visible {kind} with a supported mode, alone or below a toolbar in a panel.");
             }
             gestures::prepare(&mut view.nodes, true);
             if opening {
@@ -476,7 +484,7 @@ impl Worker {
         ensure!(before == options.revision()?, "The active revision changed while the window was opening.");
         let assets = Assets::new(options, before.as_deref(), vm.program(), stop.stop.clone());
         let revision = before.unwrap_or_else(|| format!("{:016x}", fingerprint([vm.program().source.as_bytes()])));
-        let files = (!options.preview).then(|| {
+        let files = (!options.preview && options.foundation.workspace().is_none()).then(|| {
             let mut files = Choices::new(stop.clone()).for_app(options.app()).private(options.private);
             files.live_clock = options.clock.is_none();
             vm.set_files(Box::new(files.clone()));
@@ -631,12 +639,13 @@ impl Worker {
         match task {
             Task::Refresh => {}
             Task::Event(event, args) => self.vm.event(event, &args)?,
-            Task::Native { host, owner, binding, event } => {
+            Task::Native { host, owner, binding, target, event } => {
                 // A fast scan can finish before the picker has turned into
                 // a map. Resolve its listener in the last published view.
                 if Arc::ptr_eq(&owner, &self.identity)
                     && binding.upgrade().is_some()
                     && let Some(n) = crate::controls::platform::slot(&self.shown, host)
+                    && target.as_ref().is_none_or(|(key, start, end)| n.key == *key && n.start == *start && n.end == *end)
                     && let Some(callback) = n.callbacks.get("change")
                 {
                     self.vm.invoke(*callback, &[Value::String(event)])?;
@@ -818,14 +827,29 @@ impl Options {
     }
 
     fn read_draft(&self, id: u64) -> Result<Option<Snapshot>> {
+        use std::io::Read as _;
         let Some(path) = self.draft_path(id) else { return Ok(None) };
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        let saved: Snapshot = serde_json::from_slice(&bytes).context("Couldn’t read the previous draft")?;
+        let mut bytes = Vec::new();
+        if self.foundation.workspace().is_some() {
+            const LIMIT: u64 = 32 * 1024 * 1024;
+            file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() as u64 <= LIMIT, "The toolbar draft exceeds 32 MiB.");
+        } else {
+            let mut file = file;
+            file.read_to_end(&mut bytes)?;
+        }
+        let mut saved: Snapshot = serde_json::from_slice(&bytes).context("Couldn’t read the previous draft")?;
         ensure!(saved.version == 1 && saved.app == self.app_id && saved.window == id, "The saved draft belongs to another window or version.");
+        // A profile draft cannot restore a file destination or an audio
+        // handoff. Only the kit carries native documents across a restart.
+        if self.foundation.workspace().is_some() {
+            saved.native = Value::Null;
+        }
         Ok(Some(saved))
     }
 }

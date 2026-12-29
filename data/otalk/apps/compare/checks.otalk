@@ -1,0 +1,24 @@
+check compare.mode "Keep the comparison mode when the window changes size or reopens." {
+    expect screen.checked("Files")
+    click("Folders")
+    expect screen.text("comparison") == "folders"
+    resize(346, 220)
+    expect screen.checked("Folders")
+    click("Images")
+    resize(960, 616)
+    expect screen.checked("Images")
+    restart()
+    expect screen.text("comparison") == "images"
+    click("Files")
+    expect screen.text("comparison") == "files"
+}
+
+check compare.selection "Recover from a saved mode the window cannot display." {
+    given mode = "unknown"
+    expect screen.checked("Files")
+    expect screen.text("comparison") == "files"
+    click("Folders")
+    expect screen.checked("Folders")
+    expect screen.text("comparison") == "folders"
+    expect !screen.checked("Files")
+}

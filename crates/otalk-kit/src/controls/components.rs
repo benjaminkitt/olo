@@ -17,13 +17,22 @@ fn options(n: &Node) -> impl Iterator<Item = &str> {
     n.props.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
 }
 
+fn choice_labels(n: &Node) -> Vec<SharedString> {
+    options(n).map(|s| s.to_owned().into()).collect()
+}
+
+pub(super) fn menu_width(n: &Node) -> f32 {
+    let width = MenuField::new(n.key.clone(), choice_labels(n), n.usize("chosen")).natural_width();
+    available(n, width)
+}
+
 fn field_name(n: &Node, fallback: &'static str) -> SharedString {
     if n.label().is_empty() { fallback.into() } else { n.label().to_owned().into() }
 }
 
 pub(super) fn choices(n: &Node, flow: super::layout::Flow<'_>, cx: &mut Cx<Window>) -> Element {
     let room = available(n, flow.width);
-    let labels: Vec<SharedString> = options(n).map(|s| s.to_owned().into()).collect();
+    let labels = choice_labels(n);
     let chosen = n.usize("chosen");
     let enabled = !labels.is_empty() && n.callbacks.contains_key("change");
     let segments = match n.string("presentation") {

@@ -12,6 +12,7 @@ mod catalog;
 mod controls;
 mod drafts;
 mod editor;
+mod ending;
 mod files;
 mod inputs;
 mod opening;
@@ -195,6 +196,13 @@ pub enum Foundation {
     Rex,
     Capture,
     Calculator,
+    VectorCanvas,
+    WaveEditor,
+    SheetEditor,
+    ComparisonView,
+    DatabaseBrowser,
+    FontBrowser,
+    PaintCanvas,
 }
 
 pub fn prepare_folder_previews() {
@@ -356,8 +364,8 @@ impl Desktop {
         self
     }
 
-    /// Open the caller's selected files in the first new window. The
-    /// process receiving a forwarded launch gets the same selection.
+    /// Open the caller's selection in a new window. Native document apps
+    /// open a window per file, or per pair in Compare.
     pub fn open_files(mut self, paths: Vec<PathBuf>) -> Self {
         self.files = paths;
         self
@@ -507,6 +515,9 @@ impl Desktop {
         olo_kit::app_menu::set_app_name(options.title.clone());
         olo_kit::run(&id, |app| {
             let proxy = olo_kit::proxy();
+            if options.foundation.workspace().is_some() {
+                ending::serve(app, proxy.clone());
+            }
             let mut folders = (options.foundation == Foundation::Files).then(olo_tracker::HostedFolders::new);
             if folders.is_some() {
                 olo_kit::upgrade_waits_while(olo_tracker::HostedFolders::busy);
@@ -614,7 +625,9 @@ impl Desktop {
 }
 
 enum HubEvent {
+    Session(ending::Check),
     OpenFolder(String),
+    OpenDocuments(Vec<PathBuf>),
     New,
     Author(String),
     Closed(u64),
@@ -646,6 +659,7 @@ struct Broker {
 
 enum WindowTarget {
     Folder(String),
+    Documents(Vec<PathBuf>),
     Terminal(olo_rex::NewWorkspace),
 }
 
@@ -658,6 +672,7 @@ struct Hub {
     next: u64,
     turn: u64,
     decision: Option<Decision>,
+    session: Option<Box<olo_kit::save_all::Act<bool, (), ()>>>,
     launches: Vec<(Vec<PathBuf>, Option<WindowTarget>)>,
     _watches: Vec<olo_kit::watch::Watch>,
 }
@@ -675,7 +690,7 @@ impl Hub {
                 }
             }
         }
-        Self { options, proxy, windows: BTreeMap::new(), author: None, access: None, next: 1, turn: 0, decision: None, launches: Vec::new(), _watches: watches }
+        Self { options, proxy, windows: BTreeMap::new(), author: None, access: None, next: 1, turn: 0, decision: None, session: None, launches: Vec::new(), _watches: watches }
     }
 
     fn terminal_link(&mut self, raw: &str) {
@@ -706,7 +721,22 @@ impl Hub {
     }
 
     fn launch(&mut self, paths: Vec<PathBuf>) {
-        self.launch_window(paths, None)
+        if paths.is_empty() || self.options.foundation.workspace().is_none() {
+            return self.launch_window(paths, None);
+        }
+        if self.options.private || self.options.preview {
+            return;
+        }
+        if paths.len() > 32 || paths.iter().any(|path| !path.is_absolute()) {
+            olo_kit::widgets::open_app_alert("Couldn’t open these items", "warning", "Choose up to 32 items with absolute paths.", &["OK"], |_| {});
+            return;
+        }
+        // A launch never replaces the document in a running window.
+        // Keep paths off the worker queue, even during a live update.
+        let count = if self.options.foundation == Foundation::ComparisonView { 2 } else { 1 };
+        for files in paths.chunks(count) {
+            self.launch_window(Vec::new(), Some(WindowTarget::Documents(files.to_vec())));
+        }
     }
 
     fn launch_window(&mut self, paths: Vec<PathBuf>, target: Option<WindowTarget>) {
@@ -758,6 +788,7 @@ impl Hub {
                 pin.map_or_else(|| spec.min_size(346., 220.), |p| p.options())
             }
             Foundation::Activity | Foundation::Storage | Foundation::RemoteDisplay => spec.min_size(346., 220.),
+            host if host.workspace().is_some() => spec.min_size(346., 220.),
             _ => spec.min_size(320., 176.),
         };
         let to = self.proxy.clone();
@@ -765,12 +796,16 @@ impl Hub {
             let mut window = Window::new(id, options, to, state, cx);
             match target {
                 Some(WindowTarget::Folder(state)) => window.controls.platform.new_folder(state),
+                Some(WindowTarget::Documents(files)) => window.documents = files,
                 Some(WindowTarget::Terminal(request)) => window.controls.platform.workspace = Some(request),
                 None => {}
             }
             window
         });
         self.windows.insert(id, handle);
+        if self.session.is_some() {
+            self.answer_session(ending::Check::Opened(id));
+        }
         if let Some(choice) = &mut self.decision {
             choice.waiting.insert(id);
             self.windows[&id].messenger().send(Message::Prepare(self.turn));
@@ -874,11 +909,16 @@ impl Hub {
 
     fn event(&mut self, event: HubEvent) {
         match event {
+            HubEvent::Session(check) => self.answer_session(check),
             HubEvent::New => self.launch(Vec::new()),
             HubEvent::OpenFolder(state) if self.options.foundation == Foundation::Files => self.launch_window(Vec::new(), Some(WindowTarget::Folder(state))),
+            HubEvent::OpenDocuments(paths) if self.options.foundation.workspace().is_some() => self.launch(paths),
             HubEvent::Author(command) => self.author(&command, None),
             HubEvent::Closed(window) => {
                 self.windows.remove(&window);
+                if self.session.is_some() {
+                    self.answer_session(ending::Check::Closed(window));
+                }
                 if let Some(choice) = &mut self.decision {
                     choice.waiting.remove(&window);
                 }
