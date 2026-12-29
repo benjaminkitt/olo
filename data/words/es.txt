@@ -41528,6 +41528,12 @@ Revisa la skill de abajo. La configuración no concede acceso ni inicia agentes.
 Rex couldn’t add the skill under a new name.
 Rex no pudo añadir la skill con un nombre nuevo.
 
+Timed out waiting for Rex.
+Rex no respondió a tiempo.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex no está en ejecución. Abre Rex para explorar archivos en equipos remotos.
+
 Rex couldn’t find your home folder.
 Rex no encontró tu carpeta personal.
 

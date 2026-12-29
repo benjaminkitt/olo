@@ -41528,6 +41528,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex नए नाम से कौशल नहीं जोड़ सका।
 
+Timed out waiting for Rex.
+Rex ने समय पर जवाब नहीं दिया।
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex नहीं चल रहा है। रिमोट होस्ट की फ़ाइलें देखने के लिए Rex खोलें।
+
 Rex couldn’t find your home folder.
 Rex को आपका होम फ़ोल्डर नहीं मिला।
 

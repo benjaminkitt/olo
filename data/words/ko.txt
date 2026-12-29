@@ -41140,6 +41140,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex가 스킬을 새 이름으로 추가하지 못했습니다.
 
+Timed out waiting for Rex.
+Rex가 제시간에 응답하지 않았습니다.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex가 실행 중이 아닙니다. 원격 호스트의 파일을 탐색하려면 Rex를 여세요.
+
 Rex couldn’t find your home folder.
 Rex가 홈 폴더를 찾지 못했습니다.
 

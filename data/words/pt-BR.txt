@@ -41528,6 +41528,12 @@ Confira a habilidade abaixo. A configuração não concede acesso nem inicia age
 Rex couldn’t add the skill under a new name.
 O Rex não conseguiu adicionar a habilidade com um novo nome.
 
+Timed out waiting for Rex.
+O Rex não respondeu a tempo.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+O Rex não está em execução. Abra o Rex para navegar pelos arquivos dos hosts remotos.
+
 Rex couldn’t find your home folder.
 O Rex não encontrou sua pasta pessoal.
 

@@ -41528,6 +41528,12 @@ Vérifiez la compétence ci-dessous. La configuration n’accorde aucun accès e
 Rex couldn’t add the skill under a new name.
 Rex n’a pas pu ajouter la compétence sous un nouveau nom.
 
+Timed out waiting for Rex.
+Rex n’a pas répondu à temps.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex n’est pas en cours d’exécution. Ouvrez Rex pour parcourir les fichiers des hôtes distants.
+
 Rex couldn’t find your home folder.
 Rex n’a pas trouvé votre dossier personnel.
 

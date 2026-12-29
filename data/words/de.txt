@@ -41528,6 +41528,12 @@ Prüfen Sie den Skill unten. Die Einrichtung gewährt keinen Zugriff und startet
 Rex couldn’t add the skill under a new name.
 Rex konnte den Skill nicht unter einem neuen Namen hinzufügen.
 
+Timed out waiting for Rex.
+Rex hat nicht rechtzeitig geantwortet.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex läuft nicht. Öffnen Sie Rex, um Dateien auf entfernten Hosts zu durchsuchen.
+
 Rex couldn’t find your home folder.
 Rex konnte Ihren persönlichen Ordner nicht finden.
 

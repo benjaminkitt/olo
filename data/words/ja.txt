@@ -41140,6 +41140,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex は新しい名前でスキルを追加できませんでした。
 
+Timed out waiting for Rex.
+Rex からの応答がタイムアウトしました。
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex が起動していません。リモートホストのファイルを参照するには Rex を開いてください。
+
 Rex couldn’t find your home folder.
 Rex がホームフォルダーを見つけられませんでした。
 

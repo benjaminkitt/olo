@@ -41140,6 +41140,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex 無法以新名稱加入技能。
 
+Timed out waiting for Rex.
+等候 Rex 回應逾時。
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex 未執行。請開啟 Rex 以瀏覽遠端主機上的檔案。
+
 Rex couldn’t find your home folder.
 Rex 找不到您的個人資料夾。
 

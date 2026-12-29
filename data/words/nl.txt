@@ -41528,6 +41528,12 @@ Bekijk de skill hieronder. De configuratie verleent geen toegang en start geen a
 Rex couldn’t add the skill under a new name.
 Rex kon de skill niet onder een nieuwe naam toevoegen.
 
+Timed out waiting for Rex.
+Rex antwoordde niet op tijd.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex is niet actief. Open Rex om door bestanden op externe hosts te bladeren.
+
 Rex couldn’t find your home folder.
 Rex kon uw persoonlijke map niet vinden.
 

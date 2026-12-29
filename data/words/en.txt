@@ -13711,6 +13711,8 @@ Review Prompt
 Review settings from “{}”.
 Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
+Timed out waiting for Rex.
+Rex isn’t running. Open Rex to browse files on remote hosts.
 Rex couldn’t find your home folder.
 Rex found no Claude Code, Codex, Antigravity, OpenCode or Pi folder.
 Rex reloaded the selected preferences.

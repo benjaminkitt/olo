@@ -42304,6 +42304,12 @@ Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Rex не смог добавить навык под новым именем.
 
+Timed out waiting for Rex.
+Rex не ответил вовремя.
+
+Rex isn’t running. Open Rex to browse files on remote hosts.
+Rex не запущен. Откройте Rex для просмотра файлов на удалённых узлах.
+
 Rex couldn’t find your home folder.
 Rex не нашёл вашу домашнюю папку.
 
