@@ -48,8 +48,8 @@ type Result<T> = std::result::Result<T, Fail>;
 
 fn main() -> ExitCode {
     olo_crash::install();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(args) {
+    let args = std::env::args_os().skip(1).map(|arg| arg.into_string().map_err(|_| Fail::Says("op requires UTF-8 arguments".into()))).collect::<Result<_>>();
+    match args.and_then(run) {
         Ok(code) => code,
         Err(Fail::Closed) => ExitCode::from(141),
         Err(Fail::Says(message)) => {
@@ -1287,49 +1287,28 @@ fn op_run(a: &Args) -> Result<ExitCode> {
         let out = child.stdout.take().map(|r| Box::new(r) as Box<dyn Read + Send>);
         let err = child.stderr.take().map(|r| Box::new(r) as Box<dyn Read + Send>);
         for (from, to_err) in [(out, false), (err, true)] {
-            let Some(mut from) = from else { continue };
+            let Some(from) = from else { continue };
             let secrets = values.clone();
             // (A failed write ends the pump, and its end of the command's
             // pipe closes with it. The command then meets a closed output,
             // as it would writing there itself, instead of running on with
             // nobody reading.)
-            let pump = std::thread::spawn(move || -> std::io::Result<()> {
-                let mut masker = text::Masker::new(&secrets);
-                let mut buf = vec![0u8; 16 << 10];
-                let pass = |b: &[u8]| {
-                    if to_err {
-                        std::io::stderr().write_all(b)
-                    } else {
-                        let mut o = std::io::stdout().lock();
-                        o.write_all(b).and_then(|()| o.flush())
-                    }
-                };
-                loop {
-                    match from.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => pass(&masker.push(&buf[..n]))?,
-                    }
-                }
-                pass(&masker.finish())
-            });
-            pumps.push((to_err, pump));
+            let pump = std::thread::spawn(move || mask_output(from, &secrets, |b| if to_err { std::io::stderr().write_all(b).map_err(|e| unwritten(e, "/dev/stderr")) } else { put(b) }));
+            pumps.push(pump);
         }
     }
     let status = child.wait()?;
     let mut passed = Ok(());
-    for (to_err, pump) in pumps {
-        let result = pump.join().unwrap_or(Ok(()));
-        if !to_err {
-            passed = result;
-        }
+    for pump in pumps {
+        let result = pump.join().unwrap_or_else(|_| Err(Fail::Says("op run couldn’t finish masking the command’s output".into())));
+        passed = passed.and(result);
     }
     use std::os::unix::process::ExitStatusExt;
     // (A command that succeeded, or died of the SIGPIPE that closing its
     // pipe caused, ends as op's own write did: a full disk is an [ERROR]
     // and 1, a reader gone a quiet 141. A command that failed on its own
     // keeps its status, and a full disk is still said.)
-    if let Err(e) = passed {
-        let failed = unwritten(e, "/dev/stdout");
+    if let Err(failed) = passed {
         if status.success() || status.signal() == Some(libc::SIGPIPE) {
             return Err(failed);
         }
@@ -1342,6 +1321,20 @@ fn op_run(a: &Args) -> Result<ExitCode> {
         (None, Some(sig)) => ExitCode::from((128 + sig) as u8),
         _ => ExitCode::from(1),
     })
+}
+
+fn mask_output(mut from: impl Read, secrets: &[String], mut pass: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    let mut masker = text::Masker::new(secrets);
+    let mut buf = vec![0u8; 16 << 10];
+    loop {
+        match from.read(&mut buf) {
+            // Only EOF proves the held bytes can't be the start of a secret.
+            Ok(0) => return pass(&masker.finish()),
+            Ok(n) => pass(&masker.push(&buf[..n]))?,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Fail::Says(format!("op run couldn’t read the command’s output: {e}"))),
+        }
+    }
 }
 
 const HELP: &str = "\
@@ -1400,6 +1393,27 @@ mod test_dir;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_masked_stream_survives_interruption_and_reports_lost_output() {
+        struct InterruptedOnce(bool);
+        impl Read for InterruptedOnce {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                if std::mem::take(&mut self.0) { Err(std::io::ErrorKind::Interrupted.into()) } else { Ok(0) }
+            }
+        }
+
+        // The interruption splits a secret. The failed read leaves the next one incomplete.
+        let dir = crate::test_dir::new("op-read-");
+        let input = b"value: cod".as_slice().chain(InterruptedOnce(true)).chain(b"eword\ncod".as_slice()).chain(std::fs::File::open(dir.path()).unwrap());
+        let mut out = Vec::new();
+        let result = mask_output(input, &["codeword".into()], |bytes| {
+            out.extend_from_slice(bytes);
+            Ok(())
+        });
+        assert_eq!(out, format!("value: {}\n", text::CONCEALED).as_bytes());
+        assert!(matches!(result, Err(Fail::Says(_))));
+    }
 
     fn args(line: &[&str]) -> Args {
         Args::parse(line.iter().map(|x| x.to_string()).collect()).ok().expect("valid arguments")
