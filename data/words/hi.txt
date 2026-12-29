@@ -20556,6 +20556,9 @@ Token Manager आपके क्लाइंट की सेटिंग क�
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 अनुरोध चलते समय Token Manager हस्तांतरित नहीं हो सका और चलता रहा. अनुरोध पूरे होने पर अपडेट दबाएँ.
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager {} को सहेज नहीं सका ({})। यह 30 सेकंड में फिर कोशिश करेगा।
+
 Token Manager couldn’t be opened: {}
 Token Manager नहीं खुल सका: {}
 

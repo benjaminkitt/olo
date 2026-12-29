@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Token Manager keeps the failure count in view
+
+*01:52*
+
+At 346 points wide both counts fit. The full totals are available in the tip and the control tree.
+
+![Token Manager keeps the failure count in view](2026-12-29/015220-token-manager-keeps-the-failure-count-in-view.png)
+
+### Token Manager before fitting the German summary
+
+*01:52*
+
+The last word ran into the scroll bar beside Team Plus.
+
+![Token Manager before fitting the German summary](2026-12-29/015220-token-manager-before-fitting-the-german-summary.png)
+
+### Token Manager keeps the selected name below its heading
+
+*01:52*
+
+At 230 points tall the name and address of Home Pro stay in view after sign-in.
+
+![Token Manager keeps the selected name below its heading](2026-12-29/015220-token-manager-keeps-the-selected-name-below-its-.png)
+
+### Token Manager before revealing the signed-in name
+
+*01:52*
+
+The account scrolled behind the heading in a horizontal third. Only its usage remained in view.
+
+![Token Manager before revealing the signed-in name](2026-12-29/015220-token-manager-before-revealing-the-signed-in-nam.png)
+
 ### Remote control asks each time
 
 *01:21*

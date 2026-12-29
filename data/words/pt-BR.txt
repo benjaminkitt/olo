@@ -20556,6 +20556,9 @@ O Token Manager não consegue ler o registro dos ajustes dos seus clientes
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 O Token Manager não pôde transferir o serviço com solicitações em andamento e continuou em execução. Clique em Atualizar quando terminarem.
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+O Token Manager não conseguiu salvar {} ({}). Ele tentará de novo em 30 segundos.
+
 Token Manager couldn’t be opened: {}
 Não foi possível abrir o Token Manager: {}
 

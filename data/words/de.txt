@@ -20556,6 +20556,9 @@ Token Manager kann seine Aufzeichnung der Client-Einstellungen nicht lesen
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 Token Manager konnte bei laufenden Anfragen nicht übergeben werden und läuft weiter. Klicke auf Aktualisieren, sobald diese abgeschlossen sind.
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager konnte {} nicht speichern ({}). Der nächste Versuch erfolgt in 30 Sekunden.
+
 Token Manager couldn’t be opened: {}
 Token Manager konnte nicht geöffnet werden: {}
 

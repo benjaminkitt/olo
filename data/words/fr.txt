@@ -20556,6 +20556,9 @@ Token Manager ne peut pas lire son relevé des réglages de vos clients
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 Token Manager n’a pas pu passer la main pendant des requêtes en cours et est resté actif. Cliquez sur Mettre à jour une fois qu’elles seront terminées.
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager n’a pas pu enregistrer {} ({}). Il réessaiera dans 30 secondes.
+
 Token Manager couldn’t be opened: {}
 Impossible d’ouvrir Token Manager : {}
 

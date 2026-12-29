@@ -20449,6 +20449,9 @@ Token Manager 无法读取它记录的客户端设置
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 有请求正在处理，Token Manager 未能交接并保持运行。请在请求完成后点击更新。
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager 无法保存 {}（{}）。将在 30 秒后重试。
+
 Token Manager couldn’t be opened: {}
 无法打开 Token Manager：{}
 

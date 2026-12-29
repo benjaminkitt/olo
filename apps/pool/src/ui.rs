@@ -76,12 +76,12 @@ struct Line {
     bottom: f32,
 }
 
-/// A row's facts (its email, plan, resets).
-const FACT_LINE: Line = Line { h: DETAIL_ROW, top: 2.0, bottom: 1.0 };
+/// The facts and Today each leave one point toward the meters. All four
+/// lines then have the same pitch, including at fractional scales.
+const FACT_LINE: Line = Line { h: DETAIL_ROW + 1.0, top: 2.0, bottom: 2.0 };
 /// A quota's (its bar 10 points of 18, its words 16).
 const QUOTA_LINE: Line = Line { h: QUOTA_ROW, top: 3.0, bottom: 2.0 };
-/// Today's (2 points over its words' 16).
-const TODAY_LINE: Line = Line { h: 2.0 + DETAIL_ROW, top: 4.0, bottom: 1.0 };
+const TODAY_LINE: Line = Line { h: DETAIL_ROW + 1.0, top: 3.0, bottom: 1.0 };
 
 /// Where the list's pinned band can end on an item without cutting a
 /// line: the stretches from its top (points down it) no glyph reaches,
@@ -2089,7 +2089,7 @@ impl Hub {
                                     // each try that fails again leaves the
                                     // list where the person has it.)
                                     let why = e.trim_end_matches('.');
-                                    self.set_note(Some((format!("{} isn’t saved yet ({why}): tried again every 30 seconds.", k.name), true).into()));
+                                    self.set_note(Some((olo_kit::tr!("Token Manager couldn’t save {} ({}). It will try again in 30 seconds.", k.name, why), true).into()));
                                     if self.joined.as_ref().is_none_or(|(id, _)| *id != k.id) {
                                         let n = self.joined.as_ref().map_or(1, |(_, n)| n + 1);
                                         self.joined = Some((k.id.clone(), n));
@@ -2734,6 +2734,15 @@ fn note_shown(note: &Note, room: f32, text_system: &olo_kit::WindowTextSystem) -
         let cut = if words { style::fit_words_with } else { style::fit_with };
         cut(text_system, t.to_owned().into(), style::SMALL_SIZE, &font, px(w)).to_string()
     })
+    .or_else(|| {
+        // A dotted account name can look like one indivisible amount.
+        // Keep its ends together with their accents when only the name fits.
+        let name = note.text.get(note.name_at..note.name_at + note.name_len).filter(|n| !n.is_empty())?;
+        let head = &note.text[..note.name_at];
+        let short = style::fit_middle_with(text_system, name.to_owned().into(), style::SMALL_SIZE, &font, px(room - width(head)));
+        let shown = format!("{head}{short}");
+        (short.as_ref() != "…" && width(&shown) <= room).then_some(shown)
+    })
 }
 
 /// Where the footer's note goes: beside the buttons, on their labels'
@@ -3025,6 +3034,10 @@ fn reveal_offset(row: (f32, f32), at: f32, view: f32, max: f32, band: f32, items
     const UNDER: f32 = 8.0;
     let (top, bottom) = row;
     let max = max.max(0.0);
+    // When the row cannot fit under the pinned heading, keep its name in view.
+    if bottom - top > view - band {
+        return Some((top - band).clamp(0.0, max));
+    }
     let shows = |o: f32| (-0.25..=max + 0.25).contains(&o) && top >= o + band - 0.5 && bottom - (ROW_PAD - 4.0) <= o + view + 0.5;
     if top >= at + band - 0.5 && bottom + UNDER <= at + view + 0.5 {
         return None;
@@ -4111,8 +4124,9 @@ impl PoolWindow {
             let y = -handle.offset().y;
             let mut found = None;
             for &(prov, idx) in groups {
+                // At the exact boundary the next heading already fills the band.
                 if let Some(b) = handle.bounds_for_item(idx)
-                    && y > b.top()
+                    && y >= b.top()
                 {
                     found = Some((prov, idx));
                 }
@@ -4410,7 +4424,7 @@ impl PoolWindow {
             // (As wide as it is where there's room; else cut short with
             // "…", its whole in a tip, 12 points clear of what's beside it:
             // Opus's and Neon's reviews, 2026-11-28.)
-            .child(div().w(px(name_w)).flex_shrink().min_w_0().child(StringView::new(account.name.clone()).bold(true).cut(true).height(DETAIL_ROW)));
+            .child(div().w(px(name_w)).flex_shrink().min_w_0().child(StringView::new(account.name.clone()).bold(true).name(true).height(DETAIL_ROW)));
         // (Its state after the name as Machines' rows have theirs: 5 points
         // each side of the dot, the name's own slot a point wider than its
         // ink taken off the first; the dot sat further from the name than
@@ -4474,6 +4488,7 @@ impl PoolWindow {
             facts.push(olo_kit::words::count(credits.into(), "1 banked reset", "{n} banked resets"));
         }
 
+        let body_room = (page_width(cx.viewport_size()) - 2.0 * 2.0 - widgets::SCROLL_BAR - 2.0 * 10.0).min(MEASURE) - 19.0;
         let mut body = div().w_full().pl(px(19.0)).flex().flex_col().gap(px(BODY_GAP));
         if !facts.is_empty() {
             // (The room it has: the list's, less its frame and bar, the
@@ -4481,8 +4496,8 @@ impl PoolWindow {
             // (Signed out: ending before Sign In… over it, never under it,
             // 2 points from its frame: Neon's review, 2026-11-28.)
             let beside_button = if signs_in { wide + m::SPACING } else { 0.0 };
-            let room = page_width(cx.viewport_size()) - 2.0 * 2.0 - widgets::SCROLL_BAR - 2.0 * 10.0 - 19.0 - beside_button;
-            body = body.child(div().w_full().pr(px(beside_button)).child(facts_line(format!("pool-facts-{}", account.id), facts, room, sec)));
+            let room = body_room - beside_button;
+            body = body.child(div().w_full().pr(px(beside_button)).pb(px(FACT_LINE.h - DETAIL_ROW)).child(facts_line(format!("pool-facts-{}", account.id), facts, room, sec)));
             line(Some(FACT_LINE));
         }
         if let Some(keeper) = &kept_on {
@@ -4534,18 +4549,21 @@ impl PoolWindow {
             let u = &rollup.total_today;
             let failed_n = rollup.recent.iter().filter(|r| r.request.outcome == Outcome::Failed).count();
             let requests = olo_kit::words::count(u.requests, "1 request", "{n} requests");
-            let mut today_base = olo_kit::tr!("Today: {}", requests);
+            let mut today = vec![olo_kit::tr!("Today: {}", requests)];
             if u.requests > 0 {
-                today_base.push_str(" · ");
-                today_base.push_str(&olo_kit::tr!("{} in · {} out", tokens(u.input_tokens), tokens(u.output_tokens)));
+                today.push(olo_kit::tr!("{} in · {} out", tokens(u.input_tokens), tokens(u.output_tokens)));
             }
-            if failed_n > 0 {
-                today_base.push_str(" · ");
-            }
-            let mut today_row = div().w_full().pt(px(2.0)).flex().flex_row().items_center().child(StringView::new(today_base).size(style::SMALL_SIZE).color(sec).height(DETAIL_ROW));
-            if failed_n > 0 {
-                let failed = olo_kit::words::count(failed_n as u64, "1 failed", "{n} failed");
-                today_row = today_row.child(StringView::new(failed).size(style::SMALL_SIZE).color(style::c(p.failure)).height(DETAIL_ROW));
+            // Keep the failure count beside the requests. The token totals can move
+            // to the same tip as the other account details when the list narrows.
+            let failed = (failed_n > 0).then(|| olo_kit::words::count(failed_n as u64, "1 failed", "{n} failed"));
+            let room = (body_room - failed.as_ref().map_or(0.0, |f| small_width(" · ") + small_width(f))).max(0.0);
+            let width = room.min(small_width(&facts_shown(&today, room, small_width)) + 1.0);
+            let summary = facts_line(format!("pool-today-{}", account.id), today, width, sec);
+            let mut today_row = div().w_full().pt(px(TODAY_LINE.h - DETAIL_ROW)).flex().flex_row().items_center().child(div().w(px(width)).min_w_0().child(summary));
+            if let Some(failed) = failed {
+                today_row = today_row
+                    .child(StringView::new(" · ").size(style::SMALL_SIZE).color(sec).height(DETAIL_ROW))
+                    .child(StringView::new(failed).size(style::SMALL_SIZE).color(style::c(p.failure)).height(DETAIL_ROW));
             }
             body = body.child(today_row);
             line(Some(TODAY_LINE));
@@ -5011,7 +5029,7 @@ impl PoolWindow {
                 .child(div().flex_1().min_w_0().child(StringView::new(o.model.clone()).size(style::SMALL_SIZE).color(fg).cut(true).height(DETAIL_ROW)));
             line = line.child(col_gap()).child(if wide_account_flex { model_cell.w(px(176.0)).flex_shrink_0() } else { model_cell.flex_1().min_w_0() });
             if show_account_col {
-                let acct_txt = StringView::new(o.account.clone()).size(style::SMALL_SIZE).color(fg).cut(true).height(DETAIL_ROW);
+                let acct_txt = StringView::new(o.account.clone()).size(style::SMALL_SIZE).color(fg).name(true).height(DETAIL_ROW);
                 line = line.child(col_gap()).child(if wide_account_flex {
                     div().w(px(wide_account_w)).flex_shrink_0().overflow_hidden().child(acct_txt)
                 } else {
@@ -5105,7 +5123,7 @@ impl PoolWindow {
                 .child(div().flex_1().min_w_0().child(StringView::new(r.request.model.clone()).size(style::SMALL_SIZE).color(fg).cut(true).height(DETAIL_ROW)));
             line = line.child(col_gap()).child(if wide_account_flex { model_cell.w(px(176.0)).flex_shrink_0() } else { model_cell.flex_1().min_w_0() });
             if show_account_col {
-                let acct_txt = StringView::new(r.account.clone()).size(style::SMALL_SIZE).color(fg).cut(true).height(DETAIL_ROW);
+                let acct_txt = StringView::new(r.account.clone()).size(style::SMALL_SIZE).color(fg).name(true).height(DETAIL_ROW);
                 line = line.child(col_gap()).child(if wide_account_flex {
                     div().w(px(wide_account_w)).flex_shrink_0().overflow_hidden().child(acct_txt)
                 } else {
@@ -7049,16 +7067,16 @@ mod tests {
     /// padding alone.
     #[test]
     fn a_rows_lines_are_known_to_the_band() {
-        // Facts, two quotas, Today: 11 + 24, then 16, 18, 18, 18 with 3
+        // Facts, two quotas, Today: 11 + 24, then 17, 18, 18, 17 with 3
         // between (a row of 125).
         let row = [Some(FACT_LINE), Some(QUOTA_LINE), Some(QUOTA_LINE), Some(TODAY_LINE)];
         let c = row_cuts((5.0, 4.0), &row);
-        assert_eq!(c.from_top, [(0.0, 16.0), (31.0, 37.0), (50.0, 57.0), (70.0, 78.0), (91.0, 100.0)]);
+        assert_eq!(c.from_top, [(0.0, 16.0), (31.0, 37.0), (50.0, 58.0), (71.0, 79.0), (92.0, 100.0)]);
         assert_eq!(c.end, 12.0);
         // A signed-out row: its button fills its title's line; a wrapped
         // reason after its facts, nothing past that but its end's padding.
         let c = row_cuts((0.0, 0.0), &[Some(FACT_LINE), None, Some(QUOTA_LINE)]);
-        assert_eq!((c.from_top, c.end), (vec![(0.0, 11.0), (35.0, 37.0), (50.0, 54.0)], ROW_PAD));
+        assert_eq!((c.from_top, c.end), (vec![(0.0, 11.0), (35.0, 37.0), (50.0, 55.0)], ROW_PAD));
     }
 
     /// The joined row brought into view with the band's edge between two

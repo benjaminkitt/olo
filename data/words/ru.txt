@@ -20770,6 +20770,9 @@ Token Manager не может прочитать свою запись наст�
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 Token Manager не смог передать управление во время активных запросов и продолжил работу. Нажмите «Обновить» после их завершения.
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Приложению Token Manager не удалось сохранить {} ({}). Через 30 секунд оно повторит попытку.
+
 Token Manager couldn’t be opened: {}
 Не удалось открыть Token Manager: {}
 

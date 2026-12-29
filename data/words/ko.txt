@@ -20449,6 +20449,9 @@ Token Manager가 클라이언트 설정 기록을 읽을 수 없습니다
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 진행 중인 요청이 있어 Token Manager를 인계하지 못하고 계속 실행했습니다. 요청이 끝나면 업데이트를 누르세요.
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager에서 {} 계정을 저장할 수 없습니다({}). 30초 후에 다시 시도합니다.
+
 Token Manager couldn’t be opened: {}
 Token Manager를 열 수 없습니다: {}
 

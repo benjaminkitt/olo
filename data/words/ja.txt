@@ -20449,6 +20449,9 @@ Token Manager はクライアント設定の記録を読み取れません
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 進行中のリクエストがあったため Token Manager を引き継げず、そのまま稼働を続けました。完了後にアップデートを押してください。
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager は {} を保存できませんでした（{}）。30 秒後にもう一度試します。
+
 Token Manager couldn’t be opened: {}
 Token Manager を開けませんでした: {}
 

@@ -20556,6 +20556,9 @@ Token Manager kan zijn overzicht van de instellingen van je clients niet lezen
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 Token Manager kon niet overdragen tijdens lopende verzoeken en bleef draaien. Klik op Bijwerken zodra deze klaar zijn.
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager kon {} niet opslaan ({}). Over 30 seconden probeert het programma het opnieuw.
+
 Token Manager couldn’t be opened: {}
 Token Manager kon niet worden geopend: {}
 

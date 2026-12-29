@@ -6814,6 +6814,7 @@ Token Manager answered something else.
 Token Manager asks {} to wait until one resets.
 Token Manager can’t read its record of your clients’ settings
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
 Token Manager couldn’t be opened: {}
 Token Manager couldn’t start again just now; it is still running.
 Token Manager gave nothing to sync.

@@ -20556,6 +20556,9 @@ Token Manager non riesce a leggere il suo registro delle impostazioni dei tuoi c
 Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
 Token Manager non ha potuto passare il servizio con richieste in corso ed è rimasto attivo. Premi Aggiorna al loro termine.
 
+Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
+Token Manager non ha potuto salvare {} ({}). Riproverà tra 30 secondi.
+
 Token Manager couldn’t be opened: {}
 Impossibile aprire Token Manager: {}
 
