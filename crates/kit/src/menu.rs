@@ -3304,7 +3304,7 @@ mod tests {
             context_menu(cx, menu, point(px(40.0), px(60.0)), |_, _| {}).unwrap();
         });
         let rows = menu_nodes(&window).expect("the menu is open");
-        let unavailable = rows.iter().find(|node| node.name.as_deref() == Some("Unavailable")).unwrap();
+        let unavailable = rows.iter().find(|node| node.name.as_deref() == Some(crate::words::tr("Unavailable"))).unwrap();
         assert!(!unavailable.enabled && !unavailable.clickable);
         assert_eq!(
             in_menu(&window, |popup, cx| {
@@ -3567,19 +3567,21 @@ mod tests {
     /// natural order, each its command; none, a greyed line.
     #[test]
     fn move_to_window_lists_the_others() {
-        let m = Menu::move_to_window("Move to Window", [("Notes 10".to_owned(), "to:10".to_owned()), ("notes 2".to_owned(), "to:2".to_owned()), ("Build".to_owned(), "to:b".to_owned())]);
-        assert_eq!(m.title, "Move to Window");
-        let items: Vec<(String, String, bool)> = m
-            .items
-            .iter()
-            .filter_map(|i| match i {
-                MenuItem::Action(a) => Some((a.label.to_string(), a.command.to_string(), a.enabled)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(items, [("Build".into(), "to:b".into(), true), ("notes 2".into(), "to:2".into(), true), ("Notes 10".into(), "to:10".into(), true)]);
-        let none = Menu::move_to_window("Move Group to Window", std::iter::empty());
-        assert!(matches!(&none.items[..], [MenuItem::Action(a)] if a.label.to_string() == "No Other Windows" && !a.enabled));
+        crate::test_language::in_language("en", || {
+            let m = Menu::move_to_window("Move to Window", [("Notes 10".to_owned(), "to:10".to_owned()), ("notes 2".to_owned(), "to:2".to_owned()), ("Build".to_owned(), "to:b".to_owned())]);
+            assert_eq!(m.title, "Move to Window");
+            let items: Vec<(String, String, bool)> = m
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    MenuItem::Action(a) => Some((a.label.to_string(), a.command.to_string(), a.enabled)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(items, [("Build".into(), "to:b".into(), true), ("notes 2".into(), "to:2".into(), true), ("Notes 10".into(), "to:10".into(), true)]);
+            let none = Menu::move_to_window("Move Group to Window", std::iter::empty());
+            assert!(matches!(&none.items[..], [MenuItem::Action(a)] if a.label.to_string() == "No Other Windows" && !a.enabled));
+        });
     }
 
     /// Show on TV ▸: each receiver paired with or added, its command the
@@ -3588,73 +3590,79 @@ mod tests {
     /// an AirPlay receiver and as a Chromecast says which each is.
     #[test]
     fn airplay_lists_the_receivers_paired_with() {
-        use olo_protocol::airplay::{Paired, Speaks, menu_command};
-        let said = |m: &Menu| -> Vec<(String, String, bool)> {
-            m.items
-                .iter()
-                .filter_map(|i| match i {
-                    MenuItem::Action(a) => Some((a.label.to_string(), a.command.to_string(), a.enabled)),
-                    _ => None,
-                })
-                .collect()
-        };
-        let of = |device_id: &str, name: &str, speaks| Paired { device_id: device_id.into(), name: name.into(), speaks };
-        let paired = [of("AA:BB:CC:DD:EE:FF", "Front Room", Speaks::AirPlay), of("", "Den", Speaks::AirPlay), of("0123abcd", "Den", Speaks::Cast)];
-        let m = Menu::airplay("Show on TV", &paired, "w:");
-        assert_eq!(
-            said(&m),
-            [
-                ("Front Room".into(), "w:airplay-on:AA:BB:CC:DD:EE:FF".into(), true),
-                ("Den (AirPlay)".into(), "w:airplay-on:Den".into(), true),
-                ("Den (Chromecast)".into(), "w:airplay-on:0123abcd".into(), true),
-                ("Add a Receiver…".into(), "w:airplay-settings".into(), true)
-            ]
-        );
-        assert_eq!(menu_command(&said(&m)[0].1["w:".len()..]), Some(Some("AA:BB:CC:DD:EE:FF")));
-        let none = said(&Menu::airplay("Play On", &[], ""));
-        assert_eq!(none, [("No Receivers Added".into(), "none".into(), false), ("Add a Receiver…".into(), "airplay-settings".into(), true)]);
+        crate::test_language::in_language("en", || {
+            use olo_protocol::airplay::{Paired, Speaks, menu_command};
+            let said = |m: &Menu| -> Vec<(String, String, bool)> {
+                m.items
+                    .iter()
+                    .filter_map(|i| match i {
+                        MenuItem::Action(a) => Some((a.label.to_string(), a.command.to_string(), a.enabled)),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            let of = |device_id: &str, name: &str, speaks| Paired { device_id: device_id.into(), name: name.into(), speaks };
+            let paired = [of("AA:BB:CC:DD:EE:FF", "Front Room", Speaks::AirPlay), of("", "Den", Speaks::AirPlay), of("0123abcd", "Den", Speaks::Cast)];
+            let m = Menu::airplay("Show on TV", &paired, "w:");
+            assert_eq!(
+                said(&m),
+                [
+                    ("Front Room".into(), "w:airplay-on:AA:BB:CC:DD:EE:FF".into(), true),
+                    ("Den (AirPlay)".into(), "w:airplay-on:Den".into(), true),
+                    ("Den (Chromecast)".into(), "w:airplay-on:0123abcd".into(), true),
+                    ("Add a Receiver…".into(), "w:airplay-settings".into(), true)
+                ]
+            );
+            assert_eq!(menu_command(&said(&m)[0].1["w:".len()..]), Some(Some("AA:BB:CC:DD:EE:FF")));
+            let none = said(&Menu::airplay("Play On", &[], ""));
+            assert_eq!(none, [("No Receivers Added".into(), "none".into(), false), ("Add a Receiver…".into(), "airplay-settings".into(), true)]);
+        });
     }
 
     #[test]
     fn sorted_by_what_they_say_within_separators_and_down() {
-        let m = Menu::new("Olo")
-            .item("terminal", "t")
-            .submenu(Menu::new("Games").item("Zork", "z").item("chess", "c"))
-            .item("Item 10", "10")
-            .item("Item 2", "2")
-            .separator()
-            .item("b", "b")
-            .item("A", "a")
-            .sorted();
-        let said: Vec<&str> = m
-            .items
-            .iter()
-            .map(|i| match i {
-                MenuItem::Action(a) => a.label.as_str(),
-                MenuItem::Submenu(s) => s.title.as_str(),
-                MenuItem::Separator => "|",
-            })
-            .collect();
-        assert_eq!(said, ["Games", "Item 2", "Item 10", "terminal", "|", "A", "b"]);
-        let MenuItem::Submenu(games) = &m.items[0] else { panic!() };
-        assert!(matches!(&games.items[..], [MenuItem::Action(a), MenuItem::Action(b)] if a.label == "chess" && b.label == "Zork"));
+        crate::test_language::in_language("en", || {
+            let m = Menu::new("Olo")
+                .item("terminal", "t")
+                .submenu(Menu::new("Games").item("Zork", "z").item("chess", "c"))
+                .item("Item 10", "10")
+                .item("Item 2", "2")
+                .separator()
+                .item("b", "b")
+                .item("A", "a")
+                .sorted();
+            let said: Vec<&str> = m
+                .items
+                .iter()
+                .map(|i| match i {
+                    MenuItem::Action(a) => a.label.as_str(),
+                    MenuItem::Submenu(s) => s.title.as_str(),
+                    MenuItem::Separator => "|",
+                })
+                .collect();
+            assert_eq!(said, ["Games", "Item 2", "Item 10", "terminal", "|", "A", "b"]);
+            let MenuItem::Submenu(games) = &m.items[0] else { panic!() };
+            assert!(matches!(&games.items[..], [MenuItem::Action(a), MenuItem::Action(b)] if a.label == "chess" && b.label == "Zork"));
+        });
     }
 
     #[test]
     fn the_verb_is_the_menus() {
-        let menu = Menu::new("Weather").item("Hide", "hide").submenu(
-            Menu::new("Move")
-                .item("Workspace 2", "ws:1")
-                .item("Move to Workspace 3", "ws:2")
-                .submenu(Menu::new("Move to Agent Screen").item("agent", "screen:agent"))
-                .submenu(Menu::new("Another Window").item("Kache", "to:1")),
-        );
-        assert_eq!(review_groups(&menu), ["Move ▸ Move to Workspace 3: the verb is the menu’s, say “Workspace 3”", "Move ▸ Move to Agent Screen: the verb is the menu’s, say “Agent Screen”"]);
-        // The verb itself, and the verb and how, are as they should be;
-        // a bar's menu (or a popup itself) isn't a group named for a verb.
-        let zoom = Menu::new("Weather").submenu(Menu::new("Zoom").item("Zoom", "zoom").item("Zoom Vertically", "zoom-v").item("Back to Its Own Size", "restore"));
-        assert!(review_groups(&zoom).is_empty());
-        assert!(review_groups(&Menu::new("Go").item("Go to Line…", "go-to-line")).is_empty());
+        crate::test_language::in_language("en", || {
+            let menu = Menu::new("Weather").item("Hide", "hide").submenu(
+                Menu::new("Move")
+                    .item("Workspace 2", "ws:1")
+                    .item("Move to Workspace 3", "ws:2")
+                    .submenu(Menu::new("Move to Agent Screen").item("agent", "screen:agent"))
+                    .submenu(Menu::new("Another Window").item("Kache", "to:1")),
+            );
+            assert_eq!(review_groups(&menu), ["Move ▸ Move to Workspace 3: the verb is the menu’s, say “Workspace 3”", "Move ▸ Move to Agent Screen: the verb is the menu’s, say “Agent Screen”"]);
+            // The verb itself, and the verb and how, are as they should be;
+            // a bar's menu (or a popup itself) isn't a group named for a verb.
+            let zoom = Menu::new("Weather").submenu(Menu::new("Zoom").item("Zoom", "zoom").item("Zoom Vertically", "zoom-v").item("Back to Its Own Size", "restore"));
+            assert!(review_groups(&zoom).is_empty());
+            assert!(review_groups(&Menu::new("Go").item("Go to Line…", "go-to-line")).is_empty());
+        });
     }
 
     #[test]
@@ -4215,7 +4223,7 @@ mod tests {
         // (Its field is the whole control: it has no label.)
         assert!(same(put.0, below) && (put.1, put.2) == (Corner::BottomLeft, point(px(0.0), px(0.0))), "not hung from the field's bottom left: {put:?} for a field at {below:?}");
         assert!(wide >= below.size.width, "{wide:?} wide under a field of {:?}", below.size.width);
-        assert_eq!(read(&window).unwrap(), ["Helm", "-", "# alpha", "✓ olo", "jato", "# beta", "notes", "-", "New Project…"]);
+        assert_eq!(read(&window).unwrap(), ["Helm", "-", "# alpha", "✓ olo", "jato", "# beta", "notes", "-", crate::words::tr("New Project…")]);
         assert_eq!(lit(&window).as_deref(), Some("olo"), "its choice lit as it opens");
         // What agents read of it: the headings, which can't be chosen.
         let (headings, roles) = headings(&window);
@@ -4293,78 +4301,80 @@ mod tests {
     /// Escape, and no other key.)
     #[test]
     fn typing_in_an_open_menu_lights_the_item_and_chooses_nothing() {
-        struct Typed;
-        impl View for Typed {
-            type Message = ();
+        crate::test_language::in_language("en", || {
+            struct Typed;
+            impl View for Typed {
+                type Message = ();
 
-            fn body(&mut self, _: &mut Cx<Self>) -> Element {
-                div().size_full().into_element()
+                fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                    div().size_full().into_element()
+                }
             }
-        }
-        let _lint = crate::lint::Lint::new();
-        let window = crate::open_window(crate::WindowOptions::new("Typed", 320.0, 200.0), |_| Typed);
-        let chosen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let open = |menu: Menu| {
-            let chosen = chosen.clone();
-            asked(&window, move |cx| {
-                let at = Bounds { origin: point(px(20.0), px(20.0)), size: size(px(80.0), px(24.0)) };
-                popup(cx, menu, at, Corner::BottomLeft, move |command, _| chosen.lock().unwrap().push(command.to_owned())).is_some()
-            })
-        };
-        // (Read once the window has taken what was sent it before.)
-        let chose = || {
-            asked(&window, |_| ());
-            std::mem::take(&mut *chosen.lock().unwrap())
-        };
+            let _lint = crate::lint::Lint::new();
+            let window = crate::open_window(crate::WindowOptions::new("Typed", 320.0, 200.0), |_| Typed);
+            let chosen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let open = |menu: Menu| {
+                let chosen = chosen.clone();
+                asked(&window, move |cx| {
+                    let at = Bounds { origin: point(px(20.0), px(20.0)), size: size(px(80.0), px(24.0)) };
+                    popup(cx, menu, at, Corner::BottomLeft, move |command, _| chosen.lock().unwrap().push(command.to_owned())).is_some()
+                })
+            };
+            // (Read once the window has taken what was sent it before.)
+            let chose = || {
+                asked(&window, |_| ());
+                std::mem::take(&mut *chosen.lock().unwrap())
+            };
 
-        // Commands with their keys shown. The letter beside Cut is no
-        // shortcut while the menu is open, as it never was: it starts no
-        // item's name, so nothing is lit and nothing chosen.
-        assert!(open(Menu::new("Edit").item("Copy", "copy").key("c").item("Cut", "cut").key("x").separator().item("Close", "close")));
-        press(&window, &["x"]);
-        assert_eq!(lit(&window), None, "a letter no name starts with lit something");
-        press(&window, &["c"]);
-        assert_eq!(lit(&window).as_deref(), Some("Copy"));
-        // The same letter again: the next that starts with it.
-        typed(&window, &["c", "c"]);
-        assert_eq!(lit(&window).as_deref(), Some("Cut"));
-        typed(&window, &["c", "c", "c"]);
-        assert_eq!(lit(&window).as_deref(), Some("Close"));
-        // A key no item starts with, and keys held with Ctrl, ⌘ or Alt
-        // (a shortcut's, which an open menu never took): nothing moves.
-        press(&window, &["z", "ctrl-c", "cmd-x", "alt-n"]);
-        assert_eq!(lit(&window).as_deref(), Some("Close"));
-        assert!(chose().is_empty() && asked(&window, shown).is_some(), "typing chose something or closed the menu");
-        in_menu(&window, |menu, cx| menu.close(cx));
+            // Commands with their keys shown. The letter beside Cut is no
+            // shortcut while the menu is open, as it never was: it starts no
+            // item's name, so nothing is lit and nothing chosen.
+            assert!(open(Menu::new("Edit").item("Copy", "copy").key("c").item("Cut", "cut").key("x").separator().item("Close", "close")));
+            press(&window, &["x"]);
+            assert_eq!(lit(&window), None, "a letter no name starts with lit something");
+            press(&window, &["c"]);
+            assert_eq!(lit(&window).as_deref(), Some("Copy"));
+            // The same letter again: the next that starts with it.
+            typed(&window, &["c", "c"]);
+            assert_eq!(lit(&window).as_deref(), Some("Cut"));
+            typed(&window, &["c", "c", "c"]);
+            assert_eq!(lit(&window).as_deref(), Some("Close"));
+            // A key no item starts with, and keys held with Ctrl, ⌘ or Alt
+            // (a shortcut's, which an open menu never took): nothing moves.
+            press(&window, &["z", "ctrl-c", "cmd-x", "alt-n"]);
+            assert_eq!(lit(&window).as_deref(), Some("Close"));
+            assert!(chose().is_empty() && asked(&window, shown).is_some(), "typing chose something or closed the menu");
+            in_menu(&window, |menu, cx| menu.close(cx));
 
-        // What can't be chosen is never gone to: an item that's off, a
-        // heading, a note.
-        assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close")));
-        press(&window, &["p"]);
-        assert_eq!(lit(&window), None, "went to Paste, Places or Pending");
-        in_menu(&window, |menu, cx| menu.close(cx));
+            // What can't be chosen is never gone to: an item that's off, a
+            // heading, a note.
+            assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close")));
+            press(&window, &["p"]);
+            assert_eq!(lit(&window), None, "went to Paste, Places or Pending");
+            in_menu(&window, |menu, cx| menu.close(cx));
 
-        // A space inside a name being typed is part of the name.
-        assert!(open(Menu::new("New").item("New Project…", "project").item("New Terminal", "terminal")));
-        typed(&window, &["n", "e", "w", "space", "t"]);
-        assert_eq!(lit(&window).as_deref(), Some("New Terminal"));
-        assert!(chose().is_empty(), "the space chose");
-        // One that goes on with no name chooses, as Space did.
-        press(&window, &["space"]);
-        assert_eq!(chose(), ["terminal"]);
-        assert!(gone(&window));
+            // A space inside a name being typed is part of the name.
+            assert!(open(Menu::new("New").item("New Project…", "project").item("New Terminal", "terminal")));
+            typed(&window, &["n", "e", "w", "space", "t"]);
+            assert_eq!(lit(&window).as_deref(), Some("New Terminal"));
+            assert!(chose().is_empty(), "the space chose");
+            // One that goes on with no name chooses, as Space did.
+            press(&window, &["space"]);
+            assert_eq!(chose(), ["terminal"]);
+            assert!(gone(&window));
 
-        // A menu of numbers: a digit lights and never chooses; Return does.
-        assert!(open(Menu::new("Size").item("1", "one").item("2", "two").item("12", "twelve")));
-        press(&window, &["2"]);
-        assert_eq!((lit(&window).as_deref(), chose().len()), (Some("2"), 0));
-        in_menu(&window, |menu, cx| menu.close(cx));
-        assert!(open(Menu::new("Size").item("1", "one").item("2", "two").item("12", "twelve")));
-        typed(&window, &["1", "2"]);
-        assert_eq!(lit(&window).as_deref(), Some("12"));
-        press(&window, &["enter"]);
-        assert_eq!(chose(), ["twelve"]);
-        window.close();
+            // A menu of numbers: a digit lights and never chooses; Return does.
+            assert!(open(Menu::new("Size").item("1", "one").item("2", "two").item("12", "twelve")));
+            press(&window, &["2"]);
+            assert_eq!((lit(&window).as_deref(), chose().len()), (Some("2"), 0));
+            in_menu(&window, |menu, cx| menu.close(cx));
+            assert!(open(Menu::new("Size").item("1", "one").item("2", "two").item("12", "twelve")));
+            typed(&window, &["1", "2"]);
+            assert_eq!(lit(&window).as_deref(), Some("12"));
+            press(&window, &["enter"]);
+            assert_eq!(chose(), ["twelve"]);
+            window.close();
+        });
     }
 
     /// A field of several keeps its menu open while its checks are
@@ -4378,48 +4388,50 @@ mod tests {
     /// trips to the menu.)
     #[test]
     fn a_field_of_several_keeps_its_menu_open_while_its_checks_are_turned() {
-        let _lint = crate::lint::Lint::new();
-        let window = fields();
-        let drawn = |window: &olo_interface::WindowHandle<Fields>| crate::lint::drawn(window, crate::review::drawn_parts).texts.into_iter().map(|t| t.label.to_string()).collect::<Vec<_>>();
-        // Two of three: their names in the wide one, the count in the narrow.
-        let said = drawn(&window);
-        assert!(said.iter().any(|t| t == "olo-lead, notes-lead") && said.iter().any(|t| t == "2 of 3"), "{said:?}");
-        assert_eq!(field(&window, "narrow").1, "olo-lead, notes-lead", "what agents read of the narrow one");
+        crate::test_language::in_language("en", || {
+            let _lint = crate::lint::Lint::new();
+            let window = fields();
+            let drawn = |window: &olo_interface::WindowHandle<Fields>| crate::lint::drawn(window, crate::review::drawn_parts).texts.into_iter().map(|t| t.label.to_string()).collect::<Vec<_>>();
+            // Two of three: their names in the wide one, the count in the narrow.
+            let said = drawn(&window);
+            assert!(said.iter().any(|t| t == "olo-lead, notes-lead") && said.iter().any(|t| t == "2 of 3"), "{said:?}");
+            assert_eq!(field(&window, "narrow").1, "olo-lead, notes-lead", "what agents read of the narrow one");
 
-        let (wide, _) = field(&window, "wide");
-        click(&window, wide.center());
-        assert_eq!(in_menu(&window, |menu, _| (menu.put.0, menu.put.1)), Some((wide, Corner::BottomLeft)));
-        assert_eq!(read(&window).unwrap(), ["All Leads", "No Leads", "-", "✓ olo-lead", "jato-lead", "✓ notes-lead"]);
-        // A click on jato-lead's row, in the menu's own window, where
-        // the menu drew it.
-        let row = menu_nodes(&window).expect("the field opened its menu").into_iter().find(|n| n.role == "MenuItem" && n.name.as_deref() == Some("jato-lead")).expect("jato-lead's row");
-        let row = point(px(row.x + row.width / 2.0), px(row.y + row.height / 2.0));
-        for down in [true, false] {
-            in_menu(&window, move |_, cx| cx.headless_button(row, MouseButton::Left, down)).unwrap().recv_timeout(HANG_GUARD).expect("the display took the button");
-        }
-        assert_eq!(read(&window).expect("the menu closed on a check"), ["✓ All Leads", "No Leads", "-", "✓ olo-lead", "✓ jato-lead", "✓ notes-lead"]);
-        assert!(drawn(&window).iter().any(|t| t == "All Leads"), "all on, the field says so");
-        // The next, as agents choose: off olo-lead, with jato-lead still on.
-        assert!(asked(&window, |cx| choose_shown(cx, "0")));
-        assert_eq!(read(&window).expect("the menu closed on a check"), ["All Leads", "No Leads", "-", "olo-lead", "✓ jato-lead", "✓ notes-lead"]);
-        assert!(asked(&window, |cx| choose_shown(cx, "none")));
-        assert_eq!(read(&window).unwrap(), ["All Leads", "✓ No Leads", "-", "olo-lead", "jato-lead", "notes-lead"]);
-        assert!(drawn(&window).iter().filter(|t| *t == "No Leads").count() == 2, "none on, both fields say so");
-        // Typed to, a row is lit: Return turns it and the menu stays, and
-        // Space turns it back.
-        typed(&window, &["j"]);
-        press(&window, &["enter"]);
-        assert_eq!(read(&window).expect("the menu closed on Return"), ["All Leads", "No Leads", "-", "olo-lead", "✓ jato-lead", "notes-lead"]);
-        press(&window, &["space"]);
-        assert_eq!(read(&window).expect("the menu closed on Space"), ["All Leads", "✓ No Leads", "-", "olo-lead", "jato-lead", "notes-lead"]);
-        typed(&window, &["a"]);
-        press(&window, &["enter"]);
-        assert_eq!(read(&window).unwrap(), ["✓ All Leads", "No Leads", "-", "✓ olo-lead", "✓ jato-lead", "✓ notes-lead"]);
-        press(&window, &["escape"]);
-        assert!(gone(&window), "Escape leaves it open");
-        let (turned, sets) = seen(&window, |fields| (fields.turned.clone(), fields.sets.clone()));
-        assert_eq!(turned, [1, 0, crate::widgets::NONE_CHOSEN, 1, 1, crate::widgets::ALL_CHOSEN]);
-        assert_eq!(sets, [vec![true, true, true], vec![false, true, true], vec![false, false, false], vec![false, true, false], vec![false, false, false], vec![true, true, true]]);
-        window.close();
+            let (wide, _) = field(&window, "wide");
+            click(&window, wide.center());
+            assert_eq!(in_menu(&window, |menu, _| (menu.put.0, menu.put.1)), Some((wide, Corner::BottomLeft)));
+            assert_eq!(read(&window).unwrap(), ["All Leads", "No Leads", "-", "✓ olo-lead", "jato-lead", "✓ notes-lead"]);
+            // A click on jato-lead's row, in the menu's own window, where
+            // the menu drew it.
+            let row = menu_nodes(&window).expect("the field opened its menu").into_iter().find(|n| n.role == "MenuItem" && n.name.as_deref() == Some("jato-lead")).expect("jato-lead's row");
+            let row = point(px(row.x + row.width / 2.0), px(row.y + row.height / 2.0));
+            for down in [true, false] {
+                in_menu(&window, move |_, cx| cx.headless_button(row, MouseButton::Left, down)).unwrap().recv_timeout(HANG_GUARD).expect("the display took the button");
+            }
+            assert_eq!(read(&window).expect("the menu closed on a check"), ["✓ All Leads", "No Leads", "-", "✓ olo-lead", "✓ jato-lead", "✓ notes-lead"]);
+            assert!(drawn(&window).iter().any(|t| t == "All Leads"), "all on, the field says so");
+            // The next, as agents choose: off olo-lead, with jato-lead still on.
+            assert!(asked(&window, |cx| choose_shown(cx, "0")));
+            assert_eq!(read(&window).expect("the menu closed on a check"), ["All Leads", "No Leads", "-", "olo-lead", "✓ jato-lead", "✓ notes-lead"]);
+            assert!(asked(&window, |cx| choose_shown(cx, "none")));
+            assert_eq!(read(&window).unwrap(), ["All Leads", "✓ No Leads", "-", "olo-lead", "jato-lead", "notes-lead"]);
+            assert!(drawn(&window).iter().filter(|t| *t == "No Leads").count() == 2, "none on, both fields say so");
+            // Typed to, a row is lit: Return turns it and the menu stays, and
+            // Space turns it back.
+            typed(&window, &["j"]);
+            press(&window, &["enter"]);
+            assert_eq!(read(&window).expect("the menu closed on Return"), ["All Leads", "No Leads", "-", "olo-lead", "✓ jato-lead", "notes-lead"]);
+            press(&window, &["space"]);
+            assert_eq!(read(&window).expect("the menu closed on Space"), ["All Leads", "✓ No Leads", "-", "olo-lead", "jato-lead", "notes-lead"]);
+            typed(&window, &["a"]);
+            press(&window, &["enter"]);
+            assert_eq!(read(&window).unwrap(), ["✓ All Leads", "No Leads", "-", "✓ olo-lead", "✓ jato-lead", "✓ notes-lead"]);
+            press(&window, &["escape"]);
+            assert!(gone(&window), "Escape leaves it open");
+            let (turned, sets) = seen(&window, |fields| (fields.turned.clone(), fields.sets.clone()));
+            assert_eq!(turned, [1, 0, crate::widgets::NONE_CHOSEN, 1, 1, crate::widgets::ALL_CHOSEN]);
+            assert_eq!(sets, [vec![true, true, true], vec![false, true, true], vec![false, false, false], vec![false, true, false], vec![false, false, false], vec![true, true, true]]);
+            window.close();
+        });
     }
 }

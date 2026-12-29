@@ -889,13 +889,9 @@ fn fit_middle_with_gap(text: &str, fits: impl Fn(&str) -> bool) -> (String, std:
     best
 }
 
-/// [`fit`] for a sentence (a reason, a status: prose, not a name or a
-/// path): cut where a word ends, never inside one, and before a
-/// bracket it would leave open ("…your SSH agent offered…", not
-/// "…offered (ed25519 SHA256:d…", which read as broken, not shortened,
-/// in the one line meant to be read first: Opus's look at Rex's Hosts
-/// and Ports, 2026-11-23). A name is cut where it stops fitting, as
-/// ever: every letter of it that shows tells it apart.
+/// Cut a sentence at a word or before a bracket it would leave open.
+/// Keep enough of a quoted name to tell it apart when at least three
+/// letters fit between the quotes.
 pub fn fit_words(g: &mut Painter, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
     fit_words_with(g.text_system(), text, font_size, font, max_width)
 }
@@ -911,6 +907,42 @@ pub fn fit_words_with(text_system: &olo_interface::WindowTextSystem, text: Share
     // (What `fit` kept is the text's beginning, less a separator it
     // came to and the "…" it put.)
     let kept = cut.strip_suffix('…').unwrap_or(&cut).len().min(text.len());
+    let start = &text[..kept];
+    if let Some(open) = start.rfind('“')
+        && !start[open..].contains('”')
+        && text[kept..].contains('”')
+        && ![('(', ')'), ('[', ']')].into_iter().any(|(left, right)| start.rfind(left).is_some_and(|at| !start[at..].contains(right)))
+    {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let from = open + '“'.len_utf8();
+        // Make room for the closing quote. Measure the whole line so
+        // kerning and ligatures at the cut are counted as drawn.
+        let mut end = from;
+        let mut letters = 0;
+        for letter in text[from..].graphemes(true) {
+            if end + letter.len() > kept {
+                break;
+            }
+            end += letter.len();
+            letters += usize::from(letter.chars().any(char::is_alphanumeric));
+        }
+        for (at, letter) in text[from..end].grapheme_indices(true).rev() {
+            if letters < 3 {
+                break;
+            }
+            if letter.chars().any(char::is_alphanumeric) {
+                let shown: SharedString = format!("{}…”", &text[..from + at + letter.len()]).into();
+                let run = TextRun { len: shown.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+                if text_system.shape_line(shown.clone(), px(font_size), &[run], None).width <= max_width {
+                    return shown;
+                }
+                letters -= 1;
+            }
+        }
+        // A name can start the sentence. The ordinary long-word
+        // fallback would leave its opening quote on its own.
+        return cut_short(&text, open).into();
+    }
     cut_short(&text, end_at_a_word(&text, kept)).into()
 }
 
@@ -1515,15 +1547,14 @@ pub fn two_line_centres(cell: Bounds<Pixels>) -> (Pixels, Pixels) {
     (cell.top() + half / 2.0 + px(TWO_LINE_PULL), cell.top() + half * 1.5 - px(TWO_LINE_PULL))
 }
 
-/// `text` for one line: each line break (CR LF, CR or LF) one space. A
-/// name drawn as a label (a file's, a folder's) can hold one, and a line
-/// is shaped whole: what a field of one line takes, and what the Save All
-/// question draws of names and paths.
+/// Each line break becomes one space, including a CR LF pair or a
+/// Unicode line or paragraph separator. Single-line text fields and
+/// Save All use this for names and paths that can contain line breaks.
 pub fn one_line(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains(['\n', '\r']) {
+    if !text.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
         return text.into();
     }
-    text.replace("\r\n", " ").replace(['\n', '\r'], " ").into()
+    text.replace("\r\n", " ").replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ").into()
 }
 
 /// [`label`] cut short with "…" to fit `max_width` ([`fit`]).
