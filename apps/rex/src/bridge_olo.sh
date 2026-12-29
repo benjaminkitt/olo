@@ -274,6 +274,24 @@ if [ "$takes" = yes ] && { [ -p /dev/stdin ] || [ -f /dev/stdin ]; }; then
 	OLO_BRIDGE_STDIN_KEPT=1
 	export OLO_BRIDGE_STDIN OLO_BRIDGE_STDIN_KEPT
 fi
+# Rex tries to pick a default pane before it runs Lua if either of
+# these IDs has gone stale. Let the script check them on this server
+# and send the original pane ID to the desktop for its policy check.
+OLO_BRIDGE_BLOCK=${REX_BLOCK:-}
+OLO_BRIDGE_SESSION=${REX_SESSION:-}
+export OLO_BRIDGE_BLOCK OLO_BRIDGE_SESSION
+unset REX_BLOCK REX_SESSION
+# A split on a named server may have only its own server socket.
+# Never start a different server to handle a desktop command.
+if [ -z "${OLO_BRIDGE_REX:-}" ]; then
+	OLO_BRIDGE_REX='rex --autostart=false'
+	if [ "$OLO_BRIDGE_CMD" = ui ] || [ -z "${REX_SERVER:-}" ]; then
+		case ${REX_SERVER_SOCKET:-} in
+		unix:///*) export REX_SERVER="$REX_SERVER_SOCKET" ;;
+		/*) export REX_SERVER="unix://$REX_SERVER_SOCKET" ;;
+		esac
+	fi
+fi
 # `olo run`: give the run a known id and trap INT/TERM/HUP so ^C cancels
 # the desktop command (or dismisses its approval alert) immediately.
 if [ "$OLO_BRIDGE_CMD" = run ]; then
@@ -282,52 +300,38 @@ if [ "$OLO_BRIDGE_CMD" = run ]; then
 	cancel_run() {
 		trap - INT TERM HUP
 		[ -n "${child_pid:-}" ] && kill "$child_pid" 2>/dev/null || true
-		OLO_BRIDGE_CMD=run_cancel OLO_BRIDGE_ARGC=0 ${OLO_BRIDGE_REX:-rex} --timeout 5s do "$here/olo.lua" >/dev/null 2>&1 || true
+		OLO_BRIDGE_CMD=run_cancel OLO_BRIDGE_ARGC=0 $OLO_BRIDGE_REX --timeout 5s do "$here/olo.lua" >/dev/null 2>&1 || true
 		exit 130
 	}
 	trap cancel_run INT TERM HUP
-	${OLO_BRIDGE_REX:-rex} --timeout 3600s do "$here/olo.lua" &
+	$OLO_BRIDGE_REX --timeout 3600s do "$here/olo.lua" &
 	child_pid=$!
 	wait "$child_pid"
 	rc=$?
 	trap - INT TERM HUP
 	exit "$rc"
 fi
-# A split on a named server can lack the login shell's default connection.
-# Use its own socket. Never start another server to show a panel.
 if [ "$OLO_BRIDGE_CMD" = ui ]; then
 	timeout=60s
 	if [ "${1:-}" = next ] && [ "${3:-}" = --wait ]; then timeout=3660s; fi
-	if [ -z "${OLO_BRIDGE_REX:-}" ]; then
-		case ${REX_SERVER_SOCKET:-} in
-			unix:///*) server=$REX_SERVER_SOCKET ;;
-			/*) server=unix://$REX_SERVER_SOCKET ;;
-			*) server= ;;
-		esac
-		if [ -n "$server" ]; then
-			exec rex --server="$server" --autostart=false --timeout "$timeout" do "$here/olo.lua"
-		fi
-		exec rex --autostart=false --timeout "$timeout" do "$here/olo.lua"
-	fi
 	exec $OLO_BRIDGE_REX --timeout "$timeout" do "$here/olo.lua"
 fi
 # `olo agent watch`: event-driven wait up to 3600s; give outer rex timeout a 60s margin so inner timeout JSON always flushes.
 if [ "$OLO_BRIDGE_CMD" = agent ] && { [ "${1:-}" = watch ] || [ "${1:-}" = wait ]; }; then
-	exec ${OLO_BRIDGE_REX:-rex} --timeout 3660s do "$here/olo.lua"
+	exec $OLO_BRIDGE_REX --timeout 3660s do "$here/olo.lua"
 fi
 # `olo agent stop`: allow up to 300s so `--save` with large scrollback completes cleanly.
 if [ "$OLO_BRIDGE_CMD" = agent ] && { [ "${1:-}" = stop ] || [ "${1:-}" = close ] || [ "${1:-}" = kill ]; }; then
-	exec ${OLO_BRIDGE_REX:-rex} --timeout 300s do "$here/olo.lua"
+	exec $OLO_BRIDGE_REX --timeout 300s do "$here/olo.lua"
 fi
 # A screen on the desktop: where the desktop can't be asked, said with
 # the other way.
 if [ "$OLO_SCREEN_ON" = desktop ]; then
-	${OLO_BRIDGE_REX:-rex} --timeout 60s do "$here/olo.lua"
+	$OLO_BRIDGE_REX --timeout 60s do "$here/olo.lua"
 	rc=$?
 	if [ "$rc" = 69 ]; then
 		echo "olo screen: a screen on this host itself needs no desktop: \`olo screen --on host …\` (\`olo screen status\` says whether Olo is here; \`olo screen install\` puts it)" >&2
 	fi
 	exit "$rc"
 fi
-# (OLO_BRIDGE_REX: another way to say `rex`, for Olo's own tests.)
-exec ${OLO_BRIDGE_REX:-rex} --timeout 60s do "$here/olo.lua"
+exec $OLO_BRIDGE_REX --timeout 60s do "$here/olo.lua"

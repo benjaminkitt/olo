@@ -2,9 +2,8 @@
 -- (`olo open|op|screen|forward|send|sync|notify|clipboard …`, beside this file), asked
 -- through Rex and answered here as if it had run here. It is `rex do`
 -- underneath, and saves an agent the three things that took a loop or
--- a guess by hand: which client is the Olo desktop (the one connected,
--- and showing this session where several are: clients the server
--- still lists as lost are passed over), a command that takes longer
+-- a guess by hand: which connected Olo desktop has this session,
+-- a command that takes longer
 -- than Rex waits (waited for), and a picture the command made (a file
 -- of the desktop: fetched whole and written here, its path here put
 -- in the output where the desktop's stood).
@@ -41,7 +40,54 @@ local function opt_args(t)
   if #t > 0 then return t end
   return nil
 end
-local session, block = os.getenv("REX_SESSION"), os.getenv("REX_BLOCK")
+local function named(id)
+  if type(id) == "string" and id ~= "" then return id end
+end
+
+-- Rex supplies the full IDs for explicit -s, -b and -C targets. A block
+-- inherited from the shell must match the whole ID, never a label.
+local session = named(rex.session_id) or named(os.getenv("OLO_BRIDGE_SESSION")) or named(os.getenv("REX_SESSION"))
+local block = named(rex.block_id) or named(os.getenv("OLO_BRIDGE_BLOCK")) or named(os.getenv("REX_BLOCK"))
+local wanted = named(rex.client_id) or named(os.getenv("REX_CLIENT"))
+local function resolve(kind, id)
+  local found, why = rex.call("target.resolve", { kinds = {kind}, queries = {id} })
+  if not found then fail("couldn't check the Rex " .. kind .. ": " .. fmt_err(why), 69) end
+  local row = found.results and found.results[1]
+  if row and row.status == "not_found" then return nil end
+  local target = row and row.status == "resolved" and row.target
+  if not target or target.kind ~= kind or not named(target.session_id) then
+    fail("couldn't identify this Rex " .. kind .. ". Run the command in its original pane.", 69)
+  end
+  return target
+end
+
+if session and not named(rex.session_id) then
+  local target = resolve("session", session)
+  if not target or (target.session_id ~= session and target.label ~= session) then
+    fail("the selected Rex session is unavailable. Check REX_SESSION.", 69)
+  end
+  session = target.session_id
+end
+if block then
+  local target = resolve("block", block)
+  if target then
+    if target.block_id ~= block then fail("REX_BLOCK needs the full Rex pane ID.", 69) end
+    if session and session ~= target.session_id then
+      fail("REX_SESSION and REX_BLOCK name different sessions. Run the command in its original pane.", 69)
+    end
+    session = target.session_id
+  elseif not block:match("^block:[%w._~-]+$") or cmd == "ui" or cmd == "agent" then
+    fail("this Rex pane is unavailable. Run the command from a live Rex pane.", 69)
+  end
+  -- A host request can still use a single attached desktop. Preserve
+  -- the obsolete block for its child policy, without a guessed session.
+end
+local function desktop(c)
+  return c.connection_state == "connected" and c.info and c.info.kind == "app"
+    and c.info.name == "Olo Rex" and named(c.client_id)
+    and (not wanted or c.client_id == wanted or (not named(rex.client_id) and c.info.label == wanted))
+end
+
 local function perform(client, name, with, timeout)
   return rex.call("client.perform", { client_id = client, action = name, args = with, session_id = session, block_id = block, timeout_ms = timeout or 30000 })
 end
@@ -100,18 +146,6 @@ if cmd == "ui" then
   end
   if i <= #args then usage() end
   if not block or block == "" then fail("run olo ui inside a Rex pane", 69) end
-  -- A program started directly in a split can have only REX_BLOCK.
-  -- Require the exact block ID, never a label or the selected tab.
-  if not session or session == "" then
-    local found = rex.call("target.resolve", { kinds = {"block"}, queries = {block} })
-    local row = found and found.results and found.results[1]
-    local target = row and row.status == "resolved" and row.target
-    if not target or target.kind ~= "block" or target.block_id ~= block or not target.session_id then
-      fail("couldn't find this pane's Rex session", 69)
-    end
-    session = target.session_id
-  end
-
   -- Encode in small groups. Large argument lists overflow Rex's Lua
   -- stack, and putting source bytes on a command line would expose them.
   local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -191,7 +225,7 @@ if cmd == "ui" then
   if not list then fail("couldn't list the clients in this Rex session", 69) end
   local app
   for _, c in ipairs(list.clients or {}) do
-    if c.connection_state == "connected" and c.info and c.info.kind == "app" and c.info.name == "Olo Rex" and c.client_id and c.client_id ~= "" then
+    if desktop(c) then
       for _, id in ipairs(c.session_ids or {}) do
         if id == session then
           local r = perform(c.client_id, "olo.ui", { request = rex.json.encode({ op = "probe" }) }, 3000)
@@ -459,17 +493,24 @@ local list, err = rex.call("client.list", {})
 -- (69: the desktop couldn't be asked, here or for this. The desktop
 -- commands beside this go on to the host's own then.)
 if not list then fail("the Rex server here didn't answer: " .. fmt_err(err), 69) end
-local app, shown
+local app
 for _, c in ipairs(list.clients or {}) do
-  if c.connection_state == "connected" and c.info and c.info.kind == "app" and c.info.name == "Olo Rex" then
-    app = app or c.client_id
-    for _, s in ipairs(c.session_ids or {}) do
-      if s == session then shown = c.client_id end
+  if desktop(c) then
+    for _, sid in ipairs(c.session_ids or {}) do
+      if named(sid) and (not session or sid == session) then
+        if app and app ~= c.client_id then
+          fail("more than one Olo desktop is connected. Set REX_CLIENT to the client ID from rex client ls --json.", 69)
+        end
+        app = c.client_id
+        break
+      end
     end
   end
 end
-app = shown or app
-if not app then fail("no Olo desktop is connected to this Rex server now (open this host in Olo's Rex)", 69) end
+if not app then
+  if wanted then fail("the selected Olo desktop isn't attached here. Check REX_CLIENT.", 69) end
+  fail("no Olo desktop is attached here. Open this Rex session in Olo.", 69)
+end
 
 -- With no desktop, the host's op gets the original pipe. Otherwise
 -- reject bad options here. The shell left stdin alone, and an older
@@ -493,6 +534,11 @@ local function ask(name, with, on_loss)
     if on_loss then on_loss() end
     if asked_once or cmd == "op" then fail("the Olo desktop was asked and its answer was lost (" .. fmt_err(why) .. "): whether it was done isn't known; nothing more was done here", 75) end
     fail(fmt_err(why), 69)
+  end
+  if cmd == "op" and (type(r.result) ~= "table" or
+      (type(r.result.ok) ~= "boolean" and not named(r.result.pending))) then
+    if on_loss then on_loss() end
+    fail("the Olo desktop didn't confirm the result. Check before asking again.", 75)
   end
   asked_once = true
   return r.result or {}

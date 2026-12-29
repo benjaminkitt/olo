@@ -11,17 +11,21 @@ me=${0##*/}
 here=${0%/*}
 
 # The host's own command of this name: the first on PATH past this folder.
-real() {
-	old_ifs=$IFS
-	IFS=:
-	for d in $PATH; do
-		[ "$d" = "$here" ] && continue
-		if [ -f "$d/$me" ] && [ -x "$d/$me" ]; then
-			IFS=$old_ifs
-			exec "$d/$me" "$@"
-		fi
+find_host_command() {
+	search_path=$PATH:
+	while [ -n "$search_path" ]; do
+		host_dir=${search_path%%:*}
+		search_path=${search_path#*:}
+		host_dir=${host_dir:-.}
+		host_command=$host_dir/$me
+		[ -f "$host_command" ] && [ -x "$host_command" ] || continue
+		[ "$host_command" -ef "$0" ] || return 0
 	done
-	IFS=$old_ifs
+	return 1
+}
+
+real() {
+	if find_host_command; then exec "$host_command" "$@"; fi
 	echo "$me: not on this host, and not done by the Olo desktop either" >&2
 	exit 127
 }
@@ -242,6 +246,29 @@ wl-paste)
 	real "$@"
 	;;
 op)
+	op_takes_input "$@"
+	# Olo's own op checks the local vaults before asking the desktop.
+	# Let it read the original pipe and keep its first answer, including
+	# a refusal. Only inspect the command this PATH would have run.
+	case $op_w1 in
+	run) real "$@" ;;
+	read | inject)
+		if find_host_command && [ -L "$host_command" ]; then
+			program=$(readlink -f -- "$host_command" 2>/dev/null) || program=
+			case $program in
+			*/olo-op)
+				# The installer links op beside olo-op. Rex's own
+				# shell also has a link in its private bin folder.
+				if [ "$host_dir/olo-op" -ef "$program" ] || [ "$host_dir" -ef "${XDG_STATE_HOME:-$HOME/.local/state}/olo/rex/bin" ]; then
+					# The binary uses its invocation name to enable local lookup.
+					exec "$host_command" "$@"
+				fi
+				;;
+			esac
+		fi
+		;;
+	esac
+
 	# What op is given on its input, where it reads any, is kept here
 	# first, so that whichever op takes it, the desktop's or, where the
 	# desktop can't be asked or may not do it (69), the host's own, gets
@@ -254,7 +281,6 @@ op)
 	# another run's; and the host's own op gets it as its input and no
 	# other descriptor. (Two code reviews, 2026-11-27: it was a file
 	# named by this shell's pid, then one removed by a trap.)
-	op_takes_input "$@"
 	if [ "$takes" = yes ] && [ -t 0 ]; then
 		# (Typed at a terminal: the host's own op reads it there. The
 		# desktop has none of this terminal to read, and was sent an

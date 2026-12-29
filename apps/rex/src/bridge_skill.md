@@ -704,6 +704,14 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
   `-o`) are this host's; `olo op run` isn't done (its command would run
   on the desktop): read the values with `olo op read` or `olo op inject`
   and run the command here.
+- **Plain `op` on an Olo host.** Olo’s `op read` and `op inject` look
+  in the host’s vaults first. Only missing references go to the
+  connected desktop. A lock or refusal stops the lookup. An explicit
+  account or an Agent Screen keeps it local. `op run` looks up
+  references the same way and runs the program on this host.
+  Use `olo-op` for local Passwords only and `olo op` for the desktop.
+  If several Olo desktops are attached, set `REX_CLIENT` to the
+  client ID from `rex client ls --json`.
 - **A screen of your own on the desktop** (Olo Agent Screens: a
   headless desktop the person can watch), with `olo-screen`'s own
   command line (`olo-screen` itself works here too, with the desktop
@@ -811,8 +819,10 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
   (Rex's Host window, "Desktop commands"): in a Rex session the usual
   commands already go to the desktop, so a program doesn't need to know
   of Olo: `xdg-open URL|FILE` (and `$BROWSER`), `notify-send`, `wl-copy`
-  and `wl-paste`, `xclip`, `xsel`, `op`. Where the desktop can't be
-  asked they are the host's own (`command -v wl-copy` shows which).
+  and `wl-paste`, `xclip`, `xsel`. Where the desktop can't be asked
+  they are the host's own (`command -v wl-copy` shows which). The
+  `op` command keeps the local lookup described above when the host
+  has Olo’s own `op` link.
 - **Remote Desktop**, only on the computer Olo itself runs on:
   `olo remote-desktop status` (`--json`) says whether it is on, the
   addresses it answers on, the device connected and the recent

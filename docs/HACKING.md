@@ -43363,6 +43363,29 @@ session (a stand-in socket, the fixture store, `op` from a shell):
 made, two changes from one shell under Allow Until Locked, a deletion
 denied, templates, Undo's name.
 
+*Plain `op` on a Rex host.* The `op` link to Olo’s `olo-op` looks up
+references in the host’s Passwords first. This works with or without
+Desktop Commands. For `op read`, `op inject` and references in `op run`,
+a missing reference or a host without a Passwords account lets the
+command ask the connected desktop. A lock, refusal, ambiguous name or
+failed lookup stops it. An explicit account (`--account` or `OP_ACCOUNT`)
+and an Agent Screen keep the lookup local. Use `olo-op` to ask only
+this host or `olo op` to ask the desktop directly.
+
+For a mixed template, the command sends only the missing reference
+names to the desktop. It joins the answers in the original order
+before it writes the output. The template, local values and the
+program that `op run` starts stay here. No write request is retried
+on another account. An incomplete file reply leaves the previous
+output in place.
+
+A full `REX_BLOCK` identifies its session. A conflicting `REX_SESSION`
+stops the command. If a background shell inherited a closed pane,
+the bridge keeps that pane ID and the caller’s identity for the
+desktop’s permission checks. It needs one connected Olo desktop.
+If more than one is attached, choose the client ID in
+`rex client ls --json` and set `REX_CLIENT`.
+
 *From a host, through Rex's bridge* (`olo op …`, `rex do olo.op`): the
 desktop's `olo-op` answers, asking Passwords, which names the host ("op
 on build", believed only of an `op` this Olo's Rex started). Nothing of
@@ -49146,7 +49169,9 @@ Rex server, as every Rex client offers its own
   name); `notify-send` (its title and body; its options the desktop's
   to choose); `wl-copy`, `wl-paste`, `xclip`, `xsel` (copying, its last
   newlines kept, or pasting: the new `olo.clipboard.get`, as the host's
-  clipboard grant allows); `op`; `olo-screen`, Agent Screens by their
+  clipboard grant allows); `op` (Olo’s own `op` still checks local
+  references first, as described under Passwords); `olo-screen`,
+  Agent Screens by their
   own command's name as the olo-screens skill writes it (an agent on a
   host made a shim of its own for want of it, 2026-11-24), asked as `olo
   screen` asks. A host's commands are put there again as it connects

@@ -1500,8 +1500,87 @@ printf '%s\n' "$file"
 }
 
 #[cfg(test)]
+#[path = "../../../crates/rex/tests/scratch/mod.rs"]
+mod bridge_scratch;
+
+#[cfg(test)]
 mod present_tests {
     use super::*;
+
+    // Run the shipped scripts on a private server. Only this test
+    // answers olo.op. No Passwords service or personal session is used.
+    #[tokio::test]
+    async fn desktop_requests_keep_the_sender_when_rex_has_several_sessions() -> bridge_scratch::Result {
+        use olo_rex_client::{ControlEvent, KeymapAction};
+        use tokio::time::timeout;
+
+        let Some(server) = bridge_scratch::Scratch::start().await? else { return Ok(()) };
+        let (desktop, mut events) = server.connect().await?;
+        let actions = [KeymapAction { name: "olo.op".into(), kind: Some("client".into()), args: Some(json!({"type":"object"})), ..Default::default() }];
+        desktop.client_keymap(&actions, &[], &[]).await?;
+        let (first, _, _) = server.session(&desktop, "First").await?;
+        let (second, _, block) = server.session(&desktop, "Second").await?;
+        desktop.session_attach(&first).await?;
+        desktop.session_attach(&second).await?;
+        let (send, mut calls) = tokio::sync::mpsc::unbounded_channel();
+        let client = desktop.clone();
+        let _answers = tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                let ControlEvent::ClientPerformRequested(req) = event.event else { continue };
+                let id = req.call_id.clone();
+                send.send(req).unwrap();
+                client.client_reply_ok(&id, json!({"ok":true,"stdout":"test desktop"})).await.unwrap();
+            }
+        });
+
+        let dir = &server.dir;
+        std::fs::write(dir.join("olo"), SKILL_OLO)?;
+        std::fs::write(dir.join("olo.lua"), SKILL_LUA)?;
+        if let Some(rex) = std::env::var_os("OLO_REX_TEST_BIN") {
+            symlink(rex, dir.join("rex"))?;
+        }
+        let run = |bid: &str, sid: Option<&str>, client: Option<&str>| {
+            let mut cmd = tokio::process::Command::new("/bin/sh");
+            cmd.arg(dir.join("olo"))
+                .args(["op", "--version"])
+                .env_clear()
+                .env("PATH", format!("{}:/usr/local/bin:/usr/bin:/bin", dir.display()))
+                .env("HOME", dir.join("home"))
+                .env("XDG_RUNTIME_DIR", dir.join("run"))
+                .env("TMPDIR", dir.join("tmp"))
+                .env("REX_SERVER", format!("unix://{}", server.sock.display()))
+                .env("REX_SERVER_SOCKET", &server.sock)
+                .env("REX_BLOCK", bid)
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true);
+            if let Some(sid) = sid {
+                cmd.env("REX_SESSION", sid);
+            }
+            if let Some(client) = client {
+                cmd.env("REX_CLIENT", client);
+            }
+            async move { timeout(Duration::from_secs(8), cmd.output()).await.expect("the private bridge didn't answer").unwrap() }
+        };
+        let stale = "block:11111111-1111-7111-8111-111111111111";
+        for (bid, sid) in [(stale, None), (block.as_str(), Some(second.as_str()))] {
+            let out = run(bid, None, None).await;
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let request = calls.try_recv().unwrap();
+            assert_eq!(request.requester.principal.kind, "peer");
+            assert_eq!((request.session_id.as_deref(), request.block_id.as_deref()), (sid, Some(bid)));
+        }
+        assert_eq!(run(&block, Some(&first), None).await.status.code(), Some(69));
+        let (other, _events) = server.connect().await?;
+        other.client_keymap(&actions, &[], &[]).await?;
+        other.session_attach(&second).await?;
+        assert_eq!(run(stale, None, None).await.status.code(), Some(69));
+        assert_eq!(run(&block, None, None).await.status.code(), Some(69));
+        assert!(calls.try_recv().is_err());
+        let out = run(&block, None, Some(desktop.client_id().unwrap())).await;
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(calls.try_recv()?.session_id, Some(second));
+        Ok(())
+    }
 
     /// The Host window says how the skill stands for each coding agent
     /// from what the host's own shell answers: asked here, in a scratch
@@ -1943,6 +2022,56 @@ mod commands_tests {
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(std::fs::read_to_string(&theirs).ok().as_deref(), Some("the caller's own"));
+    }
+
+    #[test]
+    fn the_installed_op_alias_gets_the_original_input_and_owns_its_answer() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::{Command, Stdio};
+
+        let scratch = crate::test_dir::new("op-alias-");
+        let root = scratch.path();
+        let (shims, bin, rex, other) = (root.join("shims"), root.join("bin"), root.join("state/olo/rex/bin"), root.join("other"));
+        for dir in [&shims, &bin, &rex, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let write = |path: PathBuf, script: &str| {
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        write(shims.join("olo-desktop-command"), SHIM);
+        symlink("olo-desktop-command", shims.join("op")).unwrap();
+        write(shims.join("olo"), "#!/bin/sh\necho desktop\n");
+        write(bin.join("olo-op"), "#!/bin/sh\n[ \"${0##*/}\" = op ] || exit 32\necho \"local $*\"\ncat\nexit \"$RESULT\"\n");
+        symlink("olo-op", bin.join("op")).unwrap();
+        symlink(bin.join("olo-op"), rex.join("op")).unwrap();
+        write(other.join("third-party"), "#!/bin/sh\necho other\n");
+        symlink("third-party", other.join("op")).unwrap();
+        let run = |first: &Path, args: &[&str], input: &[u8], status: i32| {
+            let mut child = Command::new(shims.join("op"))
+                .args(args)
+                .env_clear()
+                .env("HOME", root)
+                .env("XDG_STATE_HOME", root.join("state"))
+                .env("XDG_RUNTIME_DIR", root)
+                .env("PATH", format!("{}:{}:{}:/usr/bin:/bin", shims.display(), first.display(), bin.display()))
+                .env("REX_SESSION", "session:fixture")
+                .env("RESULT", status.to_string())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), input).unwrap();
+            let result = child.wait_with_output().unwrap();
+            assert_eq!(result.status.code(), Some(status));
+            String::from_utf8(result.stdout).unwrap()
+        };
+        let read = ["--account", "fixture", "read", "op://test/item/field"];
+        assert_eq!(run(&bin, &read, b"", 69), "local --account fixture read op://test/item/field\n");
+        assert_eq!(run(&rex, &["inject"], b"lines\n\n", 0), "local inject\nlines\n\n");
+        assert_eq!(run(&bin, &["run", "--", "fixture"], b"", 0), "local run -- fixture\n");
+        assert_eq!(run(&other, &read, b"", 0), "desktop\n");
+        assert_eq!(run(&bin, &["item", "get", "fixture"], b"", 0), "desktop\n");
     }
 
     /// What each command does, with stand-ins for `olo` (what it was
