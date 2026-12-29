@@ -328,6 +328,9 @@ fn a_programs_copy_reaches_only_the_person_at_its_terminal() {
     ask(&window, move |t, cx| t.program_copied(long, "builder", cx));
     assert_eq!(clipboard().map(|c| c.len()), Some(1204), "an unlocked terminal's copy didn't reach the clipboard");
     assert_eq!(notice(&window).as_deref(), Some("Copied from builder’s terminal: 1,204 characters"));
+    let kept = crate::tree_rows::refused_copy(|| copied("refused"));
+    assert_eq!(kept.map(|s| s.len()), Some(1204));
+    assert_eq!(notice(&window).as_deref(), Some("Couldn’t be copied"));
 
     // Too long: said, the clipboard as it was.
     let too_long = ask(&window, |t, cx| t.copy_offered(9 << 20, true, true, "builder", cx));

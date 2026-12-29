@@ -2895,8 +2895,9 @@ impl ArmadaApp {
         }
         let n = chosen.len() as u64;
         let text = chosen.iter().map(|item| olo_armada_proto::activity::reference(&tree, &project, item, host.as_deref())).collect::<Vec<_>>().join("\n");
-        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
-        self.say(olo_kit::words::count(n, "Copied a reference to 1 item.", "Copied references to {n} items."), false, cx);
+        let selected = self.activity.selected.clone();
+        let said = olo_kit::words::count(n, "Copied a reference to 1 item.", "Copied references to {n} items.");
+        self.copy_and_say(text, said, cx, move |app| app.activity.selected == selected);
     }
 
     /// Save the selected files in order on one worker for this host.
@@ -3940,6 +3941,23 @@ pub(crate) mod tests {
     /// Each menu item as a person reads it: its words, its command and whether it is on.
     fn said(menu: &Menu) -> Vec<(String, String, bool)> {
         menu.entries("olo.armada").entries.into_iter().map(|e| (e.label, e.command, e.enabled)).collect()
+    }
+
+    #[test]
+    fn a_refused_activity_copy_does_not_report_copied_references() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = marking_window("activity-copy", vec![item(2), item(1)]);
+        crate::tree_rows::refused_copy(|| {
+            ask(&window, |app, cx| {
+                app.activity.selected = BTreeSet::from([2, 1]);
+                app.activity_sync_rows();
+                app.command("activity.copy_reference", cx);
+            })
+        });
+        let result = ask(&window, |app, _| app.toast.clone());
+        window.close();
+        assert_eq!(result, Some(("Couldn’t be copied".into(), true)));
     }
 
     /// The Item menu is one list, the same on the menu bar, over a row and under the

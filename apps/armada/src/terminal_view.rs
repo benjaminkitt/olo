@@ -300,6 +300,7 @@ pub struct TerminalView {
     reads_only: bool,
     /// What a refused key says, until its time is up or typing goes elsewhere.
     notice: Option<(String, olo_kit::TimerId)>,
+    pending_copy: Option<Arc<()>>,
     on_input: Option<OnInput>,
     on_resize: Option<OnResize>,
     on_colors: Option<OnColors>,
@@ -399,6 +400,7 @@ impl TerminalView {
             cursor_shown: true,
             reads_only: false,
             notice: None,
+            pending_copy: None,
             on_input,
             on_resize,
             on_colors: None,
@@ -690,6 +692,7 @@ impl TerminalView {
     }
 
     fn show_notice(&mut self, said: String, cx: &mut Cx<Self>) {
+        self.pending_copy = None;
         if let Some((_, timer)) = self.notice.take() {
             cx.cancel(timer);
         }
@@ -702,6 +705,7 @@ impl TerminalView {
     }
 
     fn clear_notice(&mut self, cx: &mut Cx<Self>) {
+        self.pending_copy = None;
         if let Some((_, timer)) = self.notice.take() {
             cx.cancel(timer);
             cx.invalidate();

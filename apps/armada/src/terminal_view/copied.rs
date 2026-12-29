@@ -11,10 +11,12 @@
 //! it: the keyboard is in it, or this app was the last to type there. A locked terminal's
 //! program copies nothing, and says nothing of it: nobody there has asked it for anything,
 //! and an agent's program would otherwise set its person's clipboard by itself (or fill
-//! their terminal with notices). An agent's terminal says each time, quietly, that the
-//! clipboard was set from it and how much; a person's own shell says nothing, as Olo Rex
-//! Client's and Olo Terminal's don't. What a program asks of the clipboard is never told
+//! their terminal with notices). An agent's terminal says whether the clipboard accepted
+//! the copy and how much was copied. A person's own shell stays quiet, as in Olo Rex
+//! Client and Olo Terminal. What a program asks of the clipboard is never told
 //! it: neither the host's terminal nor this one answers a read.
+
+use std::sync::Arc;
 
 use olo_kit::Cx;
 
@@ -47,15 +49,25 @@ impl TerminalView {
         if !self.takes_copies() {
             return;
         }
-        let chars = text.chars().count() as u64;
-        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
-        if matches!(self.lock, Lock::Unlocked(_)) {
-            let said = olo_kit::words::fill(
-                &olo_kit::words::count(chars, "Copied from {0}’s terminal: 1 character", "Copied from {0}’s terminal: {1} characters"),
-                &[&whose, &olo_kit::style::thousands(chars as usize)],
-            );
-            self.show_notice(said, cx);
+        if matches!(self.lock, Lock::Open) {
+            olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
+            return;
         }
+        let chars = text.chars().count() as u64;
+        let said = olo_kit::words::fill(
+            &olo_kit::words::count(chars, "Copied from {0}’s terminal: 1 character", "Copied from {0}’s terminal: {1} characters"),
+            &[&whose, &olo_kit::style::thousands(chars as usize)],
+        );
+        let pending = Arc::new(());
+        self.pending_copy = Some(pending.clone());
+        let (terminal, visit) = (cx.view_handle(), self.pastes.visit);
+        olo_kit::clipboard::write_then(olo_kit::ClipboardItem::new_string(text), move |accepted| {
+            terminal.update(move |view, cx| {
+                if view.pending_copy.take_if(|p| Arc::ptr_eq(p, &pending)).is_some() && view.pastes.visit == visit && matches!(view.lock, Lock::Unlocked(_)) {
+                    view.show_notice(if accepted { said } else { olo_kit::words::tr("Couldn’t be copied").to_owned() }, cx);
+                }
+            });
+        });
     }
 
     /// Whether a copy of its program's may reach its person: a terminal they may write in.

@@ -603,7 +603,11 @@ enum Msg {
     NewFileManager,
     /// A command of a menu's (a row's own menu shares the Agent menu's).
     RunCommand(String),
-    CopyAgentReference { text: String, handle: String },
+    CopyAgentReference {
+        text: String,
+        handle: String,
+        agent_id: String,
+    },
     OpenVaultImportDialog,
     OpenVaultAddDialog,
     /// An item the host has put in the Vault, from this app: imported (true) or added by hand.
@@ -1050,6 +1054,8 @@ struct ArmadaApp {
     /// moment ([`Self::say`]): gone when another replaces it, the tree shown changes, or its
     /// timer ends (`toast_timer`, running only while there is one).
     toast: Option<(String, bool)>,
+    /// A clipboard reply belongs to the last copy in the project that asked.
+    pending_copy: Option<Arc<()>>,
     /// Files being put on the host, from a paste or a drop (`transfers.rs`).
     upload: Option<crate::transfers::Upload>,
     /// The toast's timer, and how long it was set to stay.
@@ -1575,6 +1581,7 @@ impl ArmadaApp {
             network_known,
             connection_error: None,
             toast: None,
+            pending_copy: None,
             upload: None,
             toast_timer: None,
             counted: HashMap::new(),
@@ -2462,6 +2469,7 @@ impl ArmadaApp {
     /// [`Self::say`] for `stay`: a toast whose whole is read in its tip (an upload's paths)
     /// stays as long as a failure, in its own ink.
     fn say_for(&mut self, text: String, failed: bool, stay: std::time::Duration, cx: &mut Cx<Self>) {
+        self.pending_copy = None;
         if let Some((timer, _)) = self.toast_timer.take() {
             cx.cancel(timer);
         }
@@ -2489,6 +2497,7 @@ impl ArmadaApp {
         // under a tree with neither. So was a question open: confirmed, it sent the last
         // tree's share with this one's name.)
         self.toast = None;
+        self.pending_copy = None;
         if let Some((timer, _)) = self.toast_timer.take() {
             cx.cancel(timer);
         }
@@ -3484,9 +3493,35 @@ impl ArmadaApp {
         agent_reference(agent, project, host.as_deref())
     }
 
-    fn copy_agent_reference(&mut self, text: String, handle: &str, cx: &mut Cx<Self>) {
-        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text));
-        self.say(olo_kit::tr!("Copied a reference to {}.", handle), false, cx);
+    fn copy_then(&mut self, text: String, cx: &mut Cx<Self>, done: impl FnOnce(&mut Self, bool, &mut Cx<Self>) + Send + 'static) {
+        let pending = Arc::new(());
+        self.pending_copy = Some(pending.clone());
+        let window = cx.view_handle();
+        let (tab, host, helm) = (self.tab, self.connect_generation, self.helm.active);
+        let prior = self.toast.clone();
+        olo_kit::clipboard::write_then(olo_kit::ClipboardItem::new_string(text), move |accepted| {
+            window.update(move |app, cx| {
+                if app.pending_copy.take_if(|p| Arc::ptr_eq(p, &pending)).is_some()
+                    && (app.tab, app.connect_generation, app.helm.active) == (tab, host, helm)
+                    && (app.toast.is_none() || app.toast == prior)
+                {
+                    done(app, accepted, cx);
+                }
+            });
+        });
+    }
+
+    fn copy_and_say(&mut self, text: String, said: String, cx: &mut Cx<Self>, still_here: impl FnOnce(&Self) -> bool + Send + 'static) {
+        self.copy_then(text, cx, move |app, accepted, cx| {
+            if still_here(app) {
+                app.say(if accepted { said } else { olo_kit::words::tr("Couldn’t be copied").to_owned() }, !accepted, cx);
+            }
+        });
+    }
+
+    fn copy_agent_reference(&mut self, text: String, handle: &str, agent_id: String, cx: &mut Cx<Self>) {
+        let selected = self.selected_agent.clone();
+        self.copy_and_say(text, olo_kit::tr!("Copied a reference to {}.", handle), cx, move |app| app.selected_agent == selected && app.agents.iter().any(|agent| agent.agent_id == agent_id));
     }
 
     fn next_agent_attach_seq(&mut self) -> u64 {
@@ -6281,12 +6316,12 @@ impl View for ArmadaApp {
             "terminal.new_in" => self.message(Msg::ChooseTerminalFolder, cx),
             "agent.copy_reference" => {
                 if let Some(agent) = self.current_agent() {
-                    self.copy_agent_reference(self.reference_text(&agent), &agent.handle, cx);
+                    self.copy_agent_reference(self.reference_text(&agent), &agent.handle, agent.agent_id, cx);
                 }
             }
             "terminal.copy" if let Some(agent) = self.focused_reference_agent(cx) => {
                 let handle = agent.handle.clone();
-                self.copy_agent_reference(self.reference_text(agent), &handle, cx);
+                self.copy_agent_reference(self.reference_text(agent), &handle, agent.agent_id.clone(), cx);
             }
             "terminal.copy" if let Some(target) = self.edit_field(cx) => target.copy(cx),
             "terminal.copy" if let Some(text) = self.message_to_copy(cx) => olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text)),
@@ -6576,13 +6611,40 @@ impl View for ArmadaApp {
         let own_bar = if self.standalone_csd { CSD_BAR_HEIGHT } else { 0.0 };
         let win_h = win_h - own_bar - notice_under.as_ref().map_or(0.0, |(_, h)| *h) - update_under.as_ref().map_or(0.0, |(_, h)| *h);
         let tool_menus = menus.clone();
-        let menu_bar = MenuBar::said(cx, menus, Self::menus, olo_kit::menu::on_command, true);
+        let choose_agent = self.agent_menu_command(cx);
+        let menu_bar = MenuBar::said(
+            cx,
+            menus,
+            Self::menus,
+            move |command, cx| {
+                if command.starts_with("agent.") || command.starts_with("effort.") || command.starts_with("key:") || command == "request.review" {
+                    choose_agent(command, cx);
+                } else {
+                    olo_kit::menu::on_command(command, cx);
+                }
+            },
+            true,
+        );
 
         // (In a horizontal third a File Manager has the line while something is said: what
         // stopped a copy, or an older daemon with no Find, was said nowhere there.)
         let said_of_files = self.toast.is_some() && self.tab == MainTab::Agent && self.shown_file_manager().is_some();
-        let show_status_bar = win_h >= 270.0 || said_of_files;
         let tight_v = win_h < TIGHT_WINDOW_H;
+        // In a horizontal third use the space after the menus for a refusal,
+        // leaving the terminal and its controls at their usual height.
+        let refusal = self.toast.as_ref().filter(|(_, failed)| *failed && tight_v && !said_of_files);
+        let refusal_line = refusal.and_then(|(text, _)| {
+            let left = titles_end + m::SPACING;
+            let width = win_w - bars_inset - left;
+            if notice_line.is_some() || update_line.is_some() || width < 96.0 {
+                return None;
+            }
+            let p = theme::palette();
+            let ink = style::c(olo_theme::readable(p.failure, p.menu_background, 4.5));
+            let label = StringView::new(text.clone()).small(true).color(ink).cut_words(true).right(true).height(olo_kit::menu::BAR_HEIGHT);
+            Some(div().absolute().left(px(left)).top(px(0.0)).w(px(width)).child(label))
+        });
+        let show_status_bar = !tight_v || said_of_files || (refusal.is_some() && refusal_line.is_none());
 
         // (Folded, no panel is round the page; in one, the panel's foot puts the page's
         // last row (a footer's buttons, the Activity tab's Save) a section and more above
@@ -6712,9 +6774,8 @@ impl View for ArmadaApp {
             Panes::Rest => div().relative().flex_1().min_h_0().w_full().flex().flex_row().child(right_workspace).children(strip).into_element(),
         };
 
-        // Full-width compact BeOS status strip (22pt); omitted on ultra-short horizontal thirds (<270pt)
-        // so 1280×800 horizontal-third tiles keep full readable terminal rows even with alerts open.
-        // (All but a File Manager's while something is said of its files: `said_of_files`.)
+        // Keep the status strip when a short window has no room for
+        // the refusal beside its menus.
         // (Its words on the page's own edge where nothing is beside the page: the page's text,
         // an upload's above it, and the status line's start at one place.)
         let status_inset = if matches!(panes, Panes::Rest) { m::SPACING } else { m::WINDOW_INSET };
@@ -6729,6 +6790,7 @@ impl View for ArmadaApp {
             .w_full()
             .flex_shrink_0()
             .child(menu_bar)
+            .children(refusal_line)
             .children(in_bar.then(|| {
                 let top = (olo_kit::menu::BAR_HEIGHT - m::CONTROL_HEIGHT) / 2.0;
                 div().absolute().left(px(arrows_x)).top(px(top)).child(self.arrows(cx))
@@ -7677,7 +7739,11 @@ impl ArmadaApp {
                     self.say(text, false, cx);
                 }
             }
-            Msg::ProjectMoved(_, _, _, Err(e)) => self.say(olo_kit::tr!("The project’s folder wasn’t changed: {}", e), true, cx),
+            Msg::ProjectMoved(_, tree, _, Err(e)) => {
+                let why = olo_kit::tr!("The project’s folder wasn’t changed: {}", e);
+                let project = self.trees.iter().find(|t| t.tree_id == tree).map_or(tree.as_str(), projects::name);
+                self.say(olo_kit::tr!("{} · {}", project, why), true, cx);
+            }
             Msg::SetProjectAccent(colour) => {
                 if !self.project_recolours() {
                     return;
@@ -8953,11 +9019,16 @@ impl ArmadaApp {
                 // one shown.)
                 self.handle(Msg::SelectAgentRow, cx);
                 let menu = if self.selected_files.is_some() { Menu::new("").item("Close File Manager", "files.close") } else { self.agent_menu() };
-                let reference = self.current_agent().map(|a| (self.reference_text(&a), a.handle));
+                let reference = self.current_agent().map(|a| Msg::CopyAgentReference { text: self.reference_text(&a), handle: a.handle, agent_id: a.agent_id });
+                let choose_agent = self.agent_menu_command(cx);
                 let view = cx.view_ref();
                 olo_kit::menu::context_menu(cx, menu, at, move |command, wcx| {
-                    if command == "agent.copy_reference" && let Some((text, handle)) = &reference {
-                        view.send(wcx, Msg::CopyAgentReference { text: text.clone(), handle: handle.clone() });
+                    if command == "agent.copy_reference"
+                        && let Some(copy) = &reference
+                    {
+                        view.send(wcx, copy.clone());
+                    } else if reference.is_some() {
+                        choose_agent(command, wcx);
                     } else {
                         view.send(wcx, Msg::RunCommand(command.to_owned()));
                     }
@@ -8971,7 +9042,7 @@ impl ArmadaApp {
             Msg::RunCommand(command) => {
                 self.command(&command, cx);
             }
-            Msg::CopyAgentReference { text, handle } => self.copy_agent_reference(text, &handle, cx),
+            Msg::CopyAgentReference { text, handle, agent_id } => self.copy_agent_reference(text, &handle, agent_id, cx),
             Msg::HomeUpload(told) => self.home_upload_told(told, cx),
             Msg::HomeOp(told) => self.home_op_told(told, cx),
             Msg::HomeTrashListed(win, scope, listed) => self.confirm_empty_host_trash(win, scope, listed, cx),
@@ -12043,6 +12114,25 @@ mod tree_rows {
         assert_eq!(menus[1], ["effort.low", "effort.medium", "effort.high", "effort.xhigh", "effort.persistent", "effort.max", "effort.ultra"]);
     }
 
+    /// The copy is refused as it would be with the keyboard in another
+    /// window. Reading the clipboard waits for that answer.
+    pub(crate) fn refused_copy(copy: impl FnOnce()) -> Option<String> {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                olo_kit::clipboard::headless_refuse(false);
+            }
+        }
+        olo_kit::clipboard::headless_refuse(true);
+        let _restore = Restore;
+        copy();
+        let (tx, rx) = mpsc::channel();
+        olo_kit::clipboard::paste_item(move |item| {
+            let _ = tx.send(item.and_then(|i| i.text()));
+        });
+        rx.recv_timeout(WAIT).expect("the clipboard answers")
+    }
+
     #[test]
     fn copy_reference_from_both_menus_and_the_focused_project_tree() {
         const HANG_GUARD: Duration = Duration::from_secs(60);
@@ -12120,6 +12210,28 @@ mod tree_rows {
             edit.items.iter().any(|item| matches!(item, olo_kit::MenuItem::Action(a) if a.command == "terminal.copy" && a.enabled))
         });
         let copied_remote = clipboard();
+        let kept = refused_copy(|| {
+            ask(&window, |app, cx| {
+                app.command("agent.copy_reference", cx);
+            })
+        });
+        let refused = ask(&window, |app, _| app.toast.clone());
+        refused_copy(|| {
+            ask(&window, |app, cx| {
+                app.command("agent.copy_reference", cx);
+                app.say("The host disconnected.".into(), true, cx);
+            })
+        });
+        let latest = ask(&window, |app, _| app.toast.clone());
+        refused_copy(|| {
+            ask(&window, |app, cx| {
+                app.toast = None;
+                app.command("agent.copy_reference", cx);
+                let agent = app.agents.iter_mut().find(|a| a.handle == "builder-8").unwrap();
+                agent.agent_id = "replacement".into();
+            })
+        });
+        let replacement = ask(&window, |app, _| app.toast.clone());
         window.close();
         let failures: Vec<_> = [
             ("Copy Reference ends the Agent menu", in_bar),
@@ -12129,7 +12241,14 @@ mod tree_rows {
             ("the row menu copies the terminal under the pointer", copied_terminal == TERMINAL),
             ("Edit enables Copy for the project list", in_edit),
             ("Edit copies the selected row and includes its remote host", copied_remote == REMOTE),
-        ].into_iter().filter_map(|(what, passed)| (!passed).then_some(what)).collect();
+            ("a refused reference leaves the clipboard alone", kept.as_deref() == Some(REMOTE)),
+            ("a refused reference reports failure", refused == Some(("Couldn’t be copied".into(), true))),
+            ("a later status stays on the line", latest == Some(("The host disconnected.".into(), true))),
+            ("a new agent with the same handle gets no clipboard reply", replacement.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(what, passed)| (!passed).then_some(what))
+        .collect();
         assert!(failures.is_empty(), "{failures:?}; clipboard copies: {copied_builder:?}, {copied_terminal:?}, {copied_remote:?}");
     }
 
@@ -15157,6 +15276,67 @@ mod tree_rows {
         assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some("Unlock Terminal…") && !n.enabled));
         assert!(!asked.try_iter().any(|r| matches!(r, Request::PtyInput { .. } | Request::AnswerQuestion { .. })));
         window.close();
+    }
+
+    #[test]
+    fn an_open_agent_menu_cannot_change_a_different_agents_permissions() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut retargeted = Vec::new();
+        for source in ["Button", "Row"] {
+            let (window, _asked, _dir) = app_on_a_host(1280.0, 680.0);
+            ask(&window, |app, cx| {
+                app.agents = vec![agent("sam", AgentState::Working), agent("kim", AgentState::Working)];
+                app.choose_agent("sam".into());
+                app.side_pane.show_pane();
+                cx.invalidate();
+            });
+            let node = olo_kit::lint::nodes(&window)
+                .into_iter()
+                .find(|n| n.role == source && n.name.as_deref().is_some_and(|name| if source == "Row" { name.split_whitespace().next() == Some("sam") } else { name == "Agent" }))
+                .unwrap_or_else(|| panic!("no Agent {source}"));
+            let at = point(px(node.x + node.width / 2.0), px(node.y + node.height / 2.0));
+            let button = if source == "Row" { MouseButton::Right } else { MouseButton::Left };
+            ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+            for down in [true, false] {
+                ask(&window, move |_, cx| cx.headless_button(at, button, down)).recv_timeout(WAIT).unwrap();
+            }
+            assert!(
+                ask(&window, |app, cx| {
+                    app.choose_agent("kim".into());
+                    olo_kit::menu::choose_shown(cx, "agent.full_permissions")
+                }),
+                "no Full Permissions in the {source} menu"
+            );
+            if ask(&window, |app, _| app.asking.is_some()) {
+                retargeted.push(source);
+            }
+            window.close();
+        }
+        assert!(retargeted.is_empty(), "asked about Kim from Sam's menu: {retargeted:?}");
+    }
+
+    #[test]
+    fn a_refusal_stays_visible_in_a_horizontal_third() {
+        let _lint = olo_kit::lint::Lint::new();
+        for width in [1280.0, MIN_WIDTH] {
+            let (window, _asked, _dir) = app_on_a_host(width, MIN_HEIGHT);
+            ask(&window, |app, cx| {
+                app.agents = vec![agent("sam", AgentState::Working)];
+                app.choose_agent("sam".into());
+                app.side_pane.show_rest();
+                cx.invalidate();
+            });
+            refused_copy(|| {
+                ask(&window, |app, cx| {
+                    assert!(app.command("agent.copy_reference", cx));
+                })
+            });
+            let nodes = olo_kit::lint::nodes(&window);
+            window.close();
+            for name in ["Couldn’t be copied", "Send"] {
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(name) && n.width > 0. && n.height > 0. && n.y + n.height <= MIN_HEIGHT), "{name} at {width}");
+            }
+        }
     }
 
     #[test]
@@ -19580,6 +19760,23 @@ mod projects_shown {
         assert!(comes_to(&window, "box", Some("amber")));
         assert_eq!(ask(&window, |app, _| app.file_managers.len()), 0, "reconnecting brought back a removed project’s manager");
         window.close();
+    }
+
+    #[test]
+    fn a_folder_change_refusal_names_the_project_it_came_from() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("folder-refused");
+        let (_, window) = project_window(&dir.join("d.sock"));
+        let from = ask(&window, |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::SelectTree(1), cx);
+            from
+        });
+        wait_for_row(&window, "kim");
+        ask(&window, move |app, cx| app.message(Msg::ProjectMoved(from, "amber".into(), app.pushed.count(), Err("Read only".into())), cx));
+        let nodes = olo_kit::lint::nodes(&window);
+        window.close();
+        assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|text| text.contains("Amber") && text.contains("Read only"))), "the refusal looked like a problem with Blue");
     }
 
     #[test]

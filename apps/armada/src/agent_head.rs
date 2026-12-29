@@ -242,7 +242,7 @@ impl ArmadaApp {
                 menus = menus.child(StringView::new(text).small(true).dim(true).beside(style::PLAIN_SIZE).height(HEAD_ROW));
             }
         }
-        menus = menus.children(reopen).children(lock).child(menu_button("Agent", "agent-actions", self.agent_menu(), cx));
+        menus = menus.children(reopen).children(lock).child(self.agent_menu_button(cx));
         // Show Agents is taller than the small buttons. Let it set the row height when present.
         let title = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().child(row).child(menus);
         div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(title).children(below.into_iter().map(caution_state)).into_element()
@@ -632,15 +632,44 @@ impl ArmadaApp {
     }
 }
 
-fn menu_button(label: &'static str, id: &'static str, menu: Menu, cx: &mut Cx<ArmadaApp>) -> Element {
-    let view = cx.view_ref();
-    Button::new(label).id(id).menu().small().beside(style::PLAIN_SIZE).on_click(move |_: &olo_kit::ClickEvent, wcx| {
-        let bounds = wcx.listener_bounds();
-        olo_kit::menu::popup(wcx, menu.clone(), bounds, olo_kit::Corner::BottomLeft, move |command, wcx| view.send(wcx, Msg::RunCommand(command.to_owned())));
-    }).into_element()
-}
-
 impl ArmadaApp {
+    // A host can replace an agent or start another run while its menu
+    // stays open. Check again on the window looper when the choice lands.
+    pub(super) fn agent_menu_command(&self, cx: &Cx<Self>) -> impl Fn(&str, &mut olo_kit::WindowCx) + Clone + use<> {
+        let view = cx.view_ref();
+        let agent = self.current_agent_ref();
+        let run = agent.and_then(|a| Run::new(self, a));
+        let offline = agent.filter(|_| run.is_none()).map(|a| a.agent_id.clone());
+        move |command: &str, cx: &mut olo_kit::WindowCx| {
+            let (run, offline, command) = (run.clone(), offline.clone(), command.to_owned());
+            view.update(cx, move |app, cx| {
+                let Some(current) = app.current_agent_ref() else { return };
+                let same = match run {
+                    Some(run) => run.matches(app, current),
+                    None => app.conn.is_none() && offline.as_ref() == Some(&current.agent_id),
+                };
+                if same {
+                    app.command(&command, cx);
+                }
+            });
+        }
+    }
+
+    fn agent_menu_button(&self, cx: &Cx<Self>) -> Element {
+        let menu = self.agent_menu();
+        let choose = self.agent_menu_command(cx);
+        Button::new("Agent")
+            .id("agent-actions")
+            .menu()
+            .small()
+            .beside(style::PLAIN_SIZE)
+            .on_click(move |_: &olo_kit::ClickEvent, wcx| {
+                let bounds = wcx.listener_bounds();
+                olo_kit::menu::popup(wcx, menu.clone(), bounds, olo_kit::Corner::BottomLeft, choose.clone());
+            })
+            .into_element()
+    }
+
     pub(super) fn fork_banner(&self, a: &AgentView, room: f32, cx: &mut Cx<Self>) -> Element {
         let room = room - 2.0 * m::CARD_INSET - 2.0;
         let lead = self.project_lead().map(|owner| owner.handle.as_str());
@@ -772,7 +801,7 @@ impl ArmadaApp {
         } else if agent.lineage.read_only_fork {
             space = space.child(self.fork_banner(agent, room, cx));
         }
-        let row = row.child(space).children(reopen).children(lock).child(menu_button("Agent", "agent-actions", self.agent_menu(), cx));
+        let row = row.child(space).children(reopen).children(lock).child(self.agent_menu_button(cx));
         if below.is_empty() {
             return row.into_element();
         }
