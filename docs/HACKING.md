@@ -1690,6 +1690,14 @@ reused. Read the miss reason. Use `JATO_LOG=debug` for the detailed
 record, including on versions that print no reasons by default.
 Cargo can print `Compiling` while Jato reports a hit.
 
+For large desktop builds, leave off Cargo’s `-v` and `-vv` unless you
+need the compiler commands. If Jato reports
+`not stored: it printed more than can be kept`, it can still reuse
+individual compiler outputs, but Cargo has to check the build again.
+Run the same selection without the verbose flag. On an unchanged
+repeat with `--export-executables`, look for `direct export` in the
+`JATO_LOG=debug` output.
+
 Compare the first miss with the preceding successful command. Record
 the Jato version, toolchain, target, package, features, profile and
 job count. Check which inputs changed. A changed compiler metadata
