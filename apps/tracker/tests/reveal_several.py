@@ -433,6 +433,10 @@ def check():
         "Maps": ["Route.txt"],
         "Games": ["Chess.txt"],
         "Films": ["Reel.txt"],
+        "Gardens": ["Roses.txt"],
+        "Parks": ["Lakes.txt"],
+        "Trails": ["River.txt"],
+        "Birds": ["Thrush.txt"],
     }
     for name, files in folders.items():
         (home / name).mkdir()
@@ -904,6 +908,32 @@ def check():
     wait_act("cold start in the middle: Maps, Games and Films in that order, Maps with the keyboard", ["Maps", "Games", "Films"])
     one_group(["Maps", "Games", "Films"])
     record("all new, in the middle")
+
+    # Without a tab group, every folder behind the first needs its own
+    # exposed tab. Open three new folders in a single request.
+    settings["tiling"]["new_window_place"] = "cascade"
+    settings["tiling"]["ungrouped_apps"] = ["olo.tracker"]
+    ipc(type="set_settings", settings=settings)
+    ungrouped = ["Gardens", "Parks", "Trails"]
+    reveal([home / name / folders[name][0] for name in ungrouped])
+    wait_act("three ungrouped folders with Gardens in front", ungrouped)
+    opened = [window(title) for title in ungrouped]
+    assert all(w.get("group") is None for w in opened)
+    places = [w["tab_frame"] for w in opened]
+    assert all(front["x"] > back["x"] and front["y"] > back["y"] for front, back in zip(places, places[1:])), places
+    print(f"RECORD all new, ungrouped tabs from front to back {places}", flush=True)
+
+    # The front folder follows the display. Its new sibling can only
+    # appear on Tracker's assigned workspace.
+    everywhere("Gardens", True)
+    settings["tiling"]["app_workspaces"] = [{"app_id": "olo.tracker", "workspace": 1}]
+    ipc(type="set_settings", settings=settings)
+    switch(0)
+    activate("Other")
+    reveal([home / "Gardens" / "Roses.txt", home / "Birds" / "Thrush.txt"])
+    wait_act("Gardens and Birds together on Tracker's workspace", ["Gardens", "Birds"])
+    assert showing() == 1 and count("Gardens") == 1
+    print("RECORD all-workspaces folder and new sibling on Tracker's workspace", flush=True)
 
 
 def end(child):

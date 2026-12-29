@@ -3900,7 +3900,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// As `switch_workspace_on`, for a window there about to take the
     /// keyboard: it isn't handed to the front window there on the way.
-    fn switch_workspace_quietly(&mut self, output: &Output, index: u32) {
+    pub(crate) fn switch_workspace_quietly(&mut self, output: &Output, index: u32) {
         self.switch_workspace_then(output, index, false);
     }
 

@@ -2393,21 +2393,18 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   draws, at the group's frame, or, on a workspace not shown, as the act
   comes up; so is a folder the act brings back from minimized. Its
   alerts go over it there, and it never shows on a place of its own
-  first. With Group Windows off, each folder takes the step free as it
-  draws, as before. Tracker keeps each request's windows by folder
+  first. With Group Windows off, new folders take free steps in the
+  cascade from back to front. Already open folders stay where they are.
+  Tracker keeps each request's windows by folder
   and brings one up again only while it is open and still shows that
   folder. Past an act's 256 places a folder is brought forward on its
   own, as before. With a workspace of
   its own (`TilingSettings::app_workspaces`), Tracker looks for a
   folder's window there, where a new one would open, rather than on the
-  workspace showing, whichever way the folder is opened. A folder window
-  on All Workspaces is on every workspace, minimized or not: revealed,
-  it comes up on the workspace showing, and the display stays there.
-  So an act whose first folder is on All Workspaces leaves its other
-  folders where they are on another workspace, since an act brings no
-  window from a workspace its display isn't showing. Bringing them
-  would need a rule in app_server for acts that span workspaces, and
-  there is none yet. While
+  workspace showing, whichever way the folder is opened. If the first folder is on All Workspaces,
+  Tracker shows it on the current workspace. When the same request
+  reveals another folder on Tracker's assigned workspace, app_server
+  switches there and keeps the keyboard in the first folder. While
   no Tracker has the name (as Olo
   restarts after an upgrade), D-Bus starts the system's activation file's
   program for it (GNOME's Files on Fedora, which then keeps the name till

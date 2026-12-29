@@ -144,6 +144,9 @@ struct Act {
     serial: u64,
     /// Its windows by place, in order.
     places: Vec<(u32, WlSurface)>,
+    /// The new ungrouped windows in cascade order. A window that closes
+    /// before drawing leaves its step free.
+    cascade: Vec<u64>,
 }
 
 /// The groups clients have waiting for `done`, the acts done but not
@@ -228,6 +231,10 @@ impl RaiseGroups {
             let place = m.places.iter().find(|(_, s)| *s == surface).map(|(p, _)| *p)?;
             (m.stage == Stage::Open).then_some((m.serial, m.tab_base + u64::from(place)))
         })
+    }
+
+    pub(crate) fn cascade_slot(&self, serial: u64, id: u64) -> Option<usize> {
+        self.due.iter().find(|act| act.serial == serial)?.cascade.iter().position(|&w| w == id)
     }
 
     /// Whether an act is waiting for its windows to be placed.
@@ -590,6 +597,18 @@ impl<B: Backend> AnvilState<B> {
         let mut windows = windows.into_iter().filter(|w| !w.meta().pip.get());
         let Some(front) = windows.next() else { return false };
         info!(front = front.id(), app_id = front.app_id(), "raising windows as one act");
+        // A folder on every workspace can follow another folder to
+        // Tracker's workspace. Give the keyboard straight to the front
+        // folder, without first activating a window on the way.
+        if front.meta().all_workspaces.get()
+            && let Some(workspace) = self.settings.tiling.app_workspace(&front.app_id())
+        {
+            let target = workspace.min(self.settings.workspace_count.max(1) - 1);
+            let hidden = windows.clone().find(|w| !w.meta().all_workspaces.get() && w.app_id() == front.app_id() && !self.shows(w) && self.workspace_of(w) == target);
+            if let Some(display) = hidden.and_then(|w| self.display_of(&w)) {
+                self.switch_workspace_quietly(&display, target);
+            }
+        }
         self.restore(&front);
         // A stack of tabs keeps the first of the act shown in it as its
         // own (Next Tab goes on from there), whichever others of the act
@@ -740,7 +759,19 @@ impl<B: Backend + 'static> Dispatch2<OloRaiseGroupV1, AnvilState<B>> for RaiseGr
                 state.raise_groups.waiting.retain(|g| g.id() != gone);
                 // (A surface with no toplevel by now is left out.)
                 places.retain(|(_, s)| state.member(s).is_some());
-                state.raise_groups.due.push(Act { client: client.id(), order, serial, places });
+                // Only now do we know every place. Reserve the first
+                // free step for the back window, even if it draws last.
+                let mut cascade = Vec::new();
+                if state.settings.tiling.new_window_place() == olo_protocol::NewWindowPlace::Cascade {
+                    for (_, surface) in places.iter().rev() {
+                        if let Some(window) = state.member(surface)
+                            && state.reserve_ungrouped_step(&window, serial, cascade.len())
+                        {
+                            cascade.push(window.id());
+                        }
+                    }
+                }
+                state.raise_groups.due.push(Act { client: client.id(), order, serial, places, cascade });
                 state.raise_due();
             }
             group::Request::Destroy => {}

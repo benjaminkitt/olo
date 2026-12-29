@@ -1153,15 +1153,14 @@ pub(crate) fn cascade_area(space: &Space<WindowElement>, output: &Output) -> Opt
     Some(Rectangle::new(geo.loc + zone.loc, zone.size))
 }
 
-/// The cascade's first step in `area` no window in `taken` sits on (the
-/// first again when all are).
-pub(crate) fn cascade_step(area: Rectangle<i32, Logical>, taken: &[Point<i32, Logical>]) -> Point<i32, Logical> {
-    // BeOS-style cascade: the first diagonal slot no other window sits on.
+/// Skip `reserved` free steps for windows behind this one. When the
+/// diagonal fills up, the cascade starts again at the first step.
+pub(crate) fn cascade_step(area: Rectangle<i32, Logical>, taken: &[Point<i32, Logical>], reserved: usize) -> Point<i32, Logical> {
     const STEP: i32 = 24;
     const ORIGIN: Point<i32, Logical> = Point::new(48, 40);
     let slots = ((area.size.h / 3) / STEP).max(1);
     let at = |i: i32| area.loc + ORIGIN + Point::from((i * STEP, i * STEP));
-    let n = (0..slots).find(|&i| !taken.contains(&at(i))).unwrap_or(0);
+    let n = (0..slots).filter(|&i| !taken.contains(&at(i))).nth(reserved).unwrap_or(0);
     at(n)
 }
 
@@ -1181,7 +1180,7 @@ fn place_new_window(space: &mut Space<WindowElement>, pointer_location: Point<f6
     }
 
     let taken: Vec<Point<i32, Logical>> = space.elements().filter(|w| *w != window).filter_map(|w| space.element_location(w)).collect();
-    let at = cascade_step(output_geometry, &taken);
+    let at = cascade_step(output_geometry, &taken, 0);
     space.map_element(window.clone(), at, activate);
 }
 

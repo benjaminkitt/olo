@@ -1511,31 +1511,39 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
-    /// The act whose new windows `window` shares a step of the cascade
-    /// with, if it does: a new window of an act (`WindowMeta::born_in`)
-    /// whose app groups its windows into tabs, not a dialog or an alert,
-    /// placed the ordinary way (not where a pin, a tile or full screen
-    /// puts it; not put back where it was, which never reaches here).
-    /// The act's new folders open where its first would alone, and form
-    /// their group there, whichever draws first (design review,
-    /// 2026-12-19: the group had opened a step away by chance).
+    /// A new document window whose act can choose a cascade step. A
+    /// dialog stays with its parent and a saved or pinned window keeps
+    /// its own place.
     fn act_step_rule(&self, window: &WindowElement) -> Option<u64> {
         let act = window.meta().born_in.get()?;
+        if window.meta().put_back.get() || window.meta().pip.get() || window.meta().launch_place.borrow().is_some() {
+            return None;
+        }
         if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) {
             return None;
         }
         if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() || self.settings.tiling.app_pin(&window.app_id()).is_some() {
             return None;
         }
-        (self.groupable(window) && self.group_key(window).is_some()).then_some(act)
+        (!window.meta().placed.get() || self.groupable(window)).then_some(act)
     }
 
-    /// A new window of act `act` (`act_step_rule`) where windows cascade:
-    /// on the first step no window sits on but the act's own new ones
-    /// and windows not placed yet, on the workspace and display it goes
-    /// to (its app's workspace may not be the one showing).
-    fn place_with_act(&mut self, window: &WindowElement, act: Option<u64>) {
-        let Some(act) = act else { return };
+    /// A folder can draw before its app finishes the request. Place it
+    /// now if it has drawn, or reserve its step for its first content.
+    pub(crate) fn reserve_ungrouped_step(&mut self, window: &WindowElement, act: u64, step: usize) -> bool {
+        if self.act_step_rule(window) != Some(act) || self.group_key(window).is_some() || window.meta().moved_on_purpose.get() {
+            return false;
+        }
+        if window.meta().placed.get() {
+            self.place_with_act(window, act, step);
+        }
+        true
+    }
+
+    /// Choose the requested free step on the destination workspace and
+    /// display. Other new windows in this act already have their steps
+    /// reserved, so only windows from outside it occupy the cascade.
+    fn place_with_act(&mut self, window: &WindowElement, act: u64, step: usize) {
         if self.settings.tiling.new_window_place() != olo_protocol::NewWindowPlace::Cascade {
             return;
         }
@@ -1550,7 +1558,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let parked = self.parked.0.borrow();
             parked.iter().filter(|w| counts(w) && w.meta().workspace.get() == workspace && self.display_of(w).as_ref() == Some(&output)).map(|w| w.meta().saved_location.get()).collect()
         };
-        let to = super::cascade_step(area, &taken);
+        let to = super::cascade_step(area, &taken, step);
         if mapped {
             self.space.relocate_element(window, to);
         } else {
@@ -1740,7 +1748,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.place_alert(surface);
         self.place_under_pointer(surface);
         let launch = window.meta().launch_place.borrow_mut().take();
-        let act = if launch.is_none() { self.act_step_rule(window) } else { None };
+        let act = if launch.is_none() {
+            self.act_step_rule(window).and_then(|serial| {
+                // Tabs share one step. Separate folders open from the
+                // back of the act so each tab shows above the next.
+                let step = if self.group_key(window).is_some() { 0 } else { self.raise_groups.cascade_slot(serial, window.id())? };
+                Some((serial, step))
+            })
+        } else {
+            None
+        };
         let ordinary = launch.is_none() && act.is_none();
         if let Some((display, workspace)) = launch {
             let to = self.space.outputs().find(|o| o.name() == display).cloned();
@@ -1753,8 +1770,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.place_on_app_workspace(surface);
         }
         if !ordinary || !self.reopen_panel(window) {
-            self.place_with_act(window, act);
-            self.place_in_middle(surface, window, act);
+            if let Some((serial, step)) = act {
+                self.place_with_act(window, serial, step);
+            }
+            self.place_in_middle(surface, window, act.map(|(serial, _)| serial));
         }
         self.place_by_app_pin(surface);
         self.place_beside_deskbar(surface);

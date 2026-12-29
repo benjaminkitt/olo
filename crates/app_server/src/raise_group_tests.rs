@@ -2327,6 +2327,69 @@ fn a_superseded_acts_folder_drawing_after_a_turn_stays_under_the_front() {
     });
 }
 
+#[test]
+fn new_ungrouped_folders_cascade_from_the_back_of_the_act() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::new_ungrouped_folders_cascade_from_the_back_of_the_act", || {
+        let mut rig = Rig::start();
+        let mut tracker = Program::connect(&mut rig, "olo.test.tracker", true);
+        rig.state.settings.tiling.ungrouped_apps.push("olo.test.tracker".into());
+        let old = tracker.surface();
+        let existing = tracker.make(&mut rig, old);
+        let start = at(&rig, existing);
+        tracker.heard.hold = true;
+        let act = tracker.group();
+        let (a, gap, b, c) = (tracker.surface(), tracker.surface(), tracker.surface(), tracker.surface());
+        for (place, n) in [a, old, gap, b, c].into_iter().enumerate() {
+            tracker.add(&act, n, place as u32);
+        }
+        let [first, _, second, last] = [a, gap, b, c].map(|n| tracker.begin(&mut rig, n));
+        tracker.draw(&mut rig, a);
+        act.done();
+        tracker.sync(&mut rig);
+        tracker.close(&mut rig, gap);
+        for n in [c, b] {
+            tracker.draw(&mut rig, n);
+            tick(&mut rig);
+        }
+        assert_eq!(top(&rig, 4), [first, existing, second, last]);
+        let step = |n| start + smithay::utils::Point::from((24 * n, 24 * n));
+        assert_eq!(at(&rig, existing), start, "the existing folder stays put");
+        assert_eq!([at(&rig, last), at(&rig, second), at(&rig, first)], [step(1), step(2), step(4)], "the folder closed before drawing leaves its step free");
+    });
+}
+
+#[test]
+fn an_all_workspaces_folder_in_front_shows_its_siblings_workspace() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_all_workspaces_folder_in_front_shows_its_siblings_workspace", || {
+        let mut rig = Rig::start();
+        let mut tracker = Program::connect(&mut rig, "olo.test.tracker", true);
+        rig.state.settings.tiling.ungrouped_apps.push("olo.test.tracker".into());
+        let first = tracker.surface();
+        let old = tracker.make(&mut rig, first);
+        let display = rig.state.display_of(&window(&rig, old)).unwrap();
+        rig.state.set_all_workspaces(&window(&rig, old), true);
+        rig.state.settings.tiling.app_workspaces.push(AppWorkspace { app_id: "olo.test.tracker".into(), workspace: 1 });
+        let mut other = Program::connect(&mut rig, "olo.test.other", false);
+        other.open(&mut rig);
+        assert_eq!(rig.state.showing(&display), 0);
+        tracker.entered(&mut rig);
+        tracker.heard.hold = true;
+        let act = tracker.group();
+        let later = tracker.surface();
+        tracker.add(&act, first, 0);
+        tracker.add(&act, later, 1);
+        let new = tracker.begin(&mut rig, later);
+        act.done();
+        tracker.sync(&mut rig);
+        tracker.draw(&mut rig, later);
+        tick(&mut rig);
+        assert_eq!(rig.state.showing(&display), 1);
+        assert_eq!(top(&rig, 2), [old, new]);
+        assert_eq!(focused(&rig), Some(old));
+        assert_eq!(tracker.entered(&mut rig), [first]);
+    });
+}
+
 /// An act's new folders of an app that groups its windows open on one
 /// step of the cascade, the first one no other window is on (another
 /// app's window counted), and are grouped there, whichever draws first,
