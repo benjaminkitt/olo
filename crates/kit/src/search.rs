@@ -359,7 +359,7 @@ impl SearchField {
         g.paint_quad(olo_interface::quad(frame, px(3.0), c(p.menu_background), style::hairline(g), style::shade(&p, p.menu_background, 1.4), BorderStyle::Solid));
         let row = |k: usize| Bounds { origin: point(frame.left() + px(1.0), frame.top() + px(m::TIGHT + k as f32 * m::LIST_ROW)), size: size(frame.size.width - px(2.0), px(m::LIST_ROW)) };
         let font = style::ui_font(FontWeight::NORMAL);
-        let dim = style::disabled_text(&p);
+        let detail_ink = style::secondary_on(&p, p.menu_background);
         for (k, s) in self.list.iter().enumerate() {
             let rr = row(k);
             g.note_pointer_edge(rr);
@@ -376,7 +376,7 @@ impl SearchField {
                 s.detail.clone(),
                 style::PLAIN_SIZE,
                 font.clone(),
-                if lit { ink } else { dim },
+                if lit { ink } else { detail_ink },
                 rr.size.width / 2.0,
             );
             let room = (detail.left() - px(m::SPACING)) - (rr.left() + px(m::TEXT_INSET));

@@ -192,6 +192,25 @@ fn reads(ink: Hsla, ground: olo_theme::Rgba) -> (olo_theme::Rgba, f32) {
     (shown, olo_theme::contrast(shown, ground))
 }
 
+/// In light AmigaOS a password error read at 2.94 to 1 on the panel
+/// and the Failed status in Rex's menu at 4.08 to 1.
+#[test]
+fn error_text_reads_on_password_prompts_menus_and_save_all_lists() {
+    use olo_theme::{ThemeMode, contrast};
+    for theme in olo_theme::looks::THEMES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let p = olo_theme::looks::palette(theme.id, mode);
+            for (place, ground) in [("prompt", p.panel_background), ("menu", crate::menu::menu_ground(&p)), ("list", p.list_background)] {
+                let (ink, ratio) = reads(failure_ink(&p, ground), ground);
+                assert!(ratio >= 4.5, "{} {mode:?} {place} error text reads at {ratio:.2} to 1", theme.id);
+                if contrast(p.failure, ground) >= 4.5 {
+                    assert_eq!(ink, p.failure, "{} {mode:?} {place}", theme.id);
+                }
+            }
+        }
+    }
+}
+
 /// A day heading's words ("Today") read at 4.5 to 1 on their pill in a
 /// conversation, in every look, light and dark. Classic's light pill
 /// keeps its grey. (Fault: under 4.5 in 21 of the 28 light looks, 3.15 in

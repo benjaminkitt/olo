@@ -251,7 +251,7 @@ impl IntoElement for ConversationField {
         }
         col = col.child(self.field);
         if let Some((note, error)) = self.note {
-            let color = if error { style::c(p.failure) } else { style::disabled_text(&p) };
+            let color = if error { style::failure_ink(&p, p.panel_background) } else { style::disabled_text(&p) };
             col = col.child(StringView::new(note).wrap(true).color(color));
         }
         col

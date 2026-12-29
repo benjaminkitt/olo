@@ -5244,6 +5244,11 @@ it.
   field's own). No view needs to ask whether a field of its has the
   keyboard before taking Space (the file panel's and Tracker's own
   checks are now belt and braces).
+- Use `style::failure_ink(palette, surface)` for error text. Pass the
+  colour under the letters, such as the menu background for a failed
+  task. The helper keeps the theme’s error colour when it already
+  reads at 4.5:1. A status mark can still use the palette directly.
+  Use `style::secondary_on` for details in an enabled suggestion.
 - `style::find_mark(palette, current)`: what Find marks a match with
   while its bar is open, the fill behind its words and their ink. The
   fill is a translucent yellow, and orange for the match Find is on. The

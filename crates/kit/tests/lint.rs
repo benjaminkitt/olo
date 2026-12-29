@@ -1572,7 +1572,7 @@ fn ui_lint_a_tab_views_pages_keep_one_height_and_show_one() {
     assert!(heights[0] > 120.0, "as tall as the tall page: {heights:?}");
 }
 
-/// A text field with the keyboard and three ways to change the view.
+/// A text field with the keyboard and four ways to change the view.
 struct Segments {
     field: Child<TextField>,
     chosen: usize,
@@ -1587,6 +1587,7 @@ impl View for Segments {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        use olo_kit::widgets::{Glyph, GlyphButton};
         let chosen = cx.messenger();
         let segments = olo_kit::widgets::SegmentedControl::new("views", ["Sessions", "Activity"], self.chosen).on_choose(move |i, _| {
             chosen.send(*i);
@@ -1595,7 +1596,8 @@ impl View for Segments {
             .flex()
             .gap(px(m::SPACING))
             .child(Button::new("Reset").on_click(cx.msg(0)))
-            .child(CheckBox::new("Show Activity", self.chosen == 1).on_toggle(cx.msg_with(|on: &bool| usize::from(*on))));
+            .child(CheckBox::new("Show Activity", self.chosen == 1).on_toggle(cx.msg_with(|on: &bool| usize::from(*on))))
+            .child(GlyphButton::new("Close", Glyph::Close).on_click(cx.msg(0)));
         div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().gap(px(m::SPACING)).child(segments).child(TextControl::new(cx, &self.field).label("Name:").divider(60.0)).child(buttons)
     }
 }
@@ -1609,7 +1611,7 @@ fn ui_lint_a_segment_clicked_leaves_the_keyboard_where_it_was() {
     let window = olo_kit::open_window(WindowOptions::new("Segments", 360.0, 160.0), |cx| Segments { field: text_field(cx, |f| f), chosen: 0 });
     ask(&window, |v, cx| v.field.focus(cx));
     assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "the field has the keyboard to begin with");
-    for (role, label, chosen) in [("Segment", "Activity", 1), ("Button", "Reset", 0), ("CheckBox", "Show Activity", 1)] {
+    for (role, label, chosen) in [("Segment", "Activity", 1), ("Button", "Reset", 0), ("CheckBox", "Show Activity", 1), ("Button", "Close", 0)] {
         let at = ask(&window, move |_, cx| {
             cx.agent_nodes()
                 .into_iter()
@@ -1620,11 +1622,14 @@ fn ui_lint_a_segment_clicked_leaves_the_keyboard_where_it_was() {
         });
         ask(&window, move |_, cx| cx.headless_click(at)).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue the click");
         assert_eq!(ask(&window, |v, _| v.chosen), chosen, "{role} click");
-        assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "{role} took the keyboard");
+        assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "{role} {label} took the keyboard");
     }
     // Include both the key name and the character a real press types.
     ask(&window, |_, cx| cx.headless_key("space-> ")).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue Space");
     assert_eq!(ask(&window, |v, cx| v.field.read(cx).text().to_owned()), " ");
+    // Clicking the window's inset still ends the edit.
+    ask(&window, |_, cx| cx.headless_click(olo_kit::point(px(5.), px(5.)))).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue the page click");
+    assert!(!ask(&window, |v, cx| v.field.is_focused(cx)), "the page left the field focused");
     window.close();
 }
 

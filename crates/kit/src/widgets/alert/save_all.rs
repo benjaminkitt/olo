@@ -953,7 +953,7 @@ impl SaveAllQuestion {
                 .into_element()
         };
         let quiet = |text: String| StringView::new(text).height(m::LIST_ROW).cut(true).dim(true).unlabelled().into_element();
-        let failure = style::c(olo_theme::readable(p.failure, p.list_background, 4.5));
+        let failure = style::failure_ink(&p, p.list_background);
         match (self.stage, &row.fate) {
             (Stage::Asking | Stage::Saving(false), _) => match &row.doc.goes {
                 Goes::InPlaceWarning { reason, .. } => {

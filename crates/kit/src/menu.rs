@@ -2196,7 +2196,7 @@ impl MenuPopup {
                                             let raw = p.hue(olo_theme::Hue::Orange);
                                             if p.mode == olo_theme::ThemeMode::Dark { style::c(olo_theme::mix(raw, p.panel_text, 0.22)) } else { style::c(olo_theme::mix(raw, p.panel_text, 0.44)) }
                                         }
-                                        DetailTone::Error => style::c(p.failure),
+                                        DetailTone::Error => style::failure_ink(&p, ground),
                                     }
                                 };
                                 let weight = if matches!(tone, DetailTone::Warning | DetailTone::Error) { FontWeight::BOLD } else { FontWeight::NORMAL };
