@@ -28,10 +28,15 @@ struct Place {
 }
 
 impl ArmadaApp {
-    /// The Helm, then each host's projects, and where each host's rows
-    /// start with the host's name: the menu's headings.
+    /// The Helm when available, followed by each host's projects.
+    /// Each heading gives the index of that host's first row.
     fn location_places(&self) -> (Vec<Place>, Vec<(usize, SharedString)>) {
-        let mut rows = vec![Place { pick: Choice::Helm, name: tr("Helm").into(), detail: None, needs: 0, chip: None }];
+        let mut rows = Vec::new();
+        // When settings can't be read the Helm has no navigation history.
+        // The connected hosts still know their projects.
+        if self.settings_unread.is_none() {
+            rows.push(Place { pick: Choice::Helm, name: tr("Helm").into(), detail: None, needs: 0, chip: None });
+        }
         let mut hosts = Vec::new();
         for host in &self.config.hosts {
             let from = rows.len();
@@ -71,30 +76,36 @@ impl ArmadaApp {
     fn go_to(&mut self, pick: Choice, cx: &mut Cx<Self>) {
         // (A page confirmation opened while the menu was open; stay on
         // the current project.)
-        if self.navigation_blocked() {
+        if self.question_open() {
             return;
         }
-        match pick {
-            Choice::Helm => self.switch_helm(true, cx),
-            Choice::Project(key) => self.jump_from_helm(key, cx),
-            Choice::Host(id) => self.show_host(id, false, cx),
-            Choice::Local(host, id) => {
-                if self.connected_host_id.as_ref() != Some(&host) {
+        let (host, id) = match pick {
+            Choice::Helm => return self.switch_helm(true, cx),
+            Choice::Host(id) => return self.show_host(id, false, cx),
+            Choice::Project(key) if self.settings_unread.is_none() => return self.jump_from_helm(key, cx),
+            Choice::Project(key) => {
+                if !self.still_in_helm(&key) || self.connections.route(&key.host).is_none() {
                     return;
                 }
-                if self.settings_unread.is_none()
-                    && let Some((book, _)) = self.connections.helm(&host)
-                    && let Some(p) = book.projects.iter().find(|p| book.live && p.tree == id)
-                {
-                    let key = Key { host, tree: id, link: Link::Project(p.lead.as_ref().map(|l| l.id.clone())) };
-                    return self.jump_from_helm(key, cx);
-                }
-                let i = self.shown_projects().position(|p| p.tree_id == id);
-                if let Some(i) = i {
-                    self.message(Msg::SelectTree(i), cx);
-                    self.side_pane.show_rest();
-                }
+                self.show_host(key.host.clone(), false, cx);
+                (key.host, key.tree)
             }
+            Choice::Local(host, id) => (host, id),
+        };
+        if self.connected_host_id.as_ref() != Some(&host) {
+            return;
+        }
+        if self.settings_unread.is_none()
+            && let Some((book, _)) = self.connections.helm(&host)
+            && let Some(p) = book.projects.iter().find(|p| book.live && p.tree == id)
+        {
+            let key = Key { host, tree: id, link: Link::Project(p.lead.as_ref().map(|l| l.id.clone())) };
+            return self.jump_from_helm(key, cx);
+        }
+        let i = self.shown_projects().position(|p| p.tree_id == id);
+        if let Some(i) = i {
+            self.message(Msg::SelectTree(i), cx);
+            self.side_pane.show_rest();
         }
     }
 
@@ -204,13 +215,13 @@ impl ArmadaApp {
             .details(places.into_iter().map(|p| p.detail).collect())
             .swatches(swatches)
             .width(w)
-            .enabled(!self.navigation_blocked())
+            .enabled(!self.question_open())
             .actions(
                 Menu::new("").item("New Project…", "new").item("Manage Hosts…", "hosts"),
                 cx.listener(|app: &mut Self, command: &str, cx| {
                     // (A menu open as the page began to ask opens nothing from its foot either,
                     // as the field it hangs from is disabled.)
-                    if app.navigation_blocked() {
+                    if app.question_open() {
                         return;
                     }
                     match command {
@@ -246,10 +257,10 @@ impl ArmadaApp {
     /// Switch Project…: the location field's menu, as a press on the
     /// field opens it. A sidebar that is put away comes back first, and
     /// the menu opens once the window has drawn the field. It opens
-    /// nothing while the page asks a question (`navigation_blocked`).
+    /// nothing while the page asks a question.
     pub(super) fn open_location(&mut self, cx: &mut Cx<Self>) {
         // (The field is disabled while the page asks a question.)
-        if self.navigation_blocked() || self.location.open(cx) {
+        if self.question_open() || self.location.open(cx) {
             return;
         }
         if self.helm.active {

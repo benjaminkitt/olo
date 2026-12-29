@@ -3,11 +3,34 @@ use std::sync::{LazyLock, Mutex};
 
 #[path = "../../../crates/armada-proto/tests/scratch/mod.rs"]
 mod scratch;
-pub(crate) use scratch::TestDir;
+pub(crate) struct TestDir(scratch::TestDir);
 
 impl TestDir {
     pub(crate) fn new(kind: &str) -> Self {
         Self::make("olo-armada-t.", &format!("{kind}."), 107 - "/mock-rpc.sock".len(), None)
+    }
+
+    pub(crate) fn make(prefix: &str, tag: &str, limit: usize, parent: Option<std::ffi::OsString>) -> Self {
+        Self(scratch::TestDir::make(prefix, tag, limit, parent))
+    }
+}
+
+impl std::ops::Deref for TestDir {
+    type Target = PathBuf;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestDir {
+    fn as_ref(&self) -> &Path {
+        self
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        crate::projects::test_host::stop_in(self);
     }
 }
 

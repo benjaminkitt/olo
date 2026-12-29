@@ -4204,7 +4204,9 @@ impl ArmadaApp {
             [Request::AgentStart { tree_id, handle }] => self.current_agent_ref().filter(|a| a.tree_id == *tree_id && a.handle == *handle).and_then(|a| agent_head::Run::new(self, a)),
             _ => None,
         };
+        let watch = self.call_watch();
         let action = move || {
+            let _watch = watch;
             let mut answer = ResponseData::Ok;
             let mut cancelled = 0;
             for req in reqs {
@@ -4596,7 +4598,7 @@ impl ArmadaApp {
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
         all.extend(screens_shown.then(|| self.screen_controls(cx)));
-        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch").enabled(!self.navigation_blocked());
+        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch").enabled(!self.question_open());
         let go = self.places(go).separator().item("Helm", "helm").enabled(!self.navigation_blocked());
         all.extend([tree_menu, agent_menu, view_menu, go.keyed_as("mode.switch")]);
         all
@@ -12751,14 +12753,14 @@ mod tree_rows {
     /// removed, for everyone, what nothing brings back; no question heard Escape: found-3.)
     #[test]
     fn a_question_that_removes_keeps_at_return_and_at_escape() {
-        use crate::projects::test_host::{alert_buttons, alert_says, drained, press_key};
+        use crate::projects::test_host::{alert_buttons, alert_says, press_key, watch_calls};
         let _lint = olo_kit::lint::Lint::new();
         // (The job Cancel Job asks about runs on the host: a question about a job that has
         // ended is put away.)
         let build: JobRecord =
             serde_json::from_value(serde_json::json!({ "job_id": "j1", "tree_id": "t", "name": "build", "command": ["make"], "cwd": "/var/tmp", "status": "running", "created_at": 1 })).unwrap();
         let (window, asked, _dir) = app_on_a_host_with_jobs(1060.0, 680.0, vec![build]);
-        let removes = |asked: &mpsc::Receiver<Request>| drained(asked).into_iter().filter(|r| matches!(r, Request::VaultRemove { .. } | Request::DeliveryRemove { .. } | Request::JobCancel { .. } | Request::BoardRemove { .. })).count();
+        let removes = || asked.try_iter().filter(|r| matches!(r, Request::VaultRemove { .. } | Request::DeliveryRemove { .. } | Request::JobCancel { .. } | Request::BoardRemove { .. })).count();
         // (Each question as its page asks it: the tab, the question put, its title, and its
         // buttons as they stand, left to right.)
         type Put = Box<dyn Fn(&mut ArmadaApp) + Send>;
@@ -12792,31 +12794,30 @@ mod tree_rows {
                 app.message(Msg::SelectTab(tab.index()), cx);
                 app.board_pane.view = view;
             });
-            drained(&asked);
             for key in ["enter", "escape"] {
                 ask(&window, move |app, cx| {
                     put()(app);
                     cx.invalidate();
                 });
                 assert_eq!(alert_says(&window, title), buttons, "{title}: the keeping answer isn't on the right");
+                let finished = watch_calls(&window);
                 press_key(&window, key);
+                finished();
                 assert!(!olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Alert" && n.name.as_deref() == Some(title)), "{title}: still asked after {key}");
-                assert_eq!(removes(&asked), 0, "{title}: {key} removed");
+                assert_eq!(removes(), 0, "{title}: {key} removed");
             }
             ask(&window, move |app, cx| {
                 put()(app);
                 cx.invalidate();
             });
             let go = alert_buttons(&window, title).into_iter().next().unwrap();
+            let finished = watch_calls(&window);
             let at = point(px(go.x + go.width / 2.0), px(go.y + go.height / 2.0));
             ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
             ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).expect("the display thread takes the press");
             ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).expect("the display thread takes the release");
-            let (until, mut n) = (std::time::Instant::now() + WAIT, 0);
-            while n == 0 && std::time::Instant::now() < until {
-                n += removes(&asked);
-            }
-            assert!(n > 0, "{title}: {} pressed asked nothing", buttons[0]);
+            finished();
+            assert!(removes() > 0, "{title}: {} pressed asked nothing", buttons[0]);
         }
         window.close();
     }
@@ -17549,16 +17550,11 @@ mod projects_shown {
 
     /// Whether the window comes to show `host`'s project `tree`, connected there, in time.
     fn comes_to(window: &WindowHandle<ArmadaApp>, host: &str, tree: Option<&str>) -> bool {
-        let until = std::time::Instant::now() + WAIT;
         let (host, tree) = (host.to_owned(), tree.map(str::to_owned));
-        while std::time::Instant::now() < until {
-            let (host, tree) = (host.clone(), tree.clone());
-            if ask(window, move |app, _| !app.connecting && app.connected_host_id.as_deref() == Some(host.as_str()) && app.active_tree == tree) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        false
+        crate::projects::test_host::after_flush_until(window, move |cx| {
+            cx.update_main_view(|app: &mut ArmadaApp, _| (!app.connecting && app.connected_host_id.as_deref() == Some(host.as_str()) && app.active_tree == tree).then_some(()))?
+        })
+        .is_some()
     }
 
     fn opened(asked: &std::sync::mpsc::Receiver<Request>) -> Vec<(String, String)> {
@@ -17691,6 +17687,57 @@ mod projects_shown {
             connected_at: 0,
             places,
         }
+    }
+
+    #[test]
+    fn projects_on_both_hosts_can_be_chosen_without_replacing_unreadable_settings() {
+        use crate::projects::test_host::{choose, open_field, read_menu};
+        use olo_kit::words::tr;
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("project-picker");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let _a = host(&a, Arc::new(Mutex::new(vec![project("shop", "Shop", 0), project("site", "Site", 0)])), true, None);
+        let _b = host(&b, Arc::new(Mutex::new(vec![project("studio", "Studio", 0), project("docs", "Docs", 0)])), true, None);
+        let path = dir.join("hosts.json");
+        std::fs::write(&path, b"{").unwrap();
+        let mut files = AppFiles::of_a_test();
+        files.hosts = path.clone();
+        let mut settings = crate::config::load_settings_at(&path);
+        assert!(settings.unread.is_some());
+        // Both hosts are available for this session only.
+        settings.config.hosts = vec![local_host("a", &a), local_host("b", &b)];
+        settings.config.active_host_id = Some("a".into());
+        let window = olo_kit::open_window(WindowOptions::new("Armada", 1060., 680.), move |cx| ArmadaApp::with_files(None, settings, files, cx));
+        assert!(comes_to(&window, "a", Some("shop")));
+        assert_eq!(ways_out(&window), [Some(true), Some(false), Some(true), Some(true)]);
+        ask(&window, |app, cx| app.command("project.switch", cx));
+        let menu = ask(&window, |_, cx| olo_kit::menu::shown(cx)).expect("Switch Project should still show this host's projects");
+        assert!(!read_menu(&menu).iter().any(|row| row == tr("Helm")));
+        assert!(choose(&window, "1"));
+        assert!(comes_to(&window, "a", Some("site")));
+
+        olo_kit::lint::until_drawn(&window, "the other host to connect", |app, _| app.connections.route("b").is_some());
+        ask(&window, |app, cx| {
+            let docs = serde_json::from_value(serde_json::json!({
+                "tree":"docs", "name":"Docs", "handles":[], "working":0, "idle":0, "blocked":0,
+                "stopped":0, "jobs":0, "highlight":"", "requests":[]
+            }))
+            .unwrap();
+            app.connections.set_test_book("b", true, vec![Arc::new(docs)]);
+            cx.invalidate();
+        });
+        let menu = open_field(&window, tr("Switch project")).expect("the project field should open");
+        assert!(read_menu(&menu).iter().any(|row| row == "Docs"));
+        assert!(choose(&window, "2"));
+        assert!(comes_to(&window, "b", Some("docs")));
+        ask(&window, |app, cx| {
+            app.command("helm", cx);
+            assert!(!app.helm.active && !app.can_go(-1) && !app.can_go(1));
+            assert!(app.settings_unread.is_some());
+        });
+        window.close();
+        assert_eq!(std::fs::read(path).unwrap(), b"{");
     }
 
     /// While a page asks a confirmation question, nothing takes the window out of the
@@ -17829,7 +17876,7 @@ mod projects_shown {
 
     /// Whether the host was asked to remove anything of the Vault or Activity.
     fn removed(asked: &std::sync::mpsc::Receiver<Request>) -> bool {
-        drained(asked).iter().any(|r| matches!(r, Request::VaultRemove { .. } | Request::VaultRemoveMany { .. } | Request::DeliveryRemove { .. }))
+        asked.try_iter().any(|r| matches!(r, Request::VaultRemove { .. } | Request::VaultRemoveMany { .. } | Request::DeliveryRemove { .. }))
     }
 
     /// Host a, Shop's lead and builder on it and Site beside it, host b with none; the
@@ -17857,6 +17904,7 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("show-lead-asked");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         press_row(&window, "shop-builder");
         vault_asks(&window);
         assert_eq!(ways_out(&window), DIMMED, "the ways out while Vault asks");
@@ -17864,6 +17912,7 @@ mod projects_shown {
         let after = ask(&window, |app, _| (app.tab, app.selected_agent.clone(), app.question_open()));
         assert_eq!(after, (MainTab::Agent, Some("shop-lead".to_owned()), false), "Show Lead from Vault's question");
         assert_eq!(ways_out(&window), LIT, "the ways out after Show Lead");
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         window.close();
     }
@@ -17944,12 +17993,14 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("notice-screens");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         for action in [UpdateAction::ShowScreensTab, UpdateAction::UpdateAgentScreens] {
             vault_asks(&window);
             ask(&window, move |app, cx| app.message(Msg::RunUpdateAction(action), cx));
             assert_eq!(ask(&window, |app, _| (app.tab, app.question_open())), (MainTab::Screens, false), "{action:?} from Vault's question");
             assert_eq!(ways_out(&window), LIT, "the ways out after {action:?}");
         }
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         // (shop-lead's screen, as the daemon lists it, opened from its row in the tree.)
         ask(&window, |app, cx| {
@@ -17982,6 +18033,7 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("terminal-asked");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         press_row(&window, "shop-builder");
         vault_asks(&window);
         // (The request, then the question asked again before the terminal comes.)
@@ -18024,6 +18076,7 @@ mod projects_shown {
         ask(&window, |app, cx| app.message(Msg::CancelConfirm, cx));
         assert_eq!(ask(&window, |app, _| (app.tab, app.question_open())), (MainTab::Vault, false), "Cancel");
         assert_eq!(ways_out(&window), LIT, "the ways out after Cancel");
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         window.close();
     }
@@ -18108,6 +18161,7 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("activity-back");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         // (Remove File…, from the footer's More.)
         let remove = || {
             click_node(&window, "Button", olo_kit::words::tr("More"));
@@ -18123,6 +18177,7 @@ mod projects_shown {
             walked.push(ask(&window, |app, _| (app.tab, app.activity.confirm.is_some())));
         }
         assert_eq!(walked, [(MainTab::Vault, false), (MainTab::Integrations, false)], "Down twice in the sidebar's pages while Activity asks");
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         let focused = |window: &WindowHandle<ArmadaApp>| olo_kit::lint::nodes(window).into_iter().find(|n| n.focused).map(|n| (n.role, n.name));
         for case in ["Cancel clicked", "Space on Cancel", "Return", "Escape", "Remove File"] {
@@ -18166,6 +18221,7 @@ mod projects_shown {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("activity-asked");
         let (asked, _b, window) = shop_and_another_host(&dir);
+        let finished = crate::projects::test_host::watch_calls(&window);
         // (Its Remove question asked of the file chosen.)
         let asks = |window: &WindowHandle<ArmadaApp>| {
             activity_lists_two_files(window);
@@ -18189,6 +18245,7 @@ mod projects_shown {
             (app.tab, app.question_open(), app.activity.list.is_focused(cx))
         });
         assert_eq!(asked_for, (MainTab::Activity, false, true), "a terminal asked for while Activity asks");
+        finished();
         assert!(!removed(&asked), "something was removed unasked");
         window.close();
     }
@@ -23337,6 +23394,26 @@ mod command_keys {
         press_command(&window, "ctrl-shift-2", platform);
         assert!(ask(&window, |app, cx| app.menus(cx).iter().any(|m| m.find_action("helm.needs").is_some_and(|a| a.checked))));
         assert!(sent(&typed).is_empty());
+        window.close();
+
+        let (window, typed) = on_agent(CliKind::Command);
+        let dir = crate::test_dir::TestDir::new("project-key");
+        let path = dir.join("hosts.json");
+        std::fs::write(&path, b"{").unwrap();
+        let mut settings = crate::config::load_settings_at(&path);
+        settings.config.hosts[0].socket_path = Some(dir.join("absent.sock").to_string_lossy().into_owned());
+        ask(&window, move |app, cx| {
+            app.settings_unread = settings.unread;
+            app.config = settings.config;
+            app.connected_host_id = app.config.active_host_id.clone();
+            app.trees = vec![crate::projects::test_host::project("t", "Shop", 1)];
+            cx.invalidate();
+        });
+        to_terminal(&window);
+        press_command(&window, &chord_of(&window, "project.switch"), platform);
+        assert!(sent(&typed).is_empty(), "the shell received Switch Project");
+        let menu = ask(&window, |_, cx| olo_kit::menu::shown(cx)).expect("Switch Project opened no menu");
+        assert!(crate::projects::test_host::read_menu(&menu).iter().any(|row| row.contains("Shop")));
         window.close();
     }
 

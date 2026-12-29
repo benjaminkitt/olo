@@ -2750,10 +2750,14 @@ impl ArmadaApp {
                 let said = olo_kit::words::count(ids.len() as u64, "1 file removed from the host.", "{n} files removed from the host.");
                 let tree_id = self.activity.tree_id.clone().unwrap_or_default();
                 let project = self.project_generation;
+                let watch = self.call_watch();
                 cx.work(
-                    move || match conn.call(Request::DeliveryRemove { tree_id, item_ids: ids }) {
-                        Ok(_) => Ok(()),
-                        Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
+                    move || {
+                        let _watch = watch;
+                        match conn.call(Request::DeliveryRemove { tree_id, item_ids: ids }) {
+                            Ok(_) => Ok(()),
+                            Err(e) => Err(olo_kit_base::words::of_said(&e).to_string()),
+                        }
                     },
                     move |answer| Msg::Activity(ActivityMsg::Done(project, answer, said, None)),
                 );
