@@ -160,12 +160,24 @@ def by_hand(desk, site, page, dest):
     reload(desk)
     desk.wait_title("Summit at noon")
     valley = home / "valley.html"
-    desk.navigate("~/valley.html")
-    desk.wait_title("Can’t reach " + valley.as_uri())
-    valley.write_text("<!doctype html><title>Valley</title><p>Third page")
-    reload(desk)
-    desk.wait_title("Valley")
-    print("Reload read a changed file and a file that was missing")
+    for file, suffix, enter in [(valley, "", False), (home / "North path.html", "?q=1#south", True),
+                                (home / "Creek.htm", "#south", False)]:
+        desk.navigate("~/" + file.name + suffix)
+        desk.wait_title(file.name)
+        until(lambda: showing(desk, "Browser could not open the page.") and desk.control("Open File…") and not desk.control("Stop"))
+        assert address(desk) == file.as_uri() + suffix
+        if enter:
+            desk.still(dest / "missing.png")
+        with file.open("x") as page_file:
+            page_file.write("""<!doctype html><p id="south">Third page</p>
+                <script>document.title='Valley'+location.search+location.hash</script>""")
+        if enter:
+            desk.key(28)
+        else:
+            reload(desk)
+        loaded(desk, "Valley" + suffix)
+        assert address(desk) == file.as_uri() + suffix
+    print("Reload and Return reopened missing files with their original queries and sections")
 
     desk.navigate("~/Field reports/ridge.html#south")
     desk.wait_title("Ridge#south")

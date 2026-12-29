@@ -164,6 +164,7 @@ impl Browser {
         if tab.state.loading && !state.loading && !tab.committed.is_empty() {
             tab.pending_url = None;
         }
+        let was_failed_file = tab.failed_html_file();
         let certificate_changed = tab.state.certificate_error != state.certificate_error;
         let changed = address_changed
             || certificate_changed
@@ -209,12 +210,10 @@ impl Browser {
                 self.sync_address(cx);
             }
             self.sync_protection(cx);
-            if self.tab().error.is_some() || self.tab().state.certificate_error.is_some() {
-                self.clear_surface(cx);
-                self.dismiss_prompt(cx);
-                if self.finding {
-                    self.perform("end-find", cx);
-                }
+            if self.tab().error.is_some() || self.tab().state.certificate_error.is_some() || self.tab().failed_html_file() {
+                self.hide_failed_document(cx);
+            } else if was_failed_file {
+                self.resume_document(cx);
             } else if certificate_changed {
                 self.page.reset();
             }
@@ -242,6 +241,14 @@ impl Browser {
         }
         if title_changed || zoom_changed || changed {
             cx.invalidate();
+        }
+    }
+
+    fn hide_failed_document(&mut self, cx: &mut Cx<Self>) {
+        self.clear_surface(cx);
+        self.dismiss_prompt(cx);
+        if self.finding {
+            self.perform("end-find", cx);
         }
     }
 
@@ -274,6 +281,9 @@ impl Browser {
         current.awaiting.clear();
         current.hung = false;
         if index == self.selected {
+            if current.failed_html_file() {
+                self.hide_failed_document(cx);
+            }
             if !self.editing {
                 self.sync_address(cx);
             }
@@ -466,7 +476,7 @@ impl Browser {
             }
             Change::ViewRequestBeforeUnload { answer_id, .. } => {
                 if active {
-                    self.ask(Question::BeforeUnload(answer_id), cx);
+                    self.before_unload(answer_id, cx);
                 } else {
                     let _ = self.tabs[i].post(&self.profile, answer_id, Action::Answer { accepted: false });
                 }

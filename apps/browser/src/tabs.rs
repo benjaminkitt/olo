@@ -222,12 +222,20 @@ impl Tab {
         self.reload_command(false).is_some()
     }
 
+    /// The engine's error document cannot read a local file. Browser
+    /// offers its own Open File and Reload controls for a failed HTML page.
+    pub fn failed_html_file(&self) -> bool {
+        self.state.error_document && self.state.certificate_error.is_none() && self.error.is_none() && self.committed == self.state.url && crate::session::page_of(&self.committed).is_some()
+    }
+
+    pub fn shows_failure(&self) -> bool {
+        self.hung || self.error.is_some() || self.failed_html_file()
+    }
+
     pub fn reload_command(&self, bypass: bool) -> Option<Action> {
         // The engine never reads a local file for its own error page. The
         // file can be there now, so ask for it as the address field does.
-        // With a `#` section the engine would only look for it in the
-        // error page, and the tab would never finish loading.
-        let failed_file = self.state.error_document && self.committed.starts_with("file:") && !self.committed.contains('#');
+        let failed_file = self.state.error_document && self.committed.starts_with("file:");
         if self.can_reload_live() && !failed_file {
             Some(Action::Reload { bypass })
         } else if failed_file || self.error.is_some() || (!self.requested && self.related.is_none() && !self.state.loading) {
@@ -253,7 +261,7 @@ impl Tab {
             return tr("Start Page").into();
         }
         if self.url().starts_with("file:")
-            && (self.record.title.is_empty() || self.record.title == self.url())
+            && (self.record.title.is_empty() || self.record.title == self.url() || self.failed_html_file())
             && let Some(name) = crate::ui::filename(self.url())
         {
             return name;
@@ -561,7 +569,7 @@ mod tests {
         tab.error = None;
         tab.requested = true;
         tab.state.error_document = true;
-        assert!(matches!(tab.reload_command(true), Some(Action::Reload { bypass: true })), "a section would leave the tab loading");
+        assert!(matches!(tab.reload_command(true), Some(Action::Navigate { url }) if url == "file:///srv/notes.html?q=1#south"));
         tab.committed = "file:///srv/notes.html?q=1".into();
         assert!(matches!(tab.reload_command(false), Some(Action::Navigate { url }) if url == "file:///srv/notes.html?q=1"));
         tab.committed = "http://127.0.0.1:12345/light-only".into();

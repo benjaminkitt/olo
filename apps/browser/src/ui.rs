@@ -418,7 +418,8 @@ impl Browser {
             row = row.child(StringView::new("Private").bold(true).small(true));
         }
         let origin = tab.origin();
-        if !self.editing && !origin.is_empty() {
+        let show_shield = !self.editing && !origin.is_empty();
+        if show_shield {
             row = row.child(tool(cx, "site", "Site Permissions", true, s.blocked > 0 || s.camera || s.microphone || s.location || tab.capture.display.is_some()));
         }
         let field = if self.editing || tab.start_page() || self.address.is_focused(cx) {
@@ -468,7 +469,8 @@ impl Browser {
             .on_click(cx.msg_with(|_| Msg::Command("address".into())))
             .into_element()
         };
-        row = row.child(div().relative().h(px(m::CONTROL_HEIGHT)).min_w_0().flex_1().child(field));
+        let gap = if self.profile.private && !show_shield { m::TIGHT } else { 0. };
+        row = row.child(div().relative().ml(px(gap)).h(px(m::CONTROL_HEIGHT)).min_w_0().flex_1().child(field));
         if self.expanded() {
             return row.child(div().pl(px(m::SPACING)).child(button(cx, "Exit Full Screen", "exit-fullscreen").small().beside(style::PLAIN_SIZE)));
         }
@@ -592,7 +594,7 @@ impl Browser {
             body.child(self.prompt_body(prompt, cx))
         } else if let Some(panel) = self.panel {
             body.child(self.panel_body(panel, cx, width, height))
-        } else if self.tab().hung || self.tab().error.is_some() {
+        } else if self.tab().shows_failure() {
             let scroll = self.failure_scroll.clone();
             let room = scroll.bounds().size.height;
             let notice = self.failure(cx, width, height < 360.).min_h(room);
@@ -728,7 +730,9 @@ impl Browser {
             buttons.push(button(cx, "Stop Page", "stop-page"));
             buttons.push(button(cx, "Wait", "wait").default(true));
         } else {
-            if !self.profile.private && !self.profile.agent && crate::session::address(tab.url()).is_some() {
+            if tab.failed_html_file() {
+                buttons.push(button(cx, "Open File…", "open"));
+            } else if !self.profile.private && !self.profile.agent && crate::session::address(tab.url()).is_some() {
                 buttons.push(button(cx, "Open in Chrome…", "chrome"));
             }
             if self.can_raise_limit() {
@@ -762,8 +766,12 @@ impl Browser {
         }
         let body = div().flex().w_full().justify_center().items_center();
         let mut notice = div().flex().flex_col().flex_shrink_0().items_center().gap(px(m::TIGHT)).py(px(m::TIGHT)).w_full().max_w(px(available));
+        let path;
         let (title, detail) = if tab.hung {
             (tr("The page is not responding."), tr("Stopping the page will lose any unsaved changes."))
+        } else if tab.failed_html_file() {
+            path = address_label(tab.url());
+            (tr("Browser could not open the page."), path.as_str())
         } else if matches!(tab.error, Some(crate::tabs::PageError::MemoryLimit)) {
             (tr("Browser could not open the page."), tr("This page ran out of memory."))
         } else if let Some(crate::tabs::PageError::Failed(detail)) = &tab.error {

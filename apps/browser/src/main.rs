@@ -595,7 +595,7 @@ impl Browser {
     }
 
     fn showing_page(&self) -> bool {
-        self.shown && self.panel.is_none() && self.prompt.is_none() && !self.tab().start_page() && self.tab().error.is_none() && self.tab().state.certificate_error.is_none() && !self.tab().hung
+        self.shown && self.panel.is_none() && self.prompt.is_none() && !self.tab().start_page() && !self.tab().shows_failure() && self.tab().state.certificate_error.is_none()
     }
 
     fn show_panel(&mut self, panel: Option<Panel>, cx: &mut Cx<Self>) {
@@ -1019,7 +1019,7 @@ impl View for Browser {
         self.sync_protection(cx);
         if !shown {
             self.exit_fullscreen(None, cx);
-            self.cancel_close(cx);
+            self.hidden_during_close();
             self.cancel_upload(cx);
             self.end_passwords(cx);
             self.cancel_input(cx);

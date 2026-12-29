@@ -1,0 +1,203 @@
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -2008,6 +2008,7 @@
+         // an earlier store already migrated. Otherwise, we would keep writing to a vetoed database.
+         if (cookies_outcome != Database::MigrationOutcome::Success || hsts_outcome != Database::MigrationOutcome::Success || storage_outcome != Database::MigrationOutcome::Success || downloads_outcome != Database::MigrationOutcome::Success || indexed_db_outcome != Database::MigrationOutcome::Success) {
+             warnln("Browsing database was created by a newer Ladybird version; cookies, web storage, IndexedDB databases, HSTS policies and unfinished downloads will not be persisted this session");
++            m_default_session->profile_storage_unavailable = true;
+             cookies_outcome = Database::MigrationOutcome::DatabaseTooNew;
+             hsts_outcome = Database::MigrationOutcome::DatabaseTooNew;
+             storage_outcome = Database::MigrationOutcome::DatabaseTooNew;
+@@ -2059,8 +2060,10 @@
+         ? FileSystemStore::create(LexicalPath::join(profile().paths().data, "FileSystem"sv).string())
+         : FileSystemStore::create_temporary();
+     // NB: A browser that is already running on the profile has its store, as a headless run finds, for one.
+-    if (file_system_store.is_error() && m_browser_options.disable_sql_database == DisableSQLDatabase::No)
++    if (file_system_store.is_error() && m_browser_options.disable_sql_database == DisableSQLDatabase::No) {
++        m_default_session->profile_storage_unavailable = true;
+         file_system_store = FileSystemStore::create_temporary();
++    }
+     if (file_system_store.is_error())
+         warnln("Unable to create the file system store, so pages get no origin private file system: {}", file_system_store.error());
+     else
+diff --git a/Libraries/LibWebView/BrowsingSession.h b/Libraries/LibWebView/BrowsingSession.h
+--- a/Libraries/LibWebView/BrowsingSession.h
++++ b/Libraries/LibWebView/BrowsingSession.h
+@@ -54,6 +54,8 @@
+     // NB: Null for the ordinary session until Application fills these in during startup.
+     OwnPtr<CookieJar> cookie_jar;
+     OwnPtr<StorageJar> storage_jar;
++    // Clearing temporary data cannot reach the profile store that failed to open.
++    bool profile_storage_unavailable { false };
+     OwnPtr<IndexedDBStore> indexed_db_store;
+     OwnPtr<BlobURLStore> blob_url_store;
+     // NB: Null if the store could not be created, which leaves the session without an origin private file system.
+diff --git a/Libraries/LibWebView/StorageJar.cpp b/Libraries/LibWebView/StorageJar.cpp
+--- a/Libraries/LibWebView/StorageJar.cpp
++++ b/Libraries/LibWebView/StorageJar.cpp
+@@ -137,20 +137,33 @@
+         notify({ StorageChange::Type::Reset, bottle.storage_endpoint, bottle.storage_key, {}, {}, {} });
+ }
+
+-void StorageJar::clear_matching(Function<bool(String const&)> const& matches)
+-{
+-    auto bottles = m_persisted_storage.has_value()
+-        ? m_persisted_storage->bottles_accessed_since(UnixDateTime::from_seconds_since_epoch(0))
+-        : m_transient_storage.bottles();
++bool StorageJar::clear_matching(Function<bool(String const&)> const& matches)
++{
++    Vector<StorageBottleLocation> bottles;
++    if (m_persisted_storage.has_value()) {
++        auto result = m_persisted_storage->bottles_accessed_since(UnixDateTime::from_seconds_since_epoch(0));
++        if (result.is_error())
++            return false;
++        bottles = result.release_value();
++    } else {
++        bottles = m_transient_storage.bottles();
++    }
++
++    bool cleared = true;
+     for (auto const& bottle : bottles) {
+         if (!matches(bottle.storage_key))
+             continue;
+-        if (m_persisted_storage.has_value())
+-            m_persisted_storage->clear(bottle.storage_endpoint, bottle.storage_key);
+-        else
++        if (m_persisted_storage.has_value()) {
++            if (!m_persisted_storage->clear(bottle.storage_endpoint, bottle.storage_key)) {
++                cleared = false;
++                continue;
++            }
++        } else {
+             m_transient_storage.clear(bottle.storage_endpoint, bottle.storage_key);
++        }
+         notify({ StorageChange::Type::Reset, bottle.storage_endpoint, bottle.storage_key, {}, {}, {} });
+     }
++    return cleared;
+ }
+
+ void StorageJar::clear_storage_key(StorageEndpointType storage_endpoint, String const& storage_key)
+@@ -158,10 +171,12 @@
+     if (get_all_keys(storage_endpoint, storage_key).is_empty())
+         return;
+
+-    if (m_persisted_storage.has_value())
+-        m_persisted_storage->clear(storage_endpoint, storage_key);
+-    else
++    if (m_persisted_storage.has_value()) {
++        if (!m_persisted_storage->clear(storage_endpoint, storage_key))
++            return;
++    } else {
+         m_transient_storage.clear(storage_endpoint, storage_key);
++    }
+     notify({ StorageChange::Type::Cleared, storage_endpoint, storage_key, {}, {}, {} });
+ }
+
+@@ -401,17 +416,17 @@
+         key.bottle_key);
+ }
+
+-Vector<StorageBottleLocation> StorageJar::PersistedStorage::bottles_accessed_since(UnixDateTime since)
++ErrorOr<Vector<StorageBottleLocation>> StorageJar::PersistedStorage::bottles_accessed_since(UnixDateTime since)
+ {
+     Vector<StorageBottleLocation> affected_bottles;
+
+-    database->execute_statement(
++    TRY(database->try_execute_statement(
+         statements.bottles_accessed_since,
+         [&](auto statement_id) -> ErrorOr<void> {
+             affected_bottles.append({ static_cast<StorageEndpointType>(database->result_column<i64>(statement_id, 0)), database->result_column<String>(statement_id, 1) });
+             return {};
+         },
+-        since);
++        since));
+
+     return affected_bottles;
+ }
+@@ -419,8 +434,9 @@
+ Vector<StorageBottleLocation> StorageJar::PersistedStorage::delete_items_accessed_since(UnixDateTime since)
+ {
+     auto affected_bottles = bottles_accessed_since(since);
+-    database->execute_statement(statements.delete_items_accessed_since, {}, since);
+-    return affected_bottles;
++    if (affected_bottles.is_error() || database->try_execute_statement(statements.delete_items_accessed_since, {}, since).is_error())
++        return {};
++    return affected_bottles.release_value();
+ }
+
+ void StorageJar::PersistedStorage::mark_accessed(StorageEndpointType storage_endpoint, String const& storage_key)
+@@ -447,13 +463,10 @@
+     return current_size_in_bytes;
+ }
+
+-void StorageJar::PersistedStorage::clear(StorageEndpointType storage_endpoint, String const& storage_key)
+-{
+-    database->execute_statement(
+-        statements.clear,
+-        {},
+-        to_underlying(storage_endpoint),
+-        storage_key);
++bool StorageJar::PersistedStorage::clear(StorageEndpointType storage_endpoint, String const& storage_key)
++{
++    auto result = database->try_execute_statement(statements.clear, {}, to_underlying(storage_endpoint), storage_key);
++    return !result.is_error();
+ }
+
+ Vector<Utf16String> StorageJar::PersistedStorage::get_keys(StorageEndpointType storage_endpoint, String const& storage_key)
+diff --git a/Libraries/LibWebView/StorageJar.h b/Libraries/LibWebView/StorageJar.h
+--- a/Libraries/LibWebView/StorageJar.h
++++ b/Libraries/LibWebView/StorageJar.h
+@@ -84,7 +84,7 @@
+     StorageSetResult set_item(StorageEndpointType storage_endpoint, String const& storage_key, Utf16String const& bottle_key, Utf16String const& bottle_value);
+     void remove_item(StorageEndpointType storage_endpoint, String const& storage_key, Utf16String const& key);
+     void remove_items_accessed_since(UnixDateTime);
+-    void clear_matching(Function<bool(String const&)> const&);
++    bool clear_matching(Function<bool(String const&)> const&);
+     void clear_storage_key(StorageEndpointType storage_endpoint, String const& storage_key);
+     Vector<Utf16String> get_all_keys(StorageEndpointType storage_endpoint, String const& storage_key);
+     // Reads don't reach the jar once a process mirrors a bottle, so a mirror marks the bottle accessed when it loads it.
+@@ -146,14 +146,14 @@
+     };
+
+     struct PersistedStorage {
+-        Vector<StorageBottleLocation> bottles_accessed_since(UnixDateTime);
++        ErrorOr<Vector<StorageBottleLocation>> bottles_accessed_since(UnixDateTime);
+         Optional<Utf16String> get_item(StorageLocation const& key);
+         Vector<StorageItem> get_items(StorageEndpointType storage_endpoint, String const& storage_key);
+         StorageSetResult set_item(StorageLocation const& key, Utf16String const& value);
+         void delete_item(StorageLocation const& key);
+         // Returns the bottles that lost at least one item.
+         Vector<StorageBottleLocation> delete_items_accessed_since(UnixDateTime);
+-        void clear(StorageEndpointType storage_endpoint, String const& storage_key);
++        bool clear(StorageEndpointType storage_endpoint, String const& storage_key);
+         Vector<Utf16String> get_keys(StorageEndpointType storage_endpoint, String const& storage_key);
+         void mark_accessed(StorageEndpointType storage_endpoint, String const& storage_key);
+         u64 usage(String const& storage_key);
+diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
+--- a/Services/Hub/ConnectionFromUI.cpp
++++ b/Services/Hub/ConnectionFromUI.cpp
+@@ -1420,10 +1420,10 @@
+         return key == origin || key.ends_with_bytes(suffix);
+     };
+     auto cookies = session.cookie_jar->clear_site_cookies(view->url());
+-    session.storage_jar->clear_matching(matches);
++    auto storage = session.storage_jar->clear_matching(matches);
+     WebView::ViewImplementation::for_each_view([&](WebView::ViewImplementation& other) {
+-        if (&other.session() == &session && other.has_traversable())
+-            other.traversable().session_storage().clear_matching(matches);
++        if (&other.session() == &session && other.has_traversable() && !other.traversable().session_storage().clear_matching(matches))
++            storage = false;
+         return IterationDecision::Continue;
+     });
+     auto since = UnixDateTime::from_seconds_since_epoch(0);
+@@ -1437,7 +1437,8 @@
+         async_view_site_data_cleared(view_id, origin, false);
+         return;
+     }
+-    auto finish = [view_id, origin = move(origin), cleared = cookies && files && databases](bool cache_cleared) {
++    auto cleared = !session.profile_storage_unavailable && cookies && storage && files && databases;
++    auto finish = [view_id, origin = move(origin), cleared](bool cache_cleared) {
+         if (auto* ui = ConnectionFromUI::the())
+             ui->async_view_site_data_cleared(view_id, origin, cleared && cache_cleared);
+     };

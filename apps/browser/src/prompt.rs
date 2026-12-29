@@ -367,7 +367,10 @@ impl Browser {
                     store.edit(Edit::Bookmark { url, title, folder: Some(folder) });
                 }
             }
-            Question::ClearSite(origin) if allowed => self.action(Action::ClearSiteData { origin }, cx),
+            Question::ClearSite(origin) if allowed => {
+                self.status.clear();
+                self.action(Action::ClearSiteData { origin }, cx);
+            }
             Question::Forget { sites, site, range } if allowed => {
                 if let Some(store) = self.library_writer(cx)
                     && site <= sites.len()

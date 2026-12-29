@@ -76,18 +76,19 @@ def exercise(desk, base, dest):
     print("Reload restored the original title. Closing the Inspector left the page usable.")
 
     # A file that was missing needs a new read of its address.
-    path = desk.directory / "home" / "trail.html"
-    desk.navigate("~/trail.html?q=1")
-    desk.wait_title("Can’t reach " + path.as_uri() + "?q=1")
-    until(lambda: desk.control("Reload"))
-    with path.open("x") as file:
-        file.write("<!doctype html><script>document.title='Trail'+location.search</script>")
-    desk.key(88)
-    reload_page("Trail?q=1")
-    desk.key(125, 17)
-    until(lambda: not inspector() and desk.window())
-    desk.wait_title("Trail?q=1")
-    print("Reload Page opened the missing file with its original query.")
+    for name, suffix in [("trail.html", "?q=1"), ("hill.html", "?q=2#south")]:
+        path = desk.directory / "home" / name
+        desk.navigate("~/" + name + suffix)
+        desk.wait_title(name)
+        until(lambda: desk.control("Open File…") and not desk.control("Stop"))
+        with path.open("x") as file:
+            file.write("<!doctype html><script>document.title='Trail'+location.search+location.hash</script>")
+        desk.key(88)
+        reload_page("Trail" + suffix)
+        desk.key(125, 17)
+        until(lambda: not inspector() and desk.window())
+        desk.wait_title("Trail" + suffix)
+    print("Reload Page opened both missing files with their original addresses.")
 
 
 def main():

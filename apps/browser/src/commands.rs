@@ -123,7 +123,7 @@ impl Browser {
 
     pub(super) fn can_find(&self) -> bool {
         let tab = self.tab();
-        tab.requested && tab.error.is_none() && tab.state.certificate_error.is_none()
+        tab.requested && tab.error.is_none() && tab.state.certificate_error.is_none() && !tab.failed_html_file()
     }
 
     pub(super) fn can_raise_limit(&self) -> bool {
@@ -195,7 +195,7 @@ impl Browser {
             let n = self.suggestions(cx).len().max(1);
             self.suggestion = (self.suggestion + if k.key == "down" { 1 } else { n - 1 }) % n;
             self.show_panel(Some(Panel::Suggestions), cx);
-        } else if self.panel.is_none() && (self.tab().hung || self.tab().error.is_some()) && !self.address.is_focused(cx) && self.failure_scroll.max_offset().height > px(0.) {
+        } else if self.panel.is_none() && self.tab().shows_failure() && !self.address.is_focused(cx) && self.failure_scroll.max_offset().height > px(0.) {
             Self::scroll_by_key(&self.failure_scroll, &k.key, cx);
             return;
         } else {
