@@ -317,7 +317,10 @@ mod tests {
         impl Resolver for Addresses {
             fn resolve(&self, _: &ureq::http::Uri, _: &ureq::config::Config, _: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
                 let mut result = self.empty();
-                for _ in 0..8 {
+                // Fill the resolver's 16 slots. With eight stalled addresses
+                // the old connector sometimes reached the last one with
+                // enough time left for the local server to reply.
+                for _ in 0..14 {
                     result.push(self.0);
                 }
                 result.push(self.1);
