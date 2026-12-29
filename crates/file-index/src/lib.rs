@@ -1,14 +1,15 @@
 //! Files under a home, for finding by name: the palette's index, and the
 //! one the Armada daemon answers a file manager's Find with. Walked once,
-//! then each folder followed ([`olo_watch`]) and only a folder that
-//! changed listed again, so a new download is found at once and nothing
+//! then each folder followed ([`olo_watch`]). Edits to ignore rules also
+//! refresh the folders below them. A new download is found at once and nothing
 //! is walked on a timer ([`keep`]). FUSE and network mounts under the home
 //! are left out ([`Index::walk`]).
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::{
-    collections::HashSet,
-    io::ErrorKind,
+    collections::{BTreeMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{BufRead, BufReader, ErrorKind},
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     sync::{
@@ -35,8 +36,8 @@ const TOO_RECENT: Duration = Duration::from_secs(3);
 
 /// Files under home, for finding by name (hidden files and what
 /// .gitignore files exclude are left out): walked once, then each folder
-/// is followed (`olo_watch`) and only a folder that changed is
-/// listed again, so a new download is found at once and nothing is
+/// is followed (`olo_watch`). Only changes to a folder or its inherited
+/// rules cause it to be listed again. Nothing is
 /// walked on a timer. The kernel's watches are shared by every program:
 /// past a share of them the index is walked again instead, when asked
 /// and a few minutes old.
@@ -64,6 +65,9 @@ pub struct Index {
     listed: Vec<(PathBuf, Option<Looked>)>,
     /// The person's own Git excludes (`core.excludesFile`), for what is in a repository.
     global: Option<Arc<Gitignore>>,
+    /// Only folders with local rules or a repository boundary have an entry.
+    /// A new name there needn't cause a walk of the whole tree.
+    rule_versions: BTreeMap<PathBuf, u64>,
     /// Folders that came and went since `take_moved`: what the watch
     /// gains and loses (not every folder handed to it again, ~37,000 in
     /// a home of code, at each one made or removed).
@@ -84,6 +88,7 @@ struct Rules {
     git: Option<Gitignore>,
     exclude: Option<Gitignore>,
     repo: bool,
+    version: Option<u64>,
 }
 
 impl Rules {
@@ -94,19 +99,35 @@ impl Rules {
             }
             p.symlink_metadata().ok().map(|m| m.file_type())
         };
-        let load = |path: PathBuf| {
+        let mut version = DefaultHasher::new();
+        let mut load = |path: PathBuf| {
             if !kind(&path)?.is_file() {
                 return None;
             }
+            // Track the lines the matcher actually sees. Editors can keep
+            // the timestamp and two saves can have the same length.
+            let file = olo_files::file::open_regular(&path).ok()?;
+            path.file_name().hash(&mut version);
             let mut rules = GitignoreBuilder::new(dir);
-            rules.add(path);
+            for (i, line) in BufReader::new(file).lines().map_while(Result::ok).enumerate() {
+                // Match GitignoreBuilder::add, including a leading UTF-8 BOM.
+                let line = if i == 0 { line.trim_start_matches('\u{feff}') } else { &line };
+                line.hash(&mut version);
+                let _ = rules.add_line(Some(path.clone()), line);
+            }
             rules.build().ok()
         };
         let git = dir.join(".git");
         let marker = kind(&git);
         let repo = marker.is_some() || kind(&dir.join(".jj")).is_some();
         let exclude = if marker.is_some_and(|t| t.is_dir()) && kind(&git.join("info")).is_some_and(|t| t.is_dir()) { load(git.join("info/exclude")) } else { None };
-        Self { ignore: load(dir.join(".ignore")), git: if repo || in_repo { load(dir.join(".gitignore")) } else { None }, exclude, repo }
+        let ignore = load(dir.join(".ignore"));
+        let git = if repo || in_repo { load(dir.join(".gitignore")) } else { None };
+        let version = (repo || ignore.is_some() || git.is_some() || exclude.is_some()).then(|| {
+            repo.hash(&mut version);
+            version.finish()
+        });
+        Self { ignore, git, exclude, repo, version }
     }
 
     fn visible(stack: &[impl std::borrow::Borrow<Self>], path: &Path, folder: bool, global: Option<&Gitignore>) -> bool {
@@ -190,6 +211,13 @@ fn global_ignore(mounts: &Mounts) -> Option<Gitignore> {
     rules.build().ok()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    New,
+    Changed,
+    RulesChanged,
+}
+
 impl Index {
     /// Read one snapshot per walk or burst. A FUSE request can wait for
     /// a server that has already frozen for suspend. Keep home itself
@@ -211,10 +239,10 @@ impl Index {
     /// network mounts ([`Index::left_out`]).
     pub fn walk(&mut self, home: &Path, root: &Path) {
         let out = self.left_out(home);
-        self.list(home, root, &out, false);
+        self.list(home, root, &out, Listing::New);
     }
 
-    fn list(&mut self, home: &Path, dir: &Path, out: &HashSet<PathBuf>, changed: bool) {
+    fn list(&mut self, home: &Path, dir: &Path, out: &HashSet<PathBuf>, listing: Listing) {
         let Ok(relative) = dir.strip_prefix(home) else { return };
         let mut stack: Vec<Rules> = Vec::new();
         let mut parent = home.to_owned();
@@ -222,6 +250,10 @@ impl Index {
         // Accept the caller's spelling of home, but no links below it.
         for part in relative.components() {
             let child = parent.join(part);
+            if out.contains(&child) {
+                self.forget(&child);
+                return;
+            }
             let there = child.symlink_metadata();
             // (Not known to have gone: what was in it stays, and nothing is said for sure.)
             if let Err(e) = &there
@@ -230,17 +262,17 @@ impl Index {
                 self.unread.insert(child);
                 return;
             }
-            if out.contains(&child) || !there.is_ok_and(|m| m.is_dir()) {
+            if !there.is_ok_and(|m| m.is_dir()) {
                 self.forget(&child);
                 return;
             }
             stack.push(Rules::read(&parent, out, stack.iter().any(|r| r.repo)));
             parent = child;
         }
-        self.children(dir, out, &mut stack, changed);
+        self.children(dir, out, &mut stack, listing);
     }
 
-    fn children(&mut self, dir: &Path, out: &HashSet<PathBuf>, stack: &mut Vec<Rules>, changed: bool) {
+    fn children(&mut self, dir: &Path, out: &HashSet<PathBuf>, stack: &mut Vec<Rules>, listing: Listing) {
         if self.stopped() {
             return;
         }
@@ -248,6 +280,7 @@ impl Index {
             self.deep.insert(dir.to_owned());
             return;
         }
+        let changed = listing != Listing::New;
         if !changed {
             self.listed.push((dir.to_owned(), changed_at(dir).filter(|(_, at)| SystemTime::now().duration_since(*at).is_ok_and(|past| past >= TOO_RECENT))));
         }
@@ -262,7 +295,13 @@ impl Index {
                 return;
             }
         };
-        stack.push(Rules::read(dir, out, stack.iter().any(|r| r.repo)));
+        let rules = Rules::read(dir, out, stack.iter().any(|r| r.repo));
+        let previous = match rules.version {
+            Some(version) => self.rule_versions.insert(dir.to_owned(), version),
+            None => self.rule_versions.remove(dir),
+        };
+        let rescan = listing == Listing::RulesChanged || rules.version != previous;
+        stack.push(rules);
         let mut missing = HashSet::new();
         if changed {
             let descendants = self.files.range(dir.to_owned()..).take_while(|p| p.starts_with(dir));
@@ -291,6 +330,9 @@ impl Index {
             }
             if missing.remove(&path) {
                 if folder == self.dirs.contains(&path) {
+                    if folder && rescan {
+                        self.children(&path, out, stack, Listing::RulesChanged);
+                    }
                     continue;
                 }
                 self.forget(&path);
@@ -307,7 +349,7 @@ impl Index {
                     self.came.push(path.clone());
                 }
                 self.files.insert(path.clone());
-                self.children(&path, out, stack, false);
+                self.children(&path, out, stack, Listing::New);
             } else {
                 self.files.insert(path);
             }
@@ -326,6 +368,9 @@ impl Index {
                 set.remove(g);
             }
             if dirs {
+                for dir in &gone {
+                    self.rule_versions.remove(dir);
+                }
                 self.went.extend(gone);
             }
         }
@@ -342,7 +387,9 @@ impl Index {
     /// Asked once they are followed, so that what came into one between its listing and
     /// its watch is found by listing it again.
     fn unsettled(&mut self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.listed).into_iter().filter(|(dir, at)| at.is_none() || changed_at(dir) != *at).map(|(dir, _)| dir).collect()
+        // Writing an existing ignore file leaves its folder's time alone.
+        // Check the local rules once the watch can see further edits.
+        std::mem::take(&mut self.listed).into_iter().filter(|(dir, at)| self.rule_versions.contains_key(dir) || at.is_none() || changed_at(dir) != *at).map(|(dir, _)| dir).collect()
     }
 
     /// Folders `dirs` listed again, and `watch` given the folders that came and relieved of
@@ -410,7 +457,7 @@ impl Index {
 
     fn changed_leaving(&mut self, home: &Path, dir: &Path, out: &HashSet<PathBuf>) {
         if dir == home || self.dirs.contains(dir) {
-            self.list(home, dir, out, true);
+            self.list(home, dir, out, Listing::Changed);
         }
     }
 
@@ -553,9 +600,15 @@ pub fn keep(name: &str, home: PathBuf, changed: impl Fn() + Send + 'static) -> K
 
 /// [`keep`], `deepest` folders deep.
 pub fn keep_to(name: &str, home: PathBuf, deepest: usize, changed: impl Fn() + Send + 'static) -> Kept {
+    let global = || global_ignore(&Mounts::read(Path::new(MOUNTINFO)).unwrap_or_default()).map(Arc::new);
+    keep_with_rules(name, home, deepest, global, changed)
+}
+
+/// Read the user's Git configuration on the worker. A private test home
+/// supplies its own rules without reading the host's Git configuration.
+fn keep_with_rules(name: &str, home: PathBuf, deepest: usize, global: impl Fn() -> Option<Arc<Gitignore>> + Send + 'static, changed: impl Fn() + Send + 'static) -> Kept {
     let stop = Arc::new(AtomicBool::new(false));
     let index = Arc::new(RwLock::new(Index { stop: Some(stop.clone()), deepest: Some(deepest), ..Index::default() }));
-    let global = || global_ignore(&Mounts::read(Path::new(MOUNTINFO)).unwrap_or_default()).map(Arc::new);
     let (changed_tx, changed_rx) = mpsc::channel::<Option<Vec<PathBuf>>>();
     let rewalk = changed_tx.clone();
     let following = Arc::new(AtomicBool::new(false));
@@ -571,7 +624,6 @@ pub fn keep_to(name: &str, home: PathBuf, deepest: usize, changed: impl Fn() + S
             return;
         }
         done.store(true, Ordering::Release);
-        changed();
         let budget = watch_budget();
         let (watch, folders) = {
             let mut ix = walked.write().unwrap_or_else(|e| e.into_inner());
@@ -586,6 +638,12 @@ pub fn keep_to(name: &str, home: PathBuf, deepest: usize, changed: impl Fn() + S
             (watch.flatten(), folders)
         };
         follows.store(watch.is_some(), Ordering::Relaxed);
+        // The Palette reads the names on this notification. Include edits
+        // made between the first listing and the start of the watches.
+        if stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        changed();
         if watch.is_none() {
             tracing::info!(folders, budget, "not following the file index's folders: it is walked again when asked");
         }
@@ -680,6 +738,98 @@ mod tests {
         let (came, mut went) = ix.take_moved();
         went.sort();
         assert_eq!((came, went), (vec![], vec![home.join("Documents"), home.join("Documents/new"), home.join("Documents/new/deep")]));
+    }
+
+    #[test]
+    fn edits_to_ignore_files_reach_existing_descendants() {
+        use std::fs;
+
+        let scratch = test_dir::new("ignore-edits");
+        let mountinfo = scratch.path().join("mountinfo");
+        fs::write(&mountinfo, "").unwrap();
+        for name in [".gitignore", ".ignore"] {
+            let home = scratch.path().join(&name[1..]);
+            let rules = home.join(name);
+            let child = home.join("child");
+            let build = child.join("build");
+            let text = child.join("a.txt");
+            let log = child.join("a.log");
+            let nested = build.join("nested");
+            fs::create_dir_all(home.join(".git")).unwrap();
+            fs::create_dir_all(&build).unwrap();
+            for path in [&text, &log, &nested, &rules] {
+                fs::write(path, "").unwrap();
+            }
+            let mut ix = Index { mountinfo: Some(mountinfo.clone()), ..Index::default() };
+            ix.walk(&home, &home);
+            let (tx, rx) = mpsc::channel();
+            let watch = ix.follow(&home, move |dirs| drop(tx.send(dirs.to_vec()))).unwrap();
+            for (pattern, visible) in [("child/*.txt\nchild/build/", [false, true, false]), ("child/*.log\nchild/build/", [true, false, false]), ("", [true, true, true])] {
+                fs::write(&rules, pattern).unwrap();
+                ix.take_in(&home, &watch, rx.recv_timeout(Duration::from_secs(10)).unwrap());
+                assert_eq!([&text, &log, &nested].map(|p| ix.files.contains(p)), visible, "{name} {pattern:?}");
+                assert_eq!(ix.folders(&home).contains(&build), visible[2]);
+            }
+            // The folder that came back also needs its watch back.
+            let late = build.join("late");
+            fs::write(&late, "").unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            while !ix.files.contains(&late) {
+                ix.take_in(&home, &watch, rx.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_notification_can_answer_a_search() {
+        let scratch = test_dir::new("index-ready");
+        let home = scratch.path().to_owned();
+        let file = home.join("notes.txt");
+        std::fs::write(&file, "").unwrap();
+        let (notify, notified) = mpsc::channel();
+        let (resume, paused) = mpsc::channel::<()>();
+        let kept = keep_with_rules(
+            "index-ready",
+            home.clone(),
+            MAX_DEPTH,
+            || None,
+            move || {
+                // Read the result before the worker can take another step.
+                if notify.send(()).is_ok() {
+                    let _ = paused.recv_timeout(Duration::from_secs(10));
+                }
+            },
+        );
+        notified.recv_timeout(Duration::from_secs(10)).expect("the first listing");
+        let answer = kept.answering(&home, &home, |ix| ix.files.contains(&file));
+        drop(resume);
+        assert_eq!(answer, Some(true));
+    }
+
+    #[test]
+    fn a_rule_edited_between_listing_and_watching_is_applied() {
+        use std::fs::{self, File};
+
+        let scratch = test_dir::new("ignore-handoff");
+        let home = scratch.path().join("home");
+        let mountinfo = scratch.path().join("mountinfo");
+        fs::write(&mountinfo, "").unwrap();
+        fs::create_dir_all(home.join("child")).unwrap();
+        let file = home.join("child/a.txt");
+        fs::write(&file, "").unwrap();
+        let rules = home.join(".ignore");
+        fs::write(&rules, "child/*.txt").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(86_400);
+        for path in [home.clone(), home.join("child"), rules.clone()] {
+            File::open(path).unwrap().set_modified(old).unwrap();
+        }
+        let mut ix = Index { mountinfo: Some(mountinfo), ..Index::default() };
+        ix.walk(&home, &home);
+        assert!(!ix.files.contains(&file));
+        fs::write(&rules, "").unwrap();
+        let _watch = ix.follow(&home, |_| {}).unwrap();
+        assert!(ix.files.contains(&file));
+        assert!(ix.covers(&home, &home));
     }
 
     #[test]
@@ -882,6 +1032,7 @@ mod tests {
             fs::create_dir_all(dir.join("Photos")).unwrap();
             fs::write(dir.join("Photos/a.jpg"), "x").unwrap();
         }
+        fs::write(home.join(".ignore"), "*.tmp").unwrap();
         let mut info = Vec::new();
         let line = |info: &mut Vec<u8>, path: &Path, kind: &str| {
             info.extend_from_slice(b"2 1 0:50 / ");
@@ -943,6 +1094,7 @@ mod tests {
         ix.changed(&home, &home);
         let seen = opened();
         assert!(seen.contains(&added));
+        assert!(!seen.contains(&local), "unchanged ignore rules caused a walk of an existing folder");
         assert!(!seen.contains(&cloud), "changed parent opened the drive");
         assert!(!ix.folders(&home).contains(&link));
         assert!(!ix.files.contains(&link.join("Photos")));

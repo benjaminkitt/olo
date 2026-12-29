@@ -34923,10 +34923,12 @@ put it away.
   move, and of edits to the files that decide what's listed (`.gitignore`,
   `.ignore`), never of a document written (each write listed its folder
   again: 62 % of a core with one file of 12,000 rewritten 25 times a
-  second, 0.1 % now; 2026-11-19), and only one that changed listed
-  again, so a new file is found at once; the watch gains and loses the
-  folders that came and
-  went, `Index::take_moved`, not every folder again; past an eighth of
+  second, 0.1 % now, 2026-11-19). A name change lists its folder
+  again. An edit to the rules also refreshes existing folders that
+  inherit them. After installing the initial watches, the index checks
+  for edits made during setup before telling the Palette it can search.
+  The watch follows added folders and drops missing ones
+  (`Index::take_moved`). Past an eighth of
   the kernel's inotify watches it is
   walked again when asked and five minutes old instead; matched on their
   own thread for the newest query only, which sleeps until a query or a
