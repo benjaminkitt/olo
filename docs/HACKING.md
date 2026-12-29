@@ -10727,6 +10727,15 @@ commands then see only your desktops. Without it, the tools use
 `/var/tmp/olo-dev` and the account's runtime directory as before.
 `UI_LINT_WORK_IN` overrides the location of the lint's work folders only.
 
+Each test desktop keeps its Agent Screen registry in its own
+`desks/NAME/r/olo-screens` even when desktops share the Wayland
+runtime. Without `TSESSION_DIR` the registry is under
+`/var/tmp/olo-dev/NAME/r`. The private root in
+`OLO_TEST_SCREENS_RUNTIME` applies only when
+`OLO_TEST_SCREENS_RUNTIME_FOR` matches `XDG_RUNTIME_DIR`. A child
+with its own runtime uses that runtime. The test desktop drops
+inherited screen history and Rex service overrides.
+
 **Whose a test desktop is.** One started by a tool of this repository
 (a program under `tools/`: the lint, the checks, the bench) is that
 tool's without being told, and ends with it however it ends: stopped
@@ -36493,8 +36502,9 @@ sudo's and polkit's waits didn't until 2026-11-08),
 silent unless `--sound` (`PULSE_SERVER` pointed at nothing),
 without `DISPLAY` (X programs would show on the person's screen), and on
 a D-Bus session bus of its own (below, "A screen's own bus"). Screens
-are listed in `$XDG_RUNTIME_DIR/olo-screens/NAME.json` (the session's
-pid, its sockets, the size); `screens.rs` checks the pid is still that
+normally use `$XDG_RUNTIME_DIR/olo-screens/NAME.json` for the session’s
+PID, sockets and size. A test desktop uses its private screen registry
+(see “Private test desktops”). `screens.rs` checks the PID is still that
 session before trusting an entry, by the `OLO_SCREEN=NAME` it was started
 with (`is_session_of`: kept across an upgrade's re-execution; its command
 line, which a session re-executed bare before 2026-11-07, isn't, so
@@ -63737,8 +63747,10 @@ in it is a fixture, a demo or a painted stand-in):
     matching `X`, records `NeedsHelper`), and runs `<helper> screen
     install --tag X --no-chrome` (never `--under-screens`). When any
     screen runs (exit 4 / `"held"`), it records `Held { screens }`,
-    watches both agent runs and `$XDG_RUNTIME_DIR/olo-screens` via the
-    shared inotify descriptor (`Endpoints::watch_account_screens`),
+    watches both agent runs and the account's screen registry via the
+    shared inotify descriptor (`Endpoints::watch_account_screens`).
+    It uses `$XDG_RUNTIME_DIR/olo-screens` on a regular desktop and
+    the private screen registry on a test desktop. It
     parks on a condvar with zero timers, and retries automatically only
     when the holding screens stop. A `Failed` install records one
     `WantsYou` Activity item and never auto-retries until `X` changes

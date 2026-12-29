@@ -156,7 +156,7 @@ GRAPHICS_ENV = ("OLO_HEADLESS_RENDERER", "LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVE
 def as_owner(cmd, *, child_env=None):
     if os.getuid() == 0 and OWNER.pw_uid != 0:
         if child_env is not None:
-            cmd = ["/usr/bin/env", *(f"{k}={child_env[k]}" for k in GRAPHICS_ENV + HOME_ENV if k in child_env), *cmd]
+            cmd = ["/usr/bin/env", *(f"{k}={child_env[k]}" for k in GRAPHICS_ENV + HOME_ENV + SCREEN_ENV if k in child_env), *cmd]
         cmd = ["sudo", "-u", OWNER.pw_name, "--preserve-env=OLO_TEST_DESKTOP,OLO_TEST_DESKTOP_ID,WAYLAND_DISPLAY,OLO_SOCKET,XDG_RUNTIME_DIR,XDG_CONFIG_HOME,XDG_STATE_HOME,XDG_CACHE_HOME,RUST_LOG,OLO_THEME,OLO_DATA,OLO_SESSION,OLO_SESSION_PID,HOME,PATH,PULSE_SERVER,OLO_PAM_CONFDIR,OLO_PAM_SERVICE,OLO_PASSWORDS_KEYFILE,OLO_WLPROXY_DEBUG,OLO_UDISKS_BUS,DBUS_SESSION_BUS_ADDRESS,OLO_REX_MANAGE_SOCK"] + cmd
     return cmd
 
@@ -304,6 +304,24 @@ def refuse_anothers(name, done="started"):
 
 HOME_ENV = ("HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "OLO_ARMADA_STATE_DIR",
             "OLO_ARMADA_SOCK", "OLO_ARMADA_POOL_SOCK", "OLO_POOL_PORT", "OLO_POOL_PROXY_PORT")
+SCREEN_ENV = ("OLO_TEST_SCREENS_RUNTIME", "OLO_TEST_SCREENS_RUNTIME_FOR")
+SCREEN_REDIRECTS = ("OLO_SCREENS_STATE", "OLO_SCREENS_STATE_FOR", "OLO_REX_SCREENS_DIR", "OLO_REX_SCREENS_SOCKET")
+
+
+def screen_env(d, runtime):
+    """Keep the screen registry private while Wayland uses the shared runtime."""
+    folder = os.path.join(d, "r")
+    try:
+        os.mkdir(folder, 0o700)
+        if os.getuid() == 0:
+            os.chown(folder, OWNER.pw_uid, OWNER.pw_gid, follow_symlinks=False)
+    except FileExistsError:
+        pass
+    info = os.lstat(folder)
+    uid = OWNER.pw_uid if os.getuid() == 0 else os.getuid()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+        sys.exit(f"tsession: Agent Screens needs a private directory owned by this account (mode 0700) at {folder}")
+    return {"OLO_TEST_SCREENS_RUNTIME": folder, "OLO_TEST_SCREENS_RUNTIME_FOR": runtime}
 
 
 def scratch_home(path):
@@ -394,7 +412,8 @@ def start_desktop(name, args, owner, theirs, handles):
            "XDG_CACHE_HOME": os.path.join(home, ".cache") if given else os.path.join(d, "cache"),
            "XDG_DATA_HOME": os.path.join(home, ".local/share"),
            "OLO_ARMADA_STATE_DIR": state, "OLO_ARMADA_SOCK": os.path.join(state, "armadad.sock"),
-           "OLO_ARMADA_POOL_SOCK": "", "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0"}
+           "OLO_ARMADA_POOL_SOCK": "", "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0",
+           **screen_env(d, RUNTIME)}
     folders = [home] if given else [home, own["XDG_STATE_HOME"], own["XDG_CACHE_HOME"]]
     for folder in folders:
         os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -456,11 +475,10 @@ def start_desktop(name, args, owner, theirs, handles):
     env[DESKTOP_ID] = os.urandom(16).hex()
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("OLO_SOCKET", None)
-    # (Nor an agent's own screens' folder, which an agent's runs are given:
-    # a test desktop's screens keep theirs in its own state folder, or its
-    # home's.)
-    env.pop("OLO_SCREENS_STATE", None)
-    env.pop("OLO_SCREENS_STATE_FOR", None)
+    # A desktop started by an agent inherits neither its screen histories
+    # nor the address of the Rex serving its other screens.
+    for key in SCREEN_REDIRECTS:
+        env.pop(key, None)
     # (What ended desktops left, forgotten first: the name this one takes
     # may be one of theirs.)
     tidy(quiet=True)
@@ -1077,6 +1095,12 @@ def client_env(name):
     e = load_env(name)
     if not all(key in e for key in HOME_ENV):
         sys.exit(f"{name}: restart this older desktop before using it so its apps have a private home")
+    if not all(key in e for key in SCREEN_ENV):
+        # Apps launched in a desktop started by an older tsession need
+        # the same private registry as those on a new desktop.
+        e.update(screen_env(sdir(name), e["XDG_RUNTIME_DIR"]))
+    # A shell evaluating `tsession env` may already have these set.
+    e.update(dict.fromkeys(SCREEN_REDIRECTS, ""))
     return e
 
 
@@ -1103,8 +1127,8 @@ def run(name, cmd):
         env.pop(DESKTOP_ID, None)
     env.setdefault("RUST_LIB_BACKTRACE", "1")
     # (The session's own screens' folder, never an agent's: see `start`.)
-    env.pop("OLO_SCREENS_STATE", None)
-    env.pop("OLO_SCREENS_STATE_FOR", None)
+    for key in SCREEN_REDIRECTS:
+        env.pop(key, None)
     # Headless sessions are silent: point the sound server at a plain file
     # (connecting fails) rather than the user's real speakers.
     mute = os.path.join(sdir(name), "no-sound")

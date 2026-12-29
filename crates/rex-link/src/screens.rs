@@ -745,6 +745,14 @@ pub(crate) fn fallback_runtime_dir_checked() -> io::Result<PathBuf> {
 /// lifecycle mutations (Item 8 / Findings 9 & 14).
 pub(crate) fn runtime_dir_checked() -> io::Result<PathBuf> {
     if let Some(v) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        // Match olo_xdg::screens_runtime_dir in a test desktop. A child
+        // that got a different runtime has its own screens there.
+        if let Some(test) = std::env::var_os("OLO_TEST_SCREENS_RUNTIME").map(PathBuf::from)
+            && test.is_absolute()
+            && std::env::var_os("OLO_TEST_SCREENS_RUNTIME_FOR").as_deref().map(Path::new) == Some(Path::new(&v))
+        {
+            return Ok(test);
+        }
         return Ok(PathBuf::from(v));
     }
     fallback_runtime_dir_checked()

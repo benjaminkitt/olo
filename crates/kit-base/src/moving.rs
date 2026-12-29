@@ -356,11 +356,7 @@ impl RunningScreen {
 
 /// The folder to watch for changes to [`screens`].
 pub fn screens_dir() -> std::path::PathBuf {
-    screens_dir_in(&olo_xdg::runtime_dir())
-}
-
-fn screens_dir_in(runtime: &Path) -> PathBuf {
-    olo_xdg::legacy::runtime_file(runtime, "olo-screens")
+    olo_xdg::screens_runtime_dir(&olo_xdg::runtime_dir())
 }
 
 /// A screen's own session bus and the accessibility bus its programs use,
@@ -397,7 +393,7 @@ pub fn screen_env_in(name: &str, wayland_display: &str, olo_socket: &Path, pid: 
         ("CHROME_CONFIG_HOME".to_owned(), histories.join(name).display().to_string()),
     ];
     if let Some(runtime) = silent_runtime {
-        env.push(("PULSE_SERVER".to_owned(), format!("unix:{}", screens_dir_in(runtime).join("no-sound").display())));
+        env.push(("PULSE_SERVER".to_owned(), format!("unix:{}", olo_xdg::screens_runtime_dir(runtime).join("no-sound").display())));
     }
     env
 }

@@ -1360,6 +1360,15 @@ pub fn screens_state_dir() -> PathBuf {
     given.filter(|_| still).unwrap_or_else(|| state_dir().join("screens"))
 }
 
+/// Where Agent Screens lists the sessions it started. A test desktop
+/// shares Wayland's runtime with other desktops. Its screen registry
+/// stays private until a child gets its own runtime, as Armada agents do.
+pub fn screens_runtime_dir(runtime: &Path) -> PathBuf {
+    let test =
+        std::env::var_os("OLO_TEST_SCREENS_RUNTIME").map(PathBuf::from).filter(|p| p.is_absolute() && std::env::var_os("OLO_TEST_SCREENS_RUNTIME_FOR").as_deref().map(Path::new) == Some(runtime));
+    legacy::runtime_file(test.as_deref().unwrap_or(runtime), "olo-screens")
+}
+
 /// The agent screen this process is on (`OLO_SCREEN`; None: the person's
 /// own session, or a test's).
 pub fn screen() -> Option<String> {
