@@ -34147,6 +34147,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 请选择共享的保险库字段。
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+请选择可读取的技能文件夹，其中应包含 SKILL.md 和普通文件，不能有链接。
+
+Olo already provides a skill with this name.
+Olo 已提供同名技能。
+
+That name is already in use in this scope.
+此范围内已使用该名称。
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada 无法写入主机上的 skills 文件夹。请检查权限和可用空间。
+
 Choose the folder on the host that contains SKILL.md.
 请选择主机上包含 SKILL.md 的文件夹。
 
@@ -35836,6 +35848,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 保存的 Claude 插件已更改。请检查主机上的 skills/bundles 文件夹。
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+请为 Codex 主目录指定绝对路径。请选择代理文件夹以外且不含 .git 条目的文件夹。
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada 无法设置 Codex 技能链接。请检查 Codex 主目录中的 skills/olo-armada-managed。
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada 无法读取 Codex 设置。请检查 Codex 主目录和项目的 .codex 文件夹中的 config.toml。
+
+Check the skills.config list in the Codex settings and startup options.
+请检查 Codex 设置和启动选项中的 skills.config 列表。
+
 Updating Olo’s skills…
 正在更新 Olo 技能…
 
@@ -36195,6 +36219,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 请选择要共享此条目的项目。
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+技能名称须以字母或数字开头。最多可使用 64 个 ASCII 字母、数字、连字符或下划线。
+
+The skill or its projects changed. Refresh the skill list and try again.
+技能或其项目已更改。请刷新技能列表后重试。
 
 The saved skill has changed. Import it again.
 保存的技能已更改。请重新导入。

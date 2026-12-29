@@ -11380,6 +11380,10 @@ Reload in Running Agents
 Armada will ask for the tool list without running any tools.
 Changes apply when agents next start.
 Choose a shared Vault field.
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Olo already provides a skill with this name.
+That name is already in use in this scope.
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
 Choose the folder on the host that contains SKILL.md.
 Only Codex signs in here. Other programs sign in at each agent’s terminal.
 Enter arguments as a JSON array of strings.
@@ -11943,6 +11947,10 @@ This host cannot update Agent Screens through Armada.
 Trust local project files
 Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Check the skills.config list in the Codex settings and startup options.
 Updating Olo’s skills…
 Use literal arguments without shell commands or expansions.
 Use the Vault for secrets. Armada checks each name before saving.
@@ -12063,6 +12071,8 @@ Edit Skill
 Remove this skill from Armada and keep its source folder?
 Choose at least one project.
 Select the projects for this shared entry.
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+The skill or its projects changed. Refresh the skill list and try again.
 The saved skill has changed. Import it again.
 Choose programs that read skills.
 Only imported skills can be changed here.

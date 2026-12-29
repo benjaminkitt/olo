@@ -4308,6 +4308,11 @@ impl ArmadaApp {
                         messenger.send(Msg::ChooseStartConversation(project, target));
                         return Ok(text);
                     }
+                    if reply.error_code.as_deref() == Some("integration")
+                        && let Some(reason) = reply.error.as_deref()
+                    {
+                        return Err(olo_kit::words::of_said(reason));
+                    }
                     return Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into()));
                 }
                 answer = reply.data.unwrap_or(ResponseData::Ok);
@@ -15726,6 +15731,27 @@ mod tree_rows {
             advanced.close();
             window.close();
         }
+    }
+
+    #[test]
+    fn a_codex_skill_error_from_start_reads_in_german() {
+        if !crate::projects::test_host::alone_in("de", "tree_rows::a_codex_skill_error_from_start_reads_in_german") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("start-skills");
+        let sock = dir.join("d.sock");
+        let _host = crate::projects::test_host::serve(&sock, |req| match req {
+            Request::AgentStart { .. } => Err(("integration".into(), "Check the skills.config list in the Codex settings and startup options.".into())),
+            _ => Ok(ResponseData::Ok),
+        });
+        let window = files_window();
+        connect_files(&window, "start-skills", sock, false);
+        ask(&window, |app, cx| app.run_daemon_action(Request::AgentStart { tree_id: "t".into(), handle: "a".into() }, "", cx));
+        olo_kit::lint::until_drawn(&window, "the host’s answer to Start", |app, _| app.actions_out == 0);
+        let (said, failed) = ask(&window, |app, _| app.toast.clone()).expect("missing skill error");
+        assert!(failed && said.contains("Prüfen Sie") && said.contains("skills.config"), "{said}");
+        window.close();
     }
 
     #[test]

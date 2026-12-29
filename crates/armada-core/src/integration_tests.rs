@@ -453,10 +453,48 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         assert!(ask(&eng, &who, Selection::Projects(vec!["website".into()]).request(skill("shop", Skill::Assign { name: "notes".into(), harnesses: programs }))).ok);
         assert!(list("shop").is_empty());
         assert_eq!(copied("shop", CliKind::Antigravity).1, None);
+        let stale = ask(&eng, &who, group.request(remove()));
+        assert!(!stale.ok && stale.error.as_ref().is_some_and(|why| why.contains("projects")), "{:?}", stale.error);
+        assert_eq!(list("website")[0].id, row.id);
         assert!(ask(&eng, &who, remove()).ok);
         assert_eq!(launch("website", CliKind::Codex).len(), 3);
         assert_eq!(fs::read_to_string(repo.join("SKILL.md")).unwrap(), "from repo");
         assert_eq!(fs::read_to_string(personal.join("SKILL.md")).unwrap(), "personal");
+    }
+
+    #[test]
+    fn a_refused_skill_import_explains_the_name_limit_before_reading_the_source() {
+        let (eng, _dir) = two_projects();
+        for name in ["_notes", "daily notes", "résumé", &"x".repeat(65)] {
+            let change = Skill::Import { name: name.into(), source: "absent".into(), harnesses: vec![CliKind::Codex], preview: true };
+            let reply = ask(&eng, &CallerContext::operator(), Request::Skill { tree_id: "website".into(), scope: Scope::Project, change });
+            let why = reply.error.expect("an invalid name was accepted");
+            assert!(why.contains("64") && why.contains("ASCII"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_skill_import_distinguishes_a_missing_source_from_a_failed_save() {
+        let (eng, dir) = two_projects_in(utf8_dir());
+        eng.db.update_tree("website", |t| t.root_cwd = dir.display().to_string()).unwrap();
+        let import = |preview| {
+            let change = Skill::Import { name: "notes".into(), source: "source".into(), harnesses: vec![CliKind::Claude], preview };
+            ask(&eng, &CallerContext::operator(), Request::Skill { tree_id: "website".into(), scope: Scope::Project, change })
+        };
+        let missing = import(true).error.expect("preview accepted a missing folder");
+        assert!(missing.contains("SKILL.md"), "{missing}");
+        let source = dir.join("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "Read the draft").unwrap();
+        let objects = eng.state_dir.join("skills/objects");
+        fs::create_dir_all(objects.parent().unwrap()).unwrap();
+        fs::write(&objects, "keep").unwrap();
+        assert!(import(true).ok);
+        let failed = import(false).error.expect("saved through a file");
+        assert!(failed.contains("skills") && failed.contains("host"), "{failed}");
+        assert_eq!(fs::read_to_string(&objects).unwrap(), "keep");
+        fs::remove_file(&objects).unwrap();
+        assert!(import(false).ok, "the failed save took the skill name");
     }
 
     #[test]
@@ -488,9 +526,15 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         assert!(launch().is_err(), "passed extra files to Claude");
         fs::remove_dir(plugin.join("hooks")).unwrap();
         let skill = plugin.join("skills/notes");
+        let saved = fs::read_link(&skill).unwrap();
         fs::remove_file(&skill).unwrap();
         symlink(&source, &skill).unwrap();
         assert!(launch().is_err(), "passed the mutable source in place of the saved skill");
+        fs::remove_file(&skill).unwrap();
+        symlink(&saved, &skill).unwrap();
+        fs::remove_file(saved.join("SKILL.md")).unwrap();
+        let (_, why) = launch().expect_err("passed a missing skill to Claude");
+        assert!(why.contains("saved skill"), "{why}");
     }
 
     /// A Codex agent of project `website`, and a skill of project `shop` alone, which it is to
@@ -667,10 +711,39 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         as_failing(None);
         assert!(refused.is_err() && !home.join("skills").exists());
         symlink("missing", home.join(".git")).unwrap();
-        assert!(start().is_err() && !home.join("skills").exists());
+        let (_, why) = start().unwrap_err();
+        assert!(why.contains(".git") && !home.join("skills").exists(), "{why}");
         fs::remove_file(home.join(".git")).unwrap();
         start().unwrap();
         assert!(home.join("skills/olo-armada-managed").is_dir());
+    }
+
+    #[test]
+    fn codex_skill_setup_names_the_settings_or_links_that_need_attention() {
+        let (eng, dir) = two_projects();
+        let codex = another_projects_skill(&eng, &dir);
+        let home = dir.join("account");
+        let work = dir.join("project");
+        fs::create_dir_all(work.join(".git")).unwrap();
+        fs::create_dir(&home).unwrap();
+        let held = crate::folder_brings::Held::open(&work).unwrap();
+        let start = || eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()]);
+        let config = home.join("config.toml");
+        for (value, setting) in [("[unfinished", "config.toml"), ("skills.config = 1", "skills.config")] {
+            fs::write(&config, value).unwrap();
+            let (_, why) = start().unwrap_err();
+            assert!(why.contains(setting), "{why}");
+        }
+        fs::remove_file(config).unwrap();
+        let links = home.join("skills/olo-armada-managed");
+        fs::create_dir_all(&links).unwrap();
+        let file = links.join("notes");
+        fs::write(&file, "keep this").unwrap();
+        let (_, why) = start().unwrap_err();
+        assert!(why.contains("skills/olo-armada-managed"), "{why}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "keep this");
+        fs::remove_file(file).unwrap();
+        start().unwrap();
     }
 
     #[test]

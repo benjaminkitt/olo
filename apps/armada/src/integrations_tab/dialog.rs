@@ -536,7 +536,7 @@ impl View for Editor {
                 self.busy = false;
                 match result {
                     Ok(data) => self.show_preview(data, cx),
-                    Err(e) => self.error = Some(e),
+                    Err(e) => self.error = Some(olo_kit::words::of_said(&e)),
                 }
             }
             Event::Login(result) => {
@@ -564,6 +564,7 @@ impl View for Editor {
                             cx.close_window();
                         }
                     }
+                    Err(e) if self.target.skills => self.error = Some(olo_kit::words::of_said(&e)),
                     Err(e) => self.error = Some(e),
                 }
             }
@@ -1028,6 +1029,29 @@ mod tests {
             panic!("expected a project Vault binding")
         };
         assert_eq!((tree_id.as_str(), binding.item_id.as_str(), binding.field.as_str()), ("t", "issue-id", "key"));
+        window.close();
+    }
+
+    #[test]
+    fn the_skill_preview_shows_the_hosts_refusal_in_german() {
+        if !crate::projects::test_host::alone_in("de", "integrations_tab::dialog::tests::the_skill_preview_shows_the_hosts_refusal_in_german") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("skill-error");
+        let sock = dir.join("d.sock");
+        const WHY: &str = "Choose a readable skill folder with SKILL.md and ordinary files, without links.";
+        let _host = serve(&sock, |_| Err(("integration".into(), WHY.into())));
+        let target = target(sock, true);
+        let window = open_window(WindowOptions::new("Import Skill", 606.0, 1.0).dialog().fits_content(), move |cx| Editor::new(target, Task::Add, cx));
+        ask(&window, |editor, cx| {
+            editor.name.update(cx, |f, cx| f.set_text("pear", cx));
+            editor.command.update(cx, |f, cx| f.set_text("/demo/pear", cx));
+            editor.message(Event::Preview, cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the host’s refusal", |editor, _| editor.error.is_some());
+        assert_ne!(tr(WHY), WHY);
+        assert!(crate::projects::test_host::shows(&window, tr(WHY)), "the host’s English refusal reached the dialog");
         window.close();
     }
 

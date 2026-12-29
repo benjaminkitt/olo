@@ -34484,6 +34484,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 तिजोरी का कोई साझा फ़ील्ड चुनें।
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+कौशल के लिए ऐसा फ़ोल्डर चुनें जिसे पढ़ा जा सके, जिसमें SKILL.md और साधारण फ़ाइलें हों और कोई लिंक न हो।
+
+Olo already provides a skill with this name.
+Olo में इस नाम का कौशल पहले से है।
+
+That name is already in use in this scope.
+इस दायरे में यह नाम पहले से इस्तेमाल में है।
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada होस्ट के skills फ़ोल्डर में लिख नहीं सका। अनुमतियाँ और खाली जगह जाँचें।
+
 Choose the folder on the host that contains SKILL.md.
 होस्ट पर SKILL.md वाला फ़ोल्डर चुनें।
 
@@ -36180,6 +36192,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 सहेजा गया Claude प्लगइन बदल गया है। होस्ट पर skills/bundles फ़ोल्डर जाँचें।
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Codex के होम फ़ोल्डर के लिए पूरा पथ दें। एजेंट के फ़ोल्डर से बाहर ऐसा फ़ोल्डर चुनें जिसमें .git प्रविष्टि न हो।
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada Codex के कौशल के लिंक सेट नहीं कर सका। Codex के होम फ़ोल्डर में skills/olo-armada-managed जाँचें।
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada Codex की सेटिंग नहीं पढ़ सका। Codex के होम फ़ोल्डर और प्रोजेक्ट के .codex फ़ोल्डर में config.toml जाँचें।
+
+Check the skills.config list in the Codex settings and startup options.
+Codex की सेटिंग और स्टार्टअप विकल्पों में skills.config सूची जाँचें।
+
 Updating Olo’s skills…
 Olo कौशल अपडेट हो रहे हैं…
 
@@ -36540,6 +36564,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 इस साझा प्रविष्टि के लिए प्रोजेक्ट चुनें।
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+कौशल का नाम किसी अक्षर या अंक से शुरू करें। अधिकतम 64 ASCII अक्षर, अंक, हाइफ़न या अंडरस्कोर इस्तेमाल करें।
+
+The skill or its projects changed. Refresh the skill list and try again.
+कौशल या उसके प्रोजेक्ट बदल गए हैं। कौशल की सूची रीफ़्रेश करें और फिर कोशिश करें।
 
 The saved skill has changed. Import it again.
 सहेजा गया कौशल बदल गया है। इसे फिर से आयात करें।

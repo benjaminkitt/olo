@@ -34484,6 +34484,18 @@ Les changements prendront effet au prochain démarrage des agents.
 Choose a shared Vault field.
 Choisissez un champ partagé du coffre.
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Choisissez un dossier de compétence lisible contenant SKILL.md et des fichiers ordinaires, sans liens.
+
+Olo already provides a skill with this name.
+Olo propose déjà une compétence de ce nom.
+
+That name is already in use in this scope.
+Ce nom est déjà utilisé dans ce périmètre.
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada n’a pas pu écrire dans le dossier skills de l’hôte. Vérifiez les autorisations et l’espace libre.
+
 Choose the folder on the host that contains SKILL.md.
 Choisissez le dossier de l’hôte contenant SKILL.md.
 
@@ -36180,6 +36192,18 @@ Réessayer…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 Le module Claude enregistré a changé. Vérifiez le dossier skills/bundles sur l’hôte.
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Indiquez un chemin absolu pour le dossier personnel de Codex. Choisissez un dossier sans entrée .git en dehors du dossier de l’agent.
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada n’a pas pu configurer les liens vers les compétences de Codex. Vérifiez skills/olo-armada-managed dans le dossier personnel de Codex.
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada n’a pas pu lire les réglages de Codex. Vérifiez config.toml dans le dossier personnel de Codex et dans le dossier .codex du projet.
+
+Check the skills.config list in the Codex settings and startup options.
+Vérifiez la liste skills.config dans les réglages et les options de démarrage de Codex.
+
 Updating Olo’s skills…
 Mise à jour des compétences Olo…
 
@@ -36540,6 +36564,12 @@ Choisissez au moins un projet.
 
 Select the projects for this shared entry.
 Sélectionnez les projets pour cette entrée partagée.
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+Commencez le nom de la compétence par une lettre ou un chiffre. Utilisez au plus 64 caractères ASCII parmi les lettres, les chiffres, les traits d’union et les tirets bas.
+
+The skill or its projects changed. Refresh the skill list and try again.
+La compétence ou ses projets ont changé. Actualisez la liste des compétences et réessayez.
 
 The saved skill has changed. Import it again.
 La compétence enregistrée a changé. Importez-la à nouveau.

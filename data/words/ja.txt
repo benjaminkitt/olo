@@ -34147,6 +34147,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 保管庫の共有フィールドを選択してください。
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+SKILL.md と通常のファイルを含み、リンクのない、読み取り可能なスキルフォルダーを選択してください。
+
+Olo already provides a skill with this name.
+Olo にはすでに同じ名前のスキルがあります。
+
+That name is already in use in this scope.
+この範囲ではこの名前はすでに使われています。
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada はホストの skills フォルダーに書き込めませんでした。アクセス権と空き容量を確認してください。
+
 Choose the folder on the host that contains SKILL.md.
 ホストでSKILL.mdを含むフォルダーを選択してください。
 
@@ -35836,6 +35848,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 保存した Claude プラグインが変更されました。ホストの skills/bundles フォルダーを確認してください。
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Codex のホームには絶対パスを指定してください。エージェントのフォルダーの外にある、.git を含まないフォルダーを選んでください。
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada は Codex のスキルへのリンクを設定できませんでした。Codex のホームにある skills/olo-armada-managed を確認してください。
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada は Codex の設定を読み取れませんでした。Codex のホームとプロジェクトの .codex フォルダーにある config.toml を確認してください。
+
+Check the skills.config list in the Codex settings and startup options.
+Codex の設定と起動オプションで skills.config のリストを確認してください。
+
 Updating Olo’s skills…
 Olo のスキルを更新中…
 
@@ -36195,6 +36219,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 この項目を共有するプロジェクトを選択してください。
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+スキル名は英字か数字で始め、半角英数字、ハイフン、アンダースコアを使って 64 文字以内で入力してください。
+
+The skill or its projects changed. Refresh the skill list and try again.
+スキルまたはそのプロジェクトが変更されました。スキル一覧を更新して、もう一度お試しください。
 
 The saved skill has changed. Import it again.
 保存したスキルが変更されました。もう一度読み込んでください。

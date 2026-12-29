@@ -35158,6 +35158,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 Выберите доступное проекту поле сейфа.
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Выберите доступную для чтения папку навыка с файлом SKILL.md и обычными файлами, без ссылок.
+
+Olo already provides a skill with this name.
+В Olo уже есть навык с таким именем.
+
+That name is already in use in this scope.
+В этой области уже используется такое имя.
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada не удалось записать файлы в папку skills на хосте. Проверьте права доступа и свободное место.
+
 Choose the folder on the host that contains SKILL.md.
 Выберите на узле папку с файлом SKILL.md.
 
@@ -36868,6 +36880,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 Сохранённый плагин Claude изменился. Проверьте папку skills/bundles на хосте.
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Укажите абсолютный путь к домашней папке Codex. Выберите за пределами папки агента папку без файла или каталога .git.
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada не удалось настроить ссылки на навыки Codex. Проверьте skills/olo-armada-managed в домашней папке Codex.
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada не удалось прочитать настройки Codex. Проверьте config.toml в домашней папке Codex и в папке .codex проекта.
+
+Check the skills.config list in the Codex settings and startup options.
+Проверьте список skills.config в настройках и параметрах запуска Codex.
+
 Updating Olo’s skills…
 Обновление навыков Olo…
 
@@ -37230,6 +37254,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 Выберите проекты для этой общей записи.
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+Начните имя навыка с буквы или цифры. Используйте до 64 символов ASCII из числа букв, цифр, дефисов и знаков подчёркивания.
+
+The skill or its projects changed. Refresh the skill list and try again.
+Навык или его проекты изменились. Обновите список навыков и повторите попытку.
 
 The saved skill has changed. Import it again.
 Сохранённый навык изменился. Импортируйте его заново.

@@ -34484,6 +34484,18 @@ As alterações entram em vigor na próxima inicialização dos agentes.
 Choose a shared Vault field.
 Escolha um campo compartilhado do cofre.
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Escolha uma pasta de habilidade que possa ser lida, com SKILL.md e arquivos comuns, sem links.
+
+Olo already provides a skill with this name.
+Olo já oferece uma habilidade com este nome.
+
+That name is already in use in this scope.
+Este nome já está em uso neste escopo.
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada não conseguiu gravar na pasta skills do host. Confira as permissões e o espaço livre.
+
 Choose the folder on the host that contains SKILL.md.
 Escolha a pasta do host que contém SKILL.md.
 
@@ -36180,6 +36192,18 @@ Tentar novamente…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 O plugin salvo do Claude mudou. Confira a pasta skills/bundles no host.
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Use um caminho absoluto para a pasta pessoal do Codex. Escolha uma pasta fora da pasta do agente e sem uma entrada .git.
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+O Armada não conseguiu configurar os links para as habilidades do Codex. Confira skills/olo-armada-managed na pasta pessoal do Codex.
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+O Armada não conseguiu ler os ajustes do Codex. Confira config.toml na pasta pessoal do Codex e na pasta .codex do projeto.
+
+Check the skills.config list in the Codex settings and startup options.
+Confira a lista skills.config nos ajustes e nas opções de inicialização do Codex.
+
 Updating Olo’s skills…
 Atualizando habilidades do Olo…
 
@@ -36540,6 +36564,12 @@ Escolha pelo menos um projeto.
 
 Select the projects for this shared entry.
 Selecione os projetos para esta entrada compartilhada.
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+Comece o nome da habilidade com uma letra ou um dígito. Use até 64 letras ASCII, dígitos, hifens ou sublinhados.
+
+The skill or its projects changed. Refresh the skill list and try again.
+A habilidade ou seus projetos mudaram. Atualize a lista de habilidades e tente novamente.
 
 The saved skill has changed. Import it again.
 A habilidade salva mudou. Importe-a novamente.
