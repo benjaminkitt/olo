@@ -1016,20 +1016,23 @@ struct CustomShare {
 }
 
 impl CustomShare {
-    fn open(now: DateTime<Local>, apply: impl Fn(i64) + Send + Sync + 'static) {
+    fn open(now: DateTime<Local>, apply: impl Fn(i64) + Send + Sync + 'static) -> olo_kit::WindowHandle<Self> {
         let text = (now + chrono::Duration::hours(1)).format("%Y-%m-%d %H:%M").to_string();
         let apply = Arc::new(apply);
         // (Fixed, as every short form is: HACKING, "Windows fit what they show".)
         open_window(WindowOptions { fixed: true, ..WindowOptions::new("End Vault Share", 390.0, 1.0).dialog().child().fits_content() }, move |cx| {
             let date = cx.new_view(|_| TextField::new().name("End Date and Time").with_text(text.clone()));
-            cx.subscribe(&date, |this: &mut Self, event: &TextFieldEvent, cx| {
-                if matches!(event, TextFieldEvent::Entered) {
-                    this.message(true, cx);
+            cx.subscribe(&date, |this: &mut Self, event: &TextFieldEvent, cx| match event {
+                TextFieldEvent::Entered => this.message(true, cx),
+                TextFieldEvent::Changed | TextFieldEvent::Typed(_) if this.error => {
+                    this.error = false;
+                    cx.invalidate();
                 }
+                _ => {}
             });
             date.focus(cx);
             Self { date, apply: apply.clone(), error: false }
-        });
+        })
     }
 }
 
@@ -1064,6 +1067,25 @@ impl View for CustomShare {
 mod tests {
     use super::*;
     use crate::projects::test_host::{ask, columns, folded_and_not};
+
+    #[test]
+    fn correcting_a_share_date_clears_the_warning_before_the_next_submit() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = CustomShare::open(Local::now(), |_| panic!("an invalid date changed the share"));
+        let warning = || olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Error");
+        ask(&window, |dialog, cx| {
+            dialog.date.update(cx, |field, cx| field.set_text("2000-01-01 10:00", cx));
+            dialog.message(true, cx);
+        });
+        assert!(warning());
+        ask(&window, |_, cx| cx.headless_key("backspace")).recv_timeout(crate::projects::test_host::WAIT).unwrap();
+        let (edited, focused) = ask(&window, |dialog, cx| (dialog.date.read(cx).text().to_owned(), dialog.date.is_focused(cx)));
+        let still_shown = warning();
+        window.close();
+        assert_eq!(edited, "2000-01-01 10:0");
+        assert!(focused);
+        assert!(!still_shown, "the warning still describes the previous date");
+    }
 
     #[test]
     fn stop_sharing_requires_a_live_share_in_the_selection() {
