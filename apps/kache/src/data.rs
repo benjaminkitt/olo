@@ -927,19 +927,21 @@ pub fn set_in(text: &str, values: &[Option<String>]) -> Result<String, String> {
             cache.remove(s.key);
             continue;
         };
-        let name = s.label.trim_end_matches(':');
-        let name = if name.is_empty() { s.about } else { name };
+        let field = || {
+            let label = if s.label.is_empty() { s.about } else { s.label };
+            olo_kit::words::label_name(olo_kit::words::tr(label))
+        };
         cache[s.key] = match s.kind {
-            Kind::Number => toml_edit::value(v.parse::<i64>().map_err(|_| olo_kit::tr!("{}: a whole number, please", name))?),
+            Kind::Number => toml_edit::value(v.parse::<i64>().map_err(|_| olo_kit::tr!("{}: a whole number, please", field()))?),
             Kind::Switch => toml_edit::value(v == "true"),
             Kind::IndexModeOff => match v.to_ascii_lowercase().as_str() {
                 "off" | "auto" | "conservative" => toml_edit::value(v.to_ascii_lowercase()),
-                _ => return Err(olo_kit::tr!("{}: expected auto, conservative, or off", name)),
+                _ => return Err(olo_kit::tr!("{}: expected auto, conservative, or off", field())),
             },
             Kind::Size => {
                 let v = v.replace(olo_kit::style::decimal_mark(), ".");
                 if !size_reads(&v) {
-                    return Err(olo_kit::tr!("{}: a size such as 95GiB, please", name));
+                    return Err(olo_kit::tr!("{}: a size such as 95GiB, please", field()));
                 }
                 toml_edit::value(v)
             }
@@ -1201,6 +1203,25 @@ mod tests {
         values[at("local_max_size")] = None;
         values[at("scheduler_test_slots")] = Some("eight".into());
         assert!(set_in(text, &values).unwrap_err().contains("Slots per test"));
+    }
+
+    /// A custom value can come from a hand-edited file. The error should
+    /// name the field as it appears in Settings and leave the file alone.
+    #[test]
+    fn a_bad_setting_names_the_field_in_the_windows_language() {
+        let scratch = crate::test_dir::new("kache-labels-");
+        let path = scratch.path().join("config.toml");
+        crate::test_language::in_locale("fr", "UTC", &[("OLO_KACHE_CONFIG", path.to_str().unwrap())], || {
+            let path = config_path();
+            for (language, key, label) in [("fr", "local_max_size", "Espace maximal\u{202f}:"), ("zh-Hans", "scheduler_test_slots", "每次测试的槽位：")] {
+                olo_kit::words::set(language);
+                let original = format!("[cache]\n{key} = \"lots\"\n");
+                std::fs::write(&path, &original).unwrap();
+                let error = save_settings(&settings()).unwrap_err();
+                assert!(error.starts_with(label), "{language}: {error}");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+            }
+        });
     }
 
     /// The live log read as it grows; read again when rotated.

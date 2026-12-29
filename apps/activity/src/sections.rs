@@ -2729,7 +2729,7 @@ mod tests {
         for (width, height) in [(740.0, 520.0), (349.0, 720.0), (618.0, 361.0), (1254.0, 225.0)] {
             let nodes = resources(width, height);
             let button = nodes.iter().find(|n| n.name.as_deref() == Some(tr("Apply"))).unwrap();
-            let memory = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Out of memory:").trim_end_matches(':'))).unwrap();
+            let memory = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::label_name(tr("Out of memory:")))).unwrap();
             let first = nodes.iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some("1")).unwrap();
             if memory.x > button.x + button.width {
                 assert!((first.y + first.height / 2.0 - memory.y - memory.height / 2.0).abs() < 1.0, "{width} pt");
