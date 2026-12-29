@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### StyledEdit keeps the line and word counts together
+
+*05:34*
+
+The status bar drops whole items as this German window narrows.
+
+![StyledEdit keeps the line and word counts together](2026-12-29/053455-stylededit-keeps-the-line-and-word-counts-togeth.png)
+
+### Armada reports typing lost while connecting
+
+*05:34*
+
+The status line names the terminal that could not take the keystrokes.
+
+![Armada reports typing lost while connecting](2026-12-29/053455-armada-reports-typing-lost-while-connecting.png)
+
+### Agent Screens explains why setup paused
+
+*05:34*
+
+The window shows how many screens are running. At 346 × 230 points there’s still room for the whole setup button.
+
+![Agent Screens explains why setup paused](2026-12-29/053455-agent-screens-explains-why-setup-paused.png)
+
 ### Olo Doctor explains both kernel suggestions in Japanese
 
 *05:13*
