@@ -2688,7 +2688,7 @@ impl Deskbar {
                     map.cache.get_mut().retain(|id, _| s.widgets.iter().any(|w| w.id == *id && w.is_pager()));
                 }
                 self.glances.set(&s.widgets, &proxy);
-                self.live.set(s.widgets, &proxy);
+                self.live.set(s.widgets, (!self.folded).then_some(self.spot), &proxy);
                 if seconds || bars {
                     return Taken::Settings { seconds: seconds.then_some(self.clock.show_seconds), bars };
                 }
