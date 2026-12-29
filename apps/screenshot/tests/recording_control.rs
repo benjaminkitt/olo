@@ -71,6 +71,28 @@ impl Status {
         self.at("run/olo-state").join(format!("recording-{DISPLAY}.{ending}"))
     }
 
+    fn pipe_status(&self) {
+        let next = self.beside("next");
+        let pipe = CString::new(next.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a live C string in the private directory.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        std::fs::rename(next, self.beside("json")).unwrap();
+    }
+
+    fn feed_status(&self, reader: &mut Child) -> File {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let deadline = Instant::now() + HANG_GUARD;
+        loop {
+            match File::options().write(true).custom_flags(libc::O_NONBLOCK).open(self.beside("json")) {
+                Ok(writer) => return writer,
+                Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO)),
+            }
+            assert!(reader.try_wait().unwrap().is_none(), "the command ended before checking the recording");
+            assert!(Instant::now() < deadline, "no status read by the hang guard");
+            std::thread::yield_now();
+        }
+    }
+
     /// A process in folder `a`, with `open` open, that waits to be let go.
     fn process(&self, open: Option<&Path>) -> Child {
         let out = open.map_or_else(Stdio::null, |path| std::fs::File::create(path).unwrap().into());
@@ -180,6 +202,30 @@ fn controls_report_an_unreadable_status() {
         let ran = status.run(&[command]);
         assert!(ran.status.code() == Some(1) && !ran.stderr.is_empty() && ran.stdout.is_empty(), "{command}: {ran:?}");
     }
+    let ran = status.command(&["--controls"]).stderr(File::options().write(true).open("/dev/full").unwrap()).output().unwrap();
+    assert_eq!(ran.status.code(), Some(1), "an unwritable stderr must not crash the controls");
+}
+
+#[test]
+fn controls_report_an_unreadable_older_recorder_lock() {
+    let status = Status::new();
+    let recorder = status.process(None);
+    status.say(recorder.id(), None);
+    let lock = status.beside("lock");
+    std::os::unix::fs::symlink(&lock, &lock).unwrap();
+    let ran = status.run(&["--controls"]);
+    assert!(let_go(recorder).success());
+    assert!(ran.status.code() == Some(1) && !ran.stderr.is_empty() && ran.stdout.is_empty(), "{ran:?}");
+}
+
+#[test]
+fn no_screen_to_pick_from_is_an_error() {
+    let status = Status::new();
+    let mut pick = status.command(&["--region", "--to", "area.png"]).env("OLO_HEADLESS", "1").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    test_child::wait(&mut pick, Instant::now() + HANG_GUARD);
+    let ran = pick.wait_with_output().unwrap();
+    assert!(ran.status.code() == Some(1) && !ran.stderr.is_empty() && ran.stdout.is_empty(), "{ran:?}");
+    assert!(!status.at("b/area.png").exists());
 }
 
 /// A recorder that was going before an upgrade says neither when it started
@@ -245,11 +291,40 @@ fn a_discard_is_said_only_when_the_recorder_says_it() {
     }
 }
 
+#[test]
+fn a_late_mark_or_discard_leaves_the_next_recorders_requests_alone() {
+    for args in [&["--mark", "old"][..], &["--discard"]] {
+        let status = Status::new();
+        let first = status.process(None);
+        let second = status.process(None);
+        let path = status.beside("json");
+        status.say(first.id(), olo_protocol::program::started(first.id() as i32).unwrap());
+        let old = std::fs::read(&path).unwrap();
+        status.pipe_status();
+        let mut command = status.command(args).stderr(Stdio::piped()).spawn().unwrap();
+        let mut writer = status.feed_status(&mut command);
+        // The first recorder remains alive to send its notification.
+        // Publish the next status while the command still has the old one open.
+        std::fs::remove_file(path).unwrap();
+        let next = olo_system::process::Id::now(second.id() as i32);
+        status.say(second.id(), next.start);
+        std::fs::write(status.beside("discard"), next.to_string()).unwrap();
+        std::fs::write(status.beside("marks"), "new\n").unwrap();
+        writer.write_all(&old).unwrap();
+        drop(writer);
+        let ended = test_child::wait(&mut command, Instant::now() + HANG_GUARD);
+        let recorders = [let_go(first), let_go(second)];
+        assert_eq!(ended.code(), Some(1), "{args:?}");
+        assert!(recorders.iter().all(ExitStatus::success), "{args:?}: {recorders:?}");
+        assert_eq!(text(&status.beside("discard")), next.to_string());
+        assert_eq!(text(&status.beside("marks")), "new\n");
+    }
+}
+
 /// A recorder can still be finishing when its status is unreadable.
 /// Leave it the discard request until it has had a chance to act on it.
 #[test]
 fn discard_survives_an_unreadable_status_while_the_recorder_finishes() {
-    use std::os::unix::fs::OpenOptionsExt as _;
     let status = Status::new();
     let mut command = Command::new("cat");
     // SAFETY: only the stand-in recorder ignores SIGTERM. It waits on
@@ -266,33 +341,14 @@ fn discard_survives_an_unreadable_status_while_the_recorder_finishes() {
     let valid = std::fs::read(&path).unwrap();
     // Supply one status per read. Replacing the pipe wakes the reader
     // on its next watch, even if it hasn't finished this read yet.
-    let replace = || {
-        let next = status.beside("next");
-        let pipe = CString::new(next.as_os_str().as_bytes()).unwrap();
-        // SAFETY: the path is a live C string in the private directory.
-        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
-        std::fs::rename(next, &path).unwrap();
-    };
-    replace();
+    status.pipe_status();
     let mut discard = status.command(&["--discard"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let mut read = || {
-        let deadline = Instant::now() + HANG_GUARD;
-        loop {
-            match File::options().write(true).custom_flags(libc::O_NONBLOCK).open(&path) {
-                Ok(writer) => return writer,
-                Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO)),
-            }
-            assert!(discard.try_wait().unwrap().is_none(), "Discard ended while the recorder still needed its flag");
-            assert!(Instant::now() < deadline, "no status read by the hang guard");
-            std::thread::yield_now();
-        }
-    };
     for bytes in [valid.as_slice(), b"{"] {
-        let mut writer = read();
-        replace();
+        let mut writer = status.feed_status(&mut discard);
+        status.pipe_status();
         writer.write_all(bytes).unwrap();
     }
-    let mut writer = read();
+    let mut writer = status.feed_status(&mut discard);
     std::fs::remove_file(status.beside("discard")).expect("the recorder should still find the flag");
     assert!(let_go(recorder).success());
     std::fs::remove_file(&path).unwrap();
@@ -381,6 +437,8 @@ fn a_line_that_cant_be_meant_reaches_no_recording() {
         (&["--toggle-record", "--window", "7", "--window", "8"], "--window can be given only once"),
         (&["--toggle-record", "--seconds", "2", "--seconds", "9"], "--seconds can be given only once"),
         (&["--mark", "one", "--mark", "two"], "--mark can be given only once"),
+        (&["--discard", "--discard"], "--discard can be given only once"),
+        (&["--stop", "--stop"], "--stop can be given only once"),
         (&["--toggle-record", "--region", "inf,0,10,10"], "--region"),
         (&["--silent", "--window", "typo"], "--window"),
         (&["--silent", "--window", "1x"], "--window"),
@@ -904,11 +962,29 @@ impl Desktop {
         self.session(&["click", "s", &x, &y]);
     }
 
-    /// Stop clicked in the controls, until they take it: they can be read a
-    /// moment before they are on the screen.
+    /// The tree and the layer can both exist before the first frame
+    /// accepts input. Ask app_server what a press would reach. ButtonOn
+    /// names a window absent from this private desktop, so its refusal
+    /// reports the actual target without pressing a button. Click once.
+    /// A second click at Pause can hit Resume as the status changes.
+    fn click_control(&self, button: &str) {
+        let at = self.find(&format!("{button} to receive a click"), || {
+            let at = self.button(button)?;
+            let [x, y] = at.each_ref().map(|v| v.parse::<f64>().unwrap());
+            let probe = json!({"type": "synthetic", "events": [
+                {"type": "move", "x": x, "y": y},
+                {"type": "button_on", "window": u64::MAX, "button": 0x110, "pressed": true}
+            ]});
+            let hit = said(&self.tsession(&["ipc", "s", &probe.to_string()]));
+            assert_eq!(hit["type"], "error", "the test desktop has no such window: {hit}");
+            hit["message"].as_str()?.contains(olo_protocol::recording::CONTROLS_NAMESPACE).then_some(at)
+        });
+        self.click(at);
+    }
+
     fn stop_by_the_controls(&self) {
-        self.find("Stop", || self.button("Stop"));
-        self.find("end of the recording", || self.button("Stop").map(|at| self.click(at)).is_none().then_some(()));
+        self.click_control("Stop");
+        self.find("end of the recording", || self.button("Stop").is_none().then_some(()));
     }
 
     /// Until a recorder has written pictures in `folder`: its file there.
@@ -1003,6 +1079,24 @@ fn text(path: &Path) -> String {
 }
 
 const CLIP: [&str; 2] = ["--to", "clip.mp4"];
+
+#[test]
+#[ignore = "live: olo-screenshot on a private desktop, with app_server and olo-bus built"]
+fn stopping_during_the_countdown_keeps_the_earlier_file() {
+    let desk = Desktop::new();
+    let earlier = desk.at("a/clip.mp4");
+    std::fs::write(&earlier, THEIRS).unwrap();
+    let mut recorder = desk.command("a", &["--record", "--sound", "none", "--encoder", "cpu", "--countdown", "10"]).args(CLIP).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    desk.find("the countdown", || (desk.going()["recording"] == false).then_some(()));
+    let stop = desk.run("b", &["--stop"]);
+    test_child::wait(&mut recorder, desk.deadline);
+    for ran in [stop, recorder.wait_with_output().unwrap()] {
+        assert_eq!(ran.status.code(), Some(1), "{ran:?}");
+        assert!(ran.stdout.is_empty() && String::from_utf8_lossy(&ran.stderr).contains("first frame"), "{ran:?}");
+    }
+    assert_eq!(text(&earlier), THEIRS);
+    assert_eq!(names(&desk.at("a")), ["clip.mp4"]);
+}
 
 /// Discarded, restarted and stopped from another folder, which has a file
 /// of the same name.
@@ -1237,16 +1331,12 @@ fn a_private_file_replaced_stays_private() {
 fn the_controls_always_have_a_way_to_stop() {
     let desk = Desktop::new();
     let recorder = desk.toggle(&[]);
-    desk.find("Resume, once Pause is clicked", || {
-        if let Some(at) = desk.button("Pause") {
-            desk.click(at);
-        }
-        desk.button("Resume")
-    });
+    desk.click_control("Pause");
+    desk.find("Resume after Pause", || desk.button("Resume"));
     let state = desk.at("run/olo-state");
     let allow = |mode| std::fs::set_permissions(&state, std::fs::Permissions::from_mode(mode)).unwrap();
     allow(0o500);
-    desk.click(desk.button("Discard").unwrap());
+    desk.click_control("Discard");
     desk.find("refusal", || text(&desk.at("said")).contains("discard").then_some(()));
     allow(0o700);
     desk.stop_by_the_controls();
@@ -1327,12 +1417,8 @@ fn the_controls_end_no_other_recording() {
         let first = desk.toggle(&[]);
         // (Clicks reach them by now: these two did.)
         for (button, then) in [("Pause", "Resume"), ("Resume", "Pause")] {
-            desk.find(then, || {
-                if let Some(at) = desk.button(button) {
-                    desk.click(at);
-                }
-                desk.button(then)
-            });
+            desk.click_control(button);
+            desk.find(then, || desk.button(then));
         }
         let at = clicks.iter().map(|button| desk.button(button).unwrap());
         let at: Vec<[String; 2]> = at.collect();

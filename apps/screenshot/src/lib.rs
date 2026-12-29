@@ -1141,7 +1141,7 @@ fn silent(window: bool, window_id: Option<olo_protocol::WindowId>, to: Option<(&
         Ok((path, _)) if to.is_some() => written(&path),
         Ok((path, id)) => saved(&path, id),
         Err(e) => {
-            eprintln!("olo-screenshot: {e}");
+            recording::warn(e);
             std::process::ExitCode::FAILURE
         }
     }
@@ -1162,7 +1162,7 @@ fn destination(args: &[String]) -> Result<Option<(PathBuf, Format)>, String> {
 
 /// Written where `--to` said: print the path, and do nothing more.
 fn written(path: &Path) -> std::process::ExitCode {
-    println!("{}", path.display());
+    recording::tell_out(path.display());
     std::process::ExitCode::SUCCESS
 }
 
@@ -1178,7 +1178,7 @@ fn written(path: &Path) -> std::process::ExitCode {
 /// for its size): the clipboard, ready, only sends it.
 fn saved(path: &Path, id: olo_protocol::notifications::FileId) -> std::process::ExitCode {
     let said = path.display().to_string();
-    println!("{said}");
+    recording::tell_out(said);
     if std::env::args_os().any(|a| a == "--for-app") {
         return std::process::ExitCode::SUCCESS;
     }
@@ -1190,7 +1190,7 @@ fn saved(path: &Path, id: olo_protocol::notifications::FileId) -> std::process::
         }
     };
     if let Err(e) = held_clipboard::hold_then(saved::just_saved(path, id), &mut tell) {
-        eprintln!("olo-screenshot: couldn't copy the screenshot: {e}");
+        recording::warn(format_args!("couldn't copy the screenshot: {e}"));
     }
     // (No clipboard to hold: told all the same.)
     tell();
@@ -1220,7 +1220,7 @@ pub fn run() -> std::process::ExitCode {
     let args = match std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect::<Result<Vec<String>, _>>() {
         Ok(args) => args,
         Err(word) => {
-            eprintln!("olo-screenshot: {word:?} isn't UTF-8, and only UTF-8 can be read here: nothing was done");
+            recording::warn(format_args!("{word:?} isn't UTF-8, and only UTF-8 can be read here: nothing was done"));
             return std::process::ExitCode::from(2);
         }
     };
@@ -1237,7 +1237,7 @@ pub fn run() -> std::process::ExitCode {
     let command = match args::command(&args) {
         Ok(command) => command,
         Err(e) => {
-            eprintln!("olo-screenshot: {e}");
+            recording::warn(e);
             return std::process::ExitCode::from(2);
         }
     };
@@ -1260,7 +1260,7 @@ pub fn run() -> std::process::ExitCode {
         Some("--trim") => std::process::exit(recording::trim(&args)),
         Some("--controls") => return controls::run(&args),
         Some("--saved") => {
-            eprintln!("olo-screenshot: --saved comes first, with what to do, the file's path and its receipt");
+            recording::warn("--saved comes first, with what to do, the file's path and its receipt");
             return std::process::ExitCode::from(2);
         }
         Some("--after") => return after(&args),
@@ -1272,12 +1272,12 @@ pub fn run() -> std::process::ExitCode {
         Some("--pick-color") => {
             return match region::pick_color() {
                 Ok(Some([r, g, b])) => {
-                    println!("{r} {g} {b}");
+                    recording::tell_out(format_args!("{r} {g} {b}"));
                     std::process::ExitCode::SUCCESS
                 }
                 Ok(None) => std::process::ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!("olo-screenshot: {e}");
+                    recording::warn(e);
                     std::process::ExitCode::FAILURE
                 }
             };
@@ -1287,7 +1287,7 @@ pub fn run() -> std::process::ExitCode {
     let to = match destination(&args) {
         Ok(to) => to,
         Err(e) => {
-            eprintln!("olo-screenshot: {e}");
+            recording::warn(e);
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -1298,7 +1298,7 @@ pub fn run() -> std::process::ExitCode {
             Ok(Some((path, id, _))) => saved(&path, id),
             Ok(None) => std::process::ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("olo-screenshot: {e}");
+                recording::warn(e);
                 std::process::ExitCode::FAILURE
             }
         };
@@ -1310,7 +1310,7 @@ pub fn run() -> std::process::ExitCode {
         return silent(args::has(&args, "--window"), id, to);
     }
     if to.is_some() {
-        eprintln!("olo-screenshot: --to goes with --silent or --region");
+        recording::warn("--to goes with --silent or --region");
         return std::process::ExitCode::FAILURE;
     }
     if instance::forward(APP_ID, &args) {

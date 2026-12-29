@@ -134,7 +134,7 @@ impl Controls {
             if let Err(e) = &status
                 && !self.retry_read
             {
-                eprintln!("olo-screenshot: {e}");
+                recording::warn(e);
             }
             self.retry_read = status.is_err();
             self.look_again(cx);
@@ -313,7 +313,7 @@ impl View for Controls {
 /// there, and may have ended before they look.
 pub fn run(args: &[String]) -> std::process::ExitCode {
     let Ok(of) = args::value(args, "--controls").map(str::parse::<Id>).transpose() else {
-        eprintln!("olo-screenshot: --controls takes the recorder they are of, as PID@START, or nothing");
+        recording::warn("--controls takes the recorder they are of, as PID@START, or nothing");
         return std::process::ExitCode::from(2);
     };
     let path = olo_protocol::recording::path_for(&olo_protocol::recording::this_display());
@@ -321,7 +321,7 @@ pub fn run(args: &[String]) -> std::process::ExitCode {
         Ok(Some(pair)) => pair,
         Ok(None) => return std::process::ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("olo-screenshot: {e}");
+            recording::warn(e);
             return std::process::ExitCode::FAILURE;
         }
     };

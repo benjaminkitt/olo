@@ -70,7 +70,7 @@ type Cut = (Arc<image::RgbaImage>, [u32; 4], Option<String>, f64);
 
 /// What the overlays (one a screen, each on a looper of its own) share.
 struct Shared {
-    cut: Arc<Mutex<Option<Cut>>>,
+    cut: std::sync::mpsc::SyncSender<Option<Cut>>,
     /// Picking a colour (`--pick-color`) rather than a region: the one
     /// picked.
     pick: Option<Arc<Mutex<Option<[u8; 3]>>>>,
@@ -87,7 +87,7 @@ impl Shared {
 
     /// The overlays go; the cut (if any) is saved once the app returns.
     fn finish(&self, cut: Option<Cut>) {
-        *self.cut.lock().unwrap_or_else(|e| e.into_inner()) = cut;
+        let _ = self.cut.try_send(cut);
         olo_kit::quit();
     }
 }
@@ -431,7 +431,8 @@ fn loupe(g: &mut Painter, b: Bounds<Pixels>, image: &image::RgbaImage, p: Point<
 
 /// Freezes every output and lets the person drag out a part, or pick a
 /// colour (`pick`): runs until they're done.
-fn freeze(cut: Arc<Mutex<Option<Cut>>>, pick: Option<Arc<Mutex<Option<[u8; 3]>>>>) {
+fn freeze(pick: Option<Arc<Mutex<Option<[u8; 3]>>>>) -> Result<Option<Cut>, String> {
+    let (cut, answer) = std::sync::mpsc::sync_channel(1);
     // Hide the last banner before freezing the screen. This starts a
     // worker, so the kit must finish changing the environment first.
     olo_kit::before_connecting(crate::saved::put_away);
@@ -456,7 +457,6 @@ fn freeze(cut: Arc<Mutex<Option<Cut>>>, pick: Option<Arc<Mutex<Option<[u8; 3]>>>
                 return;
             }
             if frozen.is_empty() {
-                eprintln!("olo-screenshot: couldn't capture the screen");
                 return olo_kit::quit();
             }
             // Now cover each screen with its picture.
@@ -477,20 +477,20 @@ fn freeze(cut: Arc<Mutex<Option<Cut>>>, pick: Option<Arc<Mutex<Option<[u8; 3]>>>
         for output in outputs {
             let proxy = olo_kit::proxy();
             std::thread::spawn(move || {
-                let image = capture::take_output(output.clone()).map_err(|e| eprintln!("olo-screenshot: {e}")).ok().and_then(|image| drawn(&image).map(|d| (image, d)));
+                let image = capture::take_output(output.clone()).map_err(crate::recording::warn).ok().and_then(|image| drawn(&image).map(|d| (image, d)));
                 proxy.send(Frozen(output, image));
             });
         }
     });
+    // Escape sends None. Without a screen there was no picker to cancel.
+    answer.try_recv().map_err(|_| "couldn't capture the screen".to_owned())
 }
 
 /// Run the region picker; save what was chosen, into the screenshots
 /// folder, or at `to` as its format (`--to`). Returns the file, as it was
 /// written, and the display it was cut from, or None if cancelled.
 pub fn run(to: Option<(&Path, capture::Format)>) -> Result<Option<(PathBuf, olo_protocol::notifications::FileId, Option<String>)>, String> {
-    let cut: Arc<Mutex<Option<Cut>>> = Arc::default();
-    freeze(cut.clone(), None);
-    let Some((image, [x, y, w, h], display, scale)) = cut.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(None) };
+    let Some((image, [x, y, w, h], display, scale)) = freeze(None)? else { return Ok(None) };
     let settings = Settings::load();
     let crop = image::imageops::crop_imm(image.as_ref(), x, y, w, h).to_image();
     let png = capture::scratch_path();
@@ -508,18 +508,15 @@ pub fn run(to: Option<(&Path, capture::Format)>) -> Result<Option<(PathBuf, olo_
 /// Drag out the part of the screen to record (`--record --region`): the
 /// output it's on and the rectangle in its device pixels, or None if
 /// cancelled.
-pub fn pick_region() -> Option<(Option<String>, [u32; 4])> {
-    let cut: Arc<Mutex<Option<Cut>>> = Arc::default();
-    freeze(cut.clone(), None);
-    let (_, rect, output, _) = cut.lock().unwrap_or_else(|e| e.into_inner()).take()?;
-    Some((output, rect))
+pub fn pick_region() -> Result<Option<(Option<String>, [u32; 4])>, String> {
+    Ok(freeze(None)?.map(|(_, rect, output, _)| (output, rect)))
 }
 
 /// Pick a colour from the screen (`--pick-color`): the one clicked, or
 /// None if cancelled.
 pub fn pick_color() -> Result<Option<[u8; 3]>, String> {
     let picked: Arc<Mutex<Option<[u8; 3]>>> = Arc::default();
-    freeze(Arc::default(), Some(picked.clone()));
+    freeze(Some(picked.clone()))?;
     let colour = *picked.lock().unwrap_or_else(|e| e.into_inner());
     Ok(colour)
 }

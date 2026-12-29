@@ -269,7 +269,7 @@ impl Recorder {
         let pid = i32::try_from(shown.pid).map_err(|_| ())?;
         let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|_| ())?;
         if !matches!(exe.file_name().and_then(|s| s.to_str()), Some("olo-screenshot" | "olo-screenshot (deleted)"))
-            || !recording::has_lock_open(pid)
+            || !recording::has_lock_open(pid).map_err(|_| ())?
             || !same_recording(&shown, olo_protocol::recording::going().as_ref())
             || !process.has_its_number().unwrap_or(false)
         {
