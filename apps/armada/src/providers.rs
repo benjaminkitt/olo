@@ -62,6 +62,16 @@ fn quota_explanation(program: &ProviderConfigInfo) -> Option<String> {
 /// The four harnesses, in the order the table shows them.
 pub(crate) const PROGRAMS: [CliKind; 4] = [CliKind::Claude, CliKind::Codex, CliKind::Antigravity, CliKind::Pi];
 
+/// Keep the title and enough of each value to identify its column
+/// when a divider takes space from the columns that follow it.
+pub(super) fn provider_column_limits(columns: &mut [Column]) {
+    for column in columns {
+        let mut title = column.clone();
+        title.width = 0.;
+        column.min_width = title.fits_title().width.max(72.).min(column.width);
+    }
+}
+
 /// The width of the programs' box from which its table is wide (every column but the
 /// skills', and the reasons beside the controls).
 const WIDE: f32 = 620.0;
@@ -468,7 +478,10 @@ impl ArmadaApp {
         let mut row = self.program_row_as_it_stands(cli);
         // (A mode change that didn't start is the row's status where nothing else is
         // wrong with it. Another fault keeps its own mark and word.)
-        if self.mode_unchanged_at(cli, row.2) {
+        if matches!(row.2, StatusMark::Healthy | StatusMark::Off) && self.checking_mode(cli) {
+            row.2 = StatusMark::Busy;
+            row.3 = olo_kit::words::tr("Checking change…").into();
+        } else if self.mode_unchanged_at(cli, row.2) {
             row.2 = StatusMark::Warning;
             row.3 = olo_kit::words::tr("Mode unchanged").into();
         }
@@ -476,7 +489,7 @@ impl ArmadaApp {
     }
 
     fn mode_unchanged_at(&self, cli: CliKind, mark: StatusMark) -> bool {
-        matches!(mark, StatusMark::Healthy | StatusMark::Off) && self.account_program(cli).is_some_and(|p| p.mode_failure.is_some())
+        matches!(mark, StatusMark::Healthy | StatusMark::Off) && self.mode_failure(cli).is_some()
     }
 
     /// Whether `cli`'s row in the table reads “Mode unchanged”: its account page's short
@@ -694,7 +707,7 @@ impl ArmadaApp {
         // wrapped line under that page's heading, or in the heading's row of its short
         // form.)
         let mode_fault = selected.filter(|_| managed.is_none()).and_then(|cli| {
-            let at = provider_accounts::time(self.account_program(cli)?.mode_failure.as_ref()?.at);
+            let at = provider_accounts::time(self.mode_failure(cli)?.at);
             Some((format!("{} {at}", self.mode_unchanged(cli)?), at))
         });
         let account = self.pool_account_list.selected_row().and_then(|row| self.pool.accounts.get(row)).map(|a| a.id.clone());
@@ -796,17 +809,27 @@ impl ArmadaApp {
             .ceil();
         let (sign_w, sign_narrow_w) = (said_w.max(150.0), said_w.max(130.0));
         let action_w = ["Customize…", "Install…", "Try Again…", "Stop"].iter().map(|s| olo_kit::widgets::button_width(s, false) + 8.).fold(96., f32::max);
+        let rows = PROGRAMS.map(|cli| self.program_row(cli));
+        let text_w = |words: &str| f32::from(style::text_width(words.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
+        let program_w = PROGRAMS.iter().map(|cli| text_w(self.program(*cli).map_or_else(|| cli.display_name(), |p| p.display_name.as_str())) + 2. * m::CELL_INSET).fold(85., f32::max).min(130.);
+        // Allow for the status dot and the gap on either side. Where
+        // the action no longer fits, the row still opens the program.
+        let status_w = rows.iter().map(|row| text_w(&row.3) + m::CELL_INSET + 17.).fold(72., f32::max).min((table_w - program_w).max(72.));
+        let action_column = modern && table_w >= program_w + status_w + action_w;
         let named: Vec<(&'static str, f32)> = if modern {
-            let left = table_w - action_w;
-            let mut cols = if left >= 410. + sign_w {
-                vec![("Program", 140.), ("Signs In With", sign_w), ("Account", left - 320. - sign_w), ("Status", 180.)]
-            } else if left >= 270. + sign_narrow_w {
+            let left = table_w - if action_column { action_w } else { 0. };
+            let status = status_w.max(180.);
+            let mut cols = if left >= 230. + status + sign_w {
+                vec![("Program", 140.), ("Signs In With", sign_w), ("Account", left - 140. - status - sign_w), ("Status", status)]
+            } else if left >= 130. + status_w.max(140.) + sign_narrow_w {
                 vec![("Program", 130.), ("Signs In With", sign_narrow_w), ("Status", left - 130. - sign_narrow_w)]
             } else {
-                let program = (left * 0.48).clamp(85., 130.);
+                let program = (left * 0.48).clamp(program_w, 130.).min((left - status_w).max(program_w));
                 vec![("Program", program), ("Status", (left - program).max(72.))]
             };
-            cols.push(("Action", action_w));
+            if action_column {
+                cols.push(("Action", action_w));
+            }
             cols
         } else if table_w >= 530.0 + sign_w {
             vec![("Program", 140.0), ("Signs In With", sign_w), ("Account", (table_w - 430.0 - sign_w).max(90.0)), ("Skills", 110.0), ("Status", 180.0)]
@@ -819,15 +842,21 @@ impl ArmadaApp {
         };
         let titles: Vec<&'static str> = named.iter().map(|(title, _)| *title).collect();
         // (Account has the rest where it's shown, else Status.)
-        let (rest, least) = titles.iter().position(|t| *t == "Account").map_or((titles.len() - 1 - usize::from(modern), if modern { 72. } else { 120.0 }), |i| (i, 90.0));
-        let cols = crate::fit_titles(named.iter().map(|&(title, width)| Column::new(title, width)).collect(), rest, least);
+        let status_col = titles.len() - 1 - usize::from(action_column);
+        let (rest, least) = titles.iter().position(|t| *t == "Account").map_or((status_col, if modern { 72. } else { 120.0 }), |i| (i, 90.0));
+        let mut cols = crate::fit_titles(named.iter().map(|&(title, width)| Column::new(title, width)).collect(), rest, least);
+        provider_column_limits(&mut cols);
         let n_cols = cols.len();
+        cols[status_col].min_width = cols[status_col].min_width.max(status_w.min(cols[status_col].width));
+        if action_column {
+            cols[n_cols - 1].min_width = cols[n_cols - 1].width;
+        }
         // (Sorted by any of its columns, the person's sort kept: Ben, 2026-12-10, "sorting
         // doesn't work in the providers tab table list either". A status by how much it wants
         // the person, a fault first; skills too.)
         self.sorted(cx, "armada-programs", &self.program_list, &titles, PROGRAMS.len(), |row, title| {
             let cli = PROGRAMS[row];
-            let (with, account, mark, _) = self.program_row(cli);
+            let (with, account, mark, _) = &rows[row];
             match title {
                 "Program" => sort_text(self.program(cli).map_or_else(|| cli.display_name().to_owned(), |p| p.display_name.clone())),
                 "Signs In With" => sort_text(with),
@@ -847,15 +876,16 @@ impl ArmadaApp {
         });
         // Without a header, each row names its columns in the agent tree.
         let programs = ColumnListView::new(cx, "armada-programs", &self.program_list, cols, PROGRAMS.len(), move |this: &Self, cell: &mut Cell, g: &mut Painter| {
-            let Some(&cli) = PROGRAMS.get(this.program_list.app_row(cell.row)) else { return };
+            let row = this.program_list.app_row(cell.row);
+            let Some(&cli) = PROGRAMS.get(row) else { return };
             let p = theme::palette();
-            let (with, account, mark, status) = this.program_row(cli);
+            let (with, account, mark, status) = &rows[row];
+            let mark = *mark;
             if !titled {
                 cell.say(olo_kit::words::tr(named[cell.column].0));
             }
             let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
-            let status_col = n_cols - 1 - usize::from(modern);
-            if modern && cell.column == n_cols - 1 {
+            if action_column && cell.column == n_cols - 1 {
                 if let Some(s) = this.program(cli).and_then(|p| p.program.as_ref()) {
                     cell.say(olo_kit::tr!("{} · {} · {}", cli.display_name(), this.active_host_label(), olo_kit::words::tr(action_label(s))));
                 }
@@ -886,10 +916,10 @@ impl ArmadaApp {
                         ink,
                         (cell.bounds.right() - left - px(4.0)).max(px(0.0)),
                     );
-                    cell.say(status);
+                    cell.say(status.clone());
                 }
-                1 => cell.text_with(g, with, style::ui_font(FontWeight::NORMAL), cell.text_color),
-                2 => cell.text_with(g, account, style::ui_font(FontWeight::NORMAL), quiet),
+                1 => cell.text_with(g, with.clone(), style::ui_font(FontWeight::NORMAL), cell.text_color),
+                2 => cell.text_with(g, account.clone(), style::ui_font(FontWeight::NORMAL), quiet),
                 // (A program not on the host has no skills to speak of, as it signs in with
                 // nothing: its folder's stand is the others' that read it.)
                 3 => match this.program(cli) {
@@ -908,9 +938,11 @@ impl ArmadaApp {
                     .map_or(Msg::Providers(ProvidersMsg::SelectProgram), |cli| if modern { Msg::Providers(ProvidersMsg::OpenProgram(*cli)) } else { Msg::OpenProviderLoginDialog(*cli) })
             })
         });
-        let mut programs = sorts(programs, cx, "armada-programs", &self.program_list, &titles);
+        let mut programs = sorts(programs, cx, "armada-programs", &self.program_list, &titles).fit_columns();
         if modern {
             programs = programs.row_height(row_height).on_context(cx.msg_with(|(row, at): &(usize, olo_kit::Point<olo_kit::Pixels>)| Msg::Providers(ProvidersMsg::Context(*row, *at))));
+        }
+        if action_column {
             for (index, cli) in PROGRAMS.into_iter().enumerate() {
                 let Some(s) = self.program(cli).and_then(|p| p.program.as_ref()) else { continue };
                 let Some(row) = self.program_list.shown_row(index) else { continue };
@@ -933,7 +965,6 @@ impl ArmadaApp {
 
         // (The selected program's controls: the same two for every program.)
         let chosen = selected.and_then(|cli| self.program(cli).cloned());
-        let pool_serves = self.pool.running && !self.pool.accounts.is_empty();
         let can_choose = chosen.as_ref().is_some_and(|c| c.cli_available && c.supports_pool);
         let can_sign_in = chosen.as_ref().is_some_and(|c| c.cli_available && matches!(c.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity));
         let with_idx = usize::from(!chosen.as_ref().is_some_and(|c| c.use_token_pool));
@@ -952,7 +983,8 @@ impl ArmadaApp {
             Some(c) if !c.cli_available => Some("Install the program on the host first."),
             Some(c) if c.cli == CliKind::Pi => c.pi_help().or(Some("Pi uses the endpoints its own settings name.")),
             Some(c) if !c.supports_pool && modes.is_none() => Some("Token Manager serves Claude Code and Codex."),
-            Some(c) if !c.use_token_pool && !pool_serves && c.supports_pool => Some("Token Manager has no account to serve it with yet."),
+            Some(c) if c.supports_pool && !c.use_token_pool && !self.pool.running => Some("Token Manager isn’t ready on this host."),
+            Some(c) if c.supports_pool && !c.use_token_pool && self.pool_accounts_for(c.cli) == 0 => Some("Token Manager has no account to serve it with yet."),
             _ => None,
         };
         // (Said once: the fault's sentence says what mends it.)
@@ -1162,7 +1194,7 @@ impl ArmadaApp {
         let pool_count = olo_kit::words::count(self.pool.accounts.len() as u64, "1 account", "{n} accounts");
         let mut pool_box = div().flex().flex_col().gap(px(m::TIGHT)).w_full().min_w_0().child(Self::table_heading(pool_title, pool_count)).children(pool_said).child(pool_head);
         if !short {
-            let acc_cols: Vec<Column> = if wide {
+            let mut acc_cols: Vec<Column> = if wide {
                 let cols = vec![
                     Column::new("Account", (pool_table_w - 480.0).max(130.0)),
                     Column::new("Provider", 80.0),
@@ -1175,6 +1207,7 @@ impl ArmadaApp {
             } else {
                 crate::fit_titles(vec![Column::new("Account", (pool_table_w - 190.0).max(80.0)), Column::new("Status", 90.0), Column::new("Quota Left", 100.0)], 0, 80.0)
             };
+            provider_column_limits(&mut acc_cols);
             let acc_titles: &[&'static str] = if wide { &["Account", "Provider", "Status", "Quota Left", "Req/hr", "Today"] } else { &["Account", "Status", "Quota Left"] };
             // (Sorted as the programs are: a status by how much it wants the person, quota and
             // counts as numbers, an account with none last.)
@@ -1254,7 +1287,7 @@ impl ArmadaApp {
             } else {
                 "No accounts yet. Choose Open Token Manager… to sign in to one."
             });
-            let accounts = sorts(accounts, cx, "armada-pool-accounts", &self.pool_account_list, acc_titles);
+            let accounts = sorts(accounts, cx, "armada-pool-accounts", &self.pool_account_list, acc_titles).fit_columns();
             // (No accounts: said as the window's empty lists are, not as a grey line in
             // a table of nothing. Its icon, words and title by the well's own height, the
             // boxes one under the other (the pool's table is only there): the room left

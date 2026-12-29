@@ -33663,7 +33663,7 @@ Transcript needs repair
 Transcription à réparer
 
 Couldn’t verify accounts
-Vérification des comptes impossible
+Échec du contrôle des comptes
 
 Couldn’t verify the account change. Refresh Providers and try again.
 Impossible de vérifier le changement de compte. Actualisez Fournisseurs et réessayez.

@@ -6143,7 +6143,13 @@ it.
   moves its column (past a neighbour once the pointer passes its
   middle, so the others make room as it goes, as BColumnListView's
   did), and the cells, the sort and `cell.column` keep each column's own
-  index wherever it shows. The order and widths are kept for the app by
+  index wherever it shows.
+  With `ColumnListView::fit_columns()`, narrowing a window or widening
+  a column takes space from the rightmost column first. Each column
+  keeps at least its `Column::min_width`. The list scrolls sideways
+  when those minimum widths no longer fit. Widening the window restores
+  the widths the person chose.
+  The order and widths are kept for the app by
   the list's `id` and the columns' titles (`state/olo/tables/<app>.json`,
   written with the windows' sizes: a column added since goes where it
   was given), so the person's arrangement comes back; an agent reads

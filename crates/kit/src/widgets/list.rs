@@ -238,6 +238,7 @@ struct Model {
     /// The widths the person dragged columns to, by their titles (a
     /// table whose columns come and go, as Activity's GPUs', keeps them).
     widths: HashMap<SharedString, f32>,
+    fit_columns: bool,
     /// The columns left to right, by their titles, as the person moved
     /// them (empty: as given; a column not in it where it was given).
     order: Vec<SharedString>,
@@ -342,6 +343,7 @@ impl ListModel {
             header_cursor: None,
             sortable: None,
             widths: HashMap::new(),
+            fit_columns: false,
             order: Vec::new(),
             arranged: false,
             mark: None,
@@ -1027,6 +1029,7 @@ pub struct ColumnListView<V> {
     keyboard: bool,
     /// What moves its selection has it ([`ColumnListView::driven`]).
     driven: bool,
+    fit_columns: bool,
 }
 
 impl<V: View> ColumnListView<V> {
@@ -1052,7 +1055,17 @@ impl<V: View> ColumnListView<V> {
             framed: true,
             keyboard: true,
             driven: false,
+            fit_columns: false,
         }
+    }
+
+    /// Keep the columns in view as the window or a divider moves.
+    /// Later columns yield space down to [`Column::min_width`]. The list
+    /// scrolls sideways only when even those widths don't fit. A wider
+    /// window restores the widths the person chose.
+    pub fn fit_columns(mut self) -> Self {
+        self.fit_columns = true;
+        self
     }
 
     /// What row `row` shows, as a number that changes when it does (its
@@ -1259,7 +1272,27 @@ impl<V: View> ColumnListView<V> {
 
 /// The columns' widths, by their own indices: as dragged, else as given.
 fn widths(model: &Model, columns: &[Column]) -> Vec<f32> {
-    columns.iter().map(|c| model.widths.get(&c.title).copied().unwrap_or(c.width)).collect()
+    let mut wanted: Vec<f32> = columns.iter().map(|c| model.widths.get(&c.title).copied().unwrap_or(c.width)).collect();
+    if model.fit_columns {
+        let room = f32::from(model.scroll.bounds().size.width);
+        for (w, column) in wanted.iter_mut().zip(columns) {
+            *w = w.max(column.min_width);
+        }
+        let mut over = wanted.iter().sum::<f32>() - room;
+        if room > 0.0 && over > 0.0 {
+            // Work from the trailing edge so the divider under the
+            // pointer moves until the columns after it reach their limits.
+            for i in order(model, columns).into_iter().rev() {
+                let give = over.min(wanted[i] - columns[i].min_width);
+                wanted[i] -= give;
+                over -= give;
+                if over <= 0.0 {
+                    break;
+                }
+            }
+        }
+    }
+    wanted
 }
 
 /// The columns left to right, by their own indices: as moved, those
@@ -1395,6 +1428,7 @@ impl<V: View> IntoElement for ColumnListView<V> {
             let mut m = model.0.borrow_mut();
             m.rows = self.rows;
             m.row_height = self.row_height;
+            m.fit_columns = self.fit_columns;
             m.keyboard = self.keyboard;
             m.sortable = (self.header && self.handlers.sort.is_some() && self.columns.iter().any(|c| c.sorts)).then(|| self.columns.clone());
             if !self.focused || m.sortable.is_none() {
@@ -1508,7 +1542,7 @@ impl<V: View> IntoElement for ColumnListView<V> {
         // The last column stretches to the right edge. Place its controls
         // again before paint if layout changed that edge, even when the
         // list still fits without a horizontal bar.
-        let placed_at = (!over.is_empty()).then_some(view.width);
+        let placed_at = (self.fit_columns || !over.is_empty()).then_some(view.width);
         let (near_scroll, near_columns, near_model) = (scroll.clone(), columns.clone(), model.clone());
         list = list.on_scroll(move |offset, cx| {
             let view = near_scroll.bounds().size;

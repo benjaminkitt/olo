@@ -34298,7 +34298,7 @@ Transcript needs repair
 Нужно восстановить историю диалога
 
 Couldn’t verify accounts
-Не удалось проверить аккаунты
+Ошибка проверки аккаунтов
 
 Couldn’t verify the account change. Refresh Providers and try again.
 Не удалось подтвердить смену аккаунта. Обновите вкладку «Провайдеры» и повторите попытку.

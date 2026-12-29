@@ -2,6 +2,7 @@
 //! it drops the connection and the only copy of the reconnect key here.
 use crate::{terminal_view::TerminalView, transport::ArmadaConn};
 use olo_armada_proto::{CliKind, account_login::{Kind, MAX_BYTES}};
+use olo_rex_term::settings::TermLook;
 use olo_kit::{
     Child, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions,
     div, metrics as m, open_window, px, widgets::{Button, StringView, button_row},
@@ -18,6 +19,10 @@ use zeroize::Zeroizing;
 
 type Bytes = Zeroizing<Vec<u8>>;
 type Dial = Arc<dyn Fn() -> io::Result<UnixStream> + Send + Sync>;
+
+fn terminal_size(cols: u16, rows: u16) -> Bytes {
+    Zeroizing::new([cols.to_be_bytes(), rows.to_be_bytes()].concat())
+}
 
 // What goes to the daemon: a queue, and the word that ends the sign-in,
 // which the writer sends ahead of anything still queued.
@@ -61,24 +66,28 @@ fn options(program: CliKind) -> WindowOptions {
 
 // The reconnect key stays here. Providers supplies the current presence
 // ticket for the same host and operator on every dial.
-pub(super) fn open(program: CliKind, connection: impl Fn() -> Option<(Arc<ArmadaConn>, String)> + Send + Sync + 'static) {
+pub(super) fn open(program: CliKind, look: TermLook, connection: impl Fn() -> Option<(Arc<ArmadaConn>, String)> + Send + Sync + 'static) {
     let dial = Arc::new(move || {
         let (conn, ticket) = connection().ok_or(io::ErrorKind::NotConnected)?;
         conn.open_login(ticket, program).map_err(|_| io::ErrorKind::NotConnected.into())
     });
-    open_window(options(program), move |cx| Dialog::new(program, dial, cx));
+    open_window(options(program), move |cx| {
+        let dialog = Dialog::new(program, dial, cx);
+        dialog.terminal.update(cx, |view, cx| view.set_look(look, cx));
+        dialog
+    });
 }
 
 impl Dialog {
     fn new(program: CliKind, dial: Dial, cx: &mut Cx<Self>) -> Self {
         let (typed, resized) = (cx.view_ref(), cx.view_ref());
-        let terminal = cx.new_view(move |_| TerminalView::new(
-            Some(Rc::new(move |bytes, _, wcx| typed.send(wcx, Msg::Send(Kind::Input, Zeroizing::new(bytes))))),
-            Some(Rc::new(move |cols, rows, wcx| {
-                let bytes = [cols.to_be_bytes(), rows.to_be_bytes()].concat();
-                resized.send(wcx, Msg::Send(Kind::Size, Zeroizing::new(bytes)));
-            })),
-        ).without_debug_dump());
+        let terminal = cx.new_view(move |_| {
+            TerminalView::new(
+                Some(Rc::new(move |bytes, _, wcx| typed.send(wcx, Msg::Send(Kind::Input, Zeroizing::new(bytes))))),
+                Some(Rc::new(move |cols, rows, wcx| resized.send(wcx, Msg::Send(Kind::Size, terminal_size(cols, rows))))),
+            )
+            .without_debug_dump()
+        });
         let mut dlg = Self { program, dial, terminal, sender: None, phase: Kind::Start, key: None, epoch: 0, disconnected: false, refused: false };
         dlg.connect(cx);
         dlg
@@ -221,7 +230,15 @@ impl View for Dialog {
             Msg::Incoming(epoch, kind, bytes) if epoch == self.epoch => match kind {
                 Key => {
                     self.key = Some(bytes);
-                    self.terminal.update(cx, |term, cx| term.load_content(&[], cx));
+                    // The blank terminal keeps its size to itself. If the window
+                    // already drew, the first resize happened before the key arrived.
+                    let grid = self.terminal.update(cx, |term, cx| {
+                        term.load_content(&[], cx);
+                        term.grid()
+                    });
+                    if let Some((cols, rows)) = grid {
+                        self.queue(Size, terminal_size(cols, rows), cx);
+                    }
                     self.terminal.focus(cx);
                 }
                 Output => self.terminal.update(cx, |term, cx| term.write_vt(&bytes, cx)),

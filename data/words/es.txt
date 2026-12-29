@@ -33664,7 +33664,7 @@ Transcript needs repair
 Hay que reparar la transcripción
 
 Couldn’t verify accounts
-No se pudieron verificar las cuentas
+Falló la verificación de cuentas
 
 Couldn’t verify the account change. Refresh Providers and try again.
 No se pudo verificar el cambio de cuenta. Actualice Proveedores y vuelva a intentarlo.
