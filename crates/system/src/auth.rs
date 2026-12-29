@@ -797,6 +797,16 @@ mod tests {
             // Locked out, the right password refused is no wrong password
             // (a device's count went up for it).
             assert_eq!(wrong("lockout", "open sesame"), Some(false), "the lockout counted as a wrong password");
+            // With silent set, the same private tally produces no
+            // lockout notice. Count the refusal like any other one
+            // after a password prompt, without disclosing the lock.
+            let mut quiet = rules;
+            quiet[0].push_str(" silent");
+            quiet.push(permit);
+            service("quiet-lockout", &quiet);
+            let refused = attempt("quiet-lockout", Some(dir), &user, Typed::Password("open sesame"), &mut Nobody).unwrap_err();
+            assert!(refused.wrong_password);
+            assert_eq!(refused.error.shown("Incorrect password"), "Incorrect password");
         }
     }
 
