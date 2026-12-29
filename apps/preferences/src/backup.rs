@@ -11665,7 +11665,14 @@ mod tests {
             }
             cx.notify();
         };
-        let saved_name = suggested_name();
+        // Each Save panel chooses the date when it opens. The test can
+        // cross midnight, and moves each finished backup out of this folder.
+        let saved_archive = || {
+            let mut files = std::fs::read_dir(&home).unwrap().map(|entry| entry.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == EXTENSION));
+            let saved = files.next();
+            assert!(files.next().is_none(), "one Save produced several backups");
+            saved
+        };
         let mut failures = Vec::new();
         for (sealed, cancel, importing) in [(false, false, false), (true, false, false), (true, true, false), (true, false, true)] {
             let original = if sealed { "original backup password" } else { "" };
@@ -11736,8 +11743,6 @@ mod tests {
             let action = if cancel { "Cancel" } else { "Save" };
             until(&|| click("Export Settings", "Button", action), "the Save panel action was not ready");
             until(&|| !save_panel_open(), "the Save panel did not close");
-            // Verify the file even if the panel saved it in a changed HOME.
-            let saved = PathBuf::from(std::env::var_os("HOME").unwrap()).join(&saved_name);
             if importing {
                 finish.send(()).unwrap();
                 let (tx, rx) = channel();
@@ -11762,11 +11767,12 @@ mod tests {
                     },
                     "the import worker did not finish",
                 );
-                assert!(!saved.exists(), "Save wrote a backup while importing");
+                assert!(saved_archive().is_none(), "Save wrote a backup while importing");
             } else if cancel {
-                assert!(!saved.exists(), "Cancel saved a backup");
+                assert!(saved_archive().is_none(), "Cancel saved a backup");
             } else {
-                until(&|| saved.is_file(), "the backup was not saved");
+                until(&|| saved_archive().is_some(), "the backup was not saved");
+                let saved = saved_archive().unwrap();
                 let selected = inspect_found(&saved).unwrap();
                 let manifest = &selected.manifest;
                 assert_eq!(manifest.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["config/terminal.json"]);
@@ -11779,9 +11785,6 @@ mod tests {
                 });
                 if manifest.sealed.is_some() != sealed || opened.is_err() || files != [b"terminal".to_vec()] {
                     failures.push(if sealed { "the archive lost its original password" } else { "the open archive requires a password" });
-                }
-                if saved.parent() != Some(home.as_path()) {
-                    failures.push("Save used a different home directory");
                 }
                 std::fs::rename(&saved, profile.join(if sealed { "sealed.olo-backup" } else { "open.olo-backup" })).unwrap();
             }

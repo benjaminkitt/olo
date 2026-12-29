@@ -493,12 +493,27 @@ impl PerformanceSettings {
     /// [`PerformanceSettings::change`], of the file at `path`.
     pub fn change_in(path: &std::path::Path, edit: impl FnOnce(&mut PerformanceSettings)) -> std::io::Result<PerformanceSettings> {
         use std::io::{Error, ErrorKind};
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         std::fs::create_dir_all(path.parent().ok_or(ErrorKind::InvalidInput)?)?;
         // (Its folder is held, so the lock, the reading and the writing are
         // all in the same one, whatever is given its name meanwhile.)
         let held = InFolder::of(path)?;
         // (A file of its own: the settings' is a new one at each write.)
-        let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(held.path().with_extension("lock"))?;
+        let lock_path = held.path().with_extension("lock");
+        let stamp = Self::migration_stamp_for(&held.path());
+        let alias = || Error::new(ErrorKind::InvalidData, "the settings, lock and migration stamp need separate files");
+        if held.path() == lock_path || held.path() == stamp {
+            return Err(alias());
+        }
+        // Creating the lock must not give a dangling settings link a file.
+        held.led_to()?;
+        let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+        let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).custom_flags(flags).open(&lock_path)?;
+        let lock_id = lock.metadata()?;
+        let owns_lock = || std::fs::symlink_metadata(&lock_path).is_ok_and(|m| m.is_file() && m.nlink() == 1 && InFolder::same(&m, &lock_id));
+        if !owns_lock() {
+            return Err(alias());
+        }
         Self::wait_for(&lock)?;
         // (One file, found once: what is read is what is written. Where
         // `path` is a link, the file it leads to is replaced and the link
@@ -508,8 +523,15 @@ impl PerformanceSettings {
         let (linked, read) = loop {
             let linked = held.led_to()?;
             let file = linked.as_ref().unwrap_or(&held);
-            let read = match std::fs::File::open(file.path()) {
-                Ok(read) => Some(read),
+            let read = match std::fs::OpenOptions::new().read(true).custom_flags(flags).open(file.path()) {
+                Ok(read) => {
+                    // A second flock on our own lock would wait forever.
+                    let id = read.metadata()?;
+                    if !id.is_file() || InFolder::same(&id, &lock_id) || std::fs::metadata(&stamp).is_ok_and(|m| InFolder::same(&m, &id)) {
+                        return Err(alias());
+                    }
+                    Some(read)
+                }
                 Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
                 Err(_) if linked.is_some() => return Err(Self::link_to_nothing()),
                 Err(_) => None,
@@ -536,7 +558,10 @@ impl PerformanceSettings {
         // (Asked where nothing is to be written too: the settings that are
         // used from now on may not say what was asked for.)
         let was = read.as_ref().map(|(_, was)| was);
-        if !held.is_folder_of(path) || !file.is_at(path, was) {
+        // A link can be redirected to another name for the same inode.
+        // Rename replaces only the name we opened.
+        let same_target = linked.is_none() || held.led_to()?.is_some_and(|now| now.name == file.name && file.is_folder_of(&now.path()));
+        if !owns_lock() || !same_target || !held.is_folder_of(path) || !file.is_at(path, was) {
             return Err(Error::new(ErrorKind::InvalidData, "it was changed, or leads to another file, since it was read"));
         }
         if write {
@@ -1210,6 +1235,13 @@ impl SupervisorState {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1419,6 +1451,78 @@ mod tests {
         });
         assert!(turned.is_err());
         assert_eq!(now(["saved", "one"]), [(true, 8); 2]);
+
+        // Two names can still have the same inode. A save replaces only
+        // the first name and would leave Preferences reading the other.
+        let (first, second, path) = (dir.path().join("first"), dir.path().join("second"), dir.path().join("linked.json"));
+        std::fs::write(&first, r#"{"background_nice": 7}"#).unwrap();
+        std::fs::hard_link(&first, &second).unwrap();
+        std::os::unix::fs::symlink(&first, &path).unwrap();
+        let changed = PerformanceSettings::change_in(&path, |s| {
+            s.background_nice = 8;
+            std::os::unix::fs::symlink(&second, &link).unwrap();
+            std::fs::rename(&link, &path).unwrap();
+        });
+        assert!(changed.is_err());
+        for file in [&first, &second] {
+            assert_eq!(PerformanceSettings::read_from(file).unwrap().background_nice, 7);
+        }
+    }
+
+    #[test]
+    fn a_settings_save_cannot_write_the_migration_stamp_over_the_settings() {
+        let dir = crate::test_dir::new("performance-");
+        let settings = dir.path().join("performance.json");
+        let stamp = settings.with_extension("migrations");
+        let before = r#"{"background_nice": 7}"#;
+        std::fs::write(&stamp, before).unwrap();
+        std::os::unix::fs::symlink(&stamp, &settings).unwrap();
+        assert!(PerformanceSettings::change_in(&settings, |s| s.background_nice = 8).is_err());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), before);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_settings_save_never_locks_the_same_file_twice() {
+        use std::{
+            os::unix::fs::symlink,
+            process::Command,
+            time::{Duration, Instant},
+        };
+        const TEST: &str = "performance::tests::a_settings_save_never_locks_the_same_file_twice";
+        let run = test_invocation::Invocation { marker: "OLO_TEST_PERFORMANCE_LOCK", test: TEST, args: &["--exact", TEST] };
+        let cases = ["hard", "link", "reverse", "dangling"];
+        if run.is_child() {
+            for name in cases {
+                let path = std::path::Path::new(name).join("performance.json");
+                assert!(PerformanceSettings::change_in(&path, |s| s.background_nice = 8).is_err(), "{name}");
+            }
+            return;
+        }
+        let dir = crate::test_dir::new("performance-");
+        let before = r#"{"background_nice": 7}"#;
+        for name in cases {
+            let folder = dir.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let (settings, lock) = (folder.join("performance.json"), folder.join("performance.lock"));
+            std::fs::write(&settings, before).unwrap();
+            match name {
+                "hard" => std::fs::hard_link(&settings, &lock).unwrap(),
+                "link" => symlink(&settings, &lock).unwrap(),
+                "reverse" => {
+                    std::fs::rename(&settings, &lock).unwrap();
+                    symlink(&lock, &settings).unwrap();
+                }
+                _ => symlink("missing", &lock).unwrap(),
+            }
+        }
+        // The parent owns the folder. A blocked flock dies with the child.
+        let mut child = run.prepare(Command::new(std::env::current_exe().unwrap()).current_dir(dir.path())).spawn().unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+        for name in cases {
+            assert_eq!(std::fs::read_to_string(dir.path().join(name).join("performance.json")).unwrap(), before);
+        }
+        assert!(!dir.path().join("dangling/missing").exists());
     }
 
     /// The settings' file is saved by an editor, or goes, while a change is

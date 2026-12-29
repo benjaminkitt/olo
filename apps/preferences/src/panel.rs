@@ -838,9 +838,7 @@ impl Panel {
             Panel::Language => (446, 222),
             Panel::Network => (504, 456),
             Panel::Notifications => (550, 260),
-            // (728 for the Disks tab, whose section headings are as tall as
-            // their Reset link: `Ui::settings_section`.)
-            Panel::Performance => (performance::WIDTH as u32, 728),
+            Panel::Performance => (performance::WIDTH as u32, 700),
             Panel::Phone => (500, 398),
             Panel::Power => (532, 200),
             Panel::ScreenSaver => (500, 400),
