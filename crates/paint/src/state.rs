@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::{
     Workspace,
-    bitmap::{Document, History, Layer, MAX_TILES, SIDE, Step, Tile},
+    bitmap::{Document, History, Layer, MAX_BLOCKS, MAX_SLOTS, MAX_TILES, SIDE, Step, Tile},
     layers::Properties,
     selection::Selection,
 };
@@ -142,16 +142,16 @@ impl Document {
         if raw.len() > limit {
             return None;
         }
-        raw.iter().map(|tile| Tile::from_text(tile.as_str()?).map(Arc::new)).collect()
+        raw.iter().map(|tile| Tile::from_text(tile.as_str()?)).collect()
     }
 
     pub fn restored(state: &Value) -> Option<Self> {
-        let tiles = Self::dictionary(state, MAX_TILES)?;
+        let tiles = Self::dictionary(state, MAX_BLOCKS)?;
         Self::read_indexed(state, &tiles)
     }
 
     pub fn resume(state: &Value, dirty: bool) -> Option<(Self, History)> {
-        let tiles = Self::dictionary(state, MAX_TILES + EXTRA_TILES)?;
+        let tiles = Self::dictionary(state, MAX_BLOCKS + EXTRA_TILES)?;
         let doc = Self::read_indexed(state, &tiles)?;
         let history = History::resume(&state["history"], &doc, &tiles, dirty).unwrap_or_else(|| History::new(dirty));
         Some((doc, history))
@@ -167,7 +167,7 @@ impl Document {
         }
         let count = width.div_ceil(SIDE) * height.div_ceil(SIDE);
         let planes = list.len() + list.iter().filter(|l| !l["mask"].is_null()).count();
-        if planes * count > MAX_TILES {
+        if planes * count > MAX_SLOTS {
             return None;
         }
         let mut layers = Vec::<Layer>::new();
@@ -201,7 +201,8 @@ impl Document {
             layers.push(Layer { number, label: label.to_owned(), opacity, visible, tiles: blocks, mask, props });
         }
         let selection = Selection::restore(width, height, &state["selection"]);
-        Some(Self { width, height, active, layers, selection, composite: Default::default() })
+        let doc = Self { width, height, active, layers, selection, composite: Default::default() };
+        doc.fits_pixels().then_some(doc)
     }
 }
 
@@ -243,7 +244,7 @@ impl History {
                 }
                 let cost = other.difference(&document).max(document.difference(other));
                 used += cost;
-                if used > MAX_TILES {
+                if used > MAX_TILES && before.len() + after.len() > 1 {
                     return None;
                 }
                 stack.push(Step { document, name, revision: step_revision, cost });

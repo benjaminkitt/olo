@@ -1,4 +1,5 @@
 use super::*;
+use hound::WavWriter;
 use std::io::{Cursor, Seek};
 
 // A brief, deterministic burst on the left and silence on the right.
@@ -23,10 +24,8 @@ fn compressed_recordings_reopen_with_their_timing_and_stereo_image() {
         let mut progress = |_, _| Ok(());
         encode(&mut data, &mut out, ext, &stop, &mut progress).unwrap_or_else(|e| panic!("{ext} export: {e}"));
         drop(out);
-        let mut file = tempfile::tempfile().unwrap();
-        decode(&path, &mut file, &stop, &mut progress).unwrap_or_else(|e| panic!("{ext} import: {e}"));
-        file.rewind().unwrap();
-        let mut clip = WavReader::new(file).unwrap();
+        let imported = decode(&path, &stop, &mut progress).unwrap_or_else(|e| panic!("{ext} import: {e}"));
+        let mut clip = WavReader::new(imported.take.input(0..imported.waveform.frames).open().unwrap().0).unwrap();
         assert_eq!((clip.spec().channels, clip.spec().sample_rate), (2, 48000), "{ext}");
         if ext == "aac" {
             // ADTS has no container edit list.
@@ -98,10 +97,8 @@ fn m4a_keeps_the_exact_sample_count_and_places_transients_on_the_original_timeli
             std::fs::write(&path, output).unwrap();
         }
 
-        let mut wav = tempfile::tempfile().unwrap();
-        decode(&path, &mut wav, &stop, &mut |_, _| Ok(())).unwrap();
-        wav.rewind().unwrap();
-        let decoded = WavReader::new(wav).unwrap();
+        let imported = decode(&path, &stop, &mut |_, _| Ok(())).unwrap();
+        let decoded = WavReader::new(imported.take.input(0..imported.waveform.frames).open().unwrap().0).unwrap();
         assert_eq!(decoded.duration(), frames);
         assert_eq!((decoded.spec().channels, decoded.spec().sample_rate), (1, sample_rate));
         if frames > 1024 {

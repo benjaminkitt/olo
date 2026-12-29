@@ -4,7 +4,7 @@
 use std::sync::{Arc, atomic::AtomicBool};
 
 use super::{
-    bitmap::{Area, CLEAR, Document, Dot, Layer, MAX_TILES, Pixel, SIDE, TOO_LARGE, Tile, check},
+    bitmap::{Area, CLEAR, Document, Dot, Layer, MAX_SLOTS, Pixel, SIDE, TOO_LARGE, Tile, check},
     layers::{Blend, Lettering},
     selection::Selection,
 };
@@ -121,7 +121,7 @@ impl Document {
             return self.transform_selection(op, stop);
         }
         let (w, h, map) = op.mapping(self.width, self.height);
-        if !Self::fits(w, h, self.layers.len()) || w.div_ceil(SIDE) * h.div_ceil(SIDE) * self.planes() > MAX_TILES {
+        if !Self::fits(w, h, self.layers.len()) || w.div_ceil(SIDE) * h.div_ceil(SIDE) * self.planes() > MAX_SLOTS {
             return Err(TOO_LARGE.into());
         }
         let inverse = Lettering::invert(map).ok_or(TOO_LARGE)?;

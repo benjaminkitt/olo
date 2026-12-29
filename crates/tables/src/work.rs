@@ -315,8 +315,10 @@ impl Workspace {
             let panel = match task {
                 Picker::Save(_) => FilePanel::save(folder, name).message("Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv."),
                 Picker::Export(_) => FilePanel::save(folder, name),
-                Picker::Open => FilePanel::open(folder)
-                    .filters(vec![file_panel::Filter::new("Spreadsheets").glob("*.csv").glob("*.olotables").glob("*.xlsx").glob("*.ods"), file_panel::Filter::new("All Files").glob("*")], 0),
+                Picker::Open => {
+                    let sheets = file_panel::Filter::new("Spreadsheets").glob("*.csv").glob("*.tsv").glob("*.olotables").glob("*.xlsx").glob("*.ods");
+                    FilePanel::open(folder).filters(vec![sheets, file_panel::Filter::new("All Files").glob("*")], 0)
+                }
                 Picker::Import => {
                     FilePanel::open(folder).filters(vec![file_panel::Filter::new("Delimited Text").glob("*.csv").glob("*.tsv").glob("*.txt"), file_panel::Filter::new("All Files").glob("*")], 0)
                 }

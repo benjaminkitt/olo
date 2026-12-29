@@ -2,7 +2,7 @@
 //! does not replace anything until the worker returns a complete result.
 
 use std::{
-    io::{Read, Seek, Write},
+    io::{Read, Write},
     ops::Range,
     path::{Path, PathBuf},
     sync::{
@@ -129,10 +129,7 @@ fn decode(path: &Path, progress: &mut dyn FnMut(usize, usize) -> Result<()>, sto
     if matches!(ext(path).as_str(), "wav" | "wave") {
         return Clip::open(path, progress);
     }
-    let mut tmp = tempfile::tempfile_in(olo_xdg::runtime_dir()).map_err(|e| e.to_string())?;
-    codecs::decode(path, &mut tmp, stop, progress)?;
-    tmp.rewind().map_err(|e| e.to_string())?;
-    Clip::read(tmp, progress)
+    codecs::decode(path, stop, progress)
 }
 
 fn copy_bytes(mix: &Mix, span: Range<usize>, out: &mut impl Write, limit: usize, mut progress: impl FnMut(usize, usize) -> Result<()>) -> Result<()> {
@@ -160,6 +157,11 @@ pub(super) fn export(mix: &Mix, span: Range<usize>, path: &Path, replacing: Opti
         && let Some((take, range)) = mix.direct(span.clone())
     {
         return take.save(range, path, replacing, stop, progress);
+    }
+    // A rendered WAV and every compressed format reopen as float samples.
+    // Leave the destination alone when the selection cannot fit in a take.
+    if span.len() > audio::MIX_FRAMES {
+        return Err(tr!("The file is too large.").into());
     }
     audio::publish(path, replacing, stop, |out| {
         if matches!(format.as_str(), "wav" | "wave") {

@@ -307,8 +307,12 @@ impl Sheet {
     }
 
     pub fn from_csv(input: &str, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Self, String> {
+        Self::from_delimited(input, b',', tick)
+    }
+
+    pub(crate) fn from_delimited(input: &str, delimiter: u8, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Self, String> {
         let mut sheet = Sheet::default();
-        records(input, b',', |row, fields| {
+        records(input, delimiter, |row, fields| {
             tick(row)?;
             sheet.set_row(row, fields.iter().map(Arc::from).collect())
         })?;

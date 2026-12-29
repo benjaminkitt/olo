@@ -360,12 +360,26 @@ impl Workspace {
             _ => drag.paint_to(&mut self.doc, at, cx.tablet_pressure(), false),
         }
         self.drag = Some(drag);
+        if !self.check_stroke(cx) {
+            return;
+        }
         if self.tool == Tool::Airbrush {
             self.spray_id = self.spray_id.wrapping_add(1);
             self.spray_tick(self.spray_id, cx);
         }
         cx.prevent_default();
         cx.invalidate();
+    }
+
+    // A press, move or spray can touch new tiles. Reject the whole gesture
+    // before the next frame or upgrade can capture a partial stroke.
+    fn check_stroke(&mut self, cx: &mut Cx<Self>) -> bool {
+        if self.doc.fits_pixels() {
+            return true;
+        }
+        self.cancel(cx);
+        self.error(super::bitmap::TOO_LARGE, cx);
+        false
     }
 
     fn spray_tick(&self, id: u64, cx: &mut Cx<Self>) {
@@ -375,8 +389,10 @@ impl Workspace {
                 && drag.nib.tool == Tool::Airbrush
             {
                 drag.spray(&mut v.doc);
-                cx.invalidate_at_frame();
-                v.spray_tick(id, cx);
+                if v.check_stroke(cx) {
+                    cx.invalidate_at_frame();
+                    v.spray_tick(id, cx);
+                }
             }
         });
     }
@@ -408,7 +424,9 @@ impl Workspace {
             _ => drag.paint_to(&mut self.doc, dot, cx.tablet_pressure(), end),
         }
         drag.last = dot;
-        cx.invalidate_at_frame();
+        if self.check_stroke(cx) {
+            cx.invalidate_at_frame();
+        }
     }
 
     fn release_stroke(&mut self, cx: &mut Cx<Self>) {

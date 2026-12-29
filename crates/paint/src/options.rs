@@ -12,7 +12,7 @@ pub(super) const LONG_TEXT: &str = "This text is too long for one layer. Split i
 
 use super::{
     Document, Filter, Lettering, Workspace,
-    bitmap::{MAX_TILES, SIDE, TOO_LARGE},
+    bitmap::{MAX_SLOTS, SIDE, TOO_LARGE},
     files::After,
     transform::Transform,
 };
@@ -179,7 +179,7 @@ impl Workspace {
                         SizeKind::New => 2,
                         _ => self.doc.planes(),
                     };
-                    if !Document::fits(w, h, 1) || w.div_ceil(SIDE) * h.div_ceil(SIDE) * planes > MAX_TILES {
+                    if !Document::fits(w, h, 1) || w.div_ceil(SIDE) * h.div_ceil(SIDE) * planes > MAX_SLOTS {
                         self.options = Some(form);
                         self.error(TOO_LARGE, cx);
                         return true;

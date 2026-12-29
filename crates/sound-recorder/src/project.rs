@@ -19,7 +19,7 @@ use std::{
 };
 
 use crate::{
-    audio::{self, Clip, MAX_BYTES, Peak, Result, Take},
+    audio::{self, Clip, Peak, Result, Take},
     timeline::{Document, FRAME_LIMIT, HISTORY_LIMIT, PROJECT_BYTES, SOURCE_LIMIT, Step, TRACK_LIMIT},
 };
 
@@ -137,7 +137,7 @@ impl Source {
     fn spec(&self) -> Result<WavSpec> {
         let spec = WavSpec { channels: self.channels, sample_rate: self.rate, bits_per_sample: self.bits, sample_format: if self.float { SampleFormat::Float } else { SampleFormat::Int } };
         audio::validate(spec)?;
-        if self.frames == 0 || self.frames > MAX_BYTES / audio::stride(spec) {
+        if self.frames == 0 || self.frames > audio::frame_limit(spec) {
             return Err(invalid());
         }
         Ok(spec)

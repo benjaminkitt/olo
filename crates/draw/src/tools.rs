@@ -20,7 +20,15 @@ pub const TOOLS: [(&str, &str, &str); 13] = [
     ("library", "Shapes", "S"),
 ];
 
-fn glyph(g: &mut Painter, bounds: Bounds<Pixels>, mode: &str) {
+/// Resolve one palette entry, including constrained tools such as Square.
+pub fn palette_tool(key: &str, mode: &str) -> Option<(&'static str, &'static str, bool)> {
+    let &(id, label, _) = TOOLS.iter().find(|t| t.0 == key)?;
+    let tool = mode.split_once(':').map_or(mode, |(tool, _)| tool);
+    Some((id, label, Workspace::base_mode(tool) == id))
+}
+
+/// Draw only the palette symbol. Selection and input belong to the caller.
+pub fn paint_tool(g: &mut Painter, bounds: Bounds<Pixels>, key: &str) {
     let p = theme::palette();
     let color = style::c(p.panel_text);
     let at = |x: f32, y: f32| bounds.center() + point(px(x - 9.), px(y - 9.));
@@ -35,7 +43,7 @@ fn glyph(g: &mut Painter, bounds: Bounds<Pixels>, mode: &str) {
         style::fill_rect(g, b, style::c(p.panel_background));
         style::frame_rect(g, b, color);
     };
-    match mode {
+    match key {
         "select" => lines(g, &[(3, 2), (3, 15), (7, 11), (10, 16), (13, 14), (10, 9), (16, 9), (3, 2)]),
         "rectangle" => lines(g, &[(2, 4), (16, 4), (16, 14), (2, 14), (2, 4)]),
         "ellipse" => {
@@ -92,10 +100,11 @@ fn glyph(g: &mut Painter, bounds: Bounds<Pixels>, mode: &str) {
             lines(g, &[(9, 2), (9, 16), (6, 13), (9, 16), (12, 13)]);
             lines(g, &[(6, 5), (9, 2), (12, 5)]);
         }
-        _ => {
+        "library" => {
             lines(g, &[(2, 3), (9, 3), (9, 10), (2, 10), (2, 3)]);
             lines(g, &[(11, 6), (16, 11), (11, 16), (6, 11)]);
         }
+        _ => {}
     }
 }
 
@@ -123,7 +132,7 @@ impl Workspace {
                     } else if state.hovered {
                         style::frame_rect(g, plate, style::c(p.panel_text).opacity(0.45));
                     }
-                    glyph(g, b, mode);
+                    paint_tool(g, b, mode);
                 })
                 .agent("Button", label, Some(selected))
                 .look((mode, selected))

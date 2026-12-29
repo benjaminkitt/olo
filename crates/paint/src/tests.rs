@@ -885,3 +885,63 @@ fn applying_unchanged_text_after_a_resize_preserves_the_saved_antialiasing() {
     history.record(original, &edited, "Text");
     assert!(!history.dirty());
 }
+
+#[test]
+fn a_4k_import_keeps_a_painted_overlay_and_its_mask_through_save_and_reload() {
+    use super::bitmap::History;
+
+    let stop = AtomicBool::new(false);
+    let (width, height) = (3840, 2160);
+    let mut source = Vec::new();
+    {
+        // Put real color in every tile without storing a large test fixture.
+        let mut encoder = png::Encoder::new(&mut source, width, height);
+        encoder.set_color(png::ColorType::Indexed);
+        encoder.set_depth(png::BitDepth::One);
+        encoder.set_palette(vec![32, 84, 160, 64, 125, 190]);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![0b10101010; (width * height / 8) as usize]).unwrap();
+        writer.finish().unwrap();
+    }
+    let (mut doc, imported) = format::decode(&source, &stop).unwrap();
+    assert!(imported);
+    let mut history = History::new(false);
+    let before = doc.clone();
+    doc.add(false);
+    assert_eq!(doc.layers.len(), 2);
+    let (left, right) = (Dot(3838, 2159), Dot(3839, 2159));
+    let ink = [213, 72, 35, 255];
+    let nib = Nib { tool: Tool::Pixel, width: 1, ink, clip: doc.area() };
+    doc.stroke(left, right, nib);
+    history.record(before, &doc, "Add Layer");
+    let painted = doc.clone();
+    doc.add_mask(&stop).unwrap();
+    doc.stroke(right, right, Nib { tool: Tool::Erase, ..nib });
+    history.record(painted, &doc, "Add Mask");
+    let expected = (ink, [32, 84, 160, 255]);
+    let visible = |d: &Document| (d.sample(left), d.sample(right));
+    assert_eq!(visible(&doc), expected);
+
+    let (mut restored, mut edits) = Document::resume(&doc.handoff(&history), true).unwrap();
+    assert_eq!(visible(&restored), expected);
+    edits.step(&mut restored, false);
+    assert_eq!(visible(&restored), (ink, ink));
+    edits.step(&mut restored, false);
+    assert_eq!(restored.layers.len(), 1);
+    assert!(!edits.dirty());
+    drop(restored);
+    drop(edits);
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Masked.olopaint");
+    format::write(&doc, &path, None, false, &stop).unwrap();
+    drop(doc);
+    let (reopened, _) = format::open(&path, &stop).unwrap();
+    assert_eq!(visible(&reopened), expected);
+    assert_eq!(reopened.current().pixel(reopened.cols(), right), ink);
+
+    // A tiny dictionary can still describe two fully populated planes.
+    let mut state = reopened.snapshot();
+    state["layers"][1]["tiles"] = state["layers"][0]["tiles"].clone();
+    assert!(Document::restored(&state).is_none());
+}

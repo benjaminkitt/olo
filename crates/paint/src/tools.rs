@@ -7,6 +7,18 @@ use super::{Tool, Workspace};
 
 const TOOL_SIZE: f32 = m::CONTROL_HEIGHT + 2.;
 
+/// Return the tool key and its label from Paint’s toolbox.
+pub fn tool_name(key: &str) -> Option<(&'static str, &'static str)> {
+    Tool::ALL.into_iter().find(|entry| entry.1 == key).map(|entry| (entry.1, entry.2))
+}
+
+/// Draw the centered 18 point glyph without mounting a tool button.
+pub fn paint_tool(g: &mut Painter, bounds: Bounds<Pixels>, key: &str) {
+    if let Some(tool) = Tool::parse(key) {
+        draw(g, bounds, tool);
+    }
+}
+
 fn draw(g: &mut Painter, b: Bounds<Pixels>, tool: Tool) {
     let p = theme::palette();
     let color = style::c(p.panel_text);

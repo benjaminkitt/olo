@@ -5,7 +5,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 
 use serde::{Deserialize, Serialize};
 
-use super::bitmap::{CLEAR, Document, Dot, Layer, MAX_TILES, Pixel, SIDE, Tile, check};
+use super::bitmap::{CLEAR, Document, Dot, Layer, MAX_SLOTS, Pixel, Tile, check};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Blend {
@@ -206,7 +206,7 @@ impl Layer {
     }
 
     pub fn blank_plane(count: usize, fill: Pixel) -> Vec<Arc<Tile>> {
-        vec![Arc::new(Tile::new(vec![fill; SIDE * SIDE])); count]
+        vec![Tile::fill(fill); count]
     }
 }
 
@@ -216,7 +216,7 @@ impl Document {
     }
 
     pub fn room_for(&self, extra: usize) -> bool {
-        (self.planes() + extra) * self.current().tiles.len() <= MAX_TILES
+        (self.planes() + extra) * self.current().tiles.len() <= MAX_SLOTS
     }
 
     pub fn add_mask(&mut self, stop: &AtomicBool) -> Result<(), String> {

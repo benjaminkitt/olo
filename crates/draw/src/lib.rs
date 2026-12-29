@@ -20,6 +20,7 @@ mod tools;
 mod typography;
 
 pub use formats::preview;
+pub use tools::{paint_tool, palette_tool};
 
 use std::{
     collections::{HashMap, HashSet},

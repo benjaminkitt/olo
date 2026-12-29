@@ -11,7 +11,7 @@ impl Workspace {
         let mut doc = self.doc.for_worker();
         self.work(name, cx, move |stop| {
             op(&mut doc, stop)?;
-            doc.prepare_tiles(stop)?;
+            doc.prepare_edit(stop)?;
             Ok(Outcome::Edited(doc, name))
         });
     }
@@ -167,7 +167,7 @@ impl Workspace {
             "paint-selection-h" if movable => self.transform(Transform::FlipHorizontal, true, cx),
             "paint-selection-v" if movable => self.transform(Transform::FlipVertical, true, cx),
             "paint-add" if self.doc.can_add() => self.edit("Add Layer", |doc| doc.add(false)),
-            "paint-duplicate" if self.doc.can_add() && (!mask || self.doc.room_for(2)) => self.edit("Duplicate Layer", |doc| doc.add(true)),
+            "paint-duplicate" if self.doc.can_duplicate(active) => self.edit("Duplicate Layer", |doc| doc.add(true)),
             "paint-rename" => self.start_name(current.name(), cx),
             "paint-remove" if count > 1 => self.edit("Remove Layer", |doc| {
                 doc.layers.remove(active);

@@ -127,14 +127,18 @@ impl Workspace {
                                 "line" => Tool::Line,
                                 _ => Tool::Brush,
                             };
-                            self.edit(tool.label(), |doc| {
-                                doc.active = at;
-                                doc.stroke(from, to, Nib { tool, width, ink, clip: doc.bounds() });
-                            });
+                            let old = self.doc.clone();
+                            self.doc.active = at;
+                            self.doc.stroke(from, to, Nib { tool, width, ink, clip: self.doc.bounds() });
+                            if !self.doc.fits_pixels() {
+                                self.doc = old;
+                                return Err(super::bitmap::TOO_LARGE.into());
+                            }
+                            self.history.record(old, &self.doc, tool.label());
                         }
                     }
                     "deselect" => self.doc.selection = None,
-                    "add_layer" | "duplicate_layer" if self.doc.can_add() && (op != "duplicate_layer" || self.doc.layers[at].mask.is_none() || self.doc.room_for(2)) => {
+                    "add_layer" | "duplicate_layer" if self.doc.can_add() && (op != "duplicate_layer" || self.doc.can_duplicate(at)) => {
                         self.edit(if op == "duplicate_layer" { "Duplicate Layer" } else { "Add Layer" }, |doc| {
                             doc.active = at;
                             doc.add(op == "duplicate_layer");

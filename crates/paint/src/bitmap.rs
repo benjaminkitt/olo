@@ -2,7 +2,7 @@
 //! the file worker can keep using the other tiles while the person paints.
 
 use std::sync::{
-    Arc, OnceLock,
+    Arc, LazyLock, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -15,10 +15,20 @@ use super::{layers::Properties, selection::Selection};
 pub type Pixel = [u8; 4];
 pub const CLEAR: Pixel = [0; 4];
 pub const SIDE: usize = 64;
+// Keep the decoder and transforms within the original single-image limit.
+// A 3840 × 2160 canvas takes 2040 slots. Its empty overlay and mask share
+// fill tiles until the first stroke changes them.
 pub const MAX_TILES: usize = 2048;
+pub(super) const MAX_SLOTS: usize = 3 * MAX_TILES;
+const MAX_PAINTED_TILES: usize = 2304;
+// At most 48.01 MiB of Base64 pixels leaves room for the selection and
+// 12 MiB of undo records in OTalk’s 64 MiB private handoff.
+const FILLS: [Pixel; 3] = [CLEAR, [255; 4], [0, 0, 0, 255]];
+pub(super) const MAX_BLOCKS: usize = MAX_PAINTED_TILES + FILLS.len();
+static SHARED: LazyLock<[Arc<Tile>; FILLS.len()]> = LazyLock::new(|| FILLS.map(|pixel| Arc::new(Tile::new(vec![pixel; SIDE * SIDE]))));
 const TILE_BYTES: usize = SIDE * SIDE * 4;
 const MAX_SIDE: usize = 4096;
-pub const TOO_LARGE: &str = "Paint can open images up to 4,096 pixels per side with up to 32 MiB of layer pixels.";
+pub const TOO_LARGE: &str = "Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.";
 pub const CANCELLED: &str = "Cancelled";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -172,10 +182,17 @@ impl Tile {
         })
     }
 
-    pub fn from_text(value: &str) -> Option<Self> {
+    pub(super) fn fill(pixel: Pixel) -> Arc<Self> {
+        match FILLS.iter().position(|&p| p == pixel) {
+            Some(i) => SHARED[i].clone(),
+            None => Arc::new(Self::new(vec![pixel; SIDE * SIDE])),
+        }
+    }
+
+    pub fn from_text(value: &str) -> Option<Arc<Self>> {
         if value.len() == 8 {
             let pixel = Pixel::try_from(STANDARD.decode(value).ok()?).ok()?;
-            return Some(Self::new(vec![pixel; SIDE * SIDE]));
+            return Some(Self::fill(pixel));
         }
         if value.len() != TILE_BYTES.div_ceil(3) * 4 {
             return None;
@@ -184,7 +201,7 @@ impl Tile {
         if bytes.len() != TILE_BYTES {
             return None;
         }
-        Some(Self::new(bytes.as_chunks::<4>().0.to_vec()))
+        Some(Arc::new(Self::new(bytes.as_chunks::<4>().0.to_vec())))
     }
 
     fn edit(&mut self) -> &mut [Pixel] {
@@ -256,7 +273,34 @@ impl Layer {
                 tile.edit()[start..start + part.len()].copy_from_slice(part);
             }
         }
+        Self::compact(&mut layer.tiles, width, height);
         layer
+    }
+
+    // A PNG has no padding. Ignore the unused end of a partial tile so
+    // white masks also share the last row when a painting is reopened.
+    fn compact(tiles: &mut [Arc<Tile>], width: usize, height: usize) {
+        let cols = width.div_ceil(SIDE);
+        for (id, tile) in tiles.iter_mut().enumerate() {
+            let pixel = tile.pixels[0];
+            let Some(index) = FILLS.iter().position(|&p| p == pixel) else { continue };
+            let shared = &SHARED[index];
+            if Arc::ptr_eq(tile, shared) {
+                continue;
+            }
+            let w = (width - id % cols * SIDE).min(SIDE);
+            let h = (height - id / cols * SIDE).min(SIDE);
+            if tile.pixels.chunks_exact(SIDE).take(h).all(|row| row[..w].iter().all(|&p| p == pixel)) {
+                *tile = shared.clone();
+            }
+        }
+    }
+
+    // A duplicated layer shares allocations until edited. Reserve room
+    // for both PNGs because the file stores the layers independently.
+    fn painted_tiles(&self) -> usize {
+        let fills = &*SHARED;
+        self.tiles.iter().chain(self.mask.iter().flatten()).filter(|t| !fills.iter().any(|fill| Arc::ptr_eq(t, fill))).count()
     }
 
     fn span(&mut self, cols: usize, y: usize, mut x: usize, end: usize, ink: Pixel) {
@@ -285,7 +329,11 @@ pub struct Document {
 
 impl Document {
     pub fn fits(width: usize, height: usize, layers: usize) -> bool {
-        (1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height) && (1..=16).contains(&layers) && width.div_ceil(SIDE) * height.div_ceil(SIDE) * layers <= MAX_TILES
+        if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) || !(1..=16).contains(&layers) {
+            return false;
+        }
+        let count = width.div_ceil(SIDE) * height.div_ceil(SIDE);
+        count <= MAX_TILES && count * layers <= MAX_SLOTS
     }
 
     pub fn new(width: usize, height: usize) -> Self {
@@ -314,6 +362,26 @@ impl Document {
         &self.layers[self.active]
     }
 
+    pub(super) fn fits_pixels(&self) -> bool {
+        self.planes() * self.current().tiles.len() <= MAX_PAINTED_TILES || self.layers.iter().map(Layer::painted_tiles).sum::<usize>() <= MAX_PAINTED_TILES
+    }
+
+    pub(super) fn prepare_edit(&mut self, stop: &AtomicBool) -> Result<(), String> {
+        if self.planes() * self.current().tiles.len() > MAX_PAINTED_TILES {
+            for layer in &mut self.layers {
+                check(stop)?;
+                Layer::compact(&mut layer.tiles, self.width, self.height);
+                if let Some(mask) = &mut layer.mask {
+                    Layer::compact(mask, self.width, self.height);
+                }
+            }
+            if !self.fits_pixels() {
+                return Err(TOO_LARGE.into());
+            }
+        }
+        self.prepare_tiles(stop)
+    }
+
     pub fn prepare_tiles(&self, stop: &AtomicBool) -> Result<(), String> {
         for layer in &self.layers {
             for tile in layer.tiles.iter().chain(layer.mask.iter().flatten()) {
@@ -335,8 +403,16 @@ impl Document {
         self.layers.len() < 16 && self.room_for(1)
     }
 
+    pub(super) fn can_duplicate(&self, at: usize) -> bool {
+        let layer = &self.layers[at];
+        let extra = if layer.mask.is_some() { 2 } else { 1 };
+        self.layers.len() < 16
+            && self.room_for(extra)
+            && ((self.planes() + extra) * layer.tiles.len() <= MAX_PAINTED_TILES || self.layers.iter().map(Layer::painted_tiles).sum::<usize>() + layer.painted_tiles() <= MAX_PAINTED_TILES)
+    }
+
     pub fn add(&mut self, duplicate: bool) {
-        if !self.can_add() || (duplicate && self.current().mask.is_some() && !self.room_for(2)) {
+        if !self.can_add() || (duplicate && !self.can_duplicate(self.active)) {
             return;
         }
         let number = (1..).find(|n| !self.layers.iter().any(|layer| layer.number == *n)).unwrap();
@@ -443,17 +519,25 @@ impl Document {
     // Bound retained history by the tiles a revision keeps alive, even
     // when a whole layer is removed or a region is filled at once.
     pub(super) fn difference(&self, other: &Self) -> usize {
-        self.layers
-            .iter()
-            .map(|layer| {
-                let next = other.layers.iter().find(|l| l.number == layer.number);
-                let changed = |tiles: &[Arc<Tile>], others: Option<&[Arc<Tile>]>| {
-                    let others = others.unwrap_or_default();
-                    tiles.iter().enumerate().filter(|(i, tile)| others.get(*i).is_none_or(|b| !Arc::ptr_eq(tile, b))).count()
-                };
-                changed(&layer.tiles, next.map(|l| l.tiles.as_slice())) + changed(layer.mask.as_deref().unwrap_or_default(), next.and_then(|l| l.mask.as_deref()))
-            })
-            .sum()
+        let fills = &*SHARED;
+        let mut edited = false;
+        let mut cost = 0;
+        for layer in &self.layers {
+            let next = other.layers.iter().find(|l| l.number == layer.number);
+            let mut changed = |tiles: &[Arc<Tile>], others: Option<&[Arc<Tile>]>| {
+                let others = others.unwrap_or_default();
+                for (i, tile) in tiles.iter().enumerate() {
+                    if others.get(i).is_none_or(|b| !Arc::ptr_eq(tile, b)) {
+                        edited = true;
+                        cost += usize::from(!fills.iter().any(|fill| Arc::ptr_eq(tile, fill)));
+                    }
+                }
+            };
+            changed(&layer.tiles, next.map(|l| l.tiles.as_slice()));
+            changed(layer.mask.as_deref().unwrap_or_default(), next.and_then(|l| l.mask.as_deref()));
+        }
+        // Adding a blank plane is still an edit and must be undoable.
+        cost.max(usize::from(edited))
     }
 }
 
@@ -508,7 +592,8 @@ impl History {
         old.composite = Default::default();
         self.redo.clear();
         self.undo.push(Step { name: name.to_owned(), document: old, revision: self.revision, cost });
-        while self.undo.len() > 80 || self.undo.iter().map(|s| s.cost).sum::<usize>() > MAX_TILES {
+        // Retain at least the last operation, even for a full-canvas resize.
+        while self.undo.len() > 80 || self.undo.len() > 1 && self.undo.iter().map(|s| s.cost).sum::<usize>() > MAX_TILES {
             self.undo.remove(0);
         }
         self.seq += 1;

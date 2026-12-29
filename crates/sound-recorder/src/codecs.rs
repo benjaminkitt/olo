@@ -7,12 +7,12 @@ mod sndfile;
 mod tests;
 mod timing;
 
-use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
+use hound::{SampleFormat, WavReader, WavSpec};
 use olo_kit::{files::entry::Entry, tr};
 use olo_preview::input::ReadSeek;
 use std::{
     fs::File,
-    io::{BufReader, BufWriter, ErrorKind},
+    io::{BufReader, ErrorKind},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -26,7 +26,7 @@ use symphonia::core::{
     probe::Hint,
 };
 
-use crate::audio::{self, Result};
+use crate::audio::{self, Clip, Result, Take};
 
 type Progress<'a> = dyn FnMut(usize, usize) -> Result<()> + 'a;
 
@@ -41,12 +41,12 @@ fn check(stop: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn decode(path: &Path, wav: &mut File, stop: &AtomicBool, progress: &mut Progress<'_>) -> Result<()> {
+pub(super) fn decode(path: &Path, stop: &AtomicBool, progress: &mut Progress<'_>) -> Result<Clip> {
     check(stop)?;
     let file = Entry::open_to_read(path).map_err(error)?.ok_or_else(|| tr!("This file no longer exists."))?.read_file().map_err(error)?;
     let meta = file.metadata().map_err(error)?;
-    if !meta.is_file() || meta.len() > audio::MAX_BYTES as u64 {
-        return Err(tr!("Choose an audio file smaller than 256 MiB.").into());
+    if !meta.is_file() || meta.len() > crate::timeline::PROJECT_BYTES as u64 {
+        return Err(tr!("This file is too large. Choose a smaller file.").into());
     }
     let metadata = if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("m4a")) { Some(file.try_clone().map_err(error)?) } else { None };
     let source = MediaSourceStream::new(Box::new(file), Default::default());
@@ -76,8 +76,10 @@ pub(super) fn decode(path: &Path, wav: &mut File, stop: &AtomicBool, progress: &
     };
     let expected = edit.as_ref().map_or(expected, |span| span.len());
     let mut decoded = 0usize;
-    let mut writer = None;
-    let mut dest = Some(BufWriter::new(wav));
+    // Write straight into the private take. A second temporary WAV
+    // would double the space needed to reopen a long mix.
+    let mut take = None;
+    let mut bytes = Vec::new();
     let mut frames = 0;
     let mut buffer: Option<SampleBuffer<f32>> = None;
     loop {
@@ -96,11 +98,11 @@ pub(super) fn decode(path: &Path, wav: &mut File, stop: &AtomicBool, progress: &
             return Err(tr!("Choose a mono or stereo recording.").into());
         }
         audio::validate(spec)?;
-        if let Some(w) = dest.take() {
-            writer = Some(WavWriter::new(w, spec).map_err(error)?);
+        if take.is_none() {
+            take = Some(Take::new(spec)?);
         }
-        let output = writer.as_mut().unwrap();
-        if output.spec() != spec {
+        let output = take.as_ref().unwrap();
+        if output.spec != spec {
             return Err(tr!("The channel count or sample rate changes partway through this file.").into());
         }
         let channels = spec.channels as usize;
@@ -109,8 +111,9 @@ pub(super) fn decode(path: &Path, wav: &mut File, stop: &AtomicBool, progress: &
         let count = pcm.frames();
         let kept = edit.as_ref().map_or(0..count, |span| span.start.saturating_sub(decoded).min(count)..span.end.saturating_sub(decoded).min(count));
         decoded = decoded.saturating_add(count);
-        if pcm.capacity() > audio::MAX_BYTES / (4 * channels) || frames + kept.len() > (audio::MAX_BYTES - 128) / (4 * channels) {
-            return Err(tr!("The decoded recording would exceed 256 MiB.").into());
+        // Bound each packet independently of the complete recording.
+        if pcm.capacity() > 1 << 20 || kept.len() > audio::frame_limit(spec) - frames {
+            return Err(tr!("The file is too large.").into());
         }
         if buffer.as_ref().is_none_or(|s| s.capacity() < pcm.capacity() * channels) {
             buffer = Some(SampleBuffer::new(pcm.capacity() as u64, *pcm.spec()));
@@ -118,13 +121,15 @@ pub(super) fn decode(path: &Path, wav: &mut File, stop: &AtomicBool, progress: &
         frames += kept.len();
         let block = buffer.as_mut().unwrap();
         block.copy_interleaved_ref(pcm);
+        bytes.clear();
         for &sample in &block.samples()[kept.start * channels..kept.end * channels] {
             if !sample.is_finite() {
                 return Err(tr!("This recording contains invalid samples.").into());
             }
-            output.write_sample(sample).map_err(error)?;
+            bytes.extend_from_slice(&sample.to_le_bytes());
         }
-        progress(frames, expected.max(frames + 1))?;
+        output.append(&bytes).map_err(error)?;
+        progress(frames, expected.max(frames + 1).saturating_mul(2))?;
         if edit.as_ref().is_some_and(|span| decoded >= span.end) {
             break;
         }
@@ -135,8 +140,12 @@ pub(super) fn decode(path: &Path, wav: &mut File, stop: &AtomicBool, progress: &
     if frames == 0 {
         return Err(tr!("This recording contains no audio.").into());
     }
-    writer.unwrap().finalize().map_err(error)?;
-    progress(frames, frames)
+    let take = take.unwrap();
+    let waveform = take.waveform(frames, |at, total| {
+        check(stop)?;
+        progress(frames + at, frames + total)
+    })?;
+    Ok(Clip { take, waveform })
 }
 
 struct Source<'a> {
@@ -187,5 +196,8 @@ pub(super) fn encode<'a>(wav: &'a mut dyn ReadSeek, destination: &mut File, exte
         "aac" | "m4a" => aac::save(&mut source, destination, extension == "m4a", progress),
         _ => Err(tr!("Choose WAV, FLAC, MP3, AAC, M4A or Ogg.").into()),
     }?;
+    if destination.metadata().map_err(error)?.len() > crate::timeline::PROJECT_BYTES as u64 {
+        return Err(tr!("The file is too large.").into());
+    }
     check(stop)
 }

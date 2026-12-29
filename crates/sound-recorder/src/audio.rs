@@ -27,6 +27,15 @@ use tempfile::{Builder, NamedTempFile, TempPath};
 // Leave room for other applications in the desktop's runtime directory.
 // At 48 kHz, 16-bit mono this holds a little over 46 minutes.
 pub const MAX_BYTES: usize = 256 * 1024 * 1024;
+
+// A mix turns even a mono recording into 32-bit stereo. A full 16-bit
+// mono take still fits when rendered at eight bytes per frame.
+pub const MIX_FRAMES: usize = crate::timeline::PROJECT_BYTES / 8;
+
+pub fn frame_limit(spec: WavSpec) -> usize {
+    if spec.sample_format == SampleFormat::Float { MIX_FRAMES } else { MAX_BYTES / stride(spec) }
+}
+
 const BLOCK: usize = 8192;
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -227,7 +236,7 @@ struct Segment {
 impl Segment {
     fn new(take: Arc<Take>, frames: Range<usize>) -> io::Result<Self> {
         let width = stride(take.spec);
-        if frames.is_empty() || frames.end > MAX_BYTES / width {
+        if frames.is_empty() || frames.end > frame_limit(take.spec) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let bytes = (frames.len() * width) as u64;
@@ -350,7 +359,7 @@ pub struct Clip {
 
 impl Clip {
     pub fn read(reader: impl Read, progress: impl FnMut(usize, usize) -> Result<()>) -> Result<Self> {
-        let reader = WavReader::new(BufReader::new(reader.take(MAX_BYTES as u64 + 1_048_576))).map_err(wav_error)?;
+        let reader = WavReader::new(BufReader::new(reader.take(crate::timeline::PROJECT_BYTES as u64 + 1_048_576))).map_err(wav_error)?;
         let take = Take::new(reader.spec())?;
         let waveform = analyse(reader, Some(&take), progress)?;
         Ok(Self { take, waveform })
@@ -370,7 +379,7 @@ impl Clip {
     pub fn restore(saved: &Value, progress: impl FnMut(usize, usize) -> Result<()>) -> Result<Self> {
         let take = Take::recover(saved)?;
         let len = take.file.as_file().metadata().map_err(error)?.len();
-        if len > MAX_BYTES as u64 {
+        if len > (frame_limit(take.spec) * stride(take.spec)) as u64 {
             return Err(tr!("The recording is too large to restore.").to_owned());
         }
         let frames = len as usize / stride(take.spec);
@@ -391,8 +400,8 @@ fn analyse(reader: WavReader<impl Read>, copy: Option<&Take>, mut progress: impl
     if frames == 0 {
         return Err(tr!("The WAV file contains no audio.").to_owned());
     }
-    if frames > MAX_BYTES / stride(spec) {
-        return Err(tr!("Choose a WAV file with up to 256 MiB of audio.").to_owned());
+    if frames > frame_limit(spec) {
+        return Err(if spec.sample_format == SampleFormat::Float { tr!("The file is too large.").into() } else { tr!("Choose a WAV file with up to 256 MiB of audio.").into() });
     }
     let mut wave = Envelope::new(frames.div_ceil(65_536));
     let mut bytes = Vec::with_capacity(BLOCK * stride(spec));

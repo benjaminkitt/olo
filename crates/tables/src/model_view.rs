@@ -192,14 +192,7 @@ impl Workspace {
                 if width < 300. {
                     return None;
                 }
-                let (label, cmd) = match node.string("function") {
-                    "sum" => ("Sum", "sum"),
-                    "average" => ("Average", "average"),
-                    "count" => ("Count", "count"),
-                    "min" => ("Minimum", "min"),
-                    "max" => ("Maximum", "max"),
-                    _ => return None,
-                };
+                let (label, cmd) = Self::formula_action(node.string("function"))?;
                 Button::new(label).min_width(52.).enabled(!self.locked()).on_click(cx.listener(move |v, _, cx| v.insert_function(cmd, cx))).into_element()
             }
             "SheetGrid" => {
@@ -300,7 +293,40 @@ impl Workspace {
             "add-chart" => self.has_part("ChartSettings"),
             _ => true,
         };
-        let label = match command {
+        let label = Self::sheet_command_label(command)?;
+        let button = Button::new(label).small();
+        let button = if command == "apply-format" { button.min_width(olo_kit::widgets::button_width("Number", true)) } else { button };
+        let cmd = command.to_owned();
+        let item = button
+            .enabled(allowed && !self.locked())
+            .on_click(cx.listener(move |v, _, cx| {
+                v.perform(&cmd, cx);
+            }))
+            .into_element();
+        // Wrap at the translated label width before taking the spare
+        // space at the end of each number format row.
+        Some(match command {
+            "date" | "clear-format" => item.flex_grow(),
+            _ => item,
+        })
+    }
+
+    /// The native caption and command for a quick formula. A preview
+    /// can look up the caption without creating a workbook.
+    pub fn formula_action(function: &str) -> Option<(&'static str, &'static str)> {
+        Some(match function {
+            "sum" => ("Sum", "sum"),
+            "average" => ("Average", "average"),
+            "count" => ("Count", "count"),
+            "min" => ("Minimum", "min"),
+            "max" => ("Maximum", "max"),
+            _ => return None,
+        })
+    }
+
+    /// The English caption for a SheetCommand button in the editor or preview.
+    pub fn sheet_command_label(command: &str) -> Option<&'static str> {
+        Some(match command {
             "apply-format" | "filter" | "apply-page" | "apply-rule" => "Apply",
             "define-name" => "Define",
             "remove-name" | "remove-chart" => "Remove",
@@ -359,21 +385,6 @@ impl Workspace {
             "fill-right" => "Fill Right",
             "recalculate" => "Recalculate",
             _ => return None,
-        };
-        let button = Button::new(label).small();
-        let button = if command == "apply-format" { button.min_width(olo_kit::widgets::button_width("Number", true)) } else { button };
-        let cmd = command.to_owned();
-        let item = button
-            .enabled(allowed && !self.locked())
-            .on_click(cx.listener(move |v, _, cx| {
-                v.perform(&cmd, cx);
-            }))
-            .into_element();
-        // Wrap at the translated label width before taking the spare
-        // space at the end of each number format row.
-        Some(match command {
-            "date" | "clear-format" => item.flex_grow(),
-            _ => item,
         })
     }
 }

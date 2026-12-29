@@ -95,6 +95,22 @@ fn csv_save_preserves_blank_rows_multiline_text_and_formulas_and_refuses_a_chang
 }
 
 #[test]
+fn opening_a_tsv_from_tracker_keeps_commas_and_quoted_tabs_inside_cells() {
+    let base = std::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/tmp"));
+    let dir = base.join(format!("olo-tables-tsv-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("Orders.TSV");
+    fs::write(&path, "Name\tUnits\tTotal\r\nBay, north\t3\t=B2*2\r\n\"Bay\tsouth\"\t4\t=B3*2\r\n").unwrap();
+    let result = storage::open(&path, &mut |_| Ok(()));
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+    let (book, _, _) = result.unwrap();
+    assert_eq!(book.sheet().text(at("A2")), "Bay, north");
+    assert_eq!(book.sheet().text(at("A3")), "Bay\tsouth");
+    assert_eq!(evaluate(book.sheet(), &["C2", "C3"]), ["6", "8"]);
+}
+
+#[test]
 fn typing_in_the_grid_commits_on_tab_and_return_and_escape_keeps_the_original_cell() {
     let _lint = lint::Lint::new();
     let window = open_window(WindowOptions::new("Tables", 480., 260.), Workspace::new);

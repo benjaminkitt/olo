@@ -371,6 +371,36 @@ fn exporting_a_long_float_take_limits_only_the_selected_mono_samples() {
 }
 
 #[test]
+fn a_full_length_mix_can_reopen_and_an_oversized_export_keeps_the_previous_file() {
+    let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+    let path = dir.path().join("session.wav");
+    stereo(&path);
+    let mut d = doc(&path);
+    // Put a short clip at the last frame a 256 MiB mono take can fill.
+    // Stop after reading the first block of the rendered stereo WAV.
+    let frames = (256 << 20) / 2;
+    let position = frames - d.scene.end();
+    assert!(d.move_clip(0, 0, position));
+    let (reader, size) = Mix::of(&d).input(0..frames).open().unwrap();
+    assert!(size > 1 << 30);
+    let mut read = 0;
+    let result = Clip::read(reader, |at, total| {
+        assert_eq!(total, frames);
+        read = at;
+        Err(String::new())
+    });
+    assert!(result.is_err() && read > 0 && read < frames);
+
+    assert!(d.move_clip(position, 0, position + 1));
+    let destination = dir.path().join("mix.wav");
+    fs::write(&destination, b"previous mix").unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut progress = |_, _| -> Result<(), String> { panic!("started writing a mix that could not reopen") };
+    assert!(super::files::export(&Mix::of(&d), 0..d.scene.end(), &destination, Identity::at(&destination).unwrap(), &mut progress, &stop).is_err());
+    assert_eq!(fs::read(destination).unwrap(), b"previous mix");
+}
+
+#[test]
 fn stop_after_the_last_block_keeps_a_trim_but_acknowledges_a_published_save() {
     let _lint = lint::Lint::new();
     let folder = tempfile::tempdir_in("/var/tmp").unwrap();

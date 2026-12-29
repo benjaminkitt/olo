@@ -17,6 +17,7 @@ mod thumbnails;
 mod tools;
 mod transform;
 pub use format::preview;
+pub use tools::{paint_tool, tool_name};
 mod canvas;
 mod controls;
 mod files;
@@ -51,6 +52,14 @@ use filters::Filter;
 use layers::Lettering;
 use options::{Form, Page};
 use selection::Selection;
+
+/// The built-in Paint palette, in rows of eight RGB colors.
+pub const SWATCHES: &[[u8; 3]] = &controls::COLORS;
+
+/// The name of a page in Paint’s inspector, before translation.
+pub fn panel_title(section: &str) -> Option<&'static str> {
+    Page::from_section(section).map(Page::title)
+}
 
 const ZOOMS: &[f32] = &[0., 0.25, 0.5, 1., 2., 4., 8., 16., 32.];
 const WIDTHS: &[usize] = &[1, 3, 5, 9, 15, 25, 49];
@@ -423,7 +432,7 @@ impl Workspace {
                 Some((at, nib)) => doc.fill(at, nib, stop)?,
                 None => doc.clear(area, stop)?,
             }
-            doc.prepare_tiles(stop)?;
+            doc.prepare_edit(stop)?;
             Ok(Outcome::Edited(doc, if fill.is_some() { "Fill" } else { "Clear" }))
         });
     }

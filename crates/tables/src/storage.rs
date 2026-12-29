@@ -61,7 +61,10 @@ pub fn open(path: &Path, tick: &mut impl FnMut(usize) -> Result<(), String>) -> 
         }
         "" if bytes.starts_with(br#"{"format":1,"#) => Workbook::decode(&bytes, tick)?,
         "olotables" => Workbook::decode(&bytes, tick)?,
-        _ => Workbook::single(Sheet::from_csv(std::str::from_utf8(&bytes).map_err(|_| "Use Import Text to choose the file’s character encoding.")?, tick)?),
+        ext => {
+            let text = std::str::from_utf8(&bytes).map_err(|_| "Use Import Text to choose the file’s character encoding.")?;
+            Workbook::single(Sheet::from_delimited(text, if ext == "tsv" { b'\t' } else { b',' }, tick)?)
+        }
     };
     Ok((book, stamp, warnings))
 }

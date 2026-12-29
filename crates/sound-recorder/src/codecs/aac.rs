@@ -190,6 +190,10 @@ pub(super) fn save(source: &mut Source<'_>, file: &mut File, container: bool, pr
     if time == 0 {
         return Err(invalid());
     }
+    // Raw AAC retains both encoder delay and the padded final packet.
+    if !container && time > crate::audio::MIX_FRAMES as u64 {
+        return Err(tr!("The file is too large.").into());
+    }
     if let Some(mut writer) = mp4 {
         if u64::from(frames) + u64::from(delay) > time {
             return Err(invalid());

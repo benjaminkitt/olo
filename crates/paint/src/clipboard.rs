@@ -47,7 +47,7 @@ impl Document {
         let (w, h) = (source.width, source.height);
         if w > self.width || h > self.height {
             let (w, h) = (self.width.max(w), self.height.max(h));
-            if !Self::fits(w, h, self.layers.len() + 1) || w.div_ceil(super::bitmap::SIDE) * h.div_ceil(super::bitmap::SIDE) * (self.planes() + 1) > super::bitmap::MAX_TILES {
+            if !Self::fits(w, h, self.layers.len() + 1) || w.div_ceil(super::bitmap::SIDE) * h.div_ceil(super::bitmap::SIDE) * (self.planes() + 1) > super::bitmap::MAX_SLOTS {
                 return Err(TOO_LARGE.into());
             }
             self.transform(super::transform::Transform::Canvas(w, h), false, stop)?;
@@ -112,7 +112,7 @@ impl Workspace {
             let bytes = doc.copy_png(merged, stop)?;
             if cut {
                 doc.clear(doc.bounds(), stop)?;
-                doc.prepare_tiles(stop)?;
+                doc.prepare_edit(stop)?;
             }
             Ok(Outcome::Clipboard(bytes, cut.then_some(doc)))
         });
@@ -145,7 +145,7 @@ impl Workspace {
             move |bytes| {
                 let result = bytes.ok_or_else(|| "Copy a bitmap image first.".to_owned()).and_then(|bytes| {
                     doc.paste(&bytes, &stop)?;
-                    doc.prepare_tiles(&stop)?;
+                    doc.prepare_edit(&stop)?;
                     Ok(Outcome::Edited(doc, "Paste"))
                 });
                 reply.send(Message(Reply::Finished(result)));

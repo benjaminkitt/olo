@@ -18,6 +18,7 @@ mod waveform;
 use files::{After, Operation};
 pub use project::preview;
 use timeline::Document;
+pub use transport::audio_button_label;
 #[cfg(test)]
 mod tests;
 

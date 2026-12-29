@@ -10,45 +10,89 @@ use olo_kit::{
 };
 use std::sync::atomic::Ordering;
 
+/// Standard button text before translation. The edit menu can
+/// supply a more specific Undo or Redo label.
+pub fn audio_button_label(command: &str, at_marker: bool) -> Option<&'static str> {
+    Some(match command {
+        "open" => "Open…",
+        "show-input" => "Input",
+        "save" => "Save",
+        "export" => "Export…",
+        "trim" => "Trim",
+        "new-track" => "Add Track",
+        "remove-track" | "remove-marker" => "Remove",
+        "devices" => "Refresh Inputs",
+        "clear-clipping" => "Clear Clipping",
+        "gain" => "Apply Gain",
+        "tone" => "Apply EQ",
+        "fade-in" => "Fade In",
+        "fade-out" => "Fade Out",
+        "normalize" => "Normalize",
+        "reset-fx" => "Remove Effects",
+        "compress" => "Compress",
+        "noise" => "Reduce Noise",
+        "silence" => "Remove Silence",
+        "route" => "Apply Routing",
+        "transcribe" => "Transcribe…",
+        "go" => "Go",
+        "marker" => {
+            if at_marker {
+                "Rename"
+            } else {
+                "Add"
+            }
+        }
+        "next-marker" => "Next",
+        "previous-marker" => "Previous",
+        "library-folder" => "Choose Folder…",
+        "refresh-library" => "Refresh",
+        "open-recording" => "Open Recording",
+        "new-recording" => "New Recording",
+        "import" => "Add Audio Track…",
+        "save-as" => "Save As…",
+        "split" => "Split",
+        "join" => "Join Clips",
+        "cut" => "Cut",
+        "copy" => "Copy",
+        "paste" => "Paste",
+        "delete" => "Delete",
+        "undo" => "Undo",
+        "redo" => "Redo",
+        "zoom-in" => "Zoom In",
+        "zoom-out" => "Zoom Out",
+        "zoom-fit" => "Fit Project",
+        "zoom-selection" => "Zoom to Selection",
+        _ => return None,
+    })
+}
+
 impl Workspace {
     pub(super) fn audio_button(&self, command: &str, cx: &Cx<Self>) -> Option<Button> {
         let idle = self.idle();
         let doc = self.doc.as_ref().filter(|_| idle);
         let sound = doc.is_some_and(|d| d.scene.end() > 0);
         let marker = doc.is_some_and(|d| d.scene.markers.iter().any(|m| m.at == d.edit.cursor));
-        let (label, enabled) = match command {
-            "open" => ("Open…", idle),
-            "show-input" if self.supports_inspector() => ("Input", true),
-            "save" => ("Save", doc.is_some()),
-            "export" => ("Export…", sound),
-            "trim" => ("Trim", doc.is_some_and(|d| d.edit.can_trim())),
-            "new-track" => ("Add Track", doc.is_some_and(|d| d.room())),
-            "remove-track" => ("Remove", doc.is_some_and(|d| d.scene.tracks.len() > 1)),
-            "devices" => ("Refresh Inputs", idle),
+        let label = audio_button_label(command, marker)?;
+        let enabled = match command {
+            "open" | "devices" | "library-folder" => idle,
+            "show-input" if self.supports_inspector() => true,
+            "show-input" => return None,
+            "save" => doc.is_some(),
+            "trim" => doc.is_some_and(|d| d.edit.can_trim()),
+            "new-track" => doc.is_some_and(|d| d.room()),
+            "remove-track" => doc.is_some_and(|d| d.scene.tracks.len() > 1),
             "clear-clipping" => {
                 let Activity::Recording { stop, .. } = &self.activity else { return None };
-                ("Clear Clipping", stop.levels().clipped.iter().any(|v| *v))
+                stop.levels().clipped.iter().any(|v| *v)
             }
-            "gain" => ("Apply Gain", sound),
-            "tone" => ("Apply EQ", sound),
-            "fade-in" => ("Fade In", sound),
-            "fade-out" => ("Fade Out", sound),
-            "normalize" => ("Normalize", sound),
-            "reset-fx" => ("Remove Effects", sound),
-            "compress" => ("Compress", sound),
-            "noise" => ("Reduce Noise", sound),
-            "silence" => ("Remove Silence", sound),
-            "route" => ("Apply Routing", sound),
-            "transcribe" => ("Transcribe…", sound),
-            "go" => ("Go", doc.is_some_and(|d| self.inspector.frame(d, cx).is_some())),
-            "marker" => (if marker { "Rename" } else { "Add" }, doc.is_some_and(|d| self.inspector.can_mark(d, cx))),
-            "remove-marker" => ("Remove", marker),
-            "next-marker" => ("Next", doc.is_some_and(|d| !d.scene.markers.is_empty())),
-            "previous-marker" => ("Previous", doc.is_some_and(|d| !d.scene.markers.is_empty())),
-            "library-folder" => ("Choose Folder…", idle),
-            "refresh-library" => ("Refresh", idle && self.inspector.folder.is_some()),
-            "open-recording" => ("Open Recording", idle && self.inspector.selected_recording(cx).is_some()),
-            "new-recording" | "import" | "save-as" | "split" | "join" | "cut" | "copy" | "paste" | "delete" | "undo" | "redo" | "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-selection" => {
+            "export" | "gain" | "tone" | "fade-in" | "fade-out" | "normalize" | "reset-fx" | "compress" | "noise" | "silence" | "route" | "transcribe" => sound,
+            "go" => doc.is_some_and(|d| self.inspector.frame(d, cx).is_some()),
+            "marker" => doc.is_some_and(|d| self.inspector.can_mark(d, cx)),
+            "remove-marker" => marker,
+            "next-marker" | "previous-marker" => doc.is_some_and(|d| !d.scene.markers.is_empty()),
+            "refresh-library" => idle && self.inspector.folder.is_some(),
+            "open-recording" => idle && self.inspector.selected_recording(cx).is_some(),
+            _ => {
                 let a = self.menus(cx).into_iter().flat_map(|m| m.items).find_map(|item| match item {
                     MenuItem::Action(a) if a.command.as_str() == command => Some(a),
                     _ => None,
@@ -57,7 +101,6 @@ impl Workspace {
                     w.command(&a.command, cx);
                 })));
             }
-            _ => return None,
         };
         let name = command.to_owned();
         let button = Button::new(label).enabled(enabled).on_click(cx.listener(move |w, _, cx| {

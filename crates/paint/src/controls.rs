@@ -240,7 +240,7 @@ impl Workspace {
             .item("Rename Layer…", "paint-rename")
             .enabled(ready)
             .item("Duplicate Layer", "paint-duplicate")
-            .enabled(ready && self.doc.can_add() && (!mask || self.doc.room_for(2)))
+            .enabled(ready && self.doc.can_duplicate(active))
             .item("Remove Layer", "paint-remove")
             .enabled(ready && count > 1)
             .separator()

@@ -14,7 +14,7 @@ use olo_kit::files::{
 use png::{BitDepth, ColorType};
 
 use super::{
-    bitmap::{Document, Dot, Layer, MAX_TILES, Pixel, SIDE, TOO_LARGE, check},
+    bitmap::{Document, Dot, Layer, MAX_SLOTS, Pixel, SIDE, TOO_LARGE, check},
     layers::Properties,
 };
 use image::{DynamicImage, ImageDecoder as _, ImageFormat};
@@ -217,7 +217,7 @@ pub fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<(Document, bool), Strin
             }
             let mask = if size > 0 {
                 planes += 1;
-                if planes * width.div_ceil(SIDE) * height.div_ceil(SIDE) > MAX_TILES {
+                if planes * width.div_ceil(SIDE) * height.div_ceil(SIDE) > MAX_SLOTS {
                     return Err(TOO_LARGE.into());
                 }
                 let raw = data.split_off(..size).ok_or(BAD)?;
@@ -237,7 +237,11 @@ pub fn decode(bytes: &[u8], stop: &AtomicBool) -> Result<(Document, bool), Strin
     if !data.is_empty() {
         return Err(BAD.into());
     }
-    Ok((Document { width, height, layers, active, selection: None, composite: Default::default() }, false))
+    let doc = Document { width, height, layers, active, selection: None, composite: Default::default() };
+    if !doc.fits_pixels() {
+        return Err(TOO_LARGE.into());
+    }
+    Ok((doc, false))
 }
 
 pub fn open(path: &Path, stop: &AtomicBool) -> Result<(Document, Option<Identity>), String> {
@@ -320,6 +324,9 @@ pub fn write(doc: &Document, path: &Path, replacing: Option<Identity>, export: b
         }
     }
     let identity = draft.seal(None).map_err(message)?;
+    if !export && identity.size > LIMIT as u64 {
+        return Err(TOO_LARGE.into());
+    }
     check(stop)?;
     let result = match replacing {
         Some(id) => entry.replace(draft, &id, &System),
