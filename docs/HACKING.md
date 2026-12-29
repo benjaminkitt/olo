@@ -3634,6 +3634,12 @@ provider's loop; `glance::serve_following` where the paths it follows
 come and go, a store that is a folder of folders). See Deskbar, "An
 app's widgets", and the Olo Book.
 
+Deskbar calls `glance::height_in` with the width between the row's
+text insets. Kache's hourly counts wrap into at most four rows.
+Each count stays above its own bar, in time order from left to right
+and then down. Every slot keeps its full hour and value in the agent
+tree. Slots with icons keep their single row.
+
 A tip of one line is set on one line, centered in its box, its words a
 point higher than the middle (`LIFT_Y`: the caps' weight, as a
 menu's), so the space over and under the text looks even; its size is
