@@ -468,7 +468,9 @@ pub fn start() -> Result<(), DaemonError> {
 /// is in its lock file (or, from its last status, `known`).
 /// Forget the shells olo-termd kept (when it was stopped to start over).
 pub fn forget_kept() {
-    if let Ok(dir) = std::fs::read_dir(wire::kept_dir()) {
+    if let Some(path) = wire::kept_dir()
+        && let Ok(dir) = std::fs::read_dir(path)
+    {
         for e in dir.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("shell-")) {
             let _ = std::fs::remove_file(e.path());
         }

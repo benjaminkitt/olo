@@ -1031,13 +1031,13 @@ const RETITLE_AFTER: std::time::Duration = std::time::Duration::from_millis(400)
 
 /// Where Terminal keeps its windows for the next time it starts, beside
 /// the shells olo-termd keeps (only for us: folders say what you work on).
-fn layout_path() -> PathBuf {
-    olo_xdg::state_dir().join("terminal").join("windows.json")
+fn layout_path() -> Option<PathBuf> {
+    wire::kept_file("windows.json")
 }
 
 /// The windows as Terminal last kept them.
 fn remembered() -> Option<Saved> {
-    serde_json::from_str(&std::fs::read_to_string(layout_path()).ok()?).ok()
+    serde_json::from_str(&std::fs::read_to_string(layout_path()?).ok()?).ok()
 }
 
 /// Room beside and above the grid: the menu bar, and the tab strip (down
@@ -3883,15 +3883,8 @@ impl Terminal {
         }
         self.remembered = Some(text.clone());
         let write = move || {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-            let path = layout_path();
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
-            }
-            let new = path.with_extension("json.new");
-            let file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new);
-            if file.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).is_ok() {
-                let _ = std::fs::rename(&new, &path);
+            if let Some(path) = layout_path() {
+                let _ = wire::write_kept(&path, text.as_bytes());
             }
         };
         if now {
@@ -4227,6 +4220,50 @@ fn tile_groups_toggled(chosen: &[String], all: &[String], name: &str) -> Vec<Str
         out.clear();
     }
     out
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use std::fs;
+
+    #[test]
+    fn an_agent_screen_restores_and_forgets_only_its_own_shells() {
+        for name in [None, Some("study"), Some(".."), Some("moved")] {
+            let mut folder = None;
+            if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+                let home = folder.insert(super::test_dir::new("term-layout-")).path();
+                cmd.env_clear().env("HOME", home).env("TMPDIR", home);
+                if let Some(name) = name {
+                    cmd.env("OLO_SCREEN", name);
+                    if name == "moved" {
+                        cmd.env("OLO_HOME", r#"{"set":[["WAYLAND_DISPLAY","wayland-2"]],"unset":["OLO_SCREEN"]}"#);
+                    }
+                }
+            })
+            .is_some()
+            {
+                continue;
+            }
+            let personal = olo_xdg::state_dir().join("terminal");
+            let study = olo_xdg::state_dir().join("screens/study/terminal");
+            for (dir, shell) in [(&personal, 11), (&study, 29)] {
+                fs::create_dir_all(dir).unwrap();
+                let layout = serde_json::json!({"windows":[{"shell":shell,"size":[604,480]}]});
+                fs::write(dir.join("windows.json"), layout.to_string()).unwrap();
+                fs::write(dir.join("shell-000000000000000b.z"), "lines").unwrap();
+            }
+            let loaded = super::remembered().map(|state| state.windows[0].shell);
+            super::client::forget_kept();
+            let kept = |dir: &std::path::Path| dir.join("shell-000000000000000b.z").exists();
+            let expected = match std::env::var("OLO_SCREEN").as_deref() {
+                Err(_) | Ok("moved") => (Some(11), false, true),
+                Ok("study") => (Some(29), true, false),
+                _ => (None, true, true),
+            };
+            assert_eq!((loaded, kept(&personal), kept(&study)), expected);
+            return;
+        }
+    }
 }
 
 #[cfg(test)]

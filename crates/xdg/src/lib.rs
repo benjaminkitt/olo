@@ -1380,6 +1380,38 @@ pub fn session_state_dir() -> PathBuf {
     }
 }
 
+/// An app's working file on the current Agent Screen. Only a process
+/// without a screen may use its usual file. If the screen or one of
+/// its folders is unusable, the app can keep working in memory.
+pub fn screen_work_path(relative: impl AsRef<Path>) -> io::Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(name) = std::env::var_os("OLO_SCREEN") else { return Ok(None) };
+    let bytes = name.as_encoded_bytes();
+    let relative = relative.as_ref();
+    if bytes.len() > 40
+        || !bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        || !bytes.iter().all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_'))
+        || relative.components().any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut path = screens_state_dir();
+    if name == "olo" && (path.join(&name) == state_dir() || path.join(&name) == config_dir()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut parts = std::iter::once(name.as_os_str()).chain(relative.iter()).peekable();
+    while let Some(part) = parts.next() {
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_dir() || (parts.peek().is_none() && m.is_file() && m.nlink() == 1) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+            Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+    Ok(Some(path))
+}
+
 /// A nameless file on disk to gather bytes in rather than memory (not in
 /// /tmp, which is memory too): in `cache_dir()/scratch`, gone once closed.
 pub fn scratch_file() -> std::io::Result<std::fs::File> {
@@ -1617,6 +1649,44 @@ pub(crate) fn replace_keeping_time(path: &Path, bytes: &[u8]) {
 #[cfg(test)]
 mod user_dir_tests {
     use super::*;
+
+    #[test]
+    fn screen_work_never_follows_an_alias_to_personal_state() {
+        crate::in_environment(
+            &["screen", "other home", "invalid", "alias", "link", "blocked"],
+            |case, root| {
+                let mut env = private_env(root);
+                let name = match case {
+                    "invalid" => "../terminal",
+                    "alias" => "olo",
+                    _ => "study",
+                };
+                env.push(("OLO_SCREEN", name.into()));
+                env.push((SCREENS_STATE_ENV, root.join(if case == "alias" { "home/.local/state" } else { "screens" }).into()));
+                if case == "other home" {
+                    env.push(("XDG_STATE_HOME", root.join("other").into()));
+                }
+                env
+            },
+            |case, root| {
+                let personal = state_dir().join("terminal");
+                std::fs::create_dir_all(&personal).unwrap();
+                let screen = root.join("screens/study");
+                std::fs::create_dir_all(&screen).unwrap();
+                match case {
+                    "link" => std::os::unix::fs::symlink(&personal, screen.join("terminal")).unwrap(),
+                    "blocked" => std::fs::write(screen.join("terminal"), "unrelated").unwrap(),
+                    _ => {}
+                }
+                let file = screen_work_path("terminal/windows.json");
+                match case {
+                    "screen" => assert_eq!(file.unwrap(), Some(screen.join("terminal/windows.json"))),
+                    "other home" => assert_eq!(file.unwrap(), Some(root.join("other/olo/screens/study/terminal/windows.json"))),
+                    _ => assert!(file.is_err()),
+                }
+            },
+        );
+    }
 
     /// A program we start finds ours first. Its PATH comes back through a pipe its shell is
     /// handed, read to its end, which comes as the shell ends, having written or not: a

@@ -184,17 +184,12 @@ impl Shell {
 
 /// Keep what shell `id` shows on disk, for `Spawn::restore`.
 fn keep(id: u64, term: &FairMutex<Term<Listener>>, shared: &io::Shared) {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let Some(path) = kept_path(id) else { return };
     let lines = replay::archive(&mut term.lock(), &shared.images.lock().unwrap());
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     let Ok(packed) = z.write_all(&lines).and_then(|_| z.finish()) else { return };
-    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(kept_dir());
-    let path = kept_path(id);
-    let new = path.with_extension("z.new");
-    let wrote = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new).and_then(|mut f| f.write_all(&packed));
-    match wrote.and_then(|_| std::fs::rename(&new, &path)) {
-        Ok(()) => {}
-        Err(e) => log(format!("can't keep shell {id}: {e}")),
+    if let Err(e) = wire::write_kept(&path, &packed) {
+        log(format!("can't keep shell {id}: {e}"));
     }
 }
 
@@ -226,9 +221,16 @@ fn take_kept(path: &std::path::Path) -> Option<Vec<u8>> {
     Some(lines)
 }
 
+fn forget_shell(id: u64) {
+    if let Some(path) = kept_path(id) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Forget kept shells older than `KEPT_FOR`, and any half written.
 fn forget_old_kept() {
-    let Ok(dir) = std::fs::read_dir(kept_dir()) else { return };
+    let Some(path) = kept_dir() else { return };
+    let Ok(dir) = std::fs::read_dir(path) else { return };
     let now = SystemTime::now();
     for e in dir.flatten() {
         let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).unwrap_or_default() > KEPT_FOR);
@@ -649,7 +651,7 @@ fn handle(st: &St, conn: u64, f: Frame) {
             // in `termd`'s working directory (`$HOME`, set at startup).
             let cwd = spawn_cwd_for_child(spawn.cwd, home);
             // The shell it stands in for: its lines, then when they're from.
-            let before = spawn.restore.and_then(|id| take_kept(&kept_path(id)));
+            let before = spawn.restore.and_then(kept_path).and_then(|path| take_kept(&path));
             let env = shell_env(&s.env, f.id, spawn.restore);
             match pty::Pty::spawn(spawn.command.as_deref(), cwd.as_deref(), directory, window_size(spawn.grid), &env) {
                 Ok(p) => {
@@ -1387,7 +1389,7 @@ fn keep_changed(st: &St, busy: &Arc<AtomicBool>) {
                 keep(id, &term, &shared);
                 // It ended meanwhile.
                 if !st.lock().unwrap().shells.contains_key(&id) {
-                    let _ = std::fs::remove_file(kept_path(id));
+                    forget_shell(id);
                 }
             }
             busy.store(false, Ordering::Release);
@@ -1450,7 +1452,7 @@ fn run(st: St, events: mpsc::Receiver<Ev>, mut listener: UnixListener, lock: Fil
             Ok(Ev::Exited(id)) => {
                 st.lock().unwrap().shells.remove(&id);
                 // It ended on its own: nothing to bring back.
-                let _ = std::fs::remove_file(kept_path(id));
+                forget_shell(id);
             }
             Ok(Ev::Gone { bye }) => {
                 if !bye {
@@ -1727,6 +1729,27 @@ mod tests {
         term::{Config, Term},
         vte::ansi::Processor,
     };
+
+    #[test]
+    fn an_agent_screen_cleans_only_its_own_unfinished_scrollback() {
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let home = folder.insert(super::test_dir::new("termd-")).path();
+            cmd.env_clear().env("HOME", home).env("TMPDIR", home).env("OLO_SCREEN", "study");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let personal = olo_xdg::state_dir().join("terminal/shell-000000000000000b.z.new");
+        let study = olo_xdg::state_dir().join("screens/study/terminal/shell-000000000000000b.z.new");
+        for path in [&personal, &study] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "lines").unwrap();
+        }
+        super::forget_old_kept();
+        assert!(personal.exists() && !study.exists());
+    }
 
     #[test]
     fn local_files_restore_uses_saved_settings_and_survives_a_broken_file() {

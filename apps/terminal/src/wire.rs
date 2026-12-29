@@ -64,15 +64,34 @@ pub const REPORT: u8 = 69;
 /// to be restored (`Spawn::restore`) next time.
 pub const ENDING: u8 = 70;
 
-/// Where olo-termd keeps shells between sessions (only for us:
-/// scrollback can hold anything).
-pub fn kept_dir() -> PathBuf {
-    olo_xdg::state_dir().join("terminal")
+/// The windows and scrollback belong to the display with the shells.
+/// A Terminal sent to a screen keeps using the original olo-termd.
+pub fn kept_file(name: &str) -> Option<PathBuf> {
+    let relative = Path::new("terminal").join(name);
+    if home_display().is_none()
+        && let Some(path) = olo_xdg::screen_work_path(&relative).ok()?
+    {
+        return Some(path);
+    }
+    Some(olo_xdg::state_dir().join(relative))
+}
+
+pub fn kept_dir() -> Option<PathBuf> {
+    kept_file("")
+}
+
+/// Keep both the folder and its files private. A previous writer may
+/// still have its own temporary file beside this one.
+pub fn write_kept(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    olo_kit_base::store::write_private(path, bytes)
 }
 
 /// Shell `id`'s lines, kept (zlib).
-pub fn kept_path(id: u64) -> PathBuf {
-    kept_dir().join(format!("shell-{id:016x}.z"))
+pub fn kept_path(id: u64) -> Option<PathBuf> {
+    kept_file(&format!("shell-{id:016x}.z"))
 }
 
 /// Length (u32, of what follows it), kind (u8; bit 7 set when the frame
@@ -164,12 +183,15 @@ pub fn runtime_dir() -> PathBuf {
     olo_xdg::runtime_dir()
 }
 
+fn home_display() -> Option<String> {
+    olo_kit_base::moving::home().and_then(|h| h.set.into_iter().find(|(k, v)| k == "WAYLAND_DISPLAY" && !v.is_empty()).map(|(_, v)| v))
+}
+
 /// The display whose olo-termd has the shells: this one, or, for the
 /// person's Terminal moved to an agent screen (`olo_kit_base::moving`),
 /// theirs, where its shells stay.
 pub fn display() -> String {
-    let home = olo_kit_base::moving::home().and_then(|h| h.set.into_iter().find(|(k, _)| k == "WAYLAND_DISPLAY").map(|(_, v)| v));
-    home.or_else(|| std::env::var("WAYLAND_DISPLAY").ok()).filter(|d| !d.is_empty()).unwrap_or_else(|| "wayland-0".into())
+    home_display().or_else(|| std::env::var("WAYLAND_DISPLAY").ok()).filter(|d| !d.is_empty()).unwrap_or_else(|| "wayland-0".into())
 }
 
 /// Where olo-termd listens (one per display).

@@ -24711,7 +24711,11 @@ switches keypads, angle units and copies/pastes. `expr.rs` is the whole
 calculator (lexer, recursive descent, `format` for 15 significant digits)
 and is unit-tested; keep new functions in `FUNCTIONS` and on the keypad
 together. After =, a digit starts afresh and an operator carries on.
-Settings, the last expression and history are in `deskcalc.json`.
+On the desktop, `deskcalc.json` keeps the settings, last expression
+and history together. An Agent Screen starts with the desktop’s
+keypad and angle unit, then saves its own choices and calculations
+in `deskcalc.json` under that screen’s state folder. Moving a window
+carries the current calculation through Kit’s saved state.
 On olo-kit: each key of the keypad is an element of its own (said to
 agents as a `Button` named by its key), so the pointer coming over one
 draws that key again and nothing else; the display is a
@@ -32354,7 +32358,15 @@ retitled 400 ms after typing or output settles (`retitle_soon`), and
 the windows remembered 2 s after a change (`remember_soon`), not by
 polling.
 
-**Restoring.** Terminal keeps its windows on disk as they change
+**Saved work on Agent Screens.** A Terminal launched on a screen
+uses that screen’s `terminal/` folder for both `windows.json` and
+`shell-ID.z`. Start Over and cleanup use the same folder. A Terminal
+moved from the desktop keeps the daemon that owns its shells.
+`olo_xdg::screen_work_path` checks the screen name and the path under
+`screens_state_dir()`. If a screen can’t use its own folder, Terminal
+and DeskCalc keep working without reading or replacing desktop work.
+
+**Restoring.** On the desktop, Terminal keeps its windows on disk as they change
 (`remember_soon`: 2 s after a change drawn, if anything differs, and
 before it quits), in
 `$XDG_STATE_HOME/olo/terminal/windows.json`: each window's tabs in

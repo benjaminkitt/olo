@@ -15,3 +15,8 @@ olo-xdg.workspace = true
 olo-theme.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+libc = "0.2"
+olo-kit = { workspace = true, features = ["lint"] }
+tempfile = "3"

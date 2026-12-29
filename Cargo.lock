@@ -8632,12 +8632,14 @@ dependencies = [
 name = "olo-deskcalc"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-crash",
  "olo-kit",
  "olo-theme",
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
