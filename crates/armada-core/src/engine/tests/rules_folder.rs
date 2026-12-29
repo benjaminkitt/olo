@@ -665,6 +665,45 @@ fn an_agents_folders_are_given_by_whole_paths() {
     assert_eq!((run.exists(), root.join("owner").exists()), (false, true), "the run's folder, and the daemon's mark");
 }
 
+fn watched_run(eng: &Arc<ArmadaEngine>, handle: &str) -> Arc<crate::endpoints::Endpoint> {
+    let manifest = AgentManifest::minimal("t", handle, CliKind::Command, "/srv/t");
+    assert!(eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest, start_now: false } }).ok);
+    let id = eng.db.get_agent("t", handle).unwrap().agent_id;
+    open_watched(eng, "t", handle, &id)
+}
+
+#[test]
+fn a_second_removal_before_the_replacement_folder_is_watched_cannot_lose_a_socket() {
+    let (eng, dir) = test_engine();
+    let ep = watched_run(&eng, "a");
+    // Remove any socket the daemon has already published by the time
+    // it asks inotify for the new folder.
+    *eng.endpoints.before_socket_watch.lock().unwrap() = Some(Box::new(|dir| match fs::remove_file(dir.join("d.sock")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }));
+    fs::rename(&ep.dir, dir.join("gone")).unwrap();
+    until_watched(&eng, "replacement sockets", 10, &|| !eng.db.list_events_since("t", 0, &[EventKind::SocketsRemade], 1).unwrap().is_empty());
+    std::os::unix::net::UnixStream::connect(ep.daemon_socket()).expect("the replacement daemon socket is gone");
+    fs::remove_file(ep.keys_socket()).unwrap();
+    until_watched(&eng, "the next replacement", 10, &|| std::os::unix::net::UnixStream::connect(ep.keys_socket()).is_ok());
+}
+
+#[test]
+fn the_next_run_retries_a_refused_folder_watch_and_recovers_a_missed_removal() {
+    let (eng, _dir) = test_engine();
+    let _first = watched_run(&eng, "first");
+    *eng.endpoints.before_socket_watch.lock().unwrap() = Some(Box::new(|_| Err(std::io::Error::from_raw_os_error(libc::ENOSPC))));
+    let ep = watched_run(&eng, "second");
+    std::os::unix::net::UnixStream::connect(ep.keys_socket()).unwrap();
+    fs::remove_file(ep.daemon_socket()).unwrap();
+    let _next = watched_run(&eng, "third");
+    until_watched(&eng, "the removal missed while inotify had no watches", 10, &|| std::os::unix::net::UnixStream::connect(ep.daemon_socket()).is_ok());
+    fs::remove_file(ep.keys_socket()).unwrap();
+    until_watched(&eng, "a removal after the watch returned", 10, &|| std::os::unix::net::UnixStream::connect(ep.keys_socket()).is_ok());
+    assert!(ep.cut_off().is_none());
+}
+
 /// A run that a daemon before made by a path from where it runs keeps its
 /// sockets where the whole path is too long for one: a socket that is gone
 /// is made again, and answers where the run looks for it.
