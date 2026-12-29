@@ -2730,8 +2730,12 @@ struct SyncOutcome {
 /// the host's name (this computer's to say, never the host's).
 pub fn host_here(label: &str) -> Option<std::path::PathBuf> {
     let name: String = label.chars().map(|c| if c == '/' || c == '\0' { '-' } else { c }).collect();
-    let downloads = olo_xdg::user_dir("DOWNLOAD").or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Downloads")))?;
-    Some(downloads.join("Rex").join(if name.is_empty() { "host".into() } else { name }))
+    let downloads = olo_xdg::user_dir("DOWNLOAD").filter(|path| path.is_absolute()).or_else(|| olo_xdg::home_dir().map(|home| home.join("Downloads")))?;
+    let folder = match name.as_str() {
+        "" | "." | ".." => "host",
+        other => other,
+    };
+    Some(downloads.join("Rex").join(folder))
 }
 
 /// Where a host's folder is kept here: [`host_here`] ▸ the folder's own
@@ -15228,8 +15232,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 if !policy.allow_open_url {
                     return None;
                 }
-                crate::bridge::open_uri_in_tracker(target);
-                return Some(json!({ "ok": true, "stdout": format!("Opening {target} in Tracker\n") }));
+                return Some(self.bridge_calls.answer(bridge::reveal_bridge_uri(target.to_owned())).await);
             }
             // A `file:` URI from a remote host (`olo open file:///PATH` or `file:/PATH`):
             // validate authority against that host and reveal in Tracker using its
@@ -15250,10 +15253,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 };
                 let name_refs: Vec<&str> = known_names.iter().map(String::as_str).collect();
                 match classify_remote_bridge_file_uri(host_key, reachable, &name_refs, target) {
-                    Ok(uri) => {
-                        crate::bridge::open_uri_in_tracker(&uri);
-                        return Some(json!({ "ok": true, "stdout": format!("Opening {uri} in Tracker\n") }));
-                    }
+                    Ok(uri) => return Some(self.bridge_calls.answer(bridge::reveal_bridge_uri(uri)).await),
                     Err(stderr) => {
                         return Some(json!({ "ok": false, "stderr": format!("{stderr}\n") }));
                     }
@@ -15269,6 +15269,9 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             {
                 if !policy.allow_open_url {
                     return None;
+                }
+                if target.contains('\0') {
+                    return Some(json!({ "ok": false, "stderr": "olo: invalid file path\n" }));
                 }
                 let path = target.to_owned();
                 let (Some(session_id), Some(block_id)) = (session_id.clone(), block_id.clone()) else {

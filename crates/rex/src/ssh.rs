@@ -4530,6 +4530,55 @@ pub fn screen_command(helper: Option<&str>, args: &[String]) -> String {
 mod dial_tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn ssh_key_files_follow_regular_links_and_refuse_pipes() {
+        use russh::keys::{
+            self, PrivateKey,
+            ssh_key::{self, LineEnding, certificate, private::Ed25519Keypair},
+        };
+        use std::io::ErrorKind;
+        use std::os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _};
+
+        let dir = crate::test_dir::new("rex-key-files-");
+        let path = dir.path().join("fixture");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("fixture", &link).unwrap();
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let mut builder = certificate::Builder::new(vec![3; 32], key.public_key(), 0, u64::MAX).unwrap();
+        builder.valid_principal("fixture").unwrap();
+        let certificate = builder.sign(&signer).unwrap();
+        std::fs::write(&path, key.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
+        assert_eq!(keys::load_secret_key(&link, None).unwrap().public_key(), key.public_key());
+        std::fs::write(&path, key.public_key().to_openssh().unwrap()).unwrap();
+        assert_eq!(&keys::load_public_key(&link).unwrap(), key.public_key());
+        std::fs::write(&path, certificate.to_openssh().unwrap()).unwrap();
+        assert_eq!(keys::load_openssh_certificate(&link).unwrap(), certificate);
+
+        // Replace the linked file with a FIFO. Keep a writer open so a
+        // blocking reader would wait for input even after opening it.
+        std::fs::remove_file(&path).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: name is a terminated path inside this test's private folder.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let writer = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(&path).unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let refused = [
+                matches!(keys::load_secret_key(&link, None), Err(keys::Error::IO(e)) if e.kind() == ErrorKind::InvalidInput),
+                matches!(keys::load_public_key(&link), Err(keys::Error::IO(e)) if e.kind() == ErrorKind::InvalidInput),
+                matches!(keys::load_openssh_certificate(&link), Err(ssh_key::Error::Io(ErrorKind::InvalidInput))),
+            ];
+            let _ = send.send(refused);
+        });
+        let refused = recv.recv_timeout(Duration::from_secs(3));
+        std::fs::remove_file(path).unwrap();
+        drop(writer);
+        reader.join().unwrap();
+        assert_eq!(refused, Ok([true; 3]), "an SSH file loader waited for data or parsed the pipe");
+    }
+
     #[tokio::test]
     async fn known_hosts_policy_applies_before_the_primary_key_pin() {
         use russh::keys::{

@@ -36,6 +36,23 @@ fi
 here=$(dirname "$self")
 OLO_BRIDGE_CMD=${1:-}
 [ $# -gt 0 ] && shift
+# Resolve files where the command ran. The desktop has a different
+# working directory. Keep URLs and absolute paths exactly as given.
+if [ "$OLO_BRIDGE_CMD" = open ]; then
+	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+		echo 'usage: olo open URL | PATH' >&2
+		exit 2
+	fi
+	case "$1" in
+	/*) ;;
+	*:*)
+		case "${1%%:*}" in
+		"" | [!a-zA-Z]* | *[!a-zA-Z0-9+.-]*) set -- "$PWD/$1" ;;
+		esac
+		;;
+	*) set -- "$PWD/$1" ;;
+	esac
+fi
 # `olo agent`: the helper beside this file (the desktop's own computer),
 # else the newest build of it the app has put in this account for this
 # machine. (OLO_REX_LINK: another, for Olo's own tests.) Only one that

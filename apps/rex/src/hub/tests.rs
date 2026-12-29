@@ -5113,6 +5113,43 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
         assert_eq!(answer["data"]["code"], bridge::REFUSED, "{id} {answer}");
     }
     assert_eq!(call("olo.open", json!({"target":"file:///fixture"})), None);
+    // Only this isolated child substitutes a desktop opener. No request
+    // in this test can start a desktop app or contact a running Tracker.
+    let (launched, opened) = std::sync::mpsc::channel();
+    assert!(
+        bridge::TEST_OPEN
+            .set(Box::new(move |target| {
+                let olo_xdg::open::Target::Url(target) = target else { panic!("a URL reached the desktop as a filename") };
+                launched.send(target.to_owned()).unwrap();
+                if target == "rex://Studio/unavailable" { Err(std::io::Error::from(std::io::ErrorKind::NotFound)) } else { Ok(()) }
+            }))
+            .is_ok()
+    );
+    hub.state.lock().unwrap().settings.host_policies.insert("Studio".into(), crate::settings::HostBridgePolicy { allow_open_url: true, ..Default::default() });
+    for args in [
+        json!({}),
+        json!({"target":1}),
+        json!({"target":""}),
+        json!({"target":"notes.txt"}),
+        json!({"target":"rex:///bad"}),
+        json!({"target":"rex://Studio/bad%00name"}),
+        json!({"target":"rex://Studio/%ff"}),
+        json!({"target":"https://"}),
+    ] {
+        let answer = call("olo.open", args.clone()).unwrap();
+        assert_eq!(answer["ok"], false, "{args} opened: {answer}");
+    }
+    assert!(opened.try_recv().is_err());
+    for target in ["rex://local/home/user/a%20b", "rex://Studio/notes", "https://example.org/path?q=a%20b#one", "MAILTO:me@example.org", "rex://Studio/unavailable"] {
+        let answer = call("olo.open", json!({"target":target})).unwrap();
+        assert_eq!(answer["ok"], target != "rex://Studio/unavailable", "{target}: {answer}");
+        assert_eq!(opened.recv_timeout(std::time::Duration::from_secs(2)).unwrap(), target);
+    }
+    hub.state.lock().unwrap().settings.host_policies.remove("Studio");
+    for label in [".", ".."] {
+        let folder = host_here(label).unwrap();
+        assert!(folder.file_name().is_some() && folder.parent().unwrap().ends_with("Downloads/Rex"), "{folder:?}");
+    }
     assert_eq!(call("olo.clipboard.get", json!({})), None);
     assert_eq!(call("olo.clipboard.set", json!({"text":"fixture"})), None);
     for entry in keymap::bridge_catalog().into_iter().filter(|e| e.id.starts_with("olo.agent.")) {

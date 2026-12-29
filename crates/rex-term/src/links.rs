@@ -655,7 +655,8 @@ pub fn pane_link_tip(is_local: bool, host_authority: Option<&str>, known_names: 
     url.to_owned()
 }
 
-fn percent_decode_bytes_strict(s: &str) -> Option<Vec<u8>> {
+/// Decode URI bytes, rejecting incomplete or non-hexadecimal escapes.
+pub fn percent_decode_bytes_strict(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
