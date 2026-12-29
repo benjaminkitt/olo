@@ -5771,19 +5771,18 @@ fn time_left(deadline: Instant) -> io::Result<Duration> {
     if left.is_zero() { Err(io::ErrorKind::TimedOut.into()) } else { Ok(left) }
 }
 
-fn open_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
+fn open_until(address: &rustix::net::SocketAddrUnix, deadline: Instant) -> io::Result<UnixStream> {
     use rustix::{
         io::Errno,
-        net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
+        net::{self, AddressFamily, SocketFlags, SocketType},
     };
 
-    let address = SocketAddrUnix::new(path)?;
     loop {
         let socket = UnixStream::from(net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC, None)?);
         // On Linux, the send timeout also limits connect's wait for
         // room in a Unix socket's accept queue.
         socket.set_write_timeout(Some(time_left(deadline)?))?;
-        match net::connect(&socket, &address) {
+        match net::connect(&socket, address) {
             Ok(()) => {
                 time_left(deadline)?;
                 return Ok(socket);
@@ -5797,7 +5796,15 @@ fn open_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
 
 impl UnixDeadlineStream {
     pub fn connect_until(path: &Path, deadline: Instant) -> io::Result<Self> {
-        Ok(Self::from_stream_until(open_until(path, deadline)?, deadline))
+        let address = rustix::net::SocketAddrUnix::new(path)?;
+        Ok(Self::from_stream_until(open_until(&address, deadline)?, deadline))
+    }
+
+    /// Connect to a Linux abstract socket. Pass the name without a leading NUL.
+    #[cfg(target_os = "linux")]
+    pub fn connect_abstract_until(name: &[u8], deadline: Instant) -> io::Result<Self> {
+        let address = rustix::net::SocketAddrUnix::new_abstract_name(name)?;
+        Ok(Self::from_stream_until(open_until(&address, deadline)?, deadline))
     }
 
     /// Read and write an already connected blocking socket within one deadline.

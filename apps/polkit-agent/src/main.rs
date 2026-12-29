@@ -427,9 +427,17 @@ impl Auth {
         self.field.update(cx, |f, cx| f.clear_secret(cx));
     }
 
-    /// Closes the window; an unanswered request is cancelled (dropped).
+    /// Cancel from the button, Escape or the window tab.
+    fn dismiss(&mut self, cx: &mut Cx<Self>) {
+        self.let_go(cx);
+        if let Some(request) = self.request.take() {
+            request.finish(false);
+        }
+    }
+
     fn close(&mut self, cx: &mut Cx<Self>) {
         self.let_go(cx);
+        self.request = None;
         cx.close_window();
     }
 }
@@ -464,7 +472,7 @@ impl View for Auth {
 
     /// Closed from its tab: as its Cancel.
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
-        self.let_go(cx);
+        self.dismiss(cx);
         true
     }
 
@@ -485,7 +493,8 @@ impl View for Auth {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|a: &mut Self, e: &KeyDownEvent, cx| {
                 if e.keystroke.key == "escape" && !e.keystroke.modifiers.modified() {
-                    a.close(cx);
+                    a.dismiss(cx);
+                    cx.close_window();
                     cx.stop_propagation();
                 }
             }))
@@ -499,7 +508,10 @@ impl View for Auth {
                     .child(div().h(px(m::SPACING)).flex_shrink_0())
                     .child(
                         button_row()
-                            .child(Button::new("Cancel").on_click(cx.listener(|a: &mut Self, _, cx| a.close(cx))))
+                            .child(Button::new("Cancel").on_click(cx.listener(|a: &mut Self, _, cx| {
+                                a.dismiss(cx);
+                                cx.close_window();
+                            })))
                             .child(Button::new("Authenticate").default(true).enabled(can).on_click(cx.listener(|a: &mut Self, _, cx| a.submit(cx)))),
                     ),
             )

@@ -253,6 +253,7 @@ impl Power {
             Power::ShutDown => Operation::ShutDown,
         };
         let error = match olo_system::power::request(operation, timeout).err()? {
+            Failure::Dismissed => return None,
             Failure::Timeout => return Some(olo_kit::tr!("the login service didn’t answer in time").to_owned()),
             Failure::Denied => return Some(olo_kit::tr!("you don’t have permission").to_owned()),
             Failure::Blocked(holder) => return Some(holder.and_then(Self::blocker).unwrap_or_else(|| olo_kit::tr!("another program is preventing it").to_owned())),
