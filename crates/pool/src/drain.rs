@@ -60,6 +60,9 @@ pub struct Drain {
 
 /// The copy a new one took over from.
 enum Predecessor {
+    /// Status can see the pipe close before a request or a save.
+    /// Keep the last vault read due until it succeeds under the file lock.
+    Finished,
     /// The pipe it holds the other end of until it has finished
     /// ([`Drain::finishing`]).
     Pipe(OwnedFd),
@@ -210,14 +213,26 @@ impl Drain {
         }
         let mut p = self.predecessor.lock().unwrap();
         let still = match &*p {
-            None => return false,
+            None | Some(Predecessor::Finished) => return false,
             Some(Predecessor::Pipe(fd)) => !hung_up(fd),
             Some(Predecessor::Pid(pid, start, since)) => since.elapsed() < MAX_RETIRED + Duration::from_secs(60) && started(*pid) == Some(*start),
         };
         if !still {
-            *p = None;
+            *p = Some(Predecessor::Finished);
         }
         still
+    }
+
+    /// The final renewal may be on disk even when no other copy is running.
+    pub(crate) fn shares_store(&self) -> bool {
+        self.retired() || self.predecessor.lock().unwrap().is_some()
+    }
+
+    pub(crate) fn last_renewals_merged(&self) {
+        let mut previous = self.predecessor.lock().unwrap();
+        if matches!(*previous, Some(Predecessor::Finished)) {
+            *previous = None;
+        }
     }
 
     /// Retiring: the descriptor to hand the copy started now (inherited by

@@ -166,6 +166,9 @@ pub struct Pool {
     /// wrote (Astra's second review, #2: a second taken in while the first
     /// was written was let out with the first).
     pub(crate) unsaved: HashMap<String, u64>,
+    /// A token rotated here while the store is shared wins over its
+    /// spent predecessor until this copy has saved the rotation.
+    renewed_here: std::collections::HashSet<String>,
     /// How many sign-ins have been taken in (`unsaved`'s numbers).
     sign_ins: u64,
     /// Of `unsaved`, those a renewal or a quota read waited for: read as
@@ -685,6 +688,7 @@ impl Shared {
                 p.error = None;
             }
             p.unsaved.clear();
+            p.renewed_here.clear();
             p.deferred.clear();
             p.sticky.clear();
             p.resets.clear();
@@ -1378,6 +1382,7 @@ impl Shared {
             last_reset: p.last_reset.clone(),
             keeper_reset_id: p.keeper_reset_id.clone(),
             unsaved: p.unsaved.clone(),
+            renewed_here: p.renewed_here.clone(),
             sign_ins: p.sign_ins,
             deferred: p.deferred.clone(),
             identities: p.identities.clone(),
@@ -1615,6 +1620,7 @@ impl Shared {
             p.last_reset.remove(id);
             p.keeper_reset_id.retain(|(_, aid), _| aid != id);
             p.unsaved.remove(id);
+            p.renewed_here.remove(id);
             p.deferred.remove(id);
             p.identity_at.remove(id);
             p.identities.remove(id);
@@ -1660,7 +1666,7 @@ impl Shared {
         // Another copy of the pool at work beside this one (an upgrade
         // handing over): renewed under the store's lock, after reading what
         // the other may have renewed already.
-        let shared_file = if self.drain.overlapping() { tokio::task::block_in_place(|| self.store_lock_and_adopt(id)).map_err(Failure::Other)? } else { None };
+        let shared_file = if self.drain.shares_store() { tokio::task::block_in_place(|| self.store_lock_and_adopt(id)).map_err(Failure::Other)? } else { None };
         let renewed_there = shared_file.as_ref().is_some_and(|(_, adopted)| *adopted);
         // Someone else may have refreshed it while we waited.
         let current = {
@@ -1704,6 +1710,9 @@ impl Shared {
                     }
                     let c = with_found(&p, id, c);
                     p.saved.credentials.insert(id.to_owned(), c.clone());
+                    if shared_file.is_some() && !self.drain.retired() {
+                        p.renewed_here.insert(id.to_owned());
+                    }
                     c
                 };
                 if self.drain.retired() {
@@ -1837,8 +1846,21 @@ impl Shared {
     /// than this copy's, taken in (the other copy renewed it). Blocks.
     fn store_lock_and_adopt(&self, id: &str) -> Result<Option<(std::fs::File, bool)>, String> {
         let Some(held) = self.store_lock()? else { return Ok(None) };
+        if !self.drain.shares_store() {
+            return Ok(None);
+        }
+        let last = !self.drain.overlapping();
         let disk = self.store.lock().unwrap().as_ref().map(Store::read);
         let adopted = match disk {
+            Some(Ok(disk)) if last => {
+                // The next request may use a different account. Read
+                // everyone's last rotation while we have the lock.
+                let mut snapshot = self.pool.lock().unwrap().saved.clone();
+                let before = snapshot.credentials.get(id).cloned();
+                self.adopt_newer(&disk, &mut snapshot);
+                self.drain.last_renewals_merged();
+                snapshot.credentials.get(id) != before.as_ref()
+            }
             Some(Ok(disk)) => {
                 let mut p = self.pool.lock().unwrap();
                 // (Of a sign-in made before this copy's: never taken over
@@ -1846,7 +1868,7 @@ impl Shared {
                 let theirs_login = disk.accounts.iter().find(|a| a.id == id).map_or(0, |a| a.login);
                 let ours_login = p.account(id).map_or(0, |a| a.login);
                 match (disk.credentials.get(id), p.saved.credentials.get(id)) {
-                    (Some(theirs), Some(ours)) if adopts(theirs_login, theirs, ours_login, ours) => {
+                    (Some(theirs), Some(ours)) if adopts(theirs_login, theirs, ours_login, ours, p.renewed_here.contains(id)) => {
                         let theirs = theirs.clone();
                         adopt_login(&mut p, id, disk.accounts.iter().find(|a| a.id == id));
                         p.saved.credentials.insert(id.to_owned(), theirs);
@@ -1871,7 +1893,7 @@ impl Shared {
             let theirs_login = row.map_or(0, |a| a.login);
             let Some(ours) = snapshot.credentials.get(id).cloned() else { continue };
             let ours_login = snapshot.accounts.iter().find(|a| &a.id == id).map_or(0, |a| a.login);
-            if !adopts(theirs_login, theirs, ours_login, &ours) {
+            if !adopts(theirs_login, theirs, ours_login, &ours, p.renewed_here.contains(id)) {
                 continue;
             }
             // (Only while this copy's own is still what the snapshot has: one
@@ -1946,21 +1968,25 @@ impl Shared {
             self.reopen();
             return Err("Token Manager’s accounts were put back from a backup: they’re opened again.".into());
         }
-        let (mut snapshot, pending) = {
+        let (mut snapshot, pending, renewed) = {
             let p = self.pool.lock().unwrap();
             if !p.loaded {
                 return Err("Token Manager’s accounts aren’t open.".into());
             }
-            (p.saved.clone(), p.unsaved.iter().map(|(id, n)| (id.clone(), *n)).collect::<Vec<_>>())
+            (p.saved.clone(), p.unsaved.iter().map(|(id, n)| (id.clone(), *n)).collect::<Vec<_>>(), !p.renewed_here.is_empty())
         };
         // (Whenever another copy works beside this one: a save from a
         // renewal, which holds the store's lock already, as much as the
         // saver's; Neon's third review, 2026-11-29, #4: the renewal's own
         // save wrote back another account's spent token.)
-        if self.drain.overlapping()
+        if self.drain.shares_store()
             && let Some(st) = store.as_ref()
         {
+            let last = !self.drain.overlapping();
             self.adopt_newer(&st.read()?, &mut snapshot);
+            if last {
+                self.drain.last_renewals_merged();
+            }
         }
         if store.is_none() && self.lazy {
             // (Found kept after all, where nothing was as the pool opened (a
@@ -1980,6 +2006,10 @@ impl Shared {
             // (None to keep it in: a test's.)
             None => Ok(()),
         };
+        if saved.is_ok() && renewed {
+            // Only a renewal holding this same file lock can add an ID.
+            self.pool.lock().unwrap().renewed_here.clear();
+        }
         // (Those taken in that this save held: in the vault now, unless
         // another was taken in for it meanwhile, which this save didn't
         // hold.)
@@ -5865,10 +5895,12 @@ impl Scan {
     }
 }
 
-/// Whether sign-in `theirs` is a renewal of `ours`: a different one that
-/// lasts longer (a renewal's always does).
+/// Refresh tokens can rotate twice within the same expiry second.
+/// Under the file lock the saved rotation is newer unless this copy
+/// has a rotation of its own still to save.
 fn newer(theirs: &Credential, ours: &Credential) -> bool {
-    theirs.access != ours.access && theirs.expires_at.unwrap_or(0) > ours.expires_at.unwrap_or(0)
+    (theirs.refresh.is_some() && theirs.refresh != ours.refresh)
+        || (theirs.access != ours.access && theirs.expires_at.unwrap_or(0) > ours.expires_at.unwrap_or(0))
 }
 
 /// What a store found kept at its first save (`found`) taken into `saved`,
@@ -5912,10 +5944,10 @@ fn same_sign_in(a: &Credential, b: &Credential) -> bool {
 /// this copy's, however long it lasts (Astra's second review, 2026-11-28,
 /// #11: a flag held for the copy's life kept the successor's renewal out
 /// as well, and the spent refresh token was used again).
-fn adopts(theirs_login: i64, theirs: &Credential, ours_login: i64, ours: &Credential) -> bool {
+fn adopts(theirs_login: i64, theirs: &Credential, ours_login: i64, ours: &Credential, renewed_here: bool) -> bool {
     match theirs_login.cmp(&ours_login) {
         std::cmp::Ordering::Greater => theirs.access != ours.access,
-        std::cmp::Ordering::Equal => newer(theirs, ours),
+        std::cmp::Ordering::Equal => !renewed_here && newer(theirs, ours),
         std::cmp::Ordering::Less => false,
     }
 }
@@ -6031,6 +6063,7 @@ fn taken_in(p: &mut Pool, id: &str) {
 /// it: checked under this lock against its identity's generation as it's
 /// written, and what the copy handed over from saw of it before, by when.
 fn new_identity(p: &mut Pool, id: &str) {
+    p.renewed_here.remove(id);
     if let Some(a) = p.account_mut(id) {
         a.windows.clear();
         a.cooldown_until = None;
@@ -6982,6 +7015,61 @@ mod tests {
         assert!(!s.pool.lock().unwrap().usable(&Account::new("a".into(), "Work".into(), Provider::Claude)), "chosen with the vault shut");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         assert!(rt.block_on(s.renewed("a", Provider::Claude)).is_err(), "lent with the vault shut");
+    }
+
+    async fn last_renewal(read_first: bool) {
+        let dir = crate::test_dir::new("pool-");
+        let path = dir.path().join("pool.vault");
+        let disk = Store::with_key(path.clone(), [7; 32]);
+        let expires = now() + 3600;
+        let credential = |name: &str, seconds: i64| Credential {
+            access: name.into(), refresh: Some(format!("r-{name}")), expires_at: Some(expires + seconds), account_id: None,
+        };
+        let mut saved = Saved::default();
+        for id in ["a", "b", "c"] {
+            let mut row = Account::new(id.into(), id.into(), Provider::Claude);
+            row.login = 1;
+            saved.accounts.push(row);
+            saved.credentials.insert(id.into(), credential(id, 0));
+        }
+        disk.save(&saved).unwrap();
+        let old = crate::drain::Drain::default();
+        let next = Shared::new(saved.clone(), Some(Store::with_key(path, [7; 32])), Upstreams::fake("http://127.0.0.1:0"), || {});
+        next.drain.took_over_from(old.finishing().unwrap());
+        old.retire();
+        // The successor has a new sign-in for C. The predecessor
+        // rotates A and B, with the same expiry on B, then exits.
+        {
+            let mut p = next.pool.lock().unwrap();
+            p.account_mut("c").unwrap().login = 2;
+            p.saved.credentials.insert("c".into(), credential("c-new", 0));
+        }
+        for (id, extra) in [("a", 3600), ("b", 0), ("c", 7200)] {
+            assert!(disk.put_credential(id, &saved.credentials[id], &credential(&format!("{id}-renewed"), extra), 1).unwrap());
+        }
+        old.finished();
+        // A status request can notice the end before the next save.
+        assert!(!next.drain.overlapping());
+        if read_first {
+            let first = next.renewed("a", Provider::Claude).await.unwrap();
+            assert_eq!(first.access, "a-renewed");
+        }
+        next.keep(HANG_GUARD).unwrap();
+        for snapshot in [disk.read().unwrap(), next.snapshot().saved] {
+            assert_eq!(snapshot.credentials["a"].access, "a-renewed");
+            assert_eq!(snapshot.credentials["b"].refresh.as_deref(), Some("r-b-renewed"));
+            assert_eq!(snapshot.credentials["c"].access, "c-new");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_first_save_after_handoff_keeps_the_predecessors_last_renewal() {
+        last_renewal(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_first_request_after_handoff_uses_the_predecessors_last_renewal() {
+        last_renewal(true).await;
     }
 
     /// A save while another copy works beside this one takes the file's
