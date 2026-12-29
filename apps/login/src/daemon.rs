@@ -101,7 +101,6 @@ enum Role {
 struct Worker {
     role: Role,
     child: Child,
-    input: std::process::ChildStdin,
     /// It has asked something.
     asked: bool,
     /// It began while the account was locked and refuses any password. The
@@ -438,6 +437,11 @@ impl Daemon {
     /// Login numbers belong to one connection. A replacement greeter
     /// can reuse the numbers, but cannot take over a pending login.
     fn set_greeter(&mut self, greeter: Option<(u64, UnixStream)>) {
+        // The reader holds a second descriptor. Stop it too, so both
+        // the reader and the old greeter see EOF.
+        if let Some((_, old)) = self.greeter.take() {
+            let _ = old.shutdown(std::net::Shutdown::Both);
+        }
         self.stop_logins(None);
         self.greeter = greeter;
     }
@@ -485,7 +489,7 @@ impl Daemon {
         }
         let mut child = cmd.spawn().inspect_err(|e| eprintln!("olo-login: a worker couldn't start: {e}"))?;
         let id = self.id();
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else { unreachable!("both are piped") };
+        let output = child.stdout.take().expect("stdout is piped");
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
@@ -497,13 +501,18 @@ impl Daemon {
             }
             let _ = tx.send(Msg::WorkerGone(id));
         });
-        self.workers.insert(id, Worker { role, child, input, asked: false, outdated: None, held: None, authenticated: false, launching: false, started: false });
+        self.workers.insert(id, Worker { role, child, asked: false, outdated: None, held: None, authenticated: false, launching: false, started: false });
         Ok(id)
     }
 
     fn send(&mut self, id: u64, m: &ToWorker) {
-        if let Some(w) = self.workers.get_mut(&id) {
-            let _ = olo_greet::write_line(&mut w.input, m);
+        if let Some(w) = self.workers.get_mut(&id)
+            && let Some(input) = &mut w.child.stdin
+            && let Err(e) = olo_greet::write_line(input, m)
+        {
+            // A worker waiting for an answer or a session command stops at EOF.
+            w.child.stdin = None;
+            eprintln!("olo-login: couldn't send a message to a worker: {e}");
         }
     }
 
@@ -1098,6 +1107,27 @@ fn an_accept_that_keeps_failing_waits_longer_each_time() {
         },
     );
     assert_eq!(waits, [10, 20, 40, 80, 160, 320, 640, 1000, 1000, 10]);
+}
+
+#[test]
+fn replacing_a_greeter_ends_its_connection_and_leaves_the_new_one_open() {
+    let config = Config { test: Some("/nonexistent".into()), programs: "/nonexistent".into(), vt: 1 };
+    let (tx, rx) = mpsc::channel();
+    let mut daemon = Daemon::new(config, tx, Splash::Gone);
+    let (first, mut old) = UnixStream::pair().unwrap();
+    let (second, mut current) = UnixStream::pair().unwrap();
+    let guard = Duration::from_secs(3);
+    old.set_read_timeout(Some(guard)).unwrap();
+    current.set_read_timeout(Some(guard)).unwrap();
+    daemon.handle(Msg::Greeter(first));
+    daemon.handle(Msg::Greeter(second));
+    assert_eq!(old.read(&mut [0]).unwrap(), 0, "the earlier greeter never got EOF");
+    daemon.handle(rx.recv_timeout(guard).expect("the reader of the old greeter stopped"));
+    writeln!(current, r#"{{"type":"users"}}"#).unwrap();
+    daemon.handle(rx.recv_timeout(guard).expect("the new greeter can still ask for users"));
+    let mut reply = String::new();
+    BufReader::new(current).read_line(&mut reply).unwrap();
+    assert!(matches!(serde_json::from_str::<Event>(&reply), Ok(Event::Users { .. })));
 }
 
 /// A greeter that has gone by the time it is told why the last session

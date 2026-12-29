@@ -654,7 +654,11 @@ impl Lock {
             Msg::Asks { login, .. } | Msg::Says { login, .. } | Msg::Password { login, .. } if login != self.login => {}
             Msg::Asks { question, .. } => {
                 self.status = Status::Asked;
-                self.question = (!question.text.is_empty()).then_some((question.text, question.shown));
+                self.question = match (question.text.is_empty(), question.shown) {
+                    (true, false) => None,
+                    (true, true) => Some((olo_kit::tr!("Your answer").to_owned(), true)),
+                    (false, shown) => Some((question.text, shown)),
+                };
                 self.turn += 1;
                 self.said = question.said;
                 self.finger_refused = None;
@@ -1826,6 +1830,26 @@ mod remote_tests {
 
         rig.with(|_| olo_kit::quit());
         rig.ended.recv_timeout(HANG_GUARD).expect("the lock didn't end");
+    }
+
+    #[test]
+    fn a_visible_prompt_with_no_label_can_take_an_empty_answer() {
+        let Some(rig) = in_own_program("remote_tests::a_visible_prompt_with_no_label_can_take_an_empty_answer", true, false) else { return };
+        pam("PASSWORD\nauth requisite ASKS asks= want=");
+        rig.reads();
+        rig.covers(&[PANEL], true);
+        rig.types(PANEL, RIGHT);
+        let window = rig.window(PANEL);
+        olo_kit::lint::until_drawn(&window, "the prompt after the password", |screen, _| !screen.checking());
+        rig.presses(PANEL, "x");
+        olo_kit::lint::drawn(&window, |_| ());
+        let nodes = olo_kit::lint::nodes(&window);
+        let field = nodes.iter().find(|n| n.role == "TextInput").unwrap();
+        assert_eq!(field.name.as_deref(), Some("Your answer"));
+        assert_eq!(field.value.as_deref(), Some("x"));
+        rig.presses(PANEL, "backspace");
+        rig.presses(PANEL, "enter");
+        rig.unlocked();
     }
 
     // PAM's question after the password was answered with the password, so

@@ -32,11 +32,11 @@ mod test_dir;
 
 use std::{
     cell::RefCell,
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader},
     os::unix::net::UnixStream,
     path::PathBuf,
     rc::Rc,
-    sync::mpsc,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -72,6 +72,7 @@ const ABOVE_POWER: f32 = 16.0;
 const AGAIN: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(30));
 
 enum Msg {
+    Connected(Arc<UnixStream>),
     Heard(Event),
     /// The daemon's connection ended (or never was).
     Gone(String),
@@ -171,7 +172,7 @@ struct Hold {
 
 /// The login, on the app's looper.
 struct Greeter {
-    to_daemon: Option<UnixStream>,
+    to_daemon: Option<Arc<UnixStream>>,
     users: Vec<User>,
     chosen: Option<usize>,
     sessions: Vec<Session>,
@@ -293,12 +294,23 @@ impl Greeter {
         }
     }
 
-    fn ask(&mut self, r: &Request) {
-        if let Some(s) = &mut self.to_daemon
-            && olo_greet::write_line(s, r).is_err()
-        {
-            self.to_daemon = None;
+    fn ask(&mut self, r: &Request) -> bool {
+        let Some(mut socket) = self.to_daemon.as_deref() else { return false };
+        let Err(e) = olo_greet::write_line(&mut socket, r) else { return true };
+        if e.kind() == io::ErrorKind::FileTooLarge {
+            self.failure = Some((olo_kit::tr!("The sign-in message was too long.").to_owned(), false));
+        } else {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+            self.disconnected(e.to_string());
         }
+        false
+    }
+
+    fn disconnected(&mut self, why: String) {
+        self.to_daemon = None;
+        self.forget();
+        self.leave();
+        self.failure = Some((olo_kit::tr!("The login service isn't answering ({})", why), false));
     }
 
     fn user(&self) -> Option<&User> {
@@ -474,6 +486,13 @@ impl Greeter {
         if !self.asking || self.checking || turn != self.turn {
             return;
         }
+        if !self.ask(&Request::Answer { login: Some(self.begun), text: Some(password) }) {
+            // The field has sent its text. Let it answer the same question
+            // again if the reply was too long to send.
+            self.turn += 1;
+            self.typed = false;
+            return;
+        }
         self.checking = true;
         self.asking = false;
         self.ahead = self.question.is_none();
@@ -488,12 +507,12 @@ impl Greeter {
         (self.said, self.lockout) = (None, None);
         // (Until it is refused.)
         self.keyboard.typing(true);
-        self.ask(&Request::Answer { login: Some(self.begun), text: Some(password) });
     }
 
     fn heard(&mut self, msg: Msg) {
         let panel = self.panel();
         match msg {
+            Msg::Connected(stream) => self.to_daemon = Some(stream),
             Msg::Heard(event) if event.login().is_some_and(|login| login != self.begun) => return,
             Msg::Heard(Event::Users { users }) => {
                 self.users = users;
@@ -603,7 +622,9 @@ impl Greeter {
                 self.last = Last { user: self.user().map(|u| u.name.clone()), session: remembered, keyboard };
                 olo_kit::store::save_private(self.last_path.clone(), &self.last);
                 match session {
-                    Some(id) => self.ask(&Request::Start { session: id, login: Some(self.begun) }),
+                    Some(id) => {
+                        self.ask(&Request::Start { session: id, login: Some(self.begun) });
+                    }
                     None => self.no_session(olo_kit::tr!("There's no session to start").to_owned()),
                 }
             }
@@ -627,12 +648,7 @@ impl Greeter {
                 }
                 self.remote = device;
             }
-            Msg::Gone(why) => {
-                self.forget();
-                self.to_daemon = None;
-                self.waiting = false;
-                self.failure = Some((olo_kit::tr!("The login service isn't answering ({})", why), false));
-            }
+            Msg::Gone(why) => self.disconnected(why),
             Msg::Choose(i) => {
                 self.refusals = 0;
                 self.choose(i);
@@ -705,7 +721,9 @@ impl Greeter {
                     self.type_with(change);
                 }
             }
-            Msg::Power(action) => self.ask(&Request::Power { action }),
+            Msg::Power(action) => {
+                self.ask(&Request::Power { action });
+            }
             Msg::Displays => self.sync_screens(),
             Msg::Order(order) => self.order = order,
         }
@@ -1297,21 +1315,33 @@ fn power_row(_: &mut Cx<Screen>) -> Element {
         .into_element()
 }
 
-/// The daemon's words, read on a thread and sent to the app.
-fn listen(stream: UnixStream, proxy: olo_kit::Proxy) {
-    std::thread::Builder::new()
-        .name("login daemon".into())
-        .spawn(move || {
-            for line in BufReader::new(stream).lines() {
-                let Ok(line) = line else { break };
-                match serde_json::from_str::<Event>(&line) {
-                    Ok(e) => proxy.send(Msg::Heard(e)),
-                    Err(e) => tracing::warn!("from the login daemon: {e}: {line}"),
-                }
+/// Share the connected socket with the app. A replacement greeter ends
+/// this reader's connection, and the old greeter must leave it that way.
+fn listen(mut connect: impl FnMut() -> io::Result<UnixStream>, mut send: impl FnMut(Msg)) -> io::Result<()> {
+    // The daemon may still be opening its socket. Allow a short startup
+    // delay, before any request or answer can have crossed the connection.
+    let mut waits = [10, 20, 40, 80, 160, 320, 640, 1000].into_iter();
+    let mut socket = loop {
+        match connect() {
+            Ok(socket) => break socket,
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::Interrupted) => {
+                let Some(ms) = waits.next() else { return Err(e) };
+                std::thread::sleep(Duration::from_millis(ms));
             }
-            proxy.send(Msg::Gone(olo_kit::tr!("its connection ended").into()));
-        })
-        .expect("thread");
+            Err(e) => return Err(e),
+        }
+    };
+    olo_greet::write_line(&mut socket, &Request::Sessions)?;
+    olo_greet::write_line(&mut socket, &Request::Users)?;
+    let socket = Arc::new(socket);
+    send(Msg::Connected(Arc::clone(&socket)));
+    for line in BufReader::new(socket.as_ref()).lines() {
+        match serde_json::from_str::<Event>(&line?) {
+            Ok(event) => send(Msg::Heard(event)),
+            Err(e) => tracing::warn!("from the login daemon: {e}"),
+        }
+    }
+    Ok(())
 }
 
 fn main() {
@@ -1338,18 +1368,15 @@ fn main() {
         })
         .detach();
         let proxy = olo_kit::proxy();
-        match UnixStream::connect(olo_greet::socket_path()) {
-            Ok(stream) => {
-                if let Ok(reader) = stream.try_clone() {
-                    listen(reader, proxy);
-                }
-                let mut g = greeter.borrow_mut();
-                g.to_daemon = Some(stream);
-                g.ask(&Request::Sessions);
-                g.ask(&Request::Users);
-                g.tell_screens();
-            }
-            Err(e) => proxy.send(Msg::Gone(e.to_string())),
+        if let Err(e) = std::thread::Builder::new().name("login daemon".into()).spawn(move || {
+            let socket = olo_greet::socket_path();
+            let why = match listen(|| UnixStream::connect(&socket), |msg| proxy.send(msg)) {
+                Ok(()) => olo_kit::tr!("its connection ended").to_owned(),
+                Err(e) => e.to_string(),
+            };
+            proxy.send(Msg::Gone(why));
+        }) {
+            greeter.borrow_mut().heard(Msg::Gone(e.to_string()));
         }
         olo_kit::message_handler(app, move |m, app| {
             if let Ok(m) = m.downcast::<Msg>() {
@@ -1378,7 +1405,7 @@ mod test_language;
 fn at_the_login_screen() -> (Greeter, UnixStream) {
     let (ours, daemon) = UnixStream::pair().unwrap();
     daemon.set_nonblocking(true).unwrap();
-    let mut greeter = Greeter { to_daemon: Some(ours), ..Greeter::new(Last::default(), PathBuf::from("/nonexistent/greeter.json"), [0; 3]) };
+    let mut greeter = Greeter { to_daemon: Some(Arc::new(ours)), ..Greeter::new(Last::default(), PathBuf::from("/nonexistent/greeter.json"), [0; 3]) };
     greeter.heard(Msg::Heard(Event::Users { users: vec![User { name: "sam".into(), full_name: "Sam".into(), picture: None }] }));
     assert_eq!(begun(&daemon), 1);
     (greeter, daemon)
@@ -1405,6 +1432,39 @@ fn prompt(kind: PromptKind, text: &str) -> Msg {
 #[cfg(test)]
 fn answer(greeter: &mut Greeter, text: &str) {
     greeter.heard(Msg::Submit(greeter.turn, text.into()));
+}
+
+#[test]
+fn a_late_daemon_is_contacted_again_only_until_the_first_connection() {
+    use std::io::Write as _;
+
+    let (stream, mut daemon) = UnixStream::pair().unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    daemon.set_nonblocking(true).unwrap();
+    writeln!(daemon, r#"{{"type":"users","users":[]}}"#).unwrap();
+    daemon.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut attempts = [Err(io::ErrorKind::NotFound.into()), Ok(stream)].into_iter();
+    let mut replies = Vec::new();
+    listen(|| attempts.next().expect("the greeter must not reconnect after EOF"), |reply| replies.push(reply)).unwrap();
+    assert!(matches!(replies.as_slice(), [Msg::Connected(_), Msg::Heard(Event::Users { .. })]));
+    assert_eq!(asked_of(&daemon), [Request::Sessions, Request::Users]);
+
+    let mut denied = Some(Err(io::ErrorKind::PermissionDenied.into()));
+    let result = listen(|| denied.take().expect("permission errors are final"), |_| panic!("sent a message on a refused connection"));
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn a_shorter_answer_can_be_sent_after_one_that_would_not_fit() {
+    let (mut greeter, daemon) = at_the_login_screen();
+    greeter.to_daemon.as_ref().unwrap().set_nonblocking(true).unwrap();
+    greeter.heard(prompt(PromptKind::Secret, "Password:"));
+    let turn = greeter.turn;
+    answer(&mut greeter, &"\n".repeat(512 * 1024));
+    assert!(greeter.shown().asking && greeter.shown().error);
+    assert_ne!(greeter.turn, turn, "the field must take another answer");
+    answer(&mut greeter, "small");
+    assert_eq!(asked_of(&daemon), [Request::Answer { text: Some("small".into()), login: Some(greeter.begun) }]);
 }
 
 #[test]
@@ -1933,7 +1993,7 @@ fn someone_let_in_with_no_session_to_start_is_let_in_ever_more_slowly() {
 #[test]
 fn a_refusal_and_a_disconnect_say_why_until_the_panel_is_typed_in() {
     olo_kit::words::set("de");
-    let mut greeter = Greeter { to_daemon: Some(UnixStream::pair().unwrap().0), checking: true, ..Greeter::new(Last::default(), PathBuf::from("/nonexistent/greeter.json"), [0; 3]) };
+    let mut greeter = Greeter { to_daemon: Some(Arc::new(UnixStream::pair().unwrap().0)), checking: true, ..Greeter::new(Last::default(), PathBuf::from("/nonexistent/greeter.json"), [0; 3]) };
     greeter.heard(Msg::Heard(Event::Failed { login: None, by: Way::Password, reason: "Authentication failure".into(), wrong: Some(true) }));
     assert_eq!(greeter.note(), ("Falsches Passwort".into(), true));
     greeter.heard(Msg::Typed { from: 0, any: true, read: true });
@@ -1960,7 +2020,7 @@ fn a_remote_sign_in_keeps_the_remembered_session() {
     daemon.set_read_timeout(Some(std::time::Duration::from_secs(15))).unwrap();
     let session = |id: &str| Session { id: id.into(), name: id.into(), command: vec![id.into()], desktop_names: vec![] };
     let users = vec![User { name: "sam".into(), full_name: "Sam".into(), picture: None }];
-    let mut greeter = Greeter { to_daemon: Some(ours), users, chosen: Some(0), checking: true, ..Greeter::new(last, last_path.clone(), [0; 3]) };
+    let mut greeter = Greeter { to_daemon: Some(Arc::new(ours)), users, chosen: Some(0), checking: true, ..Greeter::new(last, last_path.clone(), [0; 3]) };
     greeter.heard(Msg::Heard(Event::Remote { device: Some(RemoteDevice { name: "laptop".into(), network: "Tailscale".into() }) }));
     greeter.heard(Msg::Heard(Event::Sessions { sessions: vec![session("olo")] }));
     greeter.heard(Msg::Heard(Event::Authenticated { login: None, by: Way::Password }));
@@ -2059,6 +2119,8 @@ fn a_password_is_typed_on_one_layout() {
     // the field is to be held.)
     let (opened, opens) = mpsc::channel();
     let (holding, holds) = mpsc::channel();
+    let (login, daemon) = UnixStream::pair().unwrap();
+    daemon.set_read_timeout(Some(lint::HANG_GUARD)).unwrap();
     let _ended = lint::program_that_ends(move |app| {
         let screens = ["DP-1", "DP-2"].map(|name| (Some(name.to_owned()), 0, open_screen([0; 3], Some(name.into()), name == "DP-1")));
         for (.., window) in &screens {
@@ -2066,7 +2128,7 @@ fn a_password_is_typed_on_one_layout() {
         }
         let last = Last { keyboard: Some(("fr".to_owned(), String::new()).into()), ..Last::default() };
         let users = vec![User { name: "sam".into(), full_name: "Sam Example".into(), picture: None }];
-        let mut greeter = Greeter { users, chosen: Some(0), asking: true, screens: screens.into(), ..Greeter::new(last, home.path().join("greeter.json"), [0; 3]) };
+        let mut greeter = Greeter { to_daemon: Some(Arc::new(login)), users, chosen: Some(0), asking: true, screens: screens.into(), ..Greeter::new(last, home.path().join("greeter.json"), [0; 3]) };
         greeter.tell_screens();
         olo_kit::message_handler(app, move |m, _| {
             let m = *m.downcast::<Msg>().unwrap();
@@ -2138,6 +2200,7 @@ fn a_password_is_typed_on_one_layout() {
     let Some((Request::GetSettings, answer)) = asked() else { panic!("the settings first") };
     assert_eq!(press(&other, "b", Some("b")), ("b".into(), 0));
     assert_eq!(press(&other, "enter", None), ("".into(), 0));
+    assert!(matches!(olo_greet::messages(&daemon).next(), Some(olo_greet::Request::Answer { text: Some(_), .. })));
     answer.send(Reply::Settings { settings: Default::default() }).unwrap();
     assert!(asked().is_none(), "French under a password that is being checked");
     // The panel goes back, and that field is empty too.
