@@ -336,9 +336,19 @@ impl Recolour {
         out.push_str(rest);
         if self.no_shadow {
             const SHADOW: &str = "fill=\"url(#shadow)\"";
-            while let Some(at) = out.find(SHADOW) {
-                let (Some(open), Some(close)) = (out[..at].rfind('<'), out[at..].find("/>").map(|k| at + k + 2)) else { break };
-                out.replace_range(open..close, "");
+            let mut cursor = 0;
+            while let Some(at) = out[cursor..].find(SHADOW).map(|i| cursor + i) {
+                let (Some(open), Some(close)) = (out[..at].rfind('<'), out[at..].find('>').map(|i| at + i)) else { break };
+                if out[at..close].ends_with('/') {
+                    out.replace_range(open..=close, "");
+                    cursor = open;
+                } else {
+                    // Rex draws several shadows in one group. Keep the group
+                    // balanced and turn off the fill its children inherit.
+                    const NONE: &str = "fill=\"none\"";
+                    out.replace_range(at..at + SHADOW.len(), NONE);
+                    cursor = at + NONE.len();
+                }
             }
         }
         out
@@ -432,6 +442,23 @@ mod tests {
         for (bad, line) in [("levels 0\n", 1), ("greys 0\n", 1), ("flat out\n", 1), ("levels 0 300\n", 1)] {
             assert!(Recolour::parse(bad).unwrap_err().starts_with(&format!("line {line}:")), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn removing_shadows_keeps_grouped_artwork_drawable() {
+        let art = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs><radialGradient id="shadow"><stop offset="0"/><stop offset="1"/></radialGradient></defs>
+<g fill="url(#shadow)"><circle cx="8" cy="32" r="5"/><circle cx="20" cy="32" r="5"/></g>
+<rect fill="url(#shadow)" x="26" y="26" width="12" height="12"/>
+<rect fill="#f8ca66" x="40" y="20" width="20" height="24"/>
+</svg>"##;
+        let alpha = |svg: &str| {
+            let image = crate::svg::render(svg.as_bytes(), 64, true).unwrap();
+            [8, 20, 32, 48].map(|x| image.rgba[(32 * 64 + x) * 4 + 3])
+        };
+        assert_eq!(alpha(art), [255; 4]);
+        let theme = Recolour::parse("no shadow\n").unwrap();
+        assert_eq!(alpha(&theme.apply("drawing", art)), [0, 0, 0, 255]);
     }
 
     #[test]
