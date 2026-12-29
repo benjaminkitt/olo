@@ -12918,6 +12918,9 @@ Qui non c’è nulla
 Nothing Is Pinned
 Niente è fissato
 
+Nothing typed: {}’s terminal was still connecting. Type it again.
+Nessun testo inserito. Il terminale di {} si stava ancora connettendo. Digita di nuovo il testo.
+
 Nothing Written
 Nessun output
 

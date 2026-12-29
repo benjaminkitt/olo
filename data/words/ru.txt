@@ -13072,6 +13072,9 @@ Nothing Here
 Nothing Is Pinned
 Ничего не закреплено
 
+Nothing typed: {}’s terminal was still connecting. Type it again.
+Текст не введён. Терминал {} ещё подключался. Введите текст ещё раз.
+
 Nothing Written
 Вывода нет
 

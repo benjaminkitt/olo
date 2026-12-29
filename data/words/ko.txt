@@ -12841,6 +12841,9 @@ Nothing Here
 Nothing Is Pinned
 고정된 항목 없음
 
+Nothing typed: {}’s terminal was still connecting. Type it again.
+{}의 터미널이 연결 중이라 입력되지 않았습니다. 다시 입력하세요.
+
 Nothing Written
 출력 없음
 

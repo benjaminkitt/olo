@@ -183,7 +183,7 @@ pub enum FilesMsg {
     /// What the clipboard held, pasted into `Dest`.
     Pasted(Box<Offer>, Clipboard),
     Progress(Progress),
-    Done(Target, Uploaded),
+    Done(Ticket, Target, Uploaded),
     Stop,
     /// The Agent menu's Remove Pasted Files…: what is there read, then asked about.
     RemovePasted,
@@ -1017,10 +1017,13 @@ impl ArmadaApp {
     }
 
     pub(crate) fn file_reply(&self, ticket: Ticket, cx: &mut Cx<Self>) -> Option<impl FnOnce(Clipboard) + Send + use<>> {
-        if !self.terminal.update(cx, |t, _| t.awaits_paste(ticket)) {
+        if !self.terminal.update(cx, |t, cx| t.awaits_paste(ticket, cx)) {
             return None;
         }
-        let agent = self.current_agent_ref()?;
+        let Some(agent) = self.current_agent_ref() else {
+            self.terminal.update(cx, |t, cx| t.interrupt_paste(cx));
+            return None;
+        };
         let target = Target {
             host: self.host_key(), tree_id: agent.tree_id.clone(), handle: agent.handle.clone(),
             agent_id: self.id_for_files(&agent.agent_id), pty_id: agent.pty_id.clone(), into: self.terminal_files(),
@@ -1045,7 +1048,7 @@ impl ArmadaApp {
             }
             FilesMsg::Pasted(offer, got) => {
                 let ticket = offer.ticket;
-                if !self.terminal.update(cx, |t, _| t.awaits_paste(ticket)) {
+                if !self.terminal.update(cx, |t, cx| t.awaits_paste(ticket, cx)) {
                     return;
                 }
                 let connected = match &offer.from {
@@ -1053,18 +1056,20 @@ impl ArmadaApp {
                     None => self.conn.is_none(),
                 };
                 if !connected || self.paste_agent(&offer.target).is_none_or(|a| a.pty_id != offer.target.pty_id) {
-                    self.terminal.update(cx, |t, _| t.end_visit());
+                    self.terminal.update(cx, |t, cx| t.interrupt_paste(cx));
                     return;
                 }
                 let sources = match got {
                     Clipboard::Text(text) => return self.terminal.update(cx, |t, cx| t.paste_answer(ticket, Some(text), cx)),
-                    Clipboard::TextTooLarge => return self.terminal.update(cx, |t, _| t.expire_paste()),
+                    Clipboard::TextTooLarge => return self.terminal.update(cx, |t, cx| t.expire_paste(cx)),
                     Clipboard::Nothing => vec![],
                     Clipboard::Files(paths) => paths.into_iter().map(Source::Path).collect(),
                     Clipboard::Picture { mime, bytes } => vec![Source::Bytes { name: picture_name(&mime), bytes: bytes.into() }],
                 };
-                self.terminal.update(cx, |t, cx| t.paste_answer(ticket, None, cx));
-                if !sources.is_empty() {
+                if sources.is_empty() {
+                    self.terminal.update(cx, |t, cx| t.paste_answer(ticket, None, cx));
+                } else {
+                    self.terminal.update(cx, |t, _| t.uploading(ticket));
                     self.start_upload(*offer, sources, cx);
                 }
             }
@@ -1082,9 +1087,9 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             }
-            FilesMsg::Done(target, uploaded) => {
+            FilesMsg::Done(ticket, target, uploaded) => {
                 self.upload = None;
-                self.uploaded(target, uploaded, cx);
+                self.uploaded(ticket, target, uploaded, cx);
                 cx.invalidate();
             }
             FilesMsg::RemovePasted => {
@@ -1175,11 +1180,12 @@ impl ArmadaApp {
     }
 
     fn start_upload(&mut self, offer: Offer, sources: Vec<Source>, cx: &mut Cx<Self>) {
+        let Offer { ticket, target, from, fork, running: was_running } = offer;
         let say = |this: &mut Self, said: &str, cx: &mut Cx<Self>| {
+            this.terminal.update(cx, |t, _| t.cancel_upload(ticket));
             this.toast = Some((said.to_owned(), true));
             cx.invalidate();
         };
-        let Offer { target, from, fork, running: was_running, .. } = offer;
         if fork {
             return say(self, &olo_kit::tr!("{} is a read-only fork: nothing is pasted into it.", target.handle), cx);
         }
@@ -1206,19 +1212,26 @@ impl ArmadaApp {
         self.upload = Some(Upload { target: target.clone(), stop: stop.clone(), progress: Progress { name: first, index: 1, count: sources.len(), done: 0, total: 0 } , stopping: false });
         self.toast = None;
         let to = cx.messenger();
-        let _ = std::thread::Builder::new().name("armada-upload".into()).spawn(move || {
+        if let Err(error) = std::thread::Builder::new().name("armada-upload".into()).spawn(move || {
             let told = to.clone();
             let uploaded = upload(&conn, &target, sources, &stop, &move |p| {
                 told.send(Msg::Files(FilesMsg::Progress(p)));
             });
-            to.send(Msg::Files(FilesMsg::Done(target, uploaded)));
-        });
+            to.send(Msg::Files(FilesMsg::Done(ticket, target, uploaded)));
+        }) {
+            self.upload = None;
+            return say(self, &olo_kit::tr!("Upload failed. {}", error), cx);
+        }
         cx.invalidate();
     }
 
     /// What arrived typed where it was pasted, if that is still there to type into; what
     /// didn't, said once.
-    fn uploaded(&mut self, target: Target, uploaded: Uploaded, cx: &mut Cx<Self>) {
+    fn uploaded(&mut self, ticket: Ticket, target: Target, uploaded: Uploaded, cx: &mut Cx<Self>) {
+        let paths = if uploaded.stopped || uploaded.paths.is_empty() { None } else { self.give_paths(ticket, &target, &uploaded.paths, uploaded.failed.is_none(), cx) };
+        if uploaded.stopped || uploaded.paths.is_empty() || paths.is_some() {
+            self.terminal.update(cx, |t, _| t.cancel_upload(ticket));
+        }
         if uploaded.stopped {
             let left = uploaded.left.len();
             let said = if left == 0 {
@@ -1231,10 +1244,9 @@ impl ArmadaApp {
                     target.handle
                 )
             };
-            self.toast = Some((said, false));
+            self.say(said, false, cx);
             return;
         }
-        let paths = if uploaded.paths.is_empty() { None } else { self.give_paths(&target, &uploaded.paths, cx) };
         if let Some(why) = uploaded.failed {
             // (The one(s) whose end the host never said, which couldn't be taken away either.)
             let left = uploaded.left.len();
@@ -1260,7 +1272,7 @@ impl ArmadaApp {
         }
     }
 
-    fn give_paths(&mut self, target: &Target, paths: &[String], cx: &mut Cx<Self>) -> Option<String> {
+    fn give_paths(&mut self, ticket: Ticket, target: &Target, paths: &[String], complete: bool, cx: &mut Cx<Self>) -> Option<String> {
         let quoted = typed(paths);
         let at = quoted.trim_end();
         let Some(agent) = self.paste_agent(target) else {
@@ -1270,11 +1282,12 @@ impl ArmadaApp {
             return Some(olo_kit::tr!("Uploaded, nothing typed: that terminal ended. In {}’s folder: {}", target.handle, at));
         }
         let attached = self.conn.is_some() && self.agent_terminal_target().is_some_and(|(_, _, pty)| Some(pty) == target.pty_id.as_deref());
-        if self.term_sync.denied() || !self.terminal.read(cx).takes_paths(attached) {
+        let typed = !self.term_sync.denied()
+            && match target.into {
+                Dest::Terminal => self.terminal.update(cx, |t, cx| t.paste_paths(ticket, attached, &quoted, complete, cx)),
+            };
+        if !typed {
             return Some(olo_kit::tr!("Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}", target.handle, at));
-        }
-        match target.into {
-            Dest::Terminal => self.terminal.update(cx, |t, cx| t.paste_text(quoted, cx)),
         }
         None
     }

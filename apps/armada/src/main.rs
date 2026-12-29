@@ -7975,8 +7975,16 @@ impl ArmadaApp {
                 self.apply_term(dos, cx);
                 self.flush_terminal_changes(cx);
                 self.mark_run(cx);
-                if let Some(mut keys) = held && self.terminal.update(cx, |t, _| keys.encode(t)) {
-                    self.write_terminal(keys.bytes, true, 0, keys.keys);
+                if let Some(held) = held {
+                    use terminal_view::picture::HeldInput;
+                    // Paste brackets and key sequences count against the limit too.
+                    let sent = match held {
+                        HeldInput::Ready(mut keys) => self.terminal.update(cx, |t, _| keys.encode(t)) && self.write_terminal(keys.bytes, true, 0, keys.keys),
+                        HeldInput::OverLimit => false,
+                    };
+                    if !sent && self.agent_terminal_target().is_some() {
+                        self.say(olo_kit::tr!("Nothing typed: {}’s terminal was still connecting. Type it again.", handle), true, cx);
+                    }
                 }
             }
             // (Set, the copy is made that size by the host's push, in its place among what was

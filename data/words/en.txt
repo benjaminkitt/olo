@@ -4278,6 +4278,7 @@ Nothing Archived
 Nothing Found
 Nothing Here
 Nothing Is Pinned
+Nothing typed: {}’s terminal was still connecting. Type it again.
 Nothing Written
 Nothing Yet
 Nothing backed up yet.

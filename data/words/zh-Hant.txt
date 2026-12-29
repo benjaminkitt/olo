@@ -12841,6 +12841,9 @@ Nothing Here
 Nothing Is Pinned
 沒有釘選內容
 
+Nothing typed: {}’s terminal was still connecting. Type it again.
+{} 的終端機仍在連線，未能輸入任何內容。請重新輸入。
+
 Nothing Written
 沒有輸出
 

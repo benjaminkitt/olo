@@ -1920,7 +1920,7 @@ mod clipboard {
         let _writer = start(&w);
         assert_eq!(first.attaches(1), 1);
         let reply = ask(&w, |app, cx| {
-            let ticket = app.terminal.update(cx, |t, _| t.reserve_paste());
+            let ticket = app.terminal.update(cx, |t, cx| t.reserve_paste(cx));
             app.file_reply(ticket, cx).unwrap()
         });
         let sock = dir.join("second.sock");
@@ -1939,7 +1939,7 @@ mod clipboard {
         assert!(!ask(&w, |app, _| app.upload.is_some()));
         assert!(second.uploads.try_recv().is_err() && first.uploads.try_recv().is_err());
         let current = ask(&w, |app, cx| {
-            let ticket = app.terminal.update(cx, |t, _| t.reserve_paste());
+            let ticket = app.terminal.update(cx, |t, cx| t.reserve_paste(cx));
             app.file_reply(ticket, cx).unwrap()
         });
         current(crate::transfers::Clipboard::Picture { mime: "image/png".into(), bytes: vec![4, 5] });
@@ -1979,6 +1979,53 @@ mod clipboard {
             assert!(writer.try_recv().is_err());
             empty(None);
             assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"next");
+            w.close();
+        }
+    }
+
+    #[test]
+    fn return_waits_for_the_uploaded_path_and_is_discarded_on_failure() {
+        use olo_armada_proto::files::FileAnswer;
+        use std::io::{Read as _, Write as _};
+        let _lint = olo_kit::lint::Lint::new();
+        for succeeds in [true, false] {
+            let (w, mut host, _dir) = window("upload-order", &["a"]);
+            let writer = start(&w);
+            assert_eq!(host.attaches(1), 1);
+            host.snapshot(0, "a", "ready", 1);
+            answered_all(&w);
+            let reply = ask(&w, |app, cx| {
+                let mut status = crate::projects::test_host::status(true);
+                status.files = true;
+                app.status = Some(status);
+                let ticket = app.terminal.update(cx, |t, cx| t.reserve_paste(cx));
+                app.file_reply(ticket, cx).unwrap()
+            });
+            text(&w, "tail");
+            reply(crate::transfers::Clipboard::Picture { mime: "image/png".into(), bytes: vec![4, 5] });
+            let (_, mut put) = host.uploads.recv_timeout(WAIT).unwrap();
+            put.set_read_timeout(Some(WAIT)).unwrap();
+            // A transfer can take longer than the clipboard read timeout.
+            ask(&w, |app, cx| app.terminal.update(cx, |t, _| *t.redraw_time.as_mut().unwrap() += Duration::from_secs(3)));
+            enter(&w);
+            assert!(writer.try_recv().is_err(), "input reached the shell before the file");
+            let answer = if succeeds {
+                writeln!(put, "{}", serde_json::to_string(&FileAnswer::go_on()).unwrap()).unwrap();
+                let mut bytes = [0; 2];
+                put.read_exact(&mut bytes).unwrap();
+                assert_eq!(bytes, [4, 5]);
+                FileAnswer { path: Some("/a/picture.png".into()), ..FileAnswer::go_on() }
+            } else {
+                FileAnswer::refused("full", "no space")
+            };
+            writeln!(put, "{}", serde_json::to_string(&answer).unwrap()).unwrap();
+            let until = Instant::now() + WAIT;
+            while ask(&w, |app, _| app.upload.is_some()) {
+                assert!(Instant::now() < until, "the host answered but the upload did not finish");
+            }
+            text(&w, "next");
+            let bytes: Vec<_> = writer.try_iter().flat_map(|w| w.bytes).collect();
+            assert_eq!(bytes, if succeeds { b"/a/picture.png tail\rnext".as_slice() } else { b"next" });
             w.close();
         }
     }
@@ -2026,7 +2073,7 @@ mod clipboard {
         assert!(writer.try_recv().is_err());
 
         let oversized_offer = ask(&w, |app, cx| {
-            let ticket = app.terminal.update(cx, |t, _| t.reserve_paste());
+            let ticket = app.terminal.update(cx, |t, cx| t.reserve_paste(cx));
             app.file_reply(ticket, cx).unwrap()
         });
         enter(&w);
@@ -2035,6 +2082,43 @@ mod clipboard {
         assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"j");
         assert!(writer.try_recv().is_err());
         w.close();
+    }
+
+    #[test]
+    fn only_a_live_run_reports_typing_lost_while_connecting() {
+        const HANDLE: &str = "building-the-terminal-input-check";
+        let _lint = olo_kit::lint::Lint::new();
+        for (millis, size, same) in [(1999, 2, true), (2000, 2, true), (0, 65537, true), (3000, 2, false)] {
+            let (w, mut host, _dir) = window("held-limit", &[HANDLE]);
+            hold_redraw(&w);
+            let (tx, writer) = mpsc::channel();
+            ask(&w, move |app, cx| {
+                app.pty_tx = tx;
+                app.agents[0].cli = CliKind::Command;
+                app.agents[0].has_pty = true;
+                app.agents[0].pty_id = Some("old".into());
+                cx.set_headless_scale(2.);
+                cx.resize_window(olo_kit::size(px(crate::MIN_WIDTH), px(600.)));
+            });
+            show(&w, HANDLE);
+            assert_eq!(host.attaches(1), 1);
+            ask(&w, move |app, cx| {
+                app.terminal.update(cx, |t, cx| {
+                    t.insert_text(&"x".repeat(size), cx);
+                    *t.redraw_time.as_mut().unwrap() += Duration::from_millis(millis);
+                })
+            });
+            host.snapshot(0, if same { "old" } else { "new" }, "ready", 1);
+            answered_all(&w);
+            let sent = same && millis < 2000 && size < 65537;
+            assert_eq!(writer.try_recv().ok().map(|w| w.bytes), sent.then(|| vec![b'x'; size]));
+            text(&w, "next");
+            assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"next");
+            let said = ask(&w, |app, _| app.toast.clone().zip(app.toast_timer.as_ref().map(|(_, stay)| *stay)));
+            let expected = (same && !sent).then(|| ((olo_kit::tr!("Nothing typed: {}’s terminal was still connecting. Type it again.", HANDLE), true), crate::FAILED_FOR));
+            assert_eq!(said, expected, "{size} bytes, {millis} ms, same run {same}");
+            w.close();
+        }
     }
 
     #[test]
@@ -2053,6 +2137,7 @@ mod clipboard {
         assert!(writer.try_recv().is_err());
         text(&w, "z");
         assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"z");
+        assert_eq!(ask(&w, |app, _| app.toast.clone()), Some((olo_kit::tr!("Nothing typed: {}’s terminal was still connecting. Type it again.", "a"), true)));
         w.close();
     }
 
@@ -2138,17 +2223,29 @@ mod clipboard {
         let _lint = olo_kit::lint::Lint::new();
         let (w, mut host, _dir) = window("paths", &["a", "b"]);
         let writer = start(&w);
-        let done = |partial| ask(&w, move |app, cx| {
-            let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), agent_id: None, pty_id: Some("a".into()), into: Dest::Terminal };
-            let mut result = Uploaded::default();
-            result.paths.push("/a/picture.png".into());
-            if partial { result.failed = Some("second.png.".into()); }
-            app.toast = None;
-            app.message(Msg::Files(FilesMsg::Done(target, result)), cx);
-            app.toast.clone()
-        });
+        let done = |partial, stopped| {
+            ask(&w, move |app, cx| {
+                let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), agent_id: None, pty_id: Some("a".into()), into: Dest::Terminal };
+                let mut result = Uploaded::default();
+                result.stopped = stopped;
+                if !stopped {
+                    result.paths.push("/a/picture.png".into());
+                }
+                if partial {
+                    result.failed = Some("second.png.".into());
+                }
+                app.toast = None;
+                let ticket = app.terminal.update(cx, |t, cx| {
+                    let ticket = t.reserve_paste(cx);
+                    t.uploading(ticket);
+                    ticket
+                });
+                app.message(Msg::Files(FilesMsg::Done(ticket, target, result)), cx);
+                app.toast.clone()
+            })
+        };
         assert_eq!(host.attaches(1), 1);
-        let (pending, error) = done(false).unwrap();
+        let (pending, error) = done(false, false).unwrap();
         assert!(!error && pending.contains("/a/picture.png"));
         let stay = || ask(&w, |app, _| app.toast_timer.as_ref().map(|(_, stay)| *stay));
         assert_eq!(stay(), Some(crate::FAILED_FOR));
@@ -2157,17 +2254,17 @@ mod clipboard {
         assert!(writer.try_recv().is_err());
 
         let reply = read(&w);
-        assert_eq!(done(false), Some((pending, false)));
+        assert_eq!(done(false, false), Some((pending, false)));
         ask(&w, |app, cx| app.terminal.update(cx, |t, _| *t.redraw_time.as_mut().unwrap() += Duration::from_secs(3)));
         reply(Some(olo_kit::ClipboardItem::new_string("late".into())));
         ask(&w, |_, _| ());
         assert!(writer.try_recv().is_err());
 
         show(&w, "b");
-        let (partial, error) = done(true).unwrap();
+        let (partial, error) = done(true, false).unwrap();
         assert!(error && partial.starts_with("second.png.") && partial.contains("/a/picture.png"));
         assert_eq!(stay(), Some(crate::FAILED_FOR));
-        ask(&w, |app, cx| app.say("Shared.".into(), false, cx));
+        assert!(matches!(done(false, true), Some((_, false))));
         assert_eq!(stay(), Some(crate::SAID_FOR));
         assert_eq!(host.attaches(2), 2);
         host.snapshot(1, "b", "other", 1);
@@ -2176,7 +2273,7 @@ mod clipboard {
         assert_eq!(host.attaches(3), 3);
         host.snapshot(2, "a", "back", 2);
         answered_all(&w);
-        assert!(done(false).is_none());
+        assert!(done(false, false).is_none());
         let path = writer.recv_timeout(WAIT).unwrap();
         assert_eq!(path.pty_id.as_deref(), Some("a"));
         assert_eq!(path.bytes, b"/a/picture.png ");
@@ -2201,7 +2298,7 @@ mod clipboard {
                 let mut status = crate::projects::test_host::status(true);
                 status.files = true;
                 app.status = Some(status);
-                let ticket = app.terminal.update(cx, |t, _| t.reserve_paste());
+                let ticket = app.terminal.update(cx, |t, cx| t.reserve_paste(cx));
                 app.file_reply(ticket, cx).unwrap()
             });
             let exit = || {
@@ -2254,14 +2351,21 @@ mod clipboard {
         assert_eq!(host.attaches(1), 1);
         host.snapshot(0, "a", "ready", 1);
         answered_all(&w);
-        let done = |pty: &'static str| ask(&w, move |app, cx| {
-            let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), agent_id: None, pty_id: Some(pty.into()), into: Dest::Terminal };
-            let mut result = Uploaded::default();
-            result.paths.push("/a/picture.png".into());
-            app.toast = None;
-            app.message(Msg::Files(FilesMsg::Done(target, result)), cx);
-            app.toast.clone()
-        });
+        let done = |pty: &'static str| {
+            ask(&w, move |app, cx| {
+                let target = Target { host: app.host_key(), tree_id: "t".into(), handle: "a".into(), agent_id: None, pty_id: Some(pty.into()), into: Dest::Terminal };
+                let mut result = Uploaded::default();
+                result.paths.push("/a/picture.png".into());
+                app.toast = None;
+                let ticket = app.terminal.update(cx, |t, cx| {
+                    let ticket = t.reserve_paste(cx);
+                    t.uploading(ticket);
+                    ticket
+                });
+                app.message(Msg::Files(FilesMsg::Done(ticket, target, result)), cx);
+                app.toast.clone()
+            })
+        };
         let ended = Some((olo_kit::tr!("Uploaded, nothing typed: that terminal ended. In {}’s folder: {}", "a", "/a/picture.png"), false));
         let before = ask(&w, |app, _| app.agents.clone());
         push(&w, ServerPush::PtyExited { tree_id: "t".into(), handle: "a".into(), code: 0, pty_id: Some("a".into()) });
@@ -2311,7 +2415,7 @@ mod clipboard {
                     status.helm_preview = olo_armada_proto::helm_preview::VERSION;
                 }
                 app.status = Some(status);
-                let ticket = app.terminal.update(cx, |t, _| t.reserve_paste());
+                let ticket = app.terminal.update(cx, |t, cx| t.reserve_paste(cx));
                 app.file_reply(ticket, cx).unwrap()
             });
             reply(crate::transfers::Clipboard::Picture { mime: "image/png".into(), bytes: vec![4, 5] });

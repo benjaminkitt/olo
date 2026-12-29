@@ -7,6 +7,17 @@ use olo_armada_proto::{
 };
 use olo_rex_vt::{CellStyle, CellWide, CursorInfo, CursorStyle, RenderCell, RenderColors, RenderRow, Rgb, RowId, UnderlineStyle};
 
+pub(crate) enum HeldInput {
+    Ready(Held),
+    OverLimit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Discard {
+    Cancelled,
+    OverLimit,
+}
+
 #[derive(Default)]
 pub(crate) struct Held {
     pub pty: String,
@@ -14,7 +25,7 @@ pub(crate) struct Held {
     pub bytes: Vec<u8>,
     pub keys: Vec<PtyKey>,
     pastes: Vec<std::ops::Range<usize>>,
-    discarded: bool,
+    discarded: Option<Discard>,
 }
 
 impl Held {
@@ -23,11 +34,14 @@ impl Held {
         self.keys.clear();
         self.pastes.clear();
         self.started = None;
+        if self.discarded.is_some() {
+            self.discarded = Some(Discard::Cancelled);
+        }
     }
 
     pub(super) fn discard(&mut self) {
         self.clear();
-        self.discarded = true;
+        self.discarded = Some(Discard::Cancelled);
     }
 
     pub(super) fn paste(&mut self, text: String, now: Instant) {
@@ -77,18 +91,19 @@ impl Held {
     }
 
     pub(super) fn include_time(&mut self, at: Instant) {
-        if !self.discarded {
+        if self.discarded.is_none() {
             self.started = Some(self.started.map_or(at, |start| start.min(at)));
         }
     }
 
     pub(super) fn push(&mut self, bytes: Vec<u8>, key: Option<PtyKey>, now: Instant) {
         // Never send the beginning of a command if the rest did not fit.
-        if self.discarded {
+        if self.discarded.is_some() {
             return;
         }
         if now.saturating_duration_since(*self.started.get_or_insert(now)) >= Duration::from_secs(2) || self.bytes.len() + bytes.len() > 64 * 1024 {
-            self.discard();
+            self.clear();
+            self.discarded = Some(Discard::OverLimit);
             return;
         }
         if let Some(mut key) = key {
@@ -104,6 +119,13 @@ impl TerminalView {
         self.pastes.leave();
     }
 
+    pub(crate) fn interrupt_paste(&mut self, cx: &mut Cx<Self>) {
+        if self.pastes.waiting() || self.held.as_ref().is_some_and(|h| !h.pastes.is_empty()) {
+            self.show_notice(olo_kit::tr!("Paste cancelled.").into(), cx);
+        }
+        self.end_visit();
+    }
+
     /// Whether nothing reads what is typed here now, as the app knows: the run attached has
     /// ended, or a job's terminal has no complete copy here. As that comes, the text asked of
     /// the clipboard for it and the keys queued behind that text are let go, a question about
@@ -111,7 +133,7 @@ impl TerminalView {
     /// shows only what its program wrote. True where that changed.
     pub(crate) fn set_nothing_reads(&mut self, nothing: bool, cx: &mut Cx<Self>) -> bool {
         if nothing && !self.nothing_reads {
-            self.end_visit();
+            self.interrupt_paste(cx);
             self.forget_predictions();
             cx.invalidate();
         }
@@ -119,7 +141,7 @@ impl TerminalView {
     }
 
     pub(crate) fn abandon_attach(&mut self, cx: &mut Cx<Self>) -> bool {
-        self.pastes.leave();
+        self.interrupt_paste(cx);
         if self.held.take().is_none() {
             return false;
         }
@@ -136,7 +158,7 @@ impl TerminalView {
             if !continuing {
                 self.end_visit();
             }
-            self.held = Some(Held { pty: pty.unwrap_or_default().to_owned(), discarded: pty.is_none(), ..Default::default() });
+            self.held = Some(Held { pty: pty.unwrap_or_default().to_owned(), discarded: pty.is_none().then_some(Discard::Cancelled), ..Default::default() });
             self.held_rev = self.held_rev.wrapping_add(1);
         }
     }
@@ -168,7 +190,7 @@ impl TerminalView {
     // asked again by itself is `waiting` (a change after the snapshot is
     // missing, so there is no `pty` yet to type into), what was typed
     // stays held for the same run, its deadline from its first key.
-    pub(crate) fn finish_picture(&mut self, dos: &[crate::term_sync::Do], pty: Option<&str>, waiting: bool, cx: &mut Cx<Self>) -> Option<Held> {
+    pub(crate) fn finish_picture(&mut self, dos: &[crate::term_sync::Do], pty: Option<&str>, waiting: bool, cx: &mut Cx<Self>) -> Option<HeldInput> {
         let loaded = matches!(dos.first(), Some(crate::term_sync::Do::Load { .. }));
         if waiting && (!loaded || pty.is_none()) {
             return None;
@@ -177,6 +199,9 @@ impl TerminalView {
         let held = self.held.take()?;
         self.held_rev = self.held_rev.wrapping_add(1);
         if !loaded {
+            if !held.pastes.is_empty() || self.pastes.waiting() {
+                self.show_notice(olo_kit::tr!("Paste cancelled.").into(), cx);
+            }
             if self.blank {
                 self.empty(cx);
             } else {
@@ -188,11 +213,12 @@ impl TerminalView {
             self.pastes.leave();
             return None;
         }
-        if held.discarded || held.started.is_some_and(|start| self.redraw_now().saturating_duration_since(start) >= Duration::from_secs(2)) {
+        let expired = held.started.is_some_and(|start| self.redraw_now().saturating_duration_since(start) >= Duration::from_secs(2));
+        if held.discarded.is_some() || expired {
             self.pastes.clear();
-            return None;
+            return (allowed && (expired || held.discarded == Some(Discard::OverLimit))).then_some(HeldInput::OverLimit);
         }
-        (allowed && !held.bytes.is_empty()).then_some(held)
+        (allowed && !held.bytes.is_empty()).then_some(HeldInput::Ready(held))
     }
 }
 

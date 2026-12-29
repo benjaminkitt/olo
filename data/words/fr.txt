@@ -12918,6 +12918,9 @@ Rien ici
 Nothing Is Pinned
 Rien n’est épinglé
 
+Nothing typed: {}’s terminal was still connecting. Type it again.
+Aucun texte saisi. Le terminal de {} était encore en cours de connexion. Saisissez à nouveau le texte.
+
 Nothing Written
 Rien d’écrit
 

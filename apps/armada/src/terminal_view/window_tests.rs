@@ -176,7 +176,7 @@ fn typing_during_attach_belongs_only_to_the_screen_seen() {
             t.key_down(&key("enter", true, false), cx);
             let keys = answer(t, snapshot(target), cx);
             if target == "original" {
-                let mut keys = keys.unwrap();
+                let Some(super::picture::HeldInput::Ready(mut keys)) = keys else { panic!("held typing was lost") };
                 t.load_content(b"\x1b[?2004h", cx);
                 assert!(keys.encode(t));
                 assert_eq!(keys.bytes, b"a\x1b[200~b\x1b[201~\r");
@@ -200,9 +200,38 @@ fn typing_during_attach_belongs_only_to_the_screen_seen() {
         t.begin_attach(Some("original"), Some(&frame), cx);
         t.insert_text(&"x".repeat(65537), cx);
         t.insert_text("2", cx);
-        assert!(answer(t, snapshot("original"), cx).is_none(), "sent part of an oversized command");
+        assert!(matches!(answer(t, snapshot("original"), cx), Some(super::picture::HeldInput::OverLimit)), "sent part of an oversized command");
     });
     window.close();
+}
+
+#[test]
+fn the_terminal_reports_a_paste_lost_to_a_disconnect_or_timeout() {
+    let _lint = olo_kit::lint::Lint::new();
+    for disconnect in [true, false] {
+        let (tx, rx) = mpsc::channel();
+        let window = olo_kit::open_window(WindowOptions::new("Paste", 640.0, 400.0), move |cx| {
+            let on_input: OnInput = Rc::new(move |bytes, _, _| tx.send(bytes).unwrap());
+            Place { term: cx.new_view(|_| TerminalView::new(Some(on_input), None)) }
+        });
+        let reply = ask(&window, move |t, cx| {
+            t.load_content(b"ready", cx);
+            t.redraw_time = Some(std::time::Instant::now());
+            let reply = t.text_reply(cx);
+            if disconnect {
+                t.key_down(&key("enter", false, false), cx);
+                t.abandon_attach(cx);
+            } else {
+                *t.redraw_time.as_mut().unwrap() += Duration::from_secs(3);
+                t.key_down(&key("enter", false, false), cx);
+            }
+            reply
+        });
+        reply(Some(olo_kit::ClipboardItem::new_string("echo hello".into())));
+        assert!(notice(&window).is_some(), "the paste disappeared without a notice, disconnect={disconnect}");
+        assert!(rx.try_recv().is_err(), "part of a discarded command was sent");
+        window.close();
+    }
 }
 
 /// A paste goes as libghostty puts one: between the program's marks where it asked for

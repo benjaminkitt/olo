@@ -1471,32 +1471,24 @@ impl TerminalView {
     pub fn paste(&mut self, cx: &mut Cx<Self>) {
         // (Files copied, or a picture: the window's, put on the host and their paths typed.)
         if let Some(files) = self.on_files.clone().filter(|_| crate::transfers::offers_files()) {
-            files(self.reserve_paste(), None, cx);
+            files(self.reserve_paste(cx), None, cx);
             return;
         }
         olo_kit::clipboard::paste_item(self.text_reply(cx));
     }
 
     pub(crate) fn text_reply(&mut self, cx: &mut Cx<Self>) -> impl FnOnce(Option<olo_kit::ClipboardItem>) + Send + use<> {
-        let ticket = self.reserve_paste();
+        let ticket = self.reserve_paste(cx);
         let to = cx.messenger();
         move |item| {
             to.send(TermMsg::Clipboard(ticket, item.and_then(|i| i.text())));
         }
     }
 
-    pub(crate) fn takes_paths(&self, attached: bool) -> bool {
-        if self.held.is_some() || self.pastes.waiting() {
-            return false;
-        }
-        let to_bar = matches!(&self.lock, Lock::Locked(say) if say.redirect == Redirect::Bar);
-        to_bar || (attached && self.may_send(Sent::Typed))
-    }
-
     /// Insert text at its place among pending clipboard reads.
     pub fn paste_text(&mut self, text: String, cx: &mut Cx<Self>) {
         if self.pastes.waiting() {
-            let ticket = self.reserve_paste();
+            let ticket = self.reserve_paste(cx);
             self.paste_answer(ticket, Some(text), cx);
         } else {
             self.message(TermMsg::Paste(text), cx);
@@ -2008,7 +2000,10 @@ impl View for TerminalView {
                 match olo_rex_vt::encode_paste(&text, bracketed) {
                     Ok(bytes) if !bytes.is_empty() => self.write_typed(bytes, None, cx),
                     Ok(_) => {}
-                    Err(_) => self.show_notice(olo_kit::tr!("Not pasted: it’s more than a terminal takes at once ({}).", olo_kit_base::files::format_size(text.len() as u64)), cx),
+                    Err(_) => {
+                        self.pastes.clear();
+                        self.show_notice(olo_kit::tr!("Not pasted: it’s more than a terminal takes at once ({}).", olo_kit_base::files::format_size(text.len() as u64)), cx);
+                    }
                 }
             }
             TermMsg::Command(command) => match command.as_str() {
@@ -2069,7 +2064,7 @@ impl View for TerminalView {
             .text_purpose(olo_kit::TextPurpose::Terminal)
             .on_drop(cx.listener(|this: &mut Self, paths: &olo_kit::ExternalPaths, cx| {
                 if let Some(files) = this.on_files.clone() {
-                    files(this.reserve_paste(), Some(paths.paths().to_vec()), cx);
+                    files(this.reserve_paste(cx), Some(paths.paths().to_vec()), cx);
                 }
             }))
             .child(

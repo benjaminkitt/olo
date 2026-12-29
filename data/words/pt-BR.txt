@@ -12918,6 +12918,9 @@ Nada aqui
 Nothing Is Pinned
 Nada fixado
 
+Nothing typed: {}’s terminal was still connecting. Type it again.
+Nada foi digitado. O terminal de {} ainda estava se conectando. Digite o texto novamente.
+
 Nothing Written
 Nada escrito
 

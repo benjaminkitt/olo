@@ -12841,6 +12841,9 @@ Nothing Here
 Nothing Is Pinned
 ピン留めはありません
 
+Nothing typed: {}’s terminal was still connecting. Type it again.
+{} のターミナルが接続中だったため、入力されませんでした。もう一度入力してください。
+
 Nothing Written
 出力なし
 
