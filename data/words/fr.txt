@@ -32755,6 +32755,9 @@ Browser n’a pas pu afficher l’image de la page.
 Browser could not open the page.
 Browser n’a pas pu ouvrir la page.
 
+“{}” could not be found
+Impossible de trouver « {} »
+
 Browser couldn’t clear all site data.
 Browser n’a pas pu effacer toutes les données du site.
 

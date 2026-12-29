@@ -32434,6 +32434,9 @@ Browser에서 페이지 비트맵을 표시할 수 없습니다.
 Browser could not open the page.
 Browser에서 페이지를 열 수 없습니다.
 
+“{}” could not be found
+‘{}’ 파일을 찾을 수 없습니다
+
 Browser couldn’t clear all site data.
 Browser가 일부 사이트 데이터를 지우지 못했습니다.
 

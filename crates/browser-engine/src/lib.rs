@@ -18,7 +18,7 @@ pub const MAX_SPELLING_GUESS: usize = 256;
 pub const MAX_MODIFIERS: usize = 256;
 pub const VERSION: &str = "2026.50.2";
 const REVISION: &str = "d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4";
-const HUB_PROTOCOL: &str = "8576571d9a8bdc8c7e1832c5a7d70a3382f6c1d39fe1ab6cc728cde12e8f0861";
+const HUB_PROTOCOL: &str = "62929acd172c36d2e2c9fbe342594b1049064ade27141586c94c78015e0852dd";
 
 #[derive(Serialize, Deserialize)]
 pub struct Launch {
@@ -763,6 +763,9 @@ pub struct PageState {
     pub document_space: u64,
     pub document_serial: u64,
     pub error_document: bool,
+    /// The admitted file read returned ENOENT for this document.
+    #[serde(default)]
+    pub missing_local_file: bool,
     pub certificate_error: Option<CertificateError>,
     pub title: String,
     pub url: String,

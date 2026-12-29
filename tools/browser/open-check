@@ -161,10 +161,12 @@ def by_hand(desk, site, page, dest):
     desk.wait_title("Summit at noon")
     valley = home / "valley.html"
     for file, suffix, enter in [(valley, "", False), (home / "North path.html", "?q=1#south", True),
-                                (home / "Creek.htm", "#south", False)]:
-        desk.navigate("~/" + file.name + suffix)
+                                (home / "Field reports/Creek.htm", "#south", False)]:
+        desk.navigate("~/" + str(file.relative_to(home)) + suffix)
         desk.wait_title(file.name)
-        until(lambda: showing(desk, "Browser could not open the page.") and desk.control("Open File…") and not desk.control("Stop"))
+        folder = "~/" if file.parent == home else "~/" + str(file.parent.relative_to(home))
+        until(lambda: showing(desk, f"“{file.name}” could not be found") and desk.control("Open File…") and not desk.control("Stop"))
+        assert any(n["role"] == "Label" and n.get("name") == folder for n in desk.nodes()), folder
         assert address(desk) == file.as_uri() + suffix
         if enter:
             desk.still(dest / "missing.png")
@@ -178,6 +180,14 @@ def by_hand(desk, site, page, dest):
         loaded(desk, "Valley" + suffix)
         assert address(desk) == file.as_uri() + suffix
     print("Reload and Return reopened missing files with their original queries and sections")
+
+    # ELOOP means the path was unusable. Only ENOENT warrants “not found”.
+    loop = home / "loop.html"
+    loop.symlink_to(loop.name)
+    desk.navigate("~/loop.html")
+    desk.wait_title(loop.name)
+    until(lambda: showing(desk, "Browser could not open the page.") and desk.control("Open File…"))
+    assert not showing(desk, "“loop.html” could not be found")
 
     desk.navigate("~/Field reports/ridge.html#south")
     desk.wait_title("Ridge#south")

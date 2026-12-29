@@ -42,14 +42,17 @@ pub fn open_with(test: &str, launch: impl FnOnce(olo_browser::profiles::Folder) 
 
 impl Opened {
     pub fn commit(&self, address: &'static str, title: &'static str) {
-        use olo_browser_engine::{Change, Event, PageState};
+        self.commit_state(olo_browser_engine::PageState { url: address.into(), title: title.into(), document_space: 1, document_serial: 2, ..Default::default() });
+    }
+
+    fn commit_state(&self, state: olo_browser_engine::PageState) {
+        use olo_browser_engine::{Change, Event};
         self.with(move |browser, cx| {
             browser.shown = true;
             browser.editing = false;
             let tab = browser.tab_mut();
             (tab.requested, tab.run) = (true, 3);
             let id = Some(tab.id);
-            let state = PageState { url: address.into(), title: title.into(), document_space: 1, document_serial: 2, ..Default::default() };
             for change in [Change::State(state), Change::ViewTopLevelNavigationCommit] {
                 browser.event(3, Event { id, view: 7, change }, cx);
             }
@@ -66,6 +69,43 @@ impl Opened {
         self.window.close();
         self.ended.recv_timeout(lint::HANG_GUARD).unwrap();
     }
+}
+
+#[test]
+fn a_failed_navigation_shows_only_the_site_or_file_in_the_window_language() {
+    let Some(opened) = open("window_test::a_failed_navigation_shows_only_the_site_or_file_in_the_window_language") else { return };
+    olo_kit::words::set("de");
+    let generic = "Browser konnte die Seite nicht öffnen.";
+    let site = "example.org:8443 ist nicht erreichbar";
+    let file = "file:///srv/walks/Ridge%20Road.html?ticket=private#south";
+    for (i, (url, missing, title, heading, reload)) in [
+        ("https://example.org:8443/walks?ticket=private", false, site, site, true),
+        ("resource://ladybird/about-pages/settings.html", false, generic, generic, false),
+        ("https://sam:secret@example.org/private", false, generic, generic, false),
+        (file, false, "Ridge Road.html", generic, true),
+        (file, true, "Ridge Road.html", "„Ridge Road.html“ wurde nicht gefunden", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        opened.commit_state(olo_browser_engine::PageState {
+            url: url.into(),
+            title: "Load failed: private".into(),
+            error_document: true,
+            missing_local_file: missing,
+            back: true,
+            document_space: 1,
+            document_serial: 2 + i as u64,
+            ..Default::default()
+        });
+        let (caption, nodes) = lint::drawn(&opened.window, |cx| (cx.window_title().to_string(), olo_kit::agent::tree(cx).nodes));
+        assert_eq!(caption, format!("{title} · Browser"));
+        let named = |name: &str| nodes.iter().any(|n| n.name.as_deref() == Some(name));
+        assert!(named(heading), "missing {heading}");
+        assert_eq!(named("/srv/walks"), missing);
+        assert_eq!(opened.with(|b, _| (b.tab().can_reload(), b.can_find(), b.showing_page())), (reload, false, false));
+    }
+    opened.close();
 }
 
 #[test]

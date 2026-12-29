@@ -123,7 +123,7 @@ impl Browser {
 
     pub(super) fn can_find(&self) -> bool {
         let tab = self.tab();
-        tab.requested && tab.error.is_none() && tab.state.certificate_error.is_none() && !tab.failed_html_file()
+        tab.requested && tab.error.is_none() && tab.state.certificate_error.is_none() && !tab.failed_document()
     }
 
     pub(super) fn can_raise_limit(&self) -> bool {

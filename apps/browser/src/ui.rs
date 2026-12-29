@@ -729,6 +729,10 @@ impl Browser {
         if tab.hung {
             buttons.push(button(cx, "Stop Page", "stop-page"));
             buttons.push(button(cx, "Wait", "wait").default(true));
+        } else if tab.failed_document() && !tab.can_reload() {
+            // A refused internal link cannot be reopened as a user request.
+            let action = if tab.can_go_back() { button(cx, "Go Back", "back") } else { button(cx, "Close Tab", "close") };
+            buttons.push(action.default(true));
         } else {
             if tab.failed_html_file() {
                 buttons.push(button(cx, "Open File…", "open"));
@@ -766,22 +770,31 @@ impl Browser {
         }
         let body = div().flex().w_full().justify_center().items_center();
         let mut notice = div().flex().flex_col().flex_shrink_0().items_center().gap(px(m::TIGHT)).py(px(m::TIGHT)).w_full().max_w(px(available));
-        let path;
         let (title, detail) = if tab.hung {
-            (tr("The page is not responding."), tr("Stopping the page will lose any unsaved changes."))
-        } else if tab.failed_html_file() {
-            path = address_label(tab.url());
-            (tr("Browser could not open the page."), path.as_str())
+            (tr("The page is not responding.").to_owned(), Some(tr("Stopping the page will lose any unsaved changes.").to_owned()))
+        } else if tab.failed_document() {
+            let detail = crate::session::page_of(tab.url()).map(|mut url| {
+                url.set_query(None);
+                url.set_fragment(None);
+                if tab.state.missing_local_file
+                    && let Ok(folder) = url.join(".")
+                {
+                    let mut label = address_label(folder.as_str());
+                    if label != "/" && label != "~/" && label.ends_with('/') {
+                        label.pop();
+                    }
+                    return label;
+                }
+                address_label(url.as_str())
+            });
+            (tab.failure_heading(), detail)
         } else if matches!(tab.error, Some(crate::tabs::PageError::MemoryLimit)) {
-            (tr("Browser could not open the page."), tr("This page ran out of memory."))
+            (tr("Browser could not open the page.").to_owned(), Some(tr("This page ran out of memory.").to_owned()))
         } else if let Some(crate::tabs::PageError::Failed(detail)) = &tab.error {
-            (tr("Browser could not open the page."), detail.as_str())
+            (tr("Browser could not open the page.").to_owned(), Some(detail.clone()))
         } else {
             return body.child(notice.child(heading(tr("You stopped this page."))).child(actions));
         };
-        let width = style::text_width(detail.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)).ceil();
-        let detail = StringView::new(detail.to_owned());
-        let message = if width <= px(available) { detail.cut(true).centred(true).height(m::LABEL_ROW) } else { detail.lines(3) };
         if !compact {
             notice = notice.child(
                 olo_kit::canvas(|g, b| {
@@ -790,7 +803,13 @@ impl Browser {
                 .size(px(32.)),
             );
         }
-        body.child(notice.child(heading(title).cut(true).centred(true)).child(message).child(actions))
+        let title = StringView::new(title).bold(true);
+        notice = notice.child(if title.lines_at(available) > 1 { title.lines(3) } else { title.centred(true).height(m::LABEL_ROW) });
+        if let Some(detail) = detail {
+            let detail = StringView::new(detail);
+            notice = notice.child(if detail.lines_at(available) > 1 { detail.lines(3) } else { detail.centred(true).height(m::LABEL_ROW) });
+        }
+        body.child(notice.child(actions))
     }
 
     fn start_page(&self, cx: &Cx<Self>, width: f32, height: f32) -> Element {

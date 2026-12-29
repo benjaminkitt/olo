@@ -32752,6 +32752,9 @@ Browser पेज का बिटमैप नहीं दिखा सका�
 Browser could not open the page.
 Browser पेज नहीं खोल सका।
 
+“{}” could not be found
+“{}” फ़ाइल नहीं मिली
+
 Browser couldn’t clear all site data.
 Browser साइट का पूरा डेटा नहीं मिटा सका।
 

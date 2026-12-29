@@ -33388,6 +33388,9 @@ Browser не удалось показать изображение страни
 Browser could not open the page.
 Browser не удалось открыть страницу.
 
+“{}” could not be found
+Не удалось найти «{}»
+
 Browser couldn’t clear all site data.
 Browser не удалось удалить все данные сайта.
 

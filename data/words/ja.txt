@@ -32434,6 +32434,9 @@ Browser はページのビットマップを表示できませんでした。
 Browser could not open the page.
 Browser はページを開けませんでした。
 
+“{}” could not be found
+「{}」が見つかりません
+
 Browser couldn’t clear all site data.
 Browser はサイトデータの一部を消去できませんでした。
 

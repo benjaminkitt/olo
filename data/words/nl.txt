@@ -32751,6 +32751,9 @@ Browser kan de bitmap van de pagina niet weergeven.
 Browser could not open the page.
 Browser kan de pagina niet openen.
 
+“{}” could not be found
+‘{}’ is niet gevonden
+
 Browser couldn’t clear all site data.
 Browser kon niet alle sitegegevens wissen.
 

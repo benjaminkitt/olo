@@ -133,7 +133,7 @@ impl Browser {
         if tab.state == state && !finished_adoption {
             return;
         }
-        let title_changed = !state.title.is_empty() && state.title != tab.record.title;
+        let title_changed = !state.error_document && !state.title.is_empty() && state.title != tab.record.title;
         if title_changed {
             tab.record.title = session::clean_title(&state.title);
         }
@@ -164,11 +164,12 @@ impl Browser {
         if tab.state.loading && !state.loading && !tab.committed.is_empty() {
             tab.pending_url = None;
         }
-        let was_failed_file = tab.failed_html_file();
+        let was_failed = tab.failed_document();
         let certificate_changed = tab.state.certificate_error != state.certificate_error;
         let changed = address_changed
             || certificate_changed
             || tab.state.error_document != state.error_document
+            || tab.state.missing_local_file != state.missing_local_file
             || tab.state.loading != state.loading
             || tab.state.crashed != state.crashed
             || tab.state.memory_limit != state.memory_limit
@@ -210,9 +211,9 @@ impl Browser {
                 self.sync_address(cx);
             }
             self.sync_protection(cx);
-            if self.tab().error.is_some() || self.tab().state.certificate_error.is_some() || self.tab().failed_html_file() {
+            if self.tab().error.is_some() || self.tab().state.certificate_error.is_some() || self.tab().failed_document() {
                 self.hide_failed_document(cx);
-            } else if was_failed_file {
+            } else if was_failed {
                 self.resume_document(cx);
             } else if certificate_changed {
                 self.page.reset();
@@ -269,7 +270,7 @@ impl Browser {
         current.generation += 1;
         current.icon = None;
         current.committed = current.state.url.clone();
-        if current.committed.starts_with("file:") && current.state.title.is_empty() {
+        if current.state.error_document || current.committed.starts_with("file:") && current.state.title.is_empty() {
             current.record.title.clear();
         }
         current.adopting_view = false;
@@ -281,7 +282,7 @@ impl Browser {
         current.awaiting.clear();
         current.hung = false;
         if index == self.selected {
-            if current.failed_html_file() {
+            if current.failed_document() {
                 self.hide_failed_document(cx);
             }
             if !self.editing {
