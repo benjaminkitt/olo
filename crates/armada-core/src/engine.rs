@@ -10219,7 +10219,7 @@ impl ArmadaEngine {
         let route = self.start_route(stored.manifest.cli).map_err(refused)?;
         let mut reservation = None;
         let mut cancel = None;
-        let (_admitted, store) = if let account_holds::StartRoute::Ordinary(lock) = route {
+        let (route_lock, store) = if let account_holds::StartRoute::Ordinary(lock) = route {
             (lock, self.store_of(&stored.manifest))
         } else {
             if account.is_some() {
@@ -10244,6 +10244,35 @@ impl ArmadaEngine {
         // (A `CODEX_HOME` that is a path from its folder is told to its run as it stands.)
         let given = stored.manifest.env.get("CODEX_HOME").map(std::path::Path::new).filter(|given| given.is_relative() && cwd.join(given) == store.codex);
         let codex_in_run = given.unwrap_or(&store.codex).to_owned();
+        let read_settings = |manifest: &AgentManifest| {
+            let brings = matches!(manifest.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity).then(|| {
+                crate::folder_brings::read(&crate::folder_brings::Reading {
+                    cli: manifest.cli,
+                    cwd: &own,
+                    home: &store.home,
+                    codex_home: &store.codex,
+                    codex_in_run: &codex_in_run,
+                    connectors: manifest.policy.account_mcp,
+                })
+            });
+            let account = (manifest.cli == CliKind::Codex).then(|| crate::harness::CodexAccount::in_start(&own, crate::folder_brings::By::Run, &codex_in_run));
+            let picker_keys = account.as_ref().map(|account| crate::harness::codex_picker_keys_in_start(manifest, &codex_in_run, account, &own));
+            (brings, account, picker_keys)
+        };
+        // A mount can stall while we read the project's settings. Let
+        // the pool change accounts, then check admission again before
+        // changing the agent. Keep that second lock through the launch.
+        let (prepared, _admitted) = if let Some(lock) = route_lock {
+            drop(lock);
+            let settings = read_settings(&stored.manifest);
+            let admitted = self.admit_program(stored.manifest.cli).map_err(refused)?;
+            if self.db.start_blocked(&stored) {
+                return Err(refused("Account Pool has paused starts for this agent.".into()));
+            }
+            (Some(settings), admitted)
+        } else {
+            (None, None)
+        };
         // The last run may have ended without an explicit stop. Retire its
         // request before the new run can ask for messages on its socket.
         self.db.retire_drain_notice(tree_id, handle).map_err(dbe)?;
@@ -10367,27 +10396,11 @@ impl ArmadaEngine {
         // empty one is none, never `--model ""`.)
         settle_model(&mut stored.manifest.model)?;
         codex_effort::validate(&stored.manifest, stored.manifest.effort)?;
-        // (What its own folder's settings bring that runs as the account, read before its
-        // harness runs, never under a lock agents share: its start's line (ARMADA-HOST-21).
-        // Codex's, the account's own hooks and plugins too.)
-        let brings = matches!(stored.manifest.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity).then(|| {
-            crate::folder_brings::read(&crate::folder_brings::Reading {
-                cli: stored.manifest.cli,
-                cwd: &own,
-                home: &store.home,
-                codex_home: &store.codex,
-                codex_in_run: &codex_in_run,
-                connectors: stored.manifest.policy.account_mcp,
-            })
-        });
+        let (brings, mut codex_account, codex_picker_keys) = prepared.unwrap_or_else(|| read_settings(&stored.manifest));
         // (Its rules, each harness its own way, with no turn spent on them: `RulesArg`. Where
         // its way can't be used, they go with the first prompt the daemon types in its run.)
         let mut rules = hooks::agent_rules(&self.state_dir, &stored.agent_id, stored.manifest.cli, self.is_handle_tree_lead(&stored.manifest.tree_id, &stored.manifest.handle));
         if managed { rules.push_str(hooks::ACCOUNT_RULE); }
-        // (The account's Codex settings, read once a start: whether they give its developer
-        // instructions, below; its permissions and servers, further on.)
-        let mut codex_account = (stored.manifest.cli == CliKind::Codex).then(|| crate::harness::CodexAccount::in_start(&own, crate::folder_brings::By::Run, &codex_in_run));
-        let codex_picker_keys = codex_account.as_ref().map(|account| crate::harness::codex_picker_keys_in_start(&stored.manifest, &codex_in_run, account, &own));
         let mut rules_by_message = false;
         let mut rules_folder = None;
         let mut codex_rules = false;
@@ -14368,13 +14381,9 @@ for i in range(0, len(args), 2):
         assert!(screen.contains(&format!("{} {} is where it is", is.dev(), is.ino())), "not in {}: {screen}", folder.display());
     }
 
-    /// Agent `t/sam` of a stand-in of `cli`, its folder `work` of the test's own, made (or not)
-    /// by `prepare`, asked to start with the account's lock held here, as a change of how an
-    /// account signs in holds it: the engine, its folder, the lock, and where the start's
-    /// answer comes. (Asked its version, as Codex is during its start, the stand-in makes
-    /// `asked` and waits for a line in `answer`. Started, it says where it is, and whether it
-    /// was given rules as Codex is.)
-    fn starting_under_the_accounts_lock(cli: CliKind, prepare: impl FnOnce(&std::path::Path, &mut AgentManifest)) -> (Arc<ArmadaEngine>, TestDir, std::fs::File, mpsc::Receiver<RpcReply>) {
+    /// A stand-in for `t/sam`. On a version check it waits for a line in
+    /// `answer`. On startup it reports its folder and whether it got rules.
+    fn agent_with_private_accounts(cli: CliKind, prepare: impl FnOnce(&std::path::Path, &mut AgentManifest)) -> (Arc<ArmadaEngine>, TestDir) {
         let dir = short_test_dir("et");
         let (state, home, run) = (dir.join("state"), dir.join("home"), dir.join("run"));
         std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&run).unwrap();
@@ -14395,6 +14404,42 @@ exec cat
         let mut manifest = AgentManifest::minimal("t", "sam", cli, dir.join("work").to_str().unwrap());
         prepare(&dir, &mut manifest);
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).ok);
+        (eng, dir)
+    }
+
+    #[test]
+    fn an_account_change_can_begin_while_an_ordinary_start_reads_folder_settings() {
+        let (eng, _dir) = agent_with_private_accounts(CliKind::Claude, |dir, _| {
+            let settings = dir.join("work/.claude");
+            std::fs::create_dir_all(&settings).unwrap();
+            std::fs::write(settings.join("settings.json"), "{}").unwrap();
+        });
+        let folder = eng.account_folder().unwrap();
+        let (tx, rx) = mpsc::channel();
+        crate::folder_brings::tests::as_asked(move |name| {
+            if name == "settings.json" {
+                let change = std::fs::File::open(&folder).unwrap();
+                let free = change.try_lock().is_ok();
+                if free {
+                    // The pool became required during the read. With no
+                    // pool host, this start must now be refused.
+                    std::fs::write(folder.join("pool.accounts"), b"fixture").unwrap();
+                }
+                tx.send(free).unwrap();
+            }
+        });
+        let reply = ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "t".into(), handle: "sam".into() });
+        crate::folder_brings::tests::as_asked(|_| {});
+        if let Some(pty) = eng.ptys.get("t", "sam") {
+            pty.terminate(Duration::from_millis(300));
+        }
+        assert_eq!(rx.try_recv(), Ok(true), "the settings read held up an account change");
+        assert_eq!(reply.error_code.as_deref(), Some("account_hold"), "{:?}", reply.error);
+    }
+
+    /// Start the agent while a change to the account holds the lock.
+    fn starting_under_the_accounts_lock(cli: CliKind, prepare: impl FnOnce(&std::path::Path, &mut AgentManifest)) -> (Arc<ArmadaEngine>, TestDir, std::fs::File, mpsc::Receiver<RpcReply>) {
+        let (eng, dir) = agent_with_private_accounts(cli, prepare);
         let change = std::fs::File::open(eng.account_folder().unwrap()).unwrap();
         change.lock().unwrap();
         let (answer, answered) = mpsc::channel();
