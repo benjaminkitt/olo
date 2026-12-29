@@ -26,16 +26,11 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Raising a window after a reminder ([#310](https://github.com/benmyles/olo/pull/310)).**
-  If Calendar is closed, Show opens it on its assigned workspace but
-  leaves the reminder’s workspace on screen.
-- **Terminal misses a newly installed font ([#311](https://github.com/benmyles/olo/pull/311)).**
-  Choosing it while Terminal is open still shows the fallback font.
-- **Stale controls after a layout change.** A reopened form shows an
-  old nested view ([#314](https://github.com/benmyles/olo/pull/314)).
-  A banner takes focus from a list ([#315](https://github.com/benmyles/olo/pull/315)).
-  A scroll view hides a field’s suggestions and drops clicks on them
-  ([#316](https://github.com/benmyles/olo/pull/316)).
+- **Quick Look ignores a repeated window size.** After a scale
+  change the window can grow to fit its contents. Asking for the
+  previous size again leaves the window at its new size.
+- **Clicking an Activity icon can fold the row.** The first six
+  points of the icon overlap the arrow’s click target.
 
 - **Activity Monitor's last minute of touches.** A quiet touchpad
   leaves old counts on screen. The totals also survive a trip to
@@ -18184,51 +18179,25 @@ spaces when another filter changes. Four tests, each failing on main
      `reauth_pending_host`: cleared as a vault opens, still in the
      model), `allow_legacy_borrowed`, and `apps/preferences/src/
      backup.rs` still listing `agy-notice.json`.
-  1a059. [~] **MSG-1: a message to any agent by its reference** (2026-12-01, bundle 2: `olo agent tell REFERENCE TEXT` is in, for any agent on this host's Rex server, typed as a checked paste and Return with an answer that says whether it arrived; left: an agent on another host, an inbox for what can't be delivered now, Send Message… in Activity's menu, Codex's app server and Claude's inbox as quieter ways in) (Ben,
-     2026-12-01, named, ahead of the remaining bugs' later bundles: "we
-     need an olo native way to send messages to agents based on the agent
-     ref from right click"; and the jato agent, the same day: "a copied
-     rex-agent reference identifies the exact agent, but it does not tell
-     the sender how to deliver a message or whether it arrived … ideally
-     one command with an acknowledgement and a usable fallback"). Today a
-     reference from Activity's Copy Reference
-     (`rex-agent://HOST/block:ID?name=NAME`) can't be written to: Codex
-     sessions need `tools/dev/codex-say` and their session id, Claude
-     sessions their own cross-session tool, `olo agent send` only reaches
-     one's own children, and nothing says whether a message arrived. One
-     feature bundle, spec first:
-     - **One command**: `olo agent tell REFERENCE (TEXT | --file F)
-       [--later] [--reply-to REFERENCE]`, for any agent the person's Rex
-       can see, on this host or another; and the same from Rex (a row's
-       menu in Activity: Send Message…).
-     - **It resolves the reference to what runs in that pane** and
-       delivers the way that program takes input reliably: a child of the
-       agents service by the service's checked send; Codex by its app
-       server (`turn/steer` into a working turn, `turn/start` at rest, the
-       queue for `--later`: what `codex-say` does); Claude Code by its
-       session's inbox; any other program by a checked paste and Enter
-       (the field seen clear), never a blind type.
-     - **It says what happened**, as a person and as JSON: delivered and
-       in its record, queued until its turn ends, held for its person's
-       approval, or not delivered and why (no such pane, the host not
-       connected, a program that takes no input). Exit status to match.
-     - **A fallback that always works**: where it can't be delivered now,
-       it is kept in an inbox of that pane's (the agents service's, on
-       its host) that the agent is shown at its next turn and can read
-       (`olo agent inbox`), so nothing is lost and nothing is typed into
-       a pane mid-work.
-     - **The receiver knows who wrote and can answer**: the message
-       carries the sender's own reference and name; `--reply-to` (the
-       sender's by default) is what an answer goes to with the same
-       command.
-     - **The person stays in charge**: only for panes of their own Rex;
-       each message is in Activity (who, to whom, when), and a pane can be
-       set to hold messages for approval or refuse them.
-     The `olo-rex-bridge` skill, `olo agent --help`, HACKING and the Olo
-     Book say it. (`tools/dev/codex-say` and its skill were removed on
-     2026-12-01: `olo agent tell` is the one way; Codex's own app
-     server is still how a turn in progress would be steered, if that
-     is wanted.)
+  1a059. [~] **MSG-1. Messages to agents on connected hosts.**
+     `olo agent targets --json` lists hosts, sessions and known
+     agent references. `olo agent tell REFERENCE TEXT` accepts a
+     copied reference and checks the host and pane before sending.
+     Use `--file PATH` for a file on the sending host. Listing or
+     sending across hosts requires Control Rex windows and panes
+     on the sender’s host. A child also needs `--desktop inherit`.
+     A bare block ID stays on this server. A lost reply can mean
+     the message arrived. Check before sending again (`1b9b85748`).
+     Ben and the Jato agent also requested the following work on
+     2026-12-01.
+     - Send Message… in Activity, a record of who wrote to whom
+       and when, and controls to hold or refuse incoming messages.
+     - An inbox for undeliverable messages (`olo agent inbox`),
+       `--later` for delivery after the current turn, and
+       `--reply-to` to choose where the answer goes.
+     - Use Codex’s app server to steer a turn, Claude Code’s
+       inbox and the child service’s checked send where available.
+       Report queued and held messages in plain text and JSON.
   1a0591. [x] **BUG-43.** Rex groups a tab under the agent that
      made it when the server can identify the caller (`02c1f2b60`).
      A tab whose creator is unknown stays at the top level.
@@ -18387,35 +18356,23 @@ spaces when another filter changes. Four tests, each failing on main
   5. [ ] **PAIR-2: the launcher and the watch** (below, 10): ahead of
      the rest while what it fixes can tell an agent to do something
      wrong.
-  6. [ ] **BUG-3b: a press on one of the kit's controls takes the
-     keyboard from a text field** (left of "A window switched to by
-     Deskbar or ⌘Tab takes typing at once", done 2026-11-24; its last
-     note): a button's or a check box's press, or a click on empty
-     space, lets the window's root take the keyboard, though
-     `tab_stop`'s note says a press leaves it where it was (BeOS's way):
-     controls keep it as their note says (`dispatch::mouse_down`),
-     after looking at every form that relies on a press ending an edit.
-  7. [ ] **BUG-6b: the forwarded SSH agent, what its fix left** (Ben,
-     2026-11-29; the fix landed, "Rex SSH agent auto-reforward — non-
-     critical Round 2 follow-ups" below): re-wake when Olo Passwords
-     unlocks, an ownership-checked `agent.sock` for two desktops on one
-     account, the hub-level end-to-end test.
+  6. [x] **BUG-3b. Keep the keyboard in the field.** Clicking
+     a button, check box, segment or close glyph leaves typing in
+     the field. A click on the page still ends the edit (`52173155b`).
+  7. [x] **BUG-6b. Forward the SSH agent again after unlock.**
+     Rex watches for Passwords to unlock. If another desktop has
+     replaced the link to the forwarded socket, closing the older
+     connection leaves that link alone. Checked with a loopback
+     SSH server and two socket owners (`9e3bd29ca`).
   8. [ ] **BUG-8: the command key's Shift in a terminal** (the entry
      under Not started: a design across app_server and the apps, every
      constraint it lists held; Codex reads it).
   8g. [x] **BUG-17: the agents service ends a running child on one error at startup** (Codex Astra, BUG-1's takeover review, its 2 and 4's second half: `/var/tmp/olo-reviews/astra-22c4b85048/astra-review.md`). **Done 2026-12-01 (bundle 3).** An error's code ends no child now; only its tab seen to be gone does. Startup reconciliation: a `session_not_found` from a view, or from the attach after a good view, removes the session only where the list, read again, no longer holds it (`session_certainly_gone`); else its children stay and are retried. The watcher's two shortcuts (the attach's `session_not_found`, a stream error's `gone()`, which took a generic `not_found` from the data ticket) are gone: `anchor_presence` decides, which already had the rule. A negative presence reading is read once more before it is Gone (one asked before a move and answered after it ended a live child). Test: `a_running_child_outlives_an_error_that_proves_nothing` (a restart over a running child: its view refused, its attach refused, its watcher afterwards; and a session the list no longer holds, whose child ends).
-  8h. [ ] **BUG-18: the agents service's session cache can be stale but
-     called fresh** (the same review, its 3, 4 and 5; BUG-1 dropped a
-     first guard for it): a first refresh missing an invalidation (no
-     entry yet to invalidate), a destroyed session recreated by an
-     in-flight read, two overlapping reads keeping the older revision,
-     `caller` taking its block mapping under a second lock after an event
-     made it stale, `place` accepting the earlier window, `scope_stands`;
-     each can report a lead's children under the window it left, with
-     `parent_certain = true` (so `ensure-boards` splits the wrong subtree).
-     Design first (an invalidation generation per entry, reserved before
-     the read; the highest revision within one), its tests driving a real
-     list or Stop through delayed replies.
+  8h. [x] **BUG-18. Stale replies about a Rex session.** A
+     delayed read can no longer undo a move, restore a destroyed
+     session or replace a newer view. The service checks the
+     caller’s pane against the current window before acting
+     (`bfcf03034`, `e28bbd957`).
   8f. [x] **BUG-16: a name chosen by looking, then a write that replaces whatever took it meanwhile** (the pi builder's BUG-11 plan, its 7.4 and 7.5, 2026-11-30: the Trash's bug in other places). **Done 2026-12-01 (bundle 6).** `olo_xdg::trash::write_new` and `copy_new` make a new file by trying its name (an exclusive create), the next numbered one where it is taken, never over one. Tracker's Rename is `rename_new` (a link to nothing has its name too: looked for, it "wasn't there", and was renamed over); its clippings, link clippings, pasted pictures and dropped files (`save_new`) are `write_new`; To-Do's attachments `copy_new` and `write_new`; the wallpaper portal's copy `copy_new`; `crates/archive`'s `settle` and `settle_each` place each thing with `renameat2`'s `RENAME_NOREPLACE` (its own few lines: olo-xdg is too heavy for that crate). New folders and links were already safe (`create_dir` and `symlink` refuse a name that is there). Tests: `writers_of_one_name_at_once_each_keep_their_file` (xdg: four writers, 160 files, each whole), `extractions_of_one_name_at_once_each_land` (archive), `rename_never_takes_a_name_that_is_there` (Tracker).
   8d. [x] **BUG-14: a partial creation reply can get an existing window closed** (Codex Astra, BUG-1's second round, its 2b, `/var/tmp/olo-reviews/astra-c568e87037/astra-review.md`). **Done 2026-12-01 (bundle 3).** A `session.new_window` reply with a window id and no block id closes that window only where this request certainly made it: not the asker's tab, its parent's, a child's of the service, nor any the session's last view held; with no view to go by, nothing is closed. What was there before is named and left ("nothing was closed, and nothing started"). Test: `a_reply_naming_a_tab_that_was_there_closes_nothing` (the lead's tab, another tab of the session, and a new one, which is closed).
   8d+. [x] The same review's last note, with BUG-14 (done 2026-12-01, bundle 3): a start whose approval-list file can't be neutralized, and whose tab then can't be closed again, said "kept live record for recovery" though that path keeps none. `rollback_close_tab` answers why the close failed and each caller says what is true: the two paths that keep a record say so, the two that keep none name the window and how to close it (`rex window close WINDOW`).
@@ -18455,33 +18412,12 @@ spaces when another filter changes. Four tests, each failing on main
      copied bytes once and keeps the source if the destination fails
      to flush the copy (`67e0cae3a`).
   8q. [x] **BUG-28 (done 2026-12-01, bundle 2)**: letting go of a source with hard links accounts for the worker's own unlinks.
-  8r. [ ] **BUG-34: an older Rex re-extracting its helper can take the
-     local agents service back from a newer one** (Codex's read of BUG-29,
-     `/var/tmp/olo-reviews/astra-33b725b539/astra-review.md`, its 2): the
-     service hands over to a helper by its file's write time in its
-     directory (`crates/rex-link/src/agentd/service.rs` ~1775, ~6023), and
-     an extraction stamps the current time; with a newer Rex's service
-     running and an older Rex still open whose cache entry was evicted, the
-     older one's next request re-extracts and the newer service retires in
-     its favour. A stable installation order independent of cache writes,
-     or same-protocol handover authorised only from the selected
-     installation; the hold kept.
-     **Design (the lead, 2026-12-01, read against the code; not built):**
-     "later" is by the asker's file time (`asker_is_a_later_build`), and
-     nothing in a helper says when it was built, so no rule of the
-     service's own can tell an old helper written again from a new one.
-     Give each release's helper its order: `tools/publish-release.sh`
-     exports the commit's time (`OLO_BUILD_TIME`, through the container
-     and through `apps/rex/build.rs`'s own build of the helper, both to
-     check), `crates/rex-link` reads it (`option_env!`, 0 in a dev build),
-     every request carries it (`Request::built`, default 0), and a
-     service of a release hands over only to an asker whose `built` is
-     greater than its own: one that sends none is an older release (or a
-     dev build) and is answered, never handed the service. A dev build's
-     service keeps the file-time rule (the tests' handovers). Proven only
-     by a release build: the handover check in `tools/dev/host-upgrade`'s
-     dry run on this host, and a fixture with two helpers whose file
-     times disagree with their `built`.
+  8r. [x] **BUG-34. An older helper could take over the agents
+     service.** Rex checks the requesting executable and compares
+     release numbers. Extracting an older release today no longer
+     makes it newer. Development builds keep the file time rule.
+     Private handover tests covered conflicting dates and release
+     numbers, including a missing version (`4011cb04e`).
   8i. [x] **BUG-19: `screens_sock::tests::lifecycle_cases_host_order_last_used_debounce_and_install_transition` fails now and then** (the pi builder's BUG-1 runs, 2026-11-30: 2 failures in about 35). **Done 2026-12-01 (bundle 7): the test's own race.** It took "the revision before LastUsed" from the state file as soon as alpha's host was in it, while the write for beta's or gamma's change could still land; the file's revision was then one ahead of what it had read. It waits for the file to be at the service's own revision (every change so far written) before it reads it. 40 runs after: none failed.
   8b. [x] **BUG-10: `live_mock_api_concurrent_3_harness_fuzz` fails now and then** (`crates/rex-link/tests/agents_live.rs`; the builder's BUG-1 run, 2026-11-30): `olo agent approve` answered "screen couldn't be read reliably just now: nothing was answered; try again" and the test took that for a failure. **Done 2026-12-01 (bundle 7): the product's, in two parts.** `approve` read the child's screen once (`look`), where `send` already read again when another reader's look came between (`look_ordered`): with three callers and the watcher reading at once, one look in order wasn't to be had. It reads as `send` does. And "try again" exited 1, as every refusal does, so no caller could tell it from one: both answers exit 75 (`TRY_AGAIN`), the skill says so, and the live test's helper gives a 75 again, as a caller would.
   8a. [ ] **BUG-9: a test session's apps can see this host's real Agent
@@ -18553,25 +18489,6 @@ spaces when another filter changes. Four tests, each failing on main
      was ready to land; each is the builder's to do again, as items,
      after the bugs.
 
-- **Rex SSH agent auto-reforward — non-critical Round 2 follow-ups**
-  (from Astra `astra-5df6cf9f58` after landing automatic SSH agent
-  re-forwarding on live QUIC hosts):
-  - *Re-wake suspended agent watchers when Olo Passwords unlocks*
-    (Astra #13): when Passwords starts locked, `give_the_agent_for`
-    suspends opening fresh SSH logins while locked; subscribe to
-    Passwords unlock or wake `agent_net_gen` on unlock so forwarding
-    resumes immediately without waiting for a network change or reconnect.
-  - *Ownership-checked remote `agent.sock` for concurrent desktops*
-    (Astra #14): two desktops sharing the same remote user account
-    currently both point `~/.local/state/olo-rex/agent.sock` to their
-    own forwarded socket and clean it on exit; check symlink/inode
-    ownership before unlinking so exiting desktop A never removes
-    desktop B's active symlink.
-  - *Hub-level live-SSH end-to-end auto-recovery test*: add a `RexHub`
-    integration test pairing `give_the_agent_for` with a live mock SSH
-    server that drops the agent channel and verifies automatic re-forward
-    and `agent_socks` update end-to-end (unit + mock-SSH pool tests
-    already cover both halves independently).
 
 - **Paused on Ben's word, 2026-11-27 19:50 UTC, for a handover.** What
   was in hand, in the order it is owed:
@@ -23796,9 +23713,8 @@ spaces when another filter changes. Four tests, each failing on main
       project, say so in the button's tooltip … If it isn't, Sign In… is
       the wrong action for this row."
 - ~~**Rex: Cmd+click on OSC 8 / plain `file://` links in remote panes opens local Viewer ("can't be found") instead of resolving on the remote host (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**: RFC 8089 `file://` & `file:/` parsing in Rex (`apps/rex/src/{links,hub,ui,files_sock}.rs`), `olo-kit-base` (`RexPath::new` preserving exact trailing spaces/newlines), and `olo-xdg` (`parse_local_file_url` with `gethostname()` parity, `InvalidInput` before MIME/handler lookup, FIFO-safe `mime::for_path`, `Handler::Entry` non-UTF-8 Olo guard, word-level `%F`/`%U` expansion, relative `%u` resolution). Non-critical follow-ups from Round 2 (`astra-4b6d7b0f65`):
-  - Include established SSH connection's verified hostname (from `crates/rex/src/ssh.rs:1034`) in `host_known_names_in` for SSH `HostName` aliases (#10).
   - Recognize minimal single-slash `file:/` scheme in `crates/kit/src/links.rs:142` and `crates/preview/src/kit/rich.rs:584` (#12; deferred while Wave 1A owns `crates/kit`).
-  - Carry source `host_instance_id` through `files_sock` reveal resolution for the IPC window during an endpoint edit under the same ID (#3).
+
 - **Tracker remote Quick Look, inline address bar & Column View Up non-critical / pre-existing follow-ups (Round 2 reviews `astra-66fdde3372`, `agy-shots-r2`, `opus-shots-r2`, 2026-11-28, and `tracker-r2-followups` R2 `astra-e6418af15b`, `agyrev-7cc2aa2cb4`, 2026-11-29; reviewers' words):**
   - ~~*Bounded single-slot inline address resolver + pending indicator (`apps/tracker/src/folder.rs:647`, Astra R2 #4)*~~ — **Done (2026-11-29)**.
   - ~~*Off-UI-thread `free_space` (`statvfs`) and remote Quick Look opener lookup (`apps/tracker/src/{folder,fs,quicklook}.rs`, Astra R2 #9)*~~ — **Done (2026-11-29)** (including FIFO-safe `O_NONBLOCK` sniffing in `olo-kit-base` & `olo-xdg::mime`, single-flight generation-checked `statvfs`, and `free_dirty` inactive-column tracking).
@@ -35982,6 +35898,30 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Calendar after a reminder ([#310](https://github.com/benmyles/olo/pull/310)).**~~
+  Show switches to the workspace where Calendar opens its first
+  window. Opening it quietly leaves the current workspace in view.
+  A click elsewhere while Calendar starts takes precedence
+  (`b0dedf88d`).
+- ~~**Terminal after a font install ([#311](https://github.com/benmyles/olo/pull/311)).**~~
+  Choosing a newly installed family finds it in an open Terminal
+  window. A private installation changed the sample from the
+  fallback to the requested face in the same process at five
+  scales in light, dark and night modes (`b21b80b7f`).
+- ~~**Form updates, list focus and raised suggestions.**~~ Petr
+  Sahula’s fixes refresh a hidden child when its form returns
+  ([#314](https://github.com/benmyles/olo/pull/314), `22b0680c1`),
+  keep the keyboard on a list when a banner appears
+  ([#315](https://github.com/benmyles/olo/pull/315), `0f475f9ea`)
+  and let a suggestion extend beyond a scroll view
+  ([#316](https://github.com/benmyles/olo/pull/316), `7111c322c`).
+  The list takes clicks through nested scroll views too. All
+  30 picture checks selected the two Sequim photos (`1acd9945e`).
+- ~~**Rex file links through an SSH alias.**~~ Rex recognizes the
+  verified host name and carries the original connection through
+  the file lookup and first folder listing. Changing the endpoint
+  under the same name stops the reveal (`cdf1af7a1`).
 
 - ~~**Window copies between GPUs ([#318](https://github.com/benmyles/olo/pull/318)).**~~
   A GPU that supplied window pictures without drawing a frame of
