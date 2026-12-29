@@ -152,13 +152,10 @@ pub struct Pool {
     /// Each account's latest confirmed reset. An observation from an older
     /// revision cannot put the account back at its former limit.
     resets: HashMap<String, u64>,
-    /// When each account's latest reset was confirmed here: what the copy
-    /// handed over from saw before it is old ([`Late::Seen`]).
-    reset_at: HashMap<String, i64>,
-    /// Causal scope of the latest local reset completion per account (on a
-    /// keeper), so borrowers and keepers order observations and selectively
-    /// clear windows without relying on cross-machine wall clocks.
-    last_reset: HashMap<String, ClearedScope>,
+    /// A request from the previous copy may span several resets.
+    /// Before the oldest known grant, the whole observation is stale.
+    reset_cutoff: HashMap<String, i64>,
+    recent_resets: HashMap<String, VecDeque<RecentReset>>,
     /// Last `reset_id` seen by this borrower from `(keeper, account)`.
     keeper_reset_id: HashMap<(String, String), String>,
     /// Accounts whose sign-in was just taken in and isn't in the vault yet
@@ -192,7 +189,32 @@ pub struct Pool {
     identity_at: HashMap<String, i64>,
 }
 
+struct RecentReset {
+    at: i64,
+    credit: crate::model::ResetCredit,
+    scope: ClearedScope,
+}
+
 impl Pool {
+    fn record_reset(&mut self, id: &str, at: i64, credit: Option<&crate::model::ResetCredit>, scope: ClearedScope) {
+        *self.resets.entry(id.to_owned()).or_default() += 1;
+        let Some(credit) = credit else {
+            // Older vaults kept the request and grant IDs but no scope.
+            self.reset_cutoff.insert(id.to_owned(), at);
+            self.recent_resets.remove(id);
+            return;
+        };
+        let history = self.recent_resets.entry(id.to_owned()).or_default();
+        if history.len() == 8
+            && let Some(old) = history.pop_front()
+        {
+            self.reset_cutoff.insert(id.to_owned(), old.at);
+        }
+        // Retain only the fields that identify the limits on a sparse report.
+        let credit = crate::model::ResetCredit { clears: credit.clears.clone(), gives_back_weekly: credit.gives_back_weekly, ..Default::default() };
+        history.push_back(RecentReset { at, credit, scope });
+    }
+
     pub fn account(&self, id: &str) -> Option<&Account> {
         self.saved.accounts.iter().find(|a| a.id == id)
     }
@@ -228,6 +250,16 @@ impl Pool {
         // (Nor one whose sign-in went to another pool, `Account::kept_on`:
         // that pool renews it, and two never do; `hosted`.)
         self.loaded && a.kept_on.is_none() && self.saved.credentials.contains_key(&a.id) && !self.unsaved.contains_key(&a.id)
+    }
+
+    // Renewal and network retries can outlast a change of account, a pause
+    // or another request's refusal. Check the same limits as the picker
+    // before sending with the sign-in we obtained.
+    fn can_dispatch(&self, id: &str, identity: u64, provider: Provider, family: &str, paid: bool) -> bool {
+        self.identity(id) == identity
+            && self.account(id).is_some_and(|a| {
+                if paid { !self.saved.never_credits && schedule::paid_for(a, provider, family, now(), self.usable(a)) } else { schedule::eligible(a, provider, family, now(), self.usable(a)) }
+            })
     }
 
     fn pick<'a>(&'a self, provider: Provider, family: &str, sticky: Option<&str>, tried: &HashMap<String, u64>, reconsider: &[String]) -> Option<&'a Account> {
@@ -707,8 +739,8 @@ impl Shared {
             p.deferred.clear();
             p.sticky.clear();
             p.resets.clear();
-            p.reset_at.clear();
-            p.last_reset.clear();
+            p.reset_cutoff.clear();
+            p.recent_resets.clear();
             p.keeper_reset_id.clear();
             let early = p.before_open.take();
             let at = now_ms();
@@ -1081,7 +1113,7 @@ impl Shared {
                         (a, c)
                     };
                     if cred.expires_at.is_some_and(|e| e - now() < 900) {
-                        tracing::info!("pool: {} for {} not captured now: its sign-in is due for renewal", provider.client(), account.name);
+                        tracing::info!("pool: {} capture deferred for account {} pending sign-in renewal", provider.client(), journal_account(&id));
                         continue;
                     }
                     *s.capturing.lock().unwrap() = Some(format!("{} · {}", provider.client(), account.name));
@@ -1094,12 +1126,12 @@ impl Shared {
                             // in again, meanwhile.)
                             let now_made = s.captures_gen.lock().unwrap();
                             if now_made.get(&id).copied().unwrap_or(0) != made {
-                                tracing::info!("pool: a capture of {} for {} not kept: the account changed meanwhile", provider.client(), account.name);
+                                tracing::info!("pool: discarded {} capture after account {} changed", provider.client(), journal_account(&id));
                                 continue;
                             }
                             match crate::capture::save(&c) {
                                 Ok(()) => {
-                                    tracing::info!("pool: captured {} {} for {} ({} requests, {:.0?})", provider.client(), c.version, account.name, c.requests.len(), began.elapsed());
+                                    tracing::info!("pool: captured {} for account {} ({} requests, {:.0?})", provider.client(), journal_account(&id), c.requests.len(), began.elapsed());
                                     match provider {
                                         Provider::Claude => crate::upstream::refresh_claude_version(),
                                         Provider::Antigravity => crate::upstream::refresh_agy_version(),
@@ -1112,11 +1144,11 @@ impl Shared {
                                     s.credits_fetched.lock().unwrap().remove(&id);
                                     s.sync_soon(Some(id.clone()));
                                 }
-                                Err(e) => tracing::warn!("pool: keeping the capture of {} for {}: {e}", provider.client(), account.name),
+                                Err(e) => tracing::warn!("pool: saving {} capture for account {} {}", provider.client(), journal_account(&id), journal_reason("failed", &e)),
                             }
                             drop(now_made);
                         }
-                        Err(e) => tracing::warn!("pool: capturing {} for {}: {e}", provider.client(), account.name),
+                        Err(e) => tracing::warn!("pool: {} capture for account {} {}", provider.client(), journal_account(&id), journal_reason("failed", &e)),
                     }
                 }
                 *s.capturing.lock().unwrap() = None;
@@ -1424,8 +1456,8 @@ impl Shared {
             open_tries: p.open_tries,
             activity: Activity::default(),
             resets: p.resets.clone(),
-            reset_at: p.reset_at.clone(),
-            last_reset: p.last_reset.clone(),
+            reset_cutoff: HashMap::new(),
+            recent_resets: HashMap::new(),
             keeper_reset_id: p.keeper_reset_id.clone(),
             unsaved: p.unsaved.clone(),
             renewed_here: p.renewed_here.clone(),
@@ -1522,9 +1554,15 @@ impl Shared {
                 let other = p.saved.accounts.iter().find(|a| a.id != row.id && hosted::same_account(a.provider, a.email.as_deref(), new.provider, Some(is)));
                 return Err(match other {
                     Some(other) => {
-                        format!(/* words */ "{client} is signed in as {is}, which is {} in Token Manager, not {} ({was}). Sign in to {client} as {was}, then choose Sign In Again.", other.name, row.name)
+                        format!(
+                            /* words */ "{client} is signed in as {is}, which is {} in Token Manager, not {} ({was}). Sign in to {client} as {was}, then choose Sign In Again.",
+                            other.name, row.name
+                        )
                     }
-                    None => format!(/* words */ "{client} is signed in as {is}, not as {was}. Sign in to {client} as {was}, then choose Sign In Again for {}; or choose Add Account to add {is}.", row.name),
+                    None => format!(
+                        /* words */ "{client} is signed in as {is}, not as {was}. Sign in to {client} as {was}, then choose Sign In Again for {}; or choose Add Account to add {is}.",
+                        row.name
+                    ),
                 });
             }
             let id = existing.clone().unwrap_or_else(|| new.id.clone());
@@ -1548,7 +1586,9 @@ impl Shared {
             taken_in(&mut p, &account);
             reauth_locked(&mut p, &account, credential, |a| set_said(a, said)).map(|r| ((account, r.name.clone(), true), r))
         };
-        let Some((taken, r)) = taken else { return Err(/* words */ "That account left Token Manager while its sign-in was read.".to_owned()) };
+        let Some((taken, r)) = taken else {
+            return Err(/* words */ "That account left Token Manager while its sign-in was read.".to_owned());
+        };
         self.after_reauth(&taken.0, r);
         Ok(Some(taken))
     }
@@ -1594,8 +1634,8 @@ impl Shared {
     /// (Astra's second review, #30: a read of the old one's begun before
     /// put B's off).
     pub(crate) fn after_reauth(self: &Arc<Self>, id: &str, r: Reauthed) {
-        if let Some(pool) = &r.prev_keeper {
-            tracing::info!("pool: an account whose sign-in was kept on {pool} is signed in here again: this pool’s own from now on");
+        if r.prev_keeper.is_some() {
+            tracing::info!("pool: account {} signed in locally again", journal_account(id));
         }
         if r.another {
             self.due.lock().unwrap().remove(id);
@@ -1683,8 +1723,8 @@ impl Shared {
             p.saved.accounts.retain(|a| a.id != id);
             p.saved.credentials.remove(id);
             p.resets.remove(id);
-            p.reset_at.remove(id);
-            p.last_reset.remove(id);
+            p.reset_cutoff.remove(id);
+            p.recent_resets.remove(id);
             p.keeper_reset_id.retain(|(_, aid), _| aid != id);
             p.unsaved.remove(id);
             p.renewed_here.remove(id);
@@ -1827,7 +1867,7 @@ impl Shared {
                 match since {
                     Since::Newer(newer) => Ok(newer),
                     Since::Held if refused.is_none() && current.expires_at.is_none_or(|t| t > now()) => {
-                        tracing::warn!("pool: {e}");
+                        tracing::warn!("pool: {} account {} sign-in renewal {}", provider.client(), journal_account(id), journal_failure(&e));
                         Ok(current)
                     }
                     _ => Err(e),
@@ -1836,22 +1876,15 @@ impl Shared {
         }
     }
 
-    /// `set` done to the quota timers (`due`, `credits_due`,
-    /// `credits_fetched`, `profile_tried`) for account `id`, only while it's
-    /// still the identity `identity` a read began with: checked and done
-    /// under the pool's lock (the pool's, then the timers': the order `sync`
-    /// takes them in), so a sign-in as another account can't clear them
-    /// between the two and have the old one's read put the new one's off
-    /// (Astra's and Neon's second reviews, 2026-11-28, #28 and #9). Whether
-    /// it was.
-    fn timers_as(&self, id: &str, identity: u64, set: impl FnOnce(&Self)) -> bool {
+    // A read that can no longer update the account must not postpone
+    // the next attempt either. commit_sync_seq takes the same pool lock.
+    fn timers_as(&self, id: &str, version: reports::Version, seq: u64, set: impl FnOnce(&Self)) {
         let p = self.pool.lock().unwrap();
-        if p.identity(id) != identity {
-            return false;
+        if !p.still(id, version.revision, version.identity) || self.sync_gen(id) != version.generation || self.sync_seq.lock().unwrap().get(id).is_some_and(|&(_, committed)| seq <= committed) {
+            return;
         }
         set(self);
         drop(p);
-        true
     }
 
     /// Whether account `id` is still the identity a request chose it as
@@ -2195,9 +2228,7 @@ impl Shared {
         let _held = plock.lock().await;
         // Re-check cached project after acquiring lock in case a concurrent
         // request already discovered it for this same credential.
-        // (The identity it's looked for as: when it was tried is set only
-        // while the row is still that one's, `timers_as`; Neon's second
-        // review, #9: a failed look for A's put B's off.)
+        // A failed lookup must not postpone another account's first try.
         let identity = {
             let p = self.pool.lock().unwrap();
             if let Some(saved) = p.saved.credentials.get(id)
@@ -2217,10 +2248,9 @@ impl Shared {
         let profiled_access = cred.access.clone();
         let profiled_refresh = cred.refresh.clone();
         let tried = |s: &Self| {
-            if s.sync_gen(id) == sgen {
-                s.timers_as(id, identity, |s| {
-                    s.profile_tried.lock().unwrap().insert(id.to_owned(), now());
-                });
+            let p = s.pool.lock().unwrap();
+            if p.identity(id) == identity && s.sync_gen(id) == sgen {
+                s.profile_tried.lock().unwrap().insert(id.to_owned(), now());
             }
         };
         match upstream::agy_profile(&self.client_for(id), &self.up, cred, like).await {
@@ -2448,34 +2478,20 @@ impl Shared {
     /// figures and any refusal recorded since the claim went out.
     fn apply_grant(a: &mut Account, credit: &crate::model::ResetCredit, sent: i64, recovered: bool) -> (bool, Vec<String>, Vec<String>) {
         let provider = a.provider;
-        let mut cleared_windows: Vec<String> = a.windows.iter().filter(|w| credit.clears(provider, w)).map(|w| w.name.clone()).collect();
-        // The provider can omit a meter from a later report.
-        for cname in &credit.clears {
-            if !cleared_windows.iter().any(|w| w == cname) {
-                cleared_windows.push(cname.clone());
-            }
-        }
-        let cleared_shared = a.windows.iter().any(|w| w.is_shared() && credit.clears(provider, w))
-            || (provider == Provider::Codex)
-            || credit.clears.is_empty()
-            || credit.clears.iter().any(|c| c == "five_hour" || c == "seven_day")
-            || credit.gives_back_weekly;
+        let scope = a.grant_scope(credit);
+        let cleared_shared = scope.cleared_shared;
         let agy = provider == Provider::Antigravity;
         let model_at = a.model_cooldown_at.clone();
         let stands = |at: Option<i64>| (agy || recovered) && at.is_some_and(|at| at >= sent);
         if cleared_shared {
-            if !stands(a.cooldown_at) && !(recovered && a.windows.iter().any(|w| w.is_shared() && w.exhausted(now()) && !credit.clears(provider, w))) {
+            let covers_hold = (recovered && a.cooldown_at.is_none()) || scope.covers_account_hold(a, credit);
+            if covers_hold && !stands(a.cooldown_at) && !(recovered && a.windows.iter().any(|w| w.is_shared() && w.exhausted(now()) && !credit.clears(provider, w))) {
                 a.cooldown_until = None;
                 a.cooldown_at = None;
             }
             // Clear `paid` only when this reset actually covers
             // the meter that put the account on usage credits.
-            if a.paid.as_ref().is_some_and(|paid| {
-                (!recovered || paid.at_ms() < sent) && (cleared_windows.iter().any(|w| w == &paid.meter)
-                    || credit.clears.is_empty()
-                    || credit.clears.iter().any(|c| c == &paid.meter)
-                    || (credit.gives_back_weekly && paid.meter == "seven_day"))
-            }) {
+            if a.paid.as_ref().is_some_and(|paid| (!recovered || paid.at_ms() < sent) && scope.covers_paid(credit, &paid.meter)) {
                 a.paid = None;
             }
         }
@@ -2484,12 +2500,9 @@ impl Shared {
                 w.used = 0.0;
             }
         }
-        let mut cleared_models: Vec<String> = a.windows.iter().filter(|w| credit.clears(provider, w)).flat_map(|w| w.scoped_models()).collect();
-        if credit.clears.iter().any(|c| c == "seven_day_overage_included") && !cleared_models.iter().any(|m| m == "fable") {
-            cleared_models.push("fable".to_owned());
-        }
-        a.model_cooldowns.retain(|k, _| stands(model_at.get(k).copied()) || !cleared_models.iter().any(|scope| crate::model::family_matches(scope, k)));
-        a.model_paid.retain(|k, paid| (recovered && paid.at_ms() >= sent) || !cleared_models.iter().any(|scope| crate::model::family_matches(scope, k)));
+        a.model_cooldowns.retain(|k, _| stands(model_at.get(k).copied()) || !scope.covers_model(k));
+        a.model_paid.retain(|k, paid| (recovered && paid.at_ms() >= sent) || !scope.covers_model(k));
+        let ClearedScope { cleared_models, cleared_windows, .. } = scope;
         a.buckets_given_back(cleared_shared, &cleared_windows, sent);
         if cleared_shared && agy {
             let t = now();
@@ -2558,9 +2571,9 @@ impl Shared {
                         a.end_claim();
                         a.redeem_tried = None;
                         let rid = crate::store::new_uuid();
-                        let (cleared_shared, cleared_models, cleared_windows) = if let Some(g) = pending {
-                            let credit = crate::model::ResetCredit { id: g.id, clears: g.clears, gives_back_weekly: g.gives_back_weekly, ..Default::default() };
-                            Self::apply_grant(a, &credit, g.asked_ms, true)
+                        let recovered = pending.map(|g| (crate::model::ResetCredit { id: g.id, clears: g.clears, gives_back_weekly: g.gives_back_weekly, ..Default::default() }, g.asked_ms));
+                        let (cleared_shared, cleared_models, cleared_windows) = if let Some((credit, asked)) = &recovered {
+                            Self::apply_grant(a, credit, *asked, true)
                         } else {
                             // Older vaults kept only the two IDs.
                             (a.provider == Provider::Codex, Vec::new(), Vec::new())
@@ -2568,9 +2581,7 @@ impl Shared {
                         let scope = ClearedScope { reset_id: rid.clone(), cleared_shared, cleared_models: cleared_models.clone(), cleared_windows: cleared_windows.clone() };
                         let windows = a.windows.clone();
                         let credits = a.credits.clone();
-                        *p.resets.entry(id.to_owned()).or_default() += 1;
-                        p.reset_at.insert(id.to_owned(), now_ms());
-                        p.last_reset.insert(id.to_owned(), scope);
+                        p.record_reset(id, now_ms(), recovered.as_ref().map(|(credit, _)| credit), scope);
                         let claim = RemoteClaim::Redeemed {
                             account: id.to_owned(),
                             credit_id: cid.clone(),
@@ -2684,6 +2695,22 @@ impl Shared {
                 return Err(if had_pending { Claimed::Unclear(msg) } else { Claimed::NotNow(msg) });
             }
         }
+        // A renewal, a profile lookup and the vault write can each
+        // outlast the need for a reset. An existing request ID still
+        // needs its answer, and a manual claim is the user's choice.
+        let still_needed = |p: &Pool| {
+            if had_pending || why == Why::Asked {
+                return true;
+            }
+            let Some(a) = p.account(id).filter(|a| a.enabled && a.signed_out.is_none() && p.usable(a)) else { return false };
+            let same = |c: &crate::model::ResetCredit| c.id == credit.id && c.clears == credit.clears && c.gives_back_weekly == credit.gives_back_weekly;
+            match &why {
+                Why::Blocked(family) => a.claims_for(family, now()).into_iter().any(|(c, _)| same(c)),
+                Why::Expiring => a.expiring_claim(now()).is_some_and(same),
+                Why::Asked => true,
+            }
+        };
+        let no_credit = || Claimed::NotNow(/* words */ "No reset credit to use for it now.".into());
         // Re-verify deadline, retirement, and ownership under lock right before
         // persisting intent so a slow profile/token refresh or handover can
         // never dispatch an expired or out-of-custody upstream POST. (And the
@@ -2700,6 +2727,9 @@ impl Shared {
             }
             if p.identity(id) != claimed_as {
                 return Err(another());
+            }
+            if !still_needed(&p) {
+                return Err(no_credit());
             }
             let Some(a) = p.account_mut(id) else {
                 return Err(Claimed::NotNow(/* words */ "No such account.".into()));
@@ -2728,12 +2758,26 @@ impl Shared {
             return Err(Claimed::NotNow(e));
         }
         // A vault restored during the write may have replaced the row.
-        {
-            let p = self.pool.lock().unwrap();
+        let withdrawn = {
+            let mut p = self.pool.lock().unwrap();
             let pending = p.account(id).and_then(|a| a.redeeming.as_ref());
             if !p.loaded || p.identity(id) != claimed_as || pending.is_none_or(|(grant, key)| grant != &credit.id || key != &request) {
                 return Err(another());
             }
+            let withdrawn = !still_needed(&p);
+            if withdrawn {
+                let a = p.account_mut(id).expect("the same saved request under this lock");
+                a.end_claim();
+                a.redeem_tried = None;
+                if let Some(op) = remote_op {
+                    p.saved.remote_claims.retain(|r| r.op_id != op);
+                }
+            }
+            withdrawn
+        };
+        if withdrawn {
+            self.save_checked().await.map_err(Claimed::NotNow)?;
+            return Err(no_credit());
         }
         // (When it was asked for: an Antigravity refusal recorded since
         // stands, whatever the reset clears; Astra's third review, #2.)
@@ -2747,7 +2791,8 @@ impl Shared {
             // one's, and nothing of it is written on the new one, its
             // meters, its revision, its credits.)
             if p.identity(id) != claimed_as {
-                tracing::info!("pool: a reset claimed for {id} came back after it was signed in as another account: not taken");
+                drop(p);
+                tracing::info!("pool: ignored a {} reset reply after account {} changed", provider.client(), journal_account(id));
                 // (Asked by a borrower: settled for good, so it's let go
                 // there, nothing of the old one's put on the new; Astra's
                 // second review, #25: kept as "not now", the borrower held
@@ -2756,8 +2801,6 @@ impl Shared {
             }
             let rid = if result.is_ok() {
                 let rid = crate::store::new_uuid();
-                *p.resets.entry(id.to_owned()).or_default() += 1;
-                p.reset_at.insert(id.to_owned(), now_ms());
                 info.reset_id = Some(rid.clone());
                 Some(rid)
             } else {
@@ -2820,7 +2863,7 @@ impl Shared {
                 }
             }
             if let Some(scope) = new_scope {
-                p.last_reset.insert(id.to_owned(), scope);
+                p.record_reset(id, now_ms(), Some(&credit), scope);
             }
             if let Some(ref outcome) = post_claim {
                 resolved_pending_ops = Self::resolve_pending_ops_for_account_locked(&mut p, id, outcome.as_ref());
@@ -2887,9 +2930,8 @@ impl Shared {
             };
             let sgen = self.sync_gen(&id);
             let seq = self.begin_sync_seq(&id);
-            // (Each timer of its set only while it's the one this began
-            // with, `timers_as`; Neon's second review, #9.)
-            self.timers_as(&id, identity, |s| {
+            let version = reports::Version { revision, identity, generation: sgen };
+            self.timers_as(&id, version, seq, |s| {
                 s.credits_fetched.lock().unwrap().insert(id.clone(), now());
             });
             let Ok(mut cred) = self.fresh(&id, provider, None, 60).await else { continue };
@@ -2899,14 +2941,14 @@ impl Shared {
                 let read = upstream::agy_quota_summary(&self.client_for(&id), &self.up, &cred, like.as_ref()).await;
                 let c = match read.credits {
                     Ok(Some(c)) => {
-                        self.timers_as(&id, identity, |s| {
+                        self.timers_as(&id, version, seq, |s| {
                             s.credits_due.lock().unwrap().insert(id.clone(), now() + CREDITS_EVERY);
                         });
                         Some(c)
                     }
                     Ok(None) => None,
                     Err(e) => {
-                        tracing::warn!("pool: reading reset credits for {id}: {e}");
+                        tracing::warn!("pool: {} account {} reset credit lookup {}", provider.client(), journal_account(&id), journal_failure(&e));
                         None
                     }
                 };
@@ -2921,13 +2963,13 @@ impl Shared {
                     if needs_org { upstream::profile_org(&self.client_for(&id), &self.up, &cred, like.as_ref()).await.ok().flatten().filter(|o| Self::valid_claude_org(Some(o))) } else { None };
                 let fetched_credits = match upstream::credits(&self.client_for(&id), &self.up, provider, &cred, like.as_ref()).await {
                     Ok(c) => {
-                        self.timers_as(&id, identity, |s| {
+                        self.timers_as(&id, version, seq, |s| {
                             s.credits_due.lock().unwrap().insert(id.clone(), now() + CREDITS_EVERY);
                         });
                         Some(c)
                     }
                     Err(e) => {
-                        tracing::warn!("pool: reading reset credits for {id}: {e}");
+                        tracing::warn!("pool: {} account {} reset credit lookup {}", provider.client(), journal_account(&id), journal_failure(&e));
                         None
                     }
                 };
@@ -2990,7 +3032,7 @@ impl Shared {
         match self.redeem_locked(&id, None, Why::Blocked(family.to_owned()), false, None, None, true).await {
             Ok(info) => Ok(Some(KeptOutcome::Redeemed(info))),
             Err(e @ Claimed::Unclear(_)) => {
-                tracing::warn!("pool: a reset claim still unclear: {e}");
+                tracing::warn!("pool: {} account {} reset claim {}", provider.client(), journal_account(&id), e.journal_reason());
                 Err(e)
             }
             Err(Claimed::NotNow(_) | Claimed::Unsupported(_) | Claimed::NoRecord(_) | Claimed::Unreachable(_)) => Err(Claimed::Unclear("A previous reset claim could not be reconciled yet.".into())),
@@ -3080,12 +3122,12 @@ impl Shared {
                     // that same claim; #3.)
                     Err(Claimed::Refused(why)) if remote_op.is_some() && why == SIGNED_IN_ANEW => return Err(Claimed::Refused(why)),
                     Err(e @ Claimed::Refused(_)) => {
-                        tracing::info!("pool: a reset credit not used: {e}; the next");
+                        tracing::info!("pool: {} account {} reset claim {}", provider.client(), journal_account(&id), e.journal_reason());
                         refused.push(id);
                     }
-                    Err(e @ Claimed::NotNow(_)) => tracing::info!("pool: a reset credit not used: {e}; the next"),
+                    Err(e @ Claimed::NotNow(_)) => tracing::info!("pool: {} account {} reset claim {}", provider.client(), journal_account(&id), e.journal_reason()),
                     Err(e) => {
-                        tracing::warn!("pool: redeeming a reset credit: {e}");
+                        tracing::warn!("pool: {} account {} reset claim {}", provider.client(), journal_account(&id), e.journal_reason());
                         return Err(e);
                     }
                 }
@@ -3154,7 +3196,7 @@ impl Shared {
         for (id, credit) in due {
             match self.redeem_credit(&id, Some(&credit), Why::Expiring).await {
                 Ok(()) => tracing::info!("pool: redeemed a reset credit before it expired"),
-                Err(e) => tracing::warn!("pool: redeeming an expiring reset credit: {e}"),
+                Err(e) => tracing::warn!("pool: account {} expiring reset claim {}", journal_account(&id), e.journal_reason()),
             }
         }
     }
@@ -3188,10 +3230,7 @@ impl Shared {
             };
             let sgen = self.sync_gen(&id);
             let seq = self.begin_sync_seq(&id);
-            // (When it's next read, and when its credits and profile were:
-            // set only while it's still the account this read began with,
-            // never put off for the one it's signed in as since; Astra's
-            // second review, #30; `timers_as`.)
+            let version = reports::Version { revision, identity, generation: sgen };
             let Ok(mut cred) = self.fresh(&id, provider, None, 600).await else { continue };
             let like = self.like(&id);
             let (report, fetched_org, credits) = if provider == Provider::Antigravity {
@@ -3207,7 +3246,7 @@ impl Shared {
                     };
                 }
                 let rate_limited = read.windows.as_ref().is_err_and(Failure::rate_limited) || read.credits.as_ref().is_err_and(Failure::rate_limited);
-                self.timers_as(&id, identity, |s| {
+                self.timers_as(&id, version, seq, |s| {
                     let mut due = s.due.lock().unwrap();
                     let backoff = due.get(&id).map_or(0, |d| d.1);
                     let next = if rate_limited {
@@ -3221,7 +3260,7 @@ impl Shared {
                 let agy_credits = match read.credits {
                     Ok(Some(c)) => {
                         let ts = now();
-                        self.timers_as(&id, identity, |s| {
+                        self.timers_as(&id, version, seq, |s| {
                             s.credits_due.lock().unwrap().insert(id.clone(), ts + CREDITS_EVERY);
                             s.credits_fetched.lock().unwrap().insert(id.clone(), ts);
                         });
@@ -3229,20 +3268,19 @@ impl Shared {
                     }
                     Ok(None) => None,
                     Err(e) => {
-                        tracing::warn!("pool: reading reset credits for {id}: {e}");
+                        tracing::warn!("pool: {} account {} reset credit lookup {}", provider.client(), journal_account(&id), journal_failure(&e));
                         None
                     }
                 };
                 let report = read.windows.map(|w| (w, None));
                 (report, None, agy_credits)
             } else {
-                let version = reports::Version { revision, identity, generation: sgen };
                 let source = reports::Read::Sync { credential: &cred, like: like.as_ref() };
                 let report = self.read_meters(&id, provider, version, source).await.map(|r| r.meters.clone());
                 // The next read: later, and later again while the provider
                 // keeps asking the pool to slow down.
                 let rate_limited = matches!(&report, Err(e) if e.rate_limited());
-                self.timers_as(&id, identity, |s| {
+                self.timers_as(&id, version, seq, |s| {
                     let mut due = s.due.lock().unwrap();
                     let backoff = due.get(&id).map_or(0, |d| d.1);
                     let next = if rate_limited {
@@ -3256,7 +3294,7 @@ impl Shared {
                 let credits_due = only.is_some() || self.credits_due.lock().unwrap().get(&id).is_none_or(|&at| at <= now());
                 let credits_cred = match &report {
                     Ok(_) if credits_due => {
-                        self.timers_as(&id, identity, |s| {
+                        self.timers_as(&id, version, seq, |s| {
                             s.credits_due.lock().unwrap().insert(id.clone(), now() + CREDITS_EVERY);
                         });
                         self.fresh(&id, provider, None, 60).await.ok()
@@ -3268,7 +3306,7 @@ impl Shared {
                     match upstream::profile_org(&self.client_for(&id), &self.up, c, like.as_ref()).await {
                         Ok(Some(o)) if Self::valid_claude_org(Some(&o)) => Some(o),
                         _ => {
-                            self.timers_as(&id, identity, |s| {
+                            self.timers_as(&id, version, seq, |s| {
                                 s.profile_tried.lock().unwrap().insert(id.clone(), now());
                             });
                             None
@@ -3279,13 +3317,13 @@ impl Shared {
                 };
                 let credits = match credits_cred {
                     Some(c) => {
-                        self.timers_as(&id, identity, |s| {
+                        self.timers_as(&id, version, seq, |s| {
                             s.credits_fetched.lock().unwrap().insert(id.clone(), now());
                         });
                         match upstream::credits(&self.client_for(&id), &self.up, provider, &c, like.as_ref()).await {
                             Ok(c) => Some(c),
                             Err(e) => {
-                                tracing::warn!("pool: reading reset credits for {id}: {e}");
+                                tracing::warn!("pool: {} account {} reset credit lookup {}", provider.client(), journal_account(&id), journal_failure(&e));
                                 None
                             }
                         }
@@ -3310,7 +3348,7 @@ impl Shared {
             if let Some(c) = credits {
                 a.credits = c;
             }
-            match report {
+            let failed = match report {
                 Ok((mut windows, plan)) => {
                     // The report is the truth; preserve per-model windows AND
                     // any unexpired exhausted header window (e.g. `five_hour`)
@@ -3339,10 +3377,14 @@ impl Shared {
                         a.capacity_until = None;
                     }
                     a.capacity_cooldowns.retain(|_, &mut c| c > t);
+                    None
                 }
-                Err(e) => tracing::info!("pool: {}: {e}", a.name),
-            }
+                Err(e) => Some(e),
+            };
             drop(p);
+            if let Some(e) = failed {
+                tracing::info!("pool: {} account {} quota lookup {}", provider.client(), journal_account(&id), journal_failure(&e));
+            }
             self.touch();
         }
     }
@@ -3670,6 +3712,45 @@ pub enum Claimed {
     /// The remote keeper is an older host (`version < 2`) that does not
     /// implement `Ask::Redeem`; the borrower may fall back to direct claiming.
     Unsupported(String),
+}
+
+// store::new_id writes eight bytes as lowercase hex. Older IDs can be names.
+fn journal_account(id: &str) -> &str {
+    if id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) { &id[..6] } else { "unknown" }
+}
+
+// Provider errors can include a whole response body. Keep the diagnostic
+// for the caller and give the journal only the category and HTTP status.
+fn journal_reason(category: &'static str, error: &str) -> String {
+    if let Some((operation, response)) = error.split_once(": HTTP ")
+        && matches!(operation, "Refreshing the sign-in" | "Reading the quota" | "Reading reset credits" | "Redeeming a reset credit" | "Reading the profile")
+        && let Some(code) = response.split_ascii_whitespace().next().and_then(|word| word.parse::<u16>().ok())
+        && (100..=599).contains(&code)
+    {
+        return format!("{category} (HTTP {code})");
+    }
+    category.to_owned()
+}
+
+fn journal_failure(failure: &Failure) -> String {
+    match failure {
+        Failure::Refused(e) => journal_reason("refused", e),
+        Failure::NotSent(e) => journal_reason("not sent", e),
+        Failure::Other(e) => journal_reason("failed", e),
+    }
+}
+
+impl Claimed {
+    fn journal_reason(&self) -> String {
+        match self {
+            Self::Refused(e) => journal_reason("refused", e),
+            Self::NotNow(e) => journal_reason("unavailable", e),
+            Self::NoRecord(e) => journal_reason("not recorded", e),
+            Self::Unreachable(e) => journal_reason("unreachable", e),
+            Self::Unclear(e) => journal_reason("unconfirmed", e),
+            Self::Unsupported(e) => journal_reason("unsupported", e),
+        }
+    }
 }
 
 impl std::fmt::Display for Claimed {
@@ -4136,21 +4217,14 @@ pub async fn serve_host(
                 if any && !on_credits && !reset_waits {
                     let (waiting, never) = {
                         let p = s.pool.lock().unwrap();
-                        (p.pick_paid(provider, &family, None, &tried).map(|a| a.name.clone()), p.saved.never_credits)
+                        (p.pick_paid(provider, &family, None, &tried).is_some(), p.saved.never_credits)
                     };
-                    match waiting {
-                        Some(name) if never => {
-                            tracing::info!(
-                                "pool: no {} account has allowance left for {family} and no reset could be claimed; {name} could answer from its usage credits, which are never used",
-                                provider.client()
-                            );
-                        }
-                        Some(name) => {
-                            tracing::info!("pool: no {} account has allowance left for {family} and no reset could be claimed: {name} answers from its usage credits", provider.client());
-                            on_credits = true;
-                            continue;
-                        }
-                        None => {}
+                    if waiting && !never {
+                        on_credits = true;
+                        continue;
+                    }
+                    if waiting {
+                        tracing::debug!("pool: {} allowance exhausted and usage credits disabled", provider.client());
                     }
                 }
                 // If unblocked accounts failed sign-in renewal (e.g., keeper
@@ -4202,15 +4276,16 @@ pub async fn serve_host(
             // reviews, 2026-11-28, #1 and #23.)
             Ok(_) if !s.still_as(&id, identity) => {
                 drop(finish);
+                on_credits = false;
                 continue;
             }
             Ok(c) => c,
             // (The network, not the account: the same one again, once
             // there's a network.)
-            Err(Failure::Other(e)) if network_tries < NETWORK_TRIES && network_failed(seen) => {
+            Err(Failure::Other(_)) if network_tries < NETWORK_TRIES && network_failed(seen) => {
                 network_tries += 1;
                 drop(finish);
-                tracing::info!("pool: the network failed renewing a sign-in ({e}): again");
+                tracing::info!("pool: retrying {} sign-in renewal after a network failure", provider.client());
                 network_back().await;
                 continue;
             }
@@ -4263,19 +4338,13 @@ pub async fn serve_host(
         // (Where its sign-in was kept as it went: a refusal of it signs
         // out only that.)
         let mut sent_kept_on: Option<String>;
-        // (Signed in as another since it was chosen: what this try holds is
-        // the other's, and it's chosen again.)
         let mut moved = false;
         let response = loop {
             let seen = olo_net::generation();
-            // Its token sent only as the identity it was chosen as and got
-            // it for, and while it's usable: each dispatch looked at so,
-            // the identity never read again here, where it would be paired
-            // with the token got before (Neon's second review, #1).
             let still;
             (revision, still, sent_kept_on) = {
                 let p = s.pool.lock().unwrap();
-                (p.reset_revision(&id), p.identity(&id) == identity && p.account(&id).is_some_and(|a| p.usable(a)), p.account(&id).and_then(|a| a.kept_on.clone()))
+                (p.reset_revision(&id), p.can_dispatch(&id, identity, provider, &family, on_credits), p.account(&id).and_then(|a| a.kept_on.clone()))
             };
             if !still {
                 moved = true;
@@ -4444,7 +4513,7 @@ pub async fn serve_host(
                 // Never reached the host: again, once there's a network.
                 Err(e) if network_tries < NETWORK_TRIES && e.is_connect() => {
                     network_tries += 1;
-                    tracing::info!("pool: a request to {} couldn’t go ({e}): again", provider.client());
+                    tracing::info!("pool: retrying a request after a connection failure to {}", provider.client());
                     if network_failed(seen) {
                         s.exact.clear();
                     }
@@ -4470,6 +4539,8 @@ pub async fn serve_host(
         let Some(r) = response else {
             if moved {
                 drop(finish);
+                // The account may have its allowance back.
+                on_credits = false;
                 continue;
             }
             finish.status = StatusCode::UNAUTHORIZED.as_u16();
@@ -4540,6 +4611,7 @@ pub async fn serve_host(
         // paid for), and the account is left for another from the next
         // request on, or for a reset that clears its meter.
         let paid = upstream::paid_by_credits(r.headers(), provider, &family, status.as_u16(), t, &mut windows);
+        let mut began_paid = false;
         {
             let mut p = s.pool.lock().unwrap();
             let current = p.still(&id, revision, identity);
@@ -4577,9 +4649,7 @@ pub async fn serve_host(
                 if current && let Some(paid) = &paid {
                     // (Said once as it begins, not at each answer of an
                     // account the pool went to knowing so.)
-                    if a.paid_until(&family, t).is_none() {
-                        tracing::info!("pool: {} answered a {family} request from its usage credits (its {} is used up): left for another account or a reset from here on", a.name, paid.meter);
-                    }
+                    began_paid = a.paid_until(&family, t).is_none();
                     a.now_paid(&family, paid.model_only, paid.until, &paid.meter);
                 }
                 // (An answer within its allowance, by Claude's own word:
@@ -4591,6 +4661,9 @@ pub async fn serve_host(
                     a.model_paid.remove(&family);
                 }
             }
+        }
+        if began_paid {
+            tracing::info!("pool: {} account {} began using usage credits", provider.client(), journal_account(&id));
         }
         if status == StatusCode::UNAUTHORIZED || rejection.is_some() {
             // Nothing passed on yet: the next account may serve it.
@@ -4713,7 +4786,7 @@ pub async fn serve_socket(s: Arc<Shared>, path: String, query: Option<String>, h
             let still;
             (revision, still) = {
                 let p = s.pool.lock().unwrap();
-                (p.reset_revision(&id), p.identity(&id) == identity && p.account(&id).is_some_and(|a| p.usable(a)))
+                (p.reset_revision(&id), p.can_dispatch(&id, identity, provider, &family, false))
             };
             if !still {
                 moved = true;
@@ -4745,9 +4818,9 @@ pub async fn serve_socket(s: Arc<Shared>, path: String, query: Option<String>, h
                     break Some(r);
                 }
                 // (Never reached the host: again, once there's a network.)
-                Err(e @ crate::relay::SendError::Connect(_)) if network_tries < NETWORK_TRIES => {
+                Err(crate::relay::SendError::Connect(_)) if network_tries < NETWORK_TRIES => {
                     network_tries += 1;
-                    tracing::info!("pool: a Codex socket couldn’t open ({e}): again");
+                    tracing::info!("pool: retrying the Codex socket after a connection failure");
                     network_back().await;
                 }
                 Err(e) => return unavailable(provider, StatusCode::BAD_GATEWAY, &format!("Token Manager couldn’t reach {}: {e}", provider.client()), None),
@@ -5368,8 +5441,8 @@ impl Shared {
         }
     }
 
-    /// Book what the copy handed over from tells (`Late`), as this copy
-    /// books its own; what it saw before a reset confirmed here is old.
+    /// Book the previous copy's observations against the same sign-in,
+    /// leaving any limits that have reset since the request alone.
     pub(crate) fn book_late(&self, late: Late) {
         let booked = Self::apply_late(&mut self.pool.lock().unwrap(), late);
         if booked {
@@ -5402,27 +5475,50 @@ impl Shared {
                     p.served.pop_front();
                 }
             }
-            Late::Seen { id, at, windows, cooldown, model_cooldown, paid, bucket } => {
+            Late::Seen { id, at, mut windows, cooldown, model_cooldown, paid, bucket } => {
                 let to_ms = |v: i64| if v > 0 && v < 10_000_000_000 { v.saturating_mul(1000) } else { v };
-                // (Of the old account's, where it was signed in as another
-                // here since: Astra's second review, #10.)
-                if p.reset_at.get(&id).is_some_and(|&r| to_ms(r) >= to_ms(at)) || p.identity_at.get(&id).is_some_and(|&r| r >= to_ms(at)) {
+                let at = to_ms(at);
+                if p.reset_cutoff.get(&id).is_some_and(|&r| r >= at) || p.identity_at.get(&id).is_some_and(|&r| r >= at) {
                     return false;
                 }
-                if let Some(a) = p.account_mut(&id) {
-                    a.merge_windows(windows);
-                    if let Some(c) = cooldown {
-                        a.refuse_all(c);
-                    }
-                    if let Some((family, until)) = model_cooldown {
-                        a.refuse_model(&family, until);
-                    }
-                    if let Some((name, r)) = bucket {
-                        a.refuse_bucket(&name, &r.models, r.reset, r.until);
-                    }
-                    if let Some((family, model_only, until, meter)) = paid {
-                        a.now_paid(&family, model_only, until, &meter);
-                    }
+                let Some(a) = p.saved.accounts.iter_mut().find(|a| a.id == id) else { return false };
+                let resets = || p.recent_resets.get(&id).into_iter().flatten().filter(|r| r.at >= at);
+                let advanced = |name: &str, period: Option<i64>| a.windows.iter().any(|w| w.name == name && w.resets_at.zip(period).is_some_and(|(current, old)| current > old));
+                let current = |w: &Window| !advanced(&w.name, w.resets_at) && !resets().any(|r| r.credit.clears(a.provider, w));
+                // The refusal and its meter travel together. A reset of
+                // another shared limit leaves this one in force.
+                let stands = |model: Option<&str>, until: i64| {
+                    let mut meters = windows.iter().filter(|w| w.used >= 100.0 && w.resets_at == Some(until) && model.map_or_else(|| w.is_shared(), |m| !w.is_shared() && w.applies_to(m))).peekable();
+                    if meters.peek().is_some() { meters.any(current) } else { !resets().any(|r| model.map_or_else(|| r.scope.cleared_shared, |m| r.scope.covers_model(m))) }
+                };
+                let cooldown = cooldown.filter(|&until| stands(None, until));
+                let model_cooldown = model_cooldown.filter(|(family, until)| stands(Some(family), *until));
+                let bucket =
+                    bucket.filter(|(name, r)| !advanced(name, r.reset) && !resets().any(|reset| reset.scope.cleared_windows.contains(name) || (reset.credit.clears.is_empty() && r.models.is_empty())));
+                let paid = paid.filter(|(family, model_only, until, meter)| {
+                    let newer = if *model_only { a.model_paid.get(family) } else { a.paid.as_ref() };
+                    newer.is_none_or(|p| p.at_ms() < at)
+                        && !advanced(meter, Some(*until))
+                        && !resets().any(|r| if *model_only { r.scope.covers_model(family) } else { r.scope.covers_paid(&r.credit, meter) })
+                });
+                let after_reset = resets().next().is_some();
+                let t = now();
+                windows.retain(|w| current(w) && (!after_reset || w.exhausted(t)));
+                if windows.is_empty() && cooldown.is_none() && model_cooldown.is_none() && bucket.is_none() && paid.is_none() {
+                    return false;
+                }
+                a.merge_windows(windows);
+                if let Some(c) = cooldown {
+                    a.refuse_all(c);
+                }
+                if let Some((family, until)) = model_cooldown {
+                    a.refuse_model(&family, until);
+                }
+                if let Some((name, r)) = bucket {
+                    a.refuse_bucket(&name, &r.models, r.reset, r.until);
+                }
+                if let Some((family, model_only, until, meter)) = paid {
+                    a.now_paid(&family, model_only, until, &meter);
                 }
             }
         }
@@ -6275,8 +6371,8 @@ fn new_identity(p: &mut Pool, id: &str) {
     // (Its resets' history, the old one's: a borrower's report of B's
     // limits is never held against A's reset, nor A's cleared scope said of
     // B; Astra's second review, #26.)
-    p.last_reset.remove(id);
-    p.reset_at.remove(id);
+    p.recent_resets.remove(id);
+    p.reset_cutoff.remove(id);
     p.keeper_reset_id.retain(|(_, aid), _| aid != id);
     settle_unclear_claims(p, id);
     *p.identities.entry(id.to_owned()).or_default() += 1;
@@ -6561,7 +6657,7 @@ mod tests {
         let s = Shared::new(saved, None, Upstreams::fake("http://127.0.0.1:9"), || {});
         {
             let mut p = s.pool.lock().unwrap();
-            p.last_reset.insert("a".into(), ClearedScope { reset_id: "r-a".into(), ..Default::default() });
+            p.record_reset("a", now_ms(), Some(&Default::default()), ClearedScope { reset_id: "r-a".into(), ..Default::default() });
         }
         s.due.lock().unwrap().insert("a".into(), (now() + 3600, 600));
         s.credits_due.lock().unwrap().insert("a".into(), now() + 3600);
@@ -6579,7 +6675,7 @@ mod tests {
             let a = p.account("a").unwrap();
             assert_eq!((&a.redeeming, a.redeem_tried, &a.plan), (&None, None, &None), "the old account's claim, or plan, kept");
             // (The old one's resets' history gone: Astra's second review, #26.)
-            assert!(!p.last_reset.contains_key("a"), "the old account's resets kept on the new one");
+            assert!(!p.recent_resets.contains_key("a"), "the old account's resets kept on the new one");
             assert!(!p.still("a", revision, identity), "an answer of the old account's would be written on the new one");
         }
         assert!(s.due.lock().unwrap().get("a").is_none() && s.credits_due.lock().unwrap().get("a").is_none() && s.credits_fetched.lock().unwrap().get("a").is_none());
@@ -6696,6 +6792,92 @@ mod tests {
         assert_eq!(refusals(&s), (None, None, None), "another account's row kept the old one's refusals");
     }
 
+    #[test]
+    fn a_failed_transfer_keeps_both_refusals_of_the_same_account() {
+        let scratch = crate::test_dir::new("pool-transfer-");
+        let blocked = scratch.path().join("vault");
+        std::fs::write(&blocked, b"a file where its folder goes").unwrap();
+        for provider in Provider::SERVED {
+            let mut saved = Saved::default();
+            let mut row = Account::new("work".into(), "Work".into(), provider);
+            row.email = Some("sam@example.invalid".into());
+            row.login = 1;
+            let until = now() + 7200;
+            row.refuse_all(until);
+            let stamp = row.cooldown_at;
+            let credential = |token: &str| Credential { access: token.into(), refresh: Some("fake".into()), expires_at: None, account_id: None };
+            saved.accounts.push(row);
+            saved.credentials.insert("work".into(), credential("first"));
+
+            // A request already dispatched by the old copy is refused
+            // after the row changes, before the transfer's save returns.
+            let waiting = Arc::new(Mutex::new(None::<std::sync::Weak<Shared>>));
+            let pending = waiting.clone();
+            let began = now_ms();
+            let store = Store::with_key(blocked.join("pool.vault"), [7; 32]);
+            let shared = Shared::new(saved, Some(store), Upstreams::fake("http://127.0.0.1:0"), move || {
+                let request = pending.lock().unwrap().take();
+                if let Some(s) = request.and_then(|w| w.upgrade()) {
+                    s.book_late(Late::Seen { id: "work".into(), at: began, windows: vec![], cooldown: None, model_cooldown: Some(("model".into(), until + 1800)), paid: None, bucket: None });
+                }
+            });
+            *waiting.lock().unwrap() = Some(Arc::downgrade(&shared));
+            let transfer =
+                Synced { name: "Work".into(), provider, email: Some("SAM@example.invalid".into()), plan: None, org: None, login: 2, for_id: Some("work".into()), credential: credential("second") };
+            assert!(shared.take(vec![transfer], "desk").is_err());
+            let after = shared.snapshot();
+            assert!(after.save_error.is_some());
+            let a = after.account("work").unwrap();
+            assert_eq!(schedule::blocked_until(a, "model", now()), Some(until + 1800), "lost the in-flight refusal");
+            assert_eq!(schedule::blocked_until(a, "other", now()), Some(until), "lost the original account limit");
+            assert_eq!(a.cooldown_at, stamp);
+        }
+    }
+
+    #[test]
+    fn reset_scope_preserves_a_predecessors_refusal_of_a_different_meter() {
+        let mut saved = Saved::default();
+        saved.accounts.push(Account::new("a".into(), "A".into(), Provider::Claude));
+        let s = Shared::new(saved, None, Upstreams::fake("http://127.0.0.1:9"), || {});
+        let reset = now_ms();
+        let until = now() + 86_400;
+        {
+            let mut p = s.pool.lock().unwrap();
+            for (at, name) in [(reset - 500, "five_hour"), (reset, "seven_day")] {
+                let credit = crate::model::ResetCredit { clears: vec![name.into()], ..Default::default() };
+                let scope = p.account("a").unwrap().grant_scope(&credit);
+                p.record_reset("a", at, Some(&credit), scope);
+            }
+        }
+        let meter = |name: &str, models| crate::model::Window { name: name.into(), label: String::new(), used: 100.0, resets_at: Some(until), models };
+        s.book_late(Late::Seen {
+            id: "a".into(),
+            at: reset - 1000,
+            windows: vec![meter("five_hour", vec![]), meter("seven_day_fable", vec!["fable".into()])],
+            cooldown: None,
+            model_cooldown: Some(("fable".into(), until)),
+            paid: None,
+            bucket: None,
+        });
+        let p = s.snapshot();
+        let a = p.account("a").unwrap();
+        assert_eq!(schedule::blocked_until(a, "fable", now()), Some(until));
+        assert_eq!(schedule::blocked_until(a, "opus", now()), None, "restored the reset five-hour limit");
+        assert!(a.windows.iter().any(|w| w.name == "seven_day_fable" && w.exhausted(now())));
+        assert!(a.windows.iter().all(|w| w.name != "five_hour"));
+        // The next report belongs to the five-hour period *after* its
+        // reset, but it is still older than the period the account shows.
+        let mut fresh = meter("five_hour", vec![]);
+        fresh.resets_at = Some(until + 18_000);
+        fresh.used = 10.0;
+        s.pool.lock().unwrap().account_mut("a").unwrap().merge_windows(vec![fresh]);
+        s.book_late(Late::Seen { id: "a".into(), at: reset + 1000, windows: vec![meter("five_hour", vec![])], cooldown: Some(until), model_cooldown: None, paid: None, bucket: None });
+        let p = s.snapshot();
+        let a = p.account("a").unwrap();
+        assert_eq!(schedule::blocked_until(a, "opus", now()), None, "restored an older period");
+        assert_eq!(a.windows.iter().find(|w| w.name == "five_hour").unwrap().used, 10.0);
+    }
+
     /// What the copy handed over from tells is booked as this copy's own,
     /// but what it saw before a reset confirmed here is old: it doesn't
     /// put the account back at its former limit.
@@ -6707,7 +6889,7 @@ mod tests {
         let window = |used: f64| crate::model::Window { name: "primary_window".into(), label: String::new(), used, resets_at: Some(now() + 3600), models: vec![] };
         let seen = |at: i64, used: f64| Late::Seen { id: "a".into(), at, windows: vec![window(used)], cooldown: Some(now() + 600), model_cooldown: None, paid: None, bucket: None };
         let base = now_ms();
-        s.pool.lock().unwrap().reset_at.insert("a".into(), base - 10_000);
+        s.pool.lock().unwrap().record_reset("a", base - 10_000, None, ClearedScope::default());
         s.book_late(seen(base - 60_000, 100.0));
         // Same millisecond as the reset is also rejected (`r >= at`).
         s.book_late(seen(base - 10_000, 100.0));
@@ -7299,7 +7481,7 @@ mod tests {
             p.deferred.insert("a".into());
             p.sticky.insert((Provider::Claude, "session".into()), "a".into());
             p.resets.insert("a".into(), 2);
-            p.reset_at.insert("a".into(), now());
+            p.reset_cutoff.insert("a".into(), now_ms());
         }
         s.due.lock().unwrap().insert("a".into(), (now() + 60, 60));
         s.credits_due.lock().unwrap().insert("a".into(), now() + 60);
@@ -7315,7 +7497,10 @@ mod tests {
         {
             let p = s.pool.lock().unwrap();
             assert_eq!(p.saved.credentials["a"].access, "restored");
-            assert!(p.unsaved.is_empty() && p.deferred.is_empty() && p.sticky.is_empty() && p.resets.is_empty() && p.reset_at.is_empty(), "the rows before's state kept");
+            assert!(
+                p.unsaved.is_empty() && p.deferred.is_empty() && p.sticky.is_empty() && p.resets.is_empty() && p.reset_cutoff.is_empty() && p.recent_resets.is_empty(),
+                "the rows before's state kept"
+            );
             assert!(p.usable(p.account("a").unwrap()), "the row put back left waiting on a save");
         }
         assert!(!s.pool.lock().unwrap().still("a", revision, identity), "a read begun before still writes on the row put back");

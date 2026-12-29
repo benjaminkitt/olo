@@ -1,7 +1,11 @@
 //! The gateway against a fake provider: never a real account or service.
 
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 use olo_sync::Mutex;
 use std::{net::SocketAddr, sync::Arc};
@@ -1014,6 +1018,144 @@ async fn ask_claude(addr: SocketAddr) -> (u16, String) {
     (r.status().as_u16(), who)
 }
 
+/// Hold the renewal while the selected account changes. For an ordinary
+/// turn the sign-in expires before the first send. For a paid turn it is
+/// refused at the first send and renewed before the retry.
+async fn change_during_renewal(paid: bool, change: impl FnOnce(&Shared)) -> ((u16, String), Vec<String>) {
+    use tokio::sync::Notify;
+    let renewing = Arc::new(Notify::new());
+    let proceed = Arc::new(Notify::new());
+    let sends = Arc::new(Mutex::new(Vec::new()));
+    let fake = Router::new()
+        .route(
+            "/oauth",
+            post({
+                let (renewing, proceed) = (renewing.clone(), proceed.clone());
+                move || {
+                    let (renewing, proceed) = (renewing.clone(), proceed.clone());
+                    async move {
+                        renewing.notify_one();
+                        proceed.notified().await;
+                        axum::Json(json!({"access_token": "renewed", "refresh_token": "next", "expires_in": 3600}))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/messages",
+            post({
+                let sends = sends.clone();
+                move |h: HeaderMap| {
+                    let token = token(&h);
+                    let status = if token == "a" { StatusCode::UNAUTHORIZED } else { StatusCode::OK };
+                    sends.lock().unwrap().push(token);
+                    async move { (status, axum::Json(json!({}))) }
+                }
+            }),
+        );
+    let (shared, addr, _) = out_of_quota(&["a", "b"], &[], fake).await;
+    {
+        let mut p = shared.pool.lock().unwrap();
+        let mut sign_in = cred("a");
+        if paid {
+            p.saved.accounts[0].now_paid("opus", false, now() + 3600, "five_hour");
+        } else {
+            sign_in.expires_at = Some(now() - 1);
+            for a in &mut p.saved.accounts {
+                a.windows[0].used = 10.0;
+            }
+        }
+        p.saved.credentials.insert("a".into(), sign_in);
+    }
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let request = ask_claude(addr);
+        tokio::pin!(request);
+        tokio::select! {
+            _ = renewing.notified() => {}
+            result = &mut request => panic!("request ended before renewal: {result:?}"),
+        }
+        change(&shared);
+        proceed.notify_one();
+        request.await
+    })
+    .await
+    .expect("the held renewal did not finish");
+    let sent = sends.lock().unwrap().clone();
+    (answer, sent)
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_after_renewal_skips_a_new_refusal_and_a_paused_account() {
+    let chosen = ((200, "b".to_owned()), vec!["b".to_owned()]);
+    assert_eq!(change_during_renewal(false, |s| s.pool.lock().unwrap().saved.accounts[0].refuse_model("opus", now() + 3600)).await, chosen);
+    assert_eq!(change_during_renewal(false, |s| s.set_enabled("a", false).unwrap()).await, chosen);
+    let other = change_during_renewal(false, |s| s.pool.lock().unwrap().saved.accounts[0].refuse_model("sonnet", now() + 3600)).await;
+    assert_eq!(other, ((200, "a".into()), vec!["renewed".to_owned()]));
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_after_renewal_obeys_a_new_usage_credit_limit() {
+    let (answer, sent) = change_during_renewal(true, |s| assert!(s.set_never_credits(true))).await;
+    assert_eq!(sent, ["a"], "retried on usage credits after they were disabled");
+    assert_eq!(answer.0, 429);
+    let (answer, sent) = change_during_renewal(true, |s| {
+        let mut p = s.pool.lock().unwrap();
+        let a = &mut p.saved.accounts[0];
+        a.paid = None;
+        a.windows[0].used = 10.0;
+    })
+    .await;
+    assert_eq!(answer, (200, "a".into()), "the usual allowance returned during renewal");
+    assert_eq!(sent, ["a", "renewed"]);
+    let (answer, sent) = change_during_renewal(true, |_| {}).await;
+    assert_eq!(answer, (200, "a".into()));
+    assert_eq!(sent, ["a", "renewed"]);
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_after_renewal_spends_a_reset_only_if_it_still_restores_service() {
+    use std::sync::{OnceLock, Weak};
+    for change in ["opus", "pause", "sonnet"] {
+        let pool: Arc<OnceLock<Weak<Shared>>> = Arc::default();
+        let renewing = pool.clone();
+        let state = claims_state();
+        let grants = [("a", "ga")];
+        let answer: Answer = Arc::new(|_, _, _| (200, json!({"result": "reset"})));
+        let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, answer).route(
+            "/oauth",
+            post(move || {
+                let shared = renewing.get().unwrap().upgrade().unwrap();
+                if change == "pause" {
+                    shared.set_enabled("a", false).unwrap();
+                } else {
+                    shared.pool.lock().unwrap().account_mut("a").unwrap().refuse_model(change, now() + 3600);
+                }
+                async { axum::Json(json!({"access_token": "a", "refresh_token": "next", "expires_in": 3600})) }
+            }),
+        );
+        let (shared, _, _) = out_of_quota(&["a"], &grants, fake).await;
+        pool.set(Arc::downgrade(&shared)).unwrap();
+        let mut expired = cred("a");
+        expired.expires_at = Some(now() - 1);
+        shared.pool.lock().unwrap().saved.credentials.insert("a".into(), expired);
+        let claim = shared.redeem_credit("a", Some("ga"), gateway::Why::Blocked("opus".into()));
+        let result = tokio::time::timeout(Duration::from_secs(10), claim).await.expect("held up claiming after renewal");
+        if change == "sonnet" {
+            result.unwrap();
+            assert_eq!(claimed_grants(&state), ["ga"]);
+        } else {
+            assert!(claimed_grants(&state).is_empty(), "spent the grant after {change}");
+            assert!(matches!(result, Err(gateway::Claimed::NotNow(_))));
+            let saved = shared.snapshot();
+            let a = saved.account("a").unwrap();
+            assert!(a.redeeming.is_none() && a.credits[0].remaining == 1);
+        }
+    }
+}
+
 /// Two requests turned away together, every account out: one reset claimed,
 /// and both served by it (Codex's review: each claimed one, two credits
 /// for what one gave back). Sent to the gateway's own address, each went
@@ -1940,6 +2082,170 @@ async fn codex_cooldown_without_exhausted_window_fetches_usage_and_claims_reset(
     let body = axum::body::Bytes::from(json!({"model": "gpt-6.3-astra", "input": []}).to_string());
     let r = gateway::serve(shared, Provider::Codex, "responses".into(), None, axum::http::Method::POST, h, axum::http::Extensions::new(), body).await;
     assert_eq!(r.status(), 200, "Codex cooldown with Retry-After must fetch usage + reset credit and succeed");
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread")]
+async fn pool_sync_a_superseded_error_does_not_delay_the_next_profile_read() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use tokio::sync::Notify;
+    let first = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let profiles = Arc::new(AtomicUsize::new(0));
+    let (started, release) = (first.clone(), resume.clone());
+    let fake = Router::new()
+        .route(
+            "/api/oauth/usage",
+            get(move |axum::extract::RawQuery(query): axum::extract::RawQuery| {
+                let credits = query.is_some_and(|q| q.contains("cedar_ember"));
+                let unavailable = !credits && reads.fetch_add(1, SeqCst) == 1;
+                async move {
+                    if unavailable {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    axum::Json(json!({"five_hour":{"utilization":12,"resets_at":now()+3600},"cedar_ember":{"eligible":true,"grants":[]}})).into_response()
+                }
+            }),
+        )
+        .route(
+            "/api/oauth/profile",
+            get(move || {
+                let (first, started, release) = (profiles.fetch_add(1, SeqCst) == 0, started.clone(), release.clone());
+                async move {
+                    if first {
+                        started.notify_one();
+                        release.notified().await;
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    axum::Json(json!({"organization":{"uuid":"org-restored"}})).into_response()
+                }
+            }),
+        );
+    let (shared, _, _) = out_of_quota(&["a"], &[], fake).await;
+    shared.pool.lock().unwrap().account_mut("a").unwrap().org = None;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let slow = shared.sync(Some("a"));
+        tokio::pin!(slow);
+        tokio::select! {
+            _ = first.notified() => {}
+            _ = &mut slow => panic!("the first lookup ended without a profile request"),
+        }
+        // The next usage read fails before it can ask for the profile.
+        shared.sync(Some("a")).await;
+        resume.notify_one();
+        slow.await;
+        shared.sync(Some("a")).await;
+    })
+    .await
+    .expect("the held profile lookup did not finish");
+    assert_eq!(shared.snapshot().account("a").unwrap().org.as_deref(), Some("org-restored"));
+}
+
+#[ignore = "private Token Manager sockets and fake provider"]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pool_sync_warnings_keep_provider_responses_and_accounts_private() {
+    use std::process::{Command, Stdio};
+    use tracing::{Event, Metadata, Subscriber, span};
+    // Tracing caches callsite interest across threads. A parallel Sync
+    // can register the quota event before this subscriber sees it.
+    let current = std::thread::current();
+    let test = current.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_TEST_POOL_JOURNAL", test, args: &["--ignored", "--exact", test, "--nocapture"] };
+    if !invocation.is_child() {
+        let home = test_dir::new("pool-journal-");
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.current_dir(home.path()).env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("TMPDIR", home.path()).stdout(Stdio::null());
+        let mut child = invocation.prepare(&mut command).spawn().unwrap();
+        let status = test_child::wait(&mut child, std::time::Instant::now() + Duration::from_secs(30));
+        assert!(status.success(), "the private journal check exited with {status}");
+        return;
+    }
+    struct Journal(Arc<Mutex<Vec<String>>>);
+    impl Subscriber for Journal {
+        fn enabled(&self, meta: &Metadata<'_>) -> bool {
+            meta.target().starts_with("olo_token_pool::gateway") && *meta.level() <= tracing::Level::INFO
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+        fn event(&self, event: &Event<'_>) {
+            let mut fields = String::new();
+            event.record(&mut |_: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                fields.push_str(&format!("{value:?}"));
+            });
+            self.0.lock().unwrap().push(fields);
+        }
+    }
+    const ID: &str = "8d2cf18dc14042f4";
+    const OLD_ID: &str = "alice";
+    let usage = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads = usage.clone();
+    let fake = Router::new().route("/oauth", post(|| async { (StatusCode::SERVICE_UNAVAILABLE, "private-renewal-detail") })).route(
+        "/api/oauth/usage",
+        get(move |axum::extract::RawQuery(query): axum::extract::RawQuery| {
+            let reads = reads.clone();
+            async move {
+                if query.is_some_and(|q| q.contains("cedar_ember")) {
+                    return (StatusCode::BAD_GATEWAY, "private-credit-detail").into_response();
+                }
+                if reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                    return (StatusCode::GATEWAY_TIMEOUT, "private-usage-detail").into_response();
+                }
+                axum::Json(json!({"five_hour":{"utilization":12,"resets_at":now()+3600}})).into_response()
+            }
+        }),
+    );
+    let fake = fake.route(
+        "/v1/messages",
+        post(|| async {
+            Response::builder()
+                .header("content-type", "application/json")
+                .header("anthropic-ratelimit-unified-status", "rejected")
+                .header("anthropic-ratelimit-unified-overage-status", "allowed")
+                .header("anthropic-ratelimit-unified-representative-claim", "five_hour")
+                .header("anthropic-ratelimit-unified-reset", (now() + 3600).to_string())
+                .body(Body::from("{}"))
+                .unwrap()
+        }),
+    );
+    let (shared, _, _) = out_of_quota(&[ID, OLD_ID], &[], fake).await;
+    shared.rename(ID, "private-name@example.invalid").unwrap();
+    shared.set_enabled(OLD_ID, false).unwrap();
+    let mut expiring = cred("test-account");
+    expiring.expires_at = Some(now() + 300);
+    shared.pool.lock().unwrap().saved.credentials.insert(ID.into(), expiring);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    tracing::subscriber::set_global_default(Journal(events.clone())).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        shared.sync(Some(ID)).await;
+        shared.sync(Some(ID)).await;
+        shared.sync(Some(OLD_ID)).await;
+        // An unexpected paid answer, followed by a request the pool
+        // already knows will use credits. Consume both complete replies.
+        for _ in 0..2 {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-type", "application/json".parse().unwrap());
+            let body = axum::body::Bytes::from(json!({"model": "private-deployment", "messages":[]}).to_string());
+            let reply = gateway::serve(shared.clone(), Provider::Claude, "messages".into(), None, axum::http::Method::POST, headers, axum::http::Extensions::new(), body).await;
+            assert_eq!(reply.status(), StatusCode::OK);
+            assert_eq!(axum::body::to_bytes(reply.into_body(), 1024).await.unwrap(), "{}");
+        }
+        assert!(shared.snapshot().account(ID).unwrap().paid.is_some());
+    })
+    .await
+    .expect("the private sync did not finish");
+    assert_eq!(usage.load(std::sync::atomic::Ordering::SeqCst), 3, "missing a quota reply from the synthetic provider");
+    let events = events.lock().unwrap();
+    for status in ["502", "503", "504"] {
+        assert!(events.iter().any(|s| s.contains(&format!("HTTP {status}"))), "the journal lost HTTP {status}");
+    }
+    assert!(events.iter().all(|s| !s.contains("private-") && !s.contains(ID) && !s.contains(OLD_ID)), "the journal included a provider body, name or full account ID");
+    assert!(events.iter().any(|s| s.contains(&ID[..6])), "the journal lost the safe account prefix");
 }
 
 /// Regression for Astra R2 #7: an older slow `sync` response finishing after a

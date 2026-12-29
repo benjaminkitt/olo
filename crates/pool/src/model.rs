@@ -539,6 +539,29 @@ pub struct ClearedScope {
     pub cleared_windows: Vec<String>,
 }
 
+impl ClearedScope {
+    // Claude's representative meter gets the refusal's exact deadline
+    // in header_windows. Another shared meter can run out separately.
+    pub(crate) fn covers_account_hold(&self, a: &Account, credit: &ResetCredit) -> bool {
+        if !self.cleared_shared {
+            return false;
+        }
+        if a.provider != Provider::Claude || credit.clears.is_empty() {
+            return true;
+        }
+        let full = credit.clears.iter().any(|c| c == "five_hour") && (credit.gives_back_weekly || credit.clears.iter().any(|c| c == "seven_day"));
+        full || a.windows.iter().any(|w| w.is_shared() && w.resets_at == a.cooldown_until && credit.clears(a.provider, w))
+    }
+
+    pub(crate) fn covers_model(&self, family: &str) -> bool {
+        self.cleared_models.iter().any(|scope| family_matches(scope, family))
+    }
+
+    pub(crate) fn covers_paid(&self, credit: &ResetCredit, meter: &str) -> bool {
+        self.cleared_shared && (self.cleared_windows.iter().any(|w| w == meter) || credit.clears.is_empty() || (credit.gives_back_weekly && meter == "seven_day"))
+    }
+}
+
 /// Distinct result returned by a keeper pool for a delegated reset request:
 /// never conflates an actual credit redemption with an already-ready account.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -818,6 +841,45 @@ impl Account {
         self.claims_for(family, now).into_iter().next()
     }
 
+    // A sparse usage report can omit a meter whose refusal still stands.
+    // Use the same scope to choose a grant and to apply its reply.
+    pub(crate) fn grant_scope(&self, credit: &ResetCredit) -> ClearedScope {
+        let mut scope = ClearedScope {
+            cleared_shared: self.provider == Provider::Codex || credit.clears.is_empty() || credit.clears.iter().any(|c| c == "five_hour" || c == "seven_day") || credit.gives_back_weekly,
+            ..Default::default()
+        };
+        for w in self.windows.iter().filter(|w| credit.clears(self.provider, w)) {
+            scope.cleared_shared |= w.is_shared();
+            scope.cleared_windows.push(w.name.clone());
+            scope.cleared_models.extend(w.scoped_models());
+        }
+        for name in &credit.clears {
+            if !scope.cleared_windows.contains(name) {
+                scope.cleared_windows.push(name.clone());
+            }
+            if name == "seven_day_overage_included" && !scope.cleared_models.iter().any(|m| m == "fable") {
+                scope.cleared_models.push("fable".to_owned());
+            }
+        }
+        scope
+    }
+
+    pub(crate) fn grant_lifts_holds(&self, credit: &ResetCredit, family: &str, now: i64) -> bool {
+        if self.cooldown_until.is_none_or(|t| t <= now) && self.model_cooldowns.is_empty() && self.paid.is_none() && self.model_paid.is_empty() && self.bucket_refusals.is_empty() {
+            return true;
+        }
+        let scope = self.grant_scope(credit);
+        let covered = |key: &str| !family_matches(key, family) || scope.covers_model(key);
+        (self.cooldown_until.is_none_or(|t| t <= now) || scope.covers_account_hold(self, credit))
+            && self.model_cooldowns.iter().all(|(key, &t)| t <= now || covered(key))
+            && self.paid.as_ref().is_none_or(|p| p.until <= now || scope.covers_paid(credit, &p.meter))
+            && self.model_paid.iter().all(|(key, p)| p.until <= now || covered(key))
+            && self
+                .bucket_refusals
+                .iter()
+                .all(|(name, r)| r.until <= now || !r.covers(family) || scope.cleared_windows.contains(name) || (scope.cleared_shared && scope.cleared_windows.is_empty() && r.models.is_empty()))
+    }
+
     /// Every credit that would let a request of `family` through now, as
     /// `claim_for` ranks them (the first is its choice): one refused, the
     /// next.
@@ -837,7 +899,7 @@ impl Account {
         let mut all: Vec<(&ResetCredit, f64)> = self
             .credits
             .iter()
-            .filter(|c| c.usable_at_limit(now) && out.iter().all(|w| c.clears(self.provider, w)))
+            .filter(|c| c.usable_at_limit(now) && out.iter().all(|w| c.clears(self.provider, w)) && self.grant_lifts_holds(c, family, now))
             .map(|c| (c, out.iter().filter(|w| c.clears(self.provider, w)).map(|w| w.reset_worth(self.provider, now, now)).fold(0.0, f64::max)))
             .filter(|(_, worth)| *worth >= WORTH_REDEEMING)
             .collect();
