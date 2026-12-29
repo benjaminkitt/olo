@@ -289,6 +289,10 @@ fn control_lock_file(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.control.lock"))
 }
 
+fn control_request_file(dir: &Path, name: &str) -> PathBuf {
+    dir.join(olo_rex_link::ScreenControlRequest::file_name(name))
+}
+
 /// Stable per-screen flock inode serializing lifecycle transitions (`start`,
 /// `stop`, `clear`, `archive`, `delete`) so generation checks are atomic.
 fn lifecycle_lock_file(dir: &Path, name: &str) -> PathBuf {
@@ -457,8 +461,7 @@ impl Drop for ActionLease {
     }
 }
 
-/// Acquire a shared action lease for screen `name` (waiting while the person
-/// controls it, matching `controlled(name)` semantics).
+/// Acquire a shared action lease unless a person has or is waiting for control.
 pub fn acquire_action_lease(name: &str) -> Result<ActionLease, String> {
     acquire_action_lease_in(&dir(), name)
 }
@@ -467,6 +470,11 @@ pub(crate) fn acquire_action_lease_in(dir: &Path, name: &str) -> Result<ActionLe
     use std::os::fd::AsRawFd as _;
     require_valid_name(name)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create runtime folder: {e}"))?;
+    // Only a new action takes this lock. An existing action can finish
+    // and record its history while a person's request holds it exclusively.
+    let request = open_stable_lock(&control_request_file(dir, name))?;
+    request.try_lock_shared().map_err(|_| format!("someone is controlling screen {name} right now"))?;
+    let _starting = LifecycleLock(request);
     let stable = open_stable_lock(&control_lock_file(dir, name))?;
     // First try non-blocking so we can check if someone else holds Take Control.
     // SAFETY: valid owned fd.
@@ -482,6 +490,22 @@ pub(crate) fn acquire_action_lease_in(dir: &Path, name: &str) -> Result<ActionLe
         return Err(format!("someone is controlling screen {name} right now"));
     }
     Ok(ActionLease { stable_lock: Some(stable) })
+}
+
+pub(crate) const CONTROL_WAIT: Duration = Duration::from_secs(5);
+
+/// The worker handling Take Control or a confirmed Stop waits here. Let
+/// the current action take the lifecycle lock to finish recording before
+/// we take it to check the launch and acquire control.
+pub(crate) fn control_turn(dir: &Path, name: &str, wanted: impl Fn() -> bool) -> Result<(olo_rex_link::ScreenControlRequest, LifecycleLock), String> {
+    require_valid_name(name)?;
+    let until = Instant::now() + CONTROL_WAIT;
+    let request = open_stable_lock(&control_request_file(dir, name))?;
+    let actions = open_stable_lock(&control_lock_file(dir, name))?;
+    let pending = olo_rex_link::ScreenControlRequest::wait(request, &actions, until, &wanted)?;
+    let life = open_stable_lock(&lifecycle_lock_file(dir, name))?;
+    pending.lock_lifecycle(&life, until, &wanted)?;
+    Ok((pending, LifecycleLock(life)))
 }
 
 /// Acquire exclusive Take Control lock for screen `name`, failing without
@@ -1356,17 +1380,47 @@ pub fn list() -> Vec<Screen> {
 }
 
 pub(crate) fn list_in(runtime_screens_dir: &Path) -> Vec<Screen> {
+    running_in(runtime_screens_dir, false).unwrap_or_default()
+}
+
+/// A command reporting the inventory must distinguish an empty runtime
+/// folder from one it couldn't read.
+pub fn list_checked() -> Result<Vec<Screen>, String> {
+    running_in(&dir(), true)
+}
+
+fn running_in(runtime_screens_dir: &Path, checked: bool) -> Result<Vec<Screen>, String> {
     let mut screens = Vec::new();
-    let Ok(read) = std::fs::read_dir(runtime_screens_dir) else { return screens };
-    for e in read.flatten() {
+    let problem = |e| format!("couldn't list screens in {}: {e}", runtime_screens_dir.display());
+    let read = match std::fs::read_dir(runtime_screens_dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !runtime_screens_dir.is_symlink() => return Ok(screens),
+        Err(e) => return Err(problem(e)),
+    };
+    for entry in read {
+        let e = match entry {
+            Ok(entry) => entry,
+            Err(e) if checked => return Err(problem(e)),
+            Err(_) => continue,
+        };
         let path = e.path();
         if path.extension().is_none_or(|x| x != "json") {
             continue;
         }
         let Some(name) = path.file_stem().and_then(|n| n.to_str()).filter(|name| valid_name(name)) else { continue };
-        let Some(disk) = read_bounded_regular(&path, 64 * 1024).and_then(|b| serde_json::from_slice::<ScreenOnDisk>(&b).ok()) else { continue };
-        if disk.screen.name != name {
-            continue;
+        let disk = match read_screen_descriptor(runtime_screens_dir, name) {
+            Ok(Some(disk)) => disk,
+            Err(problem) if checked => {
+                // Old settings files shared a suffix with real screens.
+                if name.strip_suffix("-settings").is_some_and(valid_name) && read_bounded_regular(&path, SETTINGS_LIMIT).is_some_and(|bytes| legacy_settings(&bytes)) {
+                    continue;
+                }
+                return Err(problem);
+            }
+            _ => continue,
+        };
+        if checked && disk.screen.pid <= 0 {
+            return Err(format!("invalid session for screen {name:?}"));
         }
         // (Forgotten only once its session has ended: a socket missing a
         // moment, or a command line that changed, isn't that.)
@@ -1377,11 +1431,12 @@ pub(crate) fn list_in(runtime_screens_dir: &Path) -> Vec<Screen> {
                 tests::before_dead_cleanup(&path);
                 remove_dead_descriptor(runtime_screens_dir, &path, &disk);
             }
+            SessionPresence::Unverified if checked => return Err(format!("the session for screen {name:?} could not be verified")),
             SessionPresence::Unverified => {}
         }
     }
     screens.sort_by(|a, b| a.name.cmp(&b.name));
-    screens
+    Ok(screens)
 }
 
 fn remove_dead_descriptor(rt_dir: &Path, path: &Path, dead: &ScreenOnDisk) {
@@ -1574,7 +1629,12 @@ pub enum State {
 /// Every screen there is (running, or stopped or archived with what it
 /// kept), by name, and how it is.
 pub fn all() -> Vec<(String, State)> {
-    let running: Vec<String> = list().into_iter().map(|s| s.name).collect();
+    including_kept(&list())
+}
+
+/// Add stopped and archived screens to this same inventory.
+pub fn including_kept(screens: &[Screen]) -> Vec<(String, State)> {
+    let running: Vec<String> = screens.iter().map(|s| s.name.clone()).collect();
     let mut all: Vec<(String, State)> = running.iter().map(|n| (n.clone(), State::Running)).collect();
     for n in crate::history::names() {
         if !running.contains(&n) {
@@ -1839,10 +1899,16 @@ fn remove_legacy_settings(dir: &Path, owner: &str) -> bool {
     let path = dir.join(format!("{owner}-settings.json"));
     let Ok(file) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&path) else { return false };
     let Ok(metadata) = file.metadata() else { return false };
-    let Some(serde_json::Value::Object(data)) = read_bounded_file(file, SETTINGS_LIMIT).and_then(|bytes| serde_json::from_slice(&bytes).ok()) else { return false };
+    read_bounded_file(file, SETTINGS_LIMIT).is_some_and(|bytes| legacy_settings(&bytes))
+        && std::fs::symlink_metadata(&path).is_ok_and(|m| (m.dev(), m.ino()) == (metadata.dev(), metadata.ino()))
+        && std::fs::remove_file(path).is_ok()
+}
+
+fn legacy_settings(bytes: &[u8]) -> bool {
+    let Ok(serde_json::Value::Object(data)) = serde_json::from_slice(bytes) else { return false };
     let descriptor = ["name", "pid", "wayland_display", "olo_socket", "tabula_socket"].into_iter().any(|key| data.contains_key(key));
     let settings = ["display", "appearance", "power", "keyboard", "workspace_count"].into_iter().any(|key| data.contains_key(key));
-    !descriptor && settings && std::fs::symlink_metadata(&path).is_ok_and(|m| (m.dev(), m.ino()) == (metadata.dev(), metadata.ino())) && std::fs::remove_file(path).is_ok()
+    !descriptor && settings
 }
 
 /// The caller owns the screen's lifecycle lock.
@@ -1992,6 +2058,25 @@ pub fn screen_settings(person: Option<Settings>, scale: f64) -> Settings {
     s
 }
 
+/// The installer takes this directory exclusively before its last check
+/// for running screens. Keep the programs together until Start publishes
+/// the descriptor. A development tree can have no installation directory.
+fn hold_installed_programs(session: &Path) -> Result<Option<LifecycleLock>, String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let Some(prefix) = session.parent().filter(|dir| dir.ends_with("bin")).and_then(Path::parent) else { return Ok(None) };
+    let folder = prefix.join("share/olo");
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(&folder) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("couldn't open {}: {e}", folder.display())),
+    };
+    file.try_lock_shared().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => "Olo is being installed. Try starting the screen again when the installation finishes.".to_owned(),
+        std::fs::TryLockError::Error(e) => format!("couldn't lock {}: {e}", folder.display()),
+    })?;
+    Ok(Some(LifecycleLock(file)))
+}
+
 /// Start a screen called `name`, and wait until it answers.
 pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     if !valid_name(name) {
@@ -2023,6 +2108,11 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     {
         return Err(error);
     }
+    #[cfg(not(test))]
+    let session = olo_xdg::find_program("olo-session");
+    #[cfg(test)]
+    let session = tests::start_fixture_program().or_else(|| olo_xdg::find_program("olo-session"));
+    let _programs = session.as_deref().map(hold_installed_programs).transpose()?.flatten();
     end_strays(&dir, name)?;
     sweep_recorder_frames(&dir, name);
     // An older session could leave a command file after deleting a screen.
@@ -2035,10 +2125,6 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     let settings = serde_json::to_vec_pretty(&screen_settings(read_personal_settings(), opts.scale)).map_err(|e| e.to_string())?;
     olo_protocol::updates::write_atomic(&settings_path, &settings).map_err(|e| e.to_string())?;
 
-    #[cfg(not(test))]
-    let session = olo_xdg::find_program("olo-session");
-    #[cfg(test)]
-    let session = tests::start_fixture_program().or_else(|| olo_xdg::find_program("olo-session"));
     let session = session.ok_or("olo-session isn't installed")?;
     let log_path = logs_dir(&dir).join(format!("{name}.log"));
     let log = open_startup_log(&log_path).map_err(|e| e.to_string())?;
@@ -2758,13 +2844,24 @@ pub fn stop_if_expected_with_history(name: &str, expected_started: Option<u64>, 
 pub fn stop_if_launch_expected(name: &str, launch: LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
     let rt_dir = dir();
     let _life = lock_lifecycle_in(&rt_dir, name)?;
-    let screen = get_in(&rt_dir, name)?;
+    stop_launch_locked(&rt_dir, name, launch, expected_last_used)
+}
+
+/// A person confirmed Stop Screen. Give their worker the next turn.
+pub fn stop_confirmed(name: &str, launch: LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
+    let rt_dir = dir();
+    let _turn = control_turn(&rt_dir, name, || true)?;
+    stop_launch_locked(&rt_dir, name, launch, expected_last_used)
+}
+
+fn stop_launch_locked(rt_dir: &Path, name: &str, launch: LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
+    let screen = get_in(rt_dir, name)?;
     if screen.launch_identity() != launch {
         return Err(format!("screen {name} was replaced by a newer session; refusing to stop it"));
     }
-    let _ctrl = try_acquire_control_in(&rt_dir, name)?;
+    let _ctrl = try_acquire_control_in(rt_dir, name)?;
     check_expected_last_used(&crate::history::root_dir(), name, expected_last_used)?;
-    stop_resolved_screen_locked(&rt_dir, &screen, None)
+    stop_resolved_screen_locked(rt_dir, &screen, None)
 }
 
 #[cfg(test)]
@@ -4751,6 +4848,28 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_cannot_start_during_an_install() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if crate::private_test_process(concat!(module_path!(), "::a_screen_cannot_start_during_an_install"), "screen-install-") {
+            return;
+        }
+        keep_in_test_folders("screens".into());
+        std::fs::create_dir_all("prefix/share/olo").unwrap();
+        std::fs::create_dir_all("prefix/bin").unwrap();
+        let program = PathBuf::from("prefix/bin/olo-session");
+        std::fs::write(&program, "#!/bin/sh\nexit 42\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        START_FIXTURE.with(|fixture| fixture.replace(Some(program)));
+        let installation = std::fs::File::open("prefix/share/olo").unwrap();
+        installation.try_lock().unwrap();
+        assert!(start("qa", &Options::default()).is_err());
+        assert!(START_CHILD.with(|child| child.take()).is_none(), "the installer still owns the programs");
+        drop(installation);
+        assert!(start("qa", &Options::default()).is_err());
+        assert!(START_CHILD.with(|child| child.take()).is_some(), "the fixture never launched");
+    }
+
+    #[test]
     fn deadlines_failed_start_does_not_leave_its_child_running() {
         use crate::test_wait::HANG_GUARD;
         use std::{
@@ -5324,38 +5443,21 @@ mod tests {
     #[test]
     fn deleting_a_screen_forgets_its_commands_before_reuse() {
         // Give even the Trash its own home. No session runs in this fixture.
-        let root = crate::test_dir::new("del.");
-        if std::env::var_os("OLO_DELETE_FIXTURE").is_none() {
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "screens::tests::deleting_a_screen_forgets_its_commands_before_reuse"])
-                .env_clear()
-                .env("OLO_DELETE_FIXTURE", root.path())
-                .stdin(std::process::Stdio::null())
-                .env("TMPDIR", root.path())
-                .env("HOME", root.path())
-                .env("XDG_DATA_HOME", root.path().join("data"))
-                .spawn().unwrap();
-            use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-            // SAFETY: the kernel returns a new descriptor for this child.
-            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) };
-            assert!(fd >= 0);
-            // SAFETY: this process owns the returned descriptor.
-            let pid = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-            let mut p = libc::pollfd { fd: pid.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            // SAFETY: poll has one valid entry for the whole wait.
-            if unsafe { libc::poll(&mut p, 1, crate::test_wait::HANG_GUARD.as_millis() as i32) } <= 0 {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("screen deletion did not finish");
-            }
-            let status = child.wait().unwrap();
-            assert!(status.success());
+        let test = "screens::tests::deleting_a_screen_forgets_its_commands_before_reuse";
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(test, |cmd| {
+            let home = folder.insert(crate::test_dir::new("del.")).path();
+            cmd.env_clear().current_dir(home).env("HOME", home).env("TMPDIR", home).env("XDG_DATA_HOME", home.join("data")).env("XDG_RUNTIME_DIR", home);
+        })
+        .is_some()
+        {
             return;
         }
-        let home = PathBuf::from(std::env::var_os("OLO_DELETE_FIXTURE").unwrap());
+        let home = std::env::current_dir().unwrap();
         assert_eq!(home, crate::test_dir::root());
         assert_eq!(std::env::var_os("HOME").unwrap(), home);
         assert_eq!(std::env::var_os("XDG_DATA_HOME").unwrap(), home.join("data"));
+        let root = crate::test_dir::new("del.");
         let rt = root.path().join("run");
         let state = root.path().join("screens");
         std::fs::create_dir(&rt).unwrap();

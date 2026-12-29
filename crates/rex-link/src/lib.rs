@@ -41,6 +41,61 @@ use std::time::{Duration, Instant};
 pub mod agents;
 pub mod screen_wire;
 
+/// A person's pending Take Control or Stop. Agent actions check this
+/// lock only as they start, so an action already in progress can finish.
+pub struct ScreenControlRequest(std::fs::File);
+
+impl ScreenControlRequest {
+    pub fn file_name(name: &str) -> String {
+        format!("{name}.control.request.lock")
+    }
+
+    /// Called on the input or Stop worker, without a lifecycle lock.
+    /// The action may need its lifecycle lock to finish recording history.
+    pub fn wait(request: std::fs::File, actions: &std::fs::File, until: Instant, wanted: &dyn Fn() -> bool) -> Result<Self, String> {
+        Self::lock(&request, until, wanted, false)?;
+        let pending = Self(request);
+        Self::lock(actions, until, wanted, true)?;
+        actions.unlock().map_err(|e| e.to_string())?;
+        Ok(pending)
+    }
+
+    pub fn lock_lifecycle(&self, file: &std::fs::File, until: Instant, wanted: &dyn Fn() -> bool) -> Result<(), String> {
+        Self::lock(file, until, wanted, false)
+    }
+
+    fn lock(file: &std::fs::File, until: Instant, wanted: &dyn Fn() -> bool, actions: bool) -> Result<(), String> {
+        use std::fs::TryLockError;
+        loop {
+            if !wanted() {
+                return Err("Take Control was cancelled.".into());
+            }
+            match file.try_lock() {
+                Ok(()) => return Ok(()),
+                Err(TryLockError::Error(e)) => return Err(e.to_string()),
+                Err(TryLockError::WouldBlock) => {}
+            }
+            if actions {
+                // Another viewer owns an exclusive lease. Wait only for
+                // the shared leases held by agent actions.
+                file.try_lock_shared().map_err(|_| "Someone else is controlling this screen.".to_owned())?;
+                file.unlock().map_err(|e| e.to_string())?;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("Someone else is controlling or acting on this screen.".into());
+            }
+            std::thread::sleep(left.min(Duration::from_millis(10)));
+        }
+    }
+}
+
+impl Drop for ScreenControlRequest {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Session executable basename (`olo-session` or pre-rename `tabula-session`) from `cmdline`.
 pub fn screen_session_executable(cmdline: &[u8]) -> Option<&[u8]> {
     let arg0 = cmdline.split(|&byte| byte == 0).next()?;

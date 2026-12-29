@@ -2558,7 +2558,7 @@ impl Viewer {
                             continue;
                         }
                         let res = match (&target.id.location, target.launch) {
-                            (ScreenLocation::Local, Some(launch)) => screens::stop_if_launch_expected(&target.id.name, launch, target.last_used),
+                            (ScreenLocation::Local, Some(launch)) => screens::stop_confirmed(&target.id.name, launch, target.last_used),
                             (ScreenLocation::Local, None) => Err("The screen or its connection changed. Try again.".into()),
                             (ScreenLocation::Host { host_id, host_label }, _) => {
                                 // B.3 (#2–#4): guarded Stop requires `"stop-expected"` (not

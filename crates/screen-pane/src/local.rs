@@ -58,9 +58,8 @@ const SHOT_IPC_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const SHOT_IPC_TIMEOUT: Duration = tests::LONG_ENOUGH;
 const LIVE_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
-/// Bounded wait on `release_control` so final key/button releases land on the
-/// screen before `.control` is unlinked without ever wedging teardown.
-const RELEASE_WAIT: Duration = Duration::from_millis(500);
+/// Give an in-flight input request and its final releases time to finish.
+const RELEASE_WAIT: Duration = screens::CONTROL_WAIT;
 static CONTROL_ATTEMPT: AtomicU64 = AtomicU64::new(1);
 
 /// Moves one after another: only the last counts.
@@ -1155,8 +1154,14 @@ impl LocalScreenSource {
         if !self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt) {
             return Err("Take Control was cancelled.".into());
         }
-        // Use Stop's lock order to keep the descriptor and control lease on the same launch.
-        let _life = screens::try_lock_lifecycle_in(rt_dir, name)?;
+        // A reserved request runs on the Take Control worker. Keep direct
+        // callers nonblocking.
+        let (_pending, _life) = if attempt.is_some() {
+            let (pending, life) = screens::control_turn(rt_dir, name, || self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt))?;
+            (Some(pending), life)
+        } else {
+            (None, screens::try_lock_lifecycle_in(rt_dir, name)?)
+        };
         if !self.control.lock().unwrap_or_else(|e| e.into_inner()).can_install(attempt) {
             return Err("Take Control was cancelled.".into());
         }
@@ -1452,7 +1457,7 @@ impl ScreenSource for LocalScreenSource {
 
     fn stop_if_launch(&self, launch: screens::LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
         self.release_control_for_launch(launch, Vec::new())?;
-        screens::stop_if_launch_expected(&self.id.name, launch, expected_last_used)?;
+        screens::stop_confirmed(&self.id.name, launch, expected_last_used)?;
         let mut binding = self.session.lock().unwrap_or_else(|e| e.into_inner());
         if binding.launch == Some(launch) {
             *binding = SessionBinding { revision: binding.revision.wrapping_add(1), ..SessionBinding::default() };
@@ -1755,7 +1760,7 @@ mod tests {
             let child = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test, "--nocapture"])
                 .current_dir(path)
-                .env("OLO_LINT_OWN_PROGRAM", "1")
+                .env("OLO_LINT_OWN_PROGRAM", format!("{} {test}", std::process::id()))
                 .env("OLO_SCREEN_TEST_NAME", test)
                 .env("OLO_SCREEN_TEST_DIR", path)
                 .env("TMPDIR", path)
@@ -2493,7 +2498,7 @@ mod tests {
             std::fs::create_dir(root).unwrap();
             for child in ["local_retake_resumes_after_the_looper_returns", "local_watch_never_opens_a_replacement_launch", "local_watch_recovers_when_its_original_descriptor_returns"] {
                 let mut command = Command::new(std::env::current_exe().unwrap());
-                command.args(["--exact", &format!("local::tests::{child}"), "--nocapture"]).env("TMPDIR", root).env_remove("OLO_LINT_OWN_PROGRAM");
+                command.args(["--exact", &format!("local::tests::{child}"), "--nocapture"]).env("TMPDIR", root).env("OLO_LINT_OWN_PROGRAM", "inherited");
                 let result = crate::test_wait::guarded(move || command.output().unwrap());
                 assert!(result.status.success(), "the socket fixture failed under a long or non-UTF-8 TMPDIR: {} {}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
             }
@@ -2777,6 +2782,42 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_take_control_goes_before_the_next_action_and_can_be_cancelled() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::a_pending_take_control_goes_before_the_next_action_and_can_be_cancelled")) {
+            return;
+        }
+        let fixture = WatchFixture::new("busy", "unused");
+        fixture.publish();
+        let source = Arc::new(LocalScreenSource::from_running(&fixture.screen, None, None));
+        for cancel in [true, false] {
+            let action = screens::acquire_action_lease("busy").unwrap();
+            let (attempt, _) = source.reserve_control().unwrap();
+            let pending = source.clone();
+            let worker = std::thread::spawn(move || pending.acquire_reserved_control(attempt));
+            let until = Instant::now() + LONG_ENOUGH;
+            while screens::acquire_action_lease("busy").is_ok() {
+                assert!(!worker.is_finished() && Instant::now() < until, "Take Control failed instead of waiting for the current action");
+                std::thread::yield_now();
+            }
+            assert!(!worker.is_finished(), "the current action still has its lease");
+            if cancel {
+                source.cancel_control_attempt(attempt);
+                assert!(worker.join().unwrap().is_err());
+                assert!(screens::acquire_action_lease("busy").is_ok());
+                continue;
+            }
+            // The action needs the lifecycle lock again to finish its
+            // history entry before it can drop the lease.
+            let finishing = screens::try_lock_lifecycle_in(&screens::dir(), "busy").unwrap();
+            drop(finishing);
+            drop(action);
+            assert_eq!(worker.join().unwrap().unwrap(), fixture.screen.launch_identity());
+            assert!(screens::acquire_action_lease("busy").is_err());
+            source.release_control_and_wait(Vec::new()).unwrap();
+        }
+    }
+
+    #[test]
     fn local_control_attempts_release_only_their_own_lease() {
         if fixture_in_private_cwd(concat!(module_path!(), "::local_control_attempts_release_only_their_own_lease")) {
             return;
@@ -2874,11 +2915,7 @@ mod tests {
         assert!(ctrl_path.is_file());
         let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
         src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2), None).unwrap();
-        // (A wait of the test's own, long enough for any machine: this is about the
-        // order, the last input before the lock is let go, not about how soon. Under
-        // the pane's own half second ([`RELEASE_WAIT`]) it failed a release's suite on
-        // a machine with 108 of its 64 cores asked for by other work, 2026-12-05: the
-        // worker hadn't been given the processor in time, and nothing was wrong.)
+        // This checks the order in which the input arrives and the lock goes.
         src.finish_control_session_with_timeout(vec![SyntheticEvent::Key { key: 30, pressed: false }], true, LONG_ENOUGH).expect("finish control session");
         server.join().unwrap();
 
@@ -3183,10 +3220,16 @@ mod tests {
         let err2 = src.finish_control_session_with_timeout(Vec::new(), true, Duration::from_millis(35)).unwrap_err();
         assert!(err2.contains("Timed out"), "second waiter must still block on pending_release, got: {err2}");
 
-        // 3. Once the socket unblocks, waiting succeeds and unlinks `.control`.
-        release_tx.send(()).unwrap();
-        src.finish_control_session_with_timeout(Vec::new(), true, LONG_ENOUGH).expect("release completes once worker finishes");
+        // 3. A reply can take longer than half a second and still arrive
+        // within the compositor's input timeout.
+        let delayed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(650));
+            release_tx.send(()).unwrap();
+        });
+        let result = src.release_control_and_wait(Vec::new());
+        delayed.join().unwrap();
         server.join().unwrap();
+        result.expect("release completes once the worker finishes");
         assert!(!ctrl_path.exists(), ".control must be unlinked once pending release finishes");
     }
 
