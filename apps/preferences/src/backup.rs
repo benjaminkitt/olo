@@ -245,6 +245,10 @@ pub struct Manifest {
     /// Whether the login keyring's files or key were left out when reading the manifest.
     #[serde(skip)]
     pub omitted_login: bool,
+    /// Local read failures reported to the exporter. Never include the
+    /// names of files that stayed here in the archive.
+    #[serde(skip)]
+    pub skipped: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -978,25 +982,19 @@ pub trait Files: Sync {
     }
     /// `from` renamed `to`, never over anything there (`rename_new`).
     fn rename_new(&self, from: &Path, to: &Path, _shown: &Path) -> io::Result<()> {
-        rename_new(from, to)
+        rename_noreplace(from, to)
     }
 }
 
 impl Files for Disk {}
 
-/// `from` renamed `to`, never over anything there: the name is tried, not
-/// looked for (`renameat2`'s `RENAME_NOREPLACE`), and one that is taken
-/// is `AlreadyExists`. Where the file system can't rename without
-/// replacing, a hard link and then the old name removed, which can't
-/// replace anything either.
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    match rename_noreplace(from, to) {
-        Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => std::fs::hard_link(from, to).and_then(|()| std::fs::remove_file(from)),
-        result => result,
-    }
-}
-
+/// Refuse the move if the file system cannot reserve the new name
+/// atomically. Unlinking after a hard link could delete a replacement.
 fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if tests::NO_RENAME.get() {
+        return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+    }
     use std::os::unix::ffi::OsStrExt as _;
     let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::other("a name with a NUL in it"));
     let (from_c, to_c) = (c(from)?, c(to)?);
@@ -1227,14 +1225,31 @@ fn left_out(name: &str) -> bool {
 
 /// Every regular file under the roots: (name in the backup, path).
 fn collect(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>) -> Result<Vec<(String, PathBuf)>, String> {
+    collect_noting(roots, protected, |_, _| {})
+}
+
+fn collect_noting(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>, mut skipped: impl FnMut(&Path, io::Error)) -> Result<Vec<(String, PathBuf)>, String> {
     let mut out = Vec::new();
     for (name, dir) in roots {
         let mut stack = vec![dir.clone()];
         while let Some(d) = stack.pop() {
-            let Ok(entries) = protected.disk.entries(&d) else { continue };
-            for e in entries.flatten() {
+            let entries = match protected.disk.entries(&d) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotFound && &d == dir => continue,
+                Err(e) => {
+                    skipped(&d, e);
+                    continue;
+                }
+            };
+            for entry in entries {
+                let e = match entry {
+                    Ok(e) => e,
+                    Err(e) => {
+                        skipped(&d, e);
+                        continue;
+                    }
+                };
                 let path = e.path();
-                let Ok(t) = e.file_type() else { continue };
                 let Ok(rel) = path.strip_prefix(dir) else { continue };
                 let Some(rel) = rel.to_str() else {
                     tracing::info!("backup: skipping {}: the name is not valid UTF-8", path.display());
@@ -1244,20 +1259,29 @@ fn collect(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>) -> Resu
                 if left_out(&named) {
                     continue;
                 }
-                if t.is_dir() {
-                    if let Ok(id) = protected.disk.identity(&path) {
-                        protected.check(&path, id)?;
-                        stack.push(path);
+                let t = match e.file_type() {
+                    Ok(t) => t,
+                    Err(e) => {
+                        skipped(&path, e);
+                        continue;
                     }
-                    continue;
-                }
+                };
                 let file = e.file_name().to_string_lossy().into_owned();
                 // Half-written files (atomic saves in progress).
-                if !t.is_file() || file.ends_with(".saving") || file.ends_with(".tmp") || file.ends_with(".partial") {
+                if !t.is_dir() && (!t.is_file() || file.ends_with(".saving") || file.ends_with(".tmp") || file.ends_with(".partial")) {
                     continue;
                 }
-                if let Ok(id) = protected.disk.identity(&path) {
-                    protected.check(&path, id)?;
+                let id = match protected.disk.identity(&path) {
+                    Ok(id) => id,
+                    Err(e) => {
+                        skipped(&path, e);
+                        continue;
+                    }
+                };
+                protected.check(&path, id)?;
+                if t.is_dir() {
+                    stack.push(path);
+                } else {
                     out.push((named, path));
                 }
             }
@@ -1368,6 +1392,7 @@ type PairSaved = [SavedFile; 2];
 struct SavedVaults {
     pool: PairSaved,
     passwords: SavedFile,
+    undo_key: Option<UndoKey>,
 }
 
 fn digest(bytes: &[u8]) -> [u8; 32] {
@@ -1449,14 +1474,15 @@ fn write_backup(
     let folder = target(roots, Path::new(SETTINGS));
     let chosen = [SETTINGS, COMMANDS].map(|name| choice.has(&app_of(name)));
     let (mut in_backup, mut there_once) = (false, false);
-    let (found, mut commands, mut settings, without) = loop {
+    let (found, mut commands, mut settings, without, mut skipped) = loop {
         let looks = Listed { files: here.files, folder: folder.as_deref().and_then(Path::parent), closed: Default::default() };
         // (One look says both that they are there and which they are: a link
         // may go before the next.)
         let before = [SETTINGS, COMMANDS].map(there);
         there_once |= before[0].is_some();
         let before = before.map(regular);
-        let found = collect(roots, &Protected::new(roots, &looks)?)?;
+        let mut skipped = Vec::new();
+        let found = collect_noting(roots, &Protected::new(roots, &looks)?, |p, e| skipped.push(unreadable(p, e).to_string()))?;
         let closed = looks.closed.get();
         let at = |name: &str| found.iter().find(|(n, _)| n == name).map(|(_, path)| path);
         // (They belong in it also where they went before the folder was
@@ -1518,7 +1544,7 @@ fn write_backup(
         // (Nor is anything found in a folder that can't be listed, whatever
         // comes and goes there.)
         if closed || !changed && !came && !unsure && !parted {
-            break (found, commands, settings, without.filter(|_| hidden == Some(Ok(true))));
+            break (found, commands, settings, without.filter(|_| hidden == Some(Ok(true))), skipped);
         }
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled_message());
@@ -1560,6 +1586,7 @@ fn write_backup(
             (SETTINGS, Ok(Some((bytes, mode)))) => Ok((without.take().unwrap_or_else(|| bytes.clone()), *mode)),
             (SETTINGS, Err(why)) => {
                 tracing::info!("backup: skipping the settings: {why}");
+                skipped.push(why.clone());
                 continue;
             }
             (COMMANDS, _) => commands.take().unwrap_or_else(|| Err(io::ErrorKind::NotFound.into())),
@@ -1591,7 +1618,10 @@ fn write_backup(
             Err(e) if POOL_PAIR.contains(&name.as_str()) || e.kind() != io::ErrorKind::NotFound && matches!(include, Include::Undo(targets, _) if targets.contains(&Path::new(&name))) => {
                 return Err(unreadable(&path, e).to_string());
             }
-            Err(e) => tracing::info!("backup: skipping {}: {e}", path.display()),
+            Err(e) => {
+                tracing::info!("backup: skipping {}: {e}", path.display());
+                skipped.push(unreadable(&path, e).to_string());
+            }
         }
     }
     // The GPUs' tuning, from outside the settings' folders.
@@ -1602,7 +1632,10 @@ fn write_backup(
                 data.push((GPUS.into(), Zeroizing::new(bytes), 0o644));
             }
             Ok(None) => {}
-            Err(e) => tracing::info!("backup: skipping {}: {e}", gpu_tuning::FILE),
+            Err(e) => {
+                tracing::info!("backup: skipping {}: {e}", gpu_tuning::FILE);
+                skipped.push(unreadable(Path::new(gpu_tuning::FILE), e).to_string());
+            }
         }
     }
     let changes = match include {
@@ -1620,8 +1653,13 @@ fn write_backup(
     };
     // The key, and the keyring's secrets, if it's sealed.
     let created = jiff::Timestamp::now();
+    let undo = matches!(include, Include::Undo(..));
+    let available = !matches!(how, Seal::Open) && keyring.available();
     let (mut key, sealing) = match how {
         Seal::Open => (None, None),
+        // No store was attempted, so there is no draft key to clean up.
+        // The checks below still refuse to replace an uncaptured secret.
+        Seal::Keyring if undo && !available => (None, None),
         Seal::Passphrase(words) => {
             let salt = random::<16>();
             let key = passphrase_key(words, &salt, ARGON_M_KIB, ARGON_PASSES)?;
@@ -1635,8 +1673,6 @@ fn write_backup(
     };
     let mut kept = Vec::new();
     let mut whats: Vec<String> = Vec::new();
-    let undo = matches!(include, Include::Undo(..));
-    let available = key.is_some() && keyring.available();
     if available {
         let mut capture = |what: &str, label: &str, attrs: &[(&str, &str)]| -> Result<(), String> {
             let value = if undo {
@@ -1680,14 +1716,15 @@ fn write_backup(
         whats.push(WIFI_SECRET.into());
     }
     let mut manifest =
-        Manifest { omitted_login: false, format: FORMAT.into(), version: VERSION, created: created.to_string(), files, from: Some(here.origin.clone()), sealed: sealing, secrets: whats };
+        Manifest { omitted_login: false, skipped, format: FORMAT.into(), version: VERSION, created: created.to_string(), files, from: Some(here.origin.clone()), sealed: sealing, secrets: whats };
     if let (Some(s), Some(bytes)) = (&manifest.sealed, &key)
         && s.with == "keyring"
     {
         let stamp = olo_kit::when::full(created.as_second(), olo_kit::when::twenty_four_hour());
         let attrs = backup_key_attrs(&s.salt);
+        let undo_key = UndoKey { salt: s.salt.clone(), check: digest(bytes.as_ref()) };
         if let Err(e) = keyring.put_secret(&olo_kit::tr!("Olo settings before an import ({})", stamp), &attrs, None, bytes.as_ref()) {
-            let _ = keyring.delete(&attrs);
+            undo_key.discard_draft(roots, keyring);
             if !undo {
                 return Err(e);
             }
@@ -1698,12 +1735,15 @@ fn write_backup(
             key = None;
             manifest.sealed = None;
             manifest.secrets.clear();
+        } else {
+            saved.undo_key = Some(undo_key);
         }
     }
     let total = manifest.bytes();
     let write = || -> Result<(), String> {
         let failed = |e: io::Error| if undo { e.to_string() } else { write_error(shown, &here.origin.home, &e, false) };
-        let mut draft = partial(dest, if undo { 0o600 } else { 0o666 }).map_err(failed)?;
+        let private = undo || manifest.sealed.is_none();
+        let mut draft = partial(dest, if private { 0o600 } else { 0o666 }).map_err(failed)?;
         let enc = zstd::Encoder::new(draft.as_file_mut(), 9).map_err(|e| e.to_string())?;
         let mut tar = tar::Builder::new(enc);
         let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
@@ -1737,7 +1777,7 @@ fn write_backup(
         }
         let enc = tar.into_inner().map_err(|e| e.to_string())?;
         let file = enc.finish().map_err(|e| e.to_string())?;
-        if undo {
+        if private {
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
         }
@@ -1750,10 +1790,8 @@ fn write_backup(
     match write() {
         Ok(()) => Ok((manifest, saved)),
         Err(e) => {
-            if let Some(s) = &manifest.sealed
-                && s.with == "keyring"
-            {
-                let _ = keyring.delete(&backup_key_attrs(&s.salt));
+            if let Some(key) = &saved.undo_key {
+                key.discard_draft(roots, keyring);
             }
             Err(e)
         }
@@ -1864,9 +1902,41 @@ fn import_target<'a>(roots: &'a [(&'static str, PathBuf)], name: &Path) -> Optio
 /// ones too) and the whole of a name (not "/home/benjamin", nor
 /// "/srv/home/ben"). None if there are none.
 fn rehome(text: &str, old: &str, new: &str) -> Option<String> {
-    if old.is_empty() || old == new || !text.contains(old) {
+    if old.is_empty() || old == new {
         return None;
     }
+    let json = text.trim_start().starts_with(['{', '[', '"']);
+    if !text.contains(old) && !(json && text.contains('\\')) {
+        return None;
+    }
+    if !json || serde_json::from_str::<&serde_json::value::RawValue>(text).is_err() {
+        return move_paths(text, old, new);
+    }
+    // Decode each string before matching a home that contains quotes
+    // or backslashes. Leave every other byte, including numbers, intact.
+    let (mut start, mut pos) = (0, 0);
+    let mut out = String::new();
+    while let Some(at) = text[pos..].find('"') {
+        let at = pos + at;
+        let mut strings = serde_json::Deserializer::from_str(&text[at..]).into_iter::<String>();
+        let original = strings.next()?.ok()?;
+        pos = at + strings.byte_offset();
+        if original.contains(old)
+            && let Some(moved) = move_paths(&original, old, new)
+        {
+            out.push_str(&text[start..at]);
+            out.push_str(&serde_json::to_string(&moved).ok()?);
+            start = pos;
+        }
+    }
+    if start == 0 {
+        return None;
+    }
+    out.push_str(&text[start..]);
+    Some(out)
+}
+
+fn move_paths(text: &str, old: &str, new: &str) -> Option<String> {
     let name_char = |c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-');
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -1896,26 +1966,43 @@ fn rehome(text: &str, old: &str, new: &str) -> Option<String> {
 /// their own settings or windowing modes. Edited as JSON, so what a newer
 /// Olo saved comes along untouched. None if it changes nothing.
 fn without_connectors(json: &[u8]) -> Option<Vec<u8>> {
-    use olo_protocol::is_connector_key;
-    let mut v: serde_json::Value = serde_json::from_slice(json).ok()?;
+    use serde_json::value::{RawValue, to_raw_value};
+    let connector = |fields: &Fields, name| field::<String>(fields, name).is_some_and(|s| olo_protocol::is_connector_key(&s));
+    let mut settings: Fields = serde_json::from_slice(json).ok()?;
     let mut changed = false;
-    if let Some(display) = v.get_mut("display").and_then(|d| d.as_object_mut()) {
-        if display.get("main").and_then(|m| m.as_str()).is_some_and(is_connector_key) {
-            display.insert("main".into(), serde_json::Value::Null);
+    if let Some(mut display) = field::<Fields>(&settings, "display") {
+        if connector(&display, "main") {
+            display.insert("main".into(), to_raw_value(&()).ok()?);
             changed = true;
         }
-        if let Some(outputs) = display.get_mut("outputs").and_then(|o| o.as_object_mut()) {
+        if let Some(mut outputs) = field::<Fields>(&display, "outputs") {
             let before = outputs.len();
-            outputs.retain(|k, _| !is_connector_key(k));
-            changed |= outputs.len() != before;
+            outputs.retain(|k, _| !olo_protocol::is_connector_key(k));
+            if outputs.len() != before {
+                display.insert("outputs".into(), to_raw_value(&outputs).ok()?);
+                changed = true;
+            }
+        }
+        if changed {
+            settings.insert("display".into(), to_raw_value(&display).ok()?);
         }
     }
-    if let Some(modes) = v.pointer_mut("/tiling/modes").and_then(|m| m.as_array_mut()) {
+    if let Some(mut tiling) = field::<Fields>(&settings, "tiling")
+        && let Some(mut modes) = field::<Vec<Box<RawValue>>>(&tiling, "modes")
+    {
         let before = modes.len();
-        modes.retain(|m| !m.get("display").and_then(|d| d.as_str()).is_some_and(is_connector_key));
-        changed |= modes.len() != before;
+        modes.retain(|m| !serde_json::from_str::<Fields>(m.get()).is_ok_and(|mode| connector(&mode, "display")));
+        if before != modes.len() {
+            tiling.insert("modes".into(), to_raw_value(&modes).ok()?);
+            settings.insert("tiling".into(), to_raw_value(&tiling).ok()?);
+            changed = true;
+        }
     }
-    changed.then(|| serde_json::to_vec_pretty(&v).ok()).flatten()
+    changed.then(|| serde_json::to_vec_pretty(&settings).ok()).flatten()
+}
+
+fn field<T: serde::de::DeserializeOwned>(fields: &Fields, name: &str) -> Option<T> {
+    serde_json::from_str(fields.get(name)?.get()).ok()
 }
 
 /// Deskbar's widgets from another computer, on this one: one measuring a
@@ -1924,30 +2011,37 @@ fn without_connectors(json: &[u8]) -> Option<Vec<u8>> {
 /// disk, every interface, the processor's, the startup volume), each
 /// said. None: nothing to change.
 fn widgets_here(json: &[u8], here: &meters::Sources) -> Option<(Vec<u8>, Vec<String>)> {
-    let mut v: serde_json::Value = serde_json::from_slice(json).ok()?;
-    let widgets = v.pointer_mut("/deskbar/widgets")?.as_array_mut()?;
+    use serde_json::value::{RawValue, to_raw_value};
+    let mut settings: Fields = serde_json::from_slice(json).ok()?;
+    let mut deskbar: Fields = field(&settings, "deskbar")?;
+    let mut widgets: Vec<Box<RawValue>> = field(&deskbar, "widgets")?;
     let mut said = Vec::new();
-    for w in widgets.iter_mut() {
-        let Some(m) = w.get_mut("measure").and_then(|m| m.as_object_mut()) else { continue };
-        let (field, there, default, kind, instead): (&str, &[(String, String)], serde_json::Value, &str, &str) = match m.get("kind").and_then(|k| k.as_str()) {
-            Some("gpu") => ("pci", &here.gpus, serde_json::Value::Null, "GPU", "the GPU it started on"),
-            Some("disk") => ("device", &here.disks, serde_json::Value::Null, "disk", "every disk"),
-            Some("network") => ("interface", &here.interfaces, serde_json::Value::Null, "network", "every interface"),
-            Some("temperature") => ("sensor", &here.sensors, serde_json::Value::Null, "temperature", "the processor's"),
-            Some("space") => ("mount", &here.volumes, "/".into(), "disk space", "the startup volume's"),
+    for row in &mut widgets {
+        let Ok(mut widget) = serde_json::from_str::<Fields>(row.get()) else { continue };
+        let Some(mut measure) = field::<Fields>(&widget, "measure") else { continue };
+        let (key, there, default, kind, instead) = match field::<String>(&measure, "kind").as_deref() {
+            Some("gpu") => ("pci", &here.gpus, None, "GPU", "the GPU it started on"),
+            Some("disk") => ("device", &here.disks, None, "disk", "every disk"),
+            Some("network") => ("interface", &here.interfaces, None, "network", "every interface"),
+            Some("temperature") => ("sensor", &here.sensors, None, "temperature", "the processor's"),
+            Some("space") => ("mount", &here.volumes, Some("/"), "disk space", "the startup volume's"),
             _ => continue,
         };
-        let Some(name) = m.get(field).and_then(|f| f.as_str()).map(str::to_owned) else { continue };
+        let Some(name) = field::<String>(&measure, key) else { continue };
         if name == "/" || there.iter().any(|(id, _)| *id == name) {
             continue;
         }
-        m.insert(field.into(), default);
+        measure.insert(key.into(), to_raw_value(&default).ok()?);
+        widget.insert("measure".into(), to_raw_value(&measure).ok()?);
+        *row = to_raw_value(&widget).ok()?;
         said.push(olo_kit::tr!("Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.", kind, name, instead));
     }
     if said.is_empty() {
         return None;
     }
-    Some((serde_json::to_vec_pretty(&v).ok()?, said))
+    deskbar.insert("widgets".into(), to_raw_value(&widgets).ok()?);
+    settings.insert("deskbar".into(), to_raw_value(&deskbar).ok()?);
+    Some((serde_json::to_vec_pretty(&settings).ok()?, said))
 }
 
 /// What an import did.
@@ -3135,7 +3229,8 @@ pub fn import_selected(
     }
     // Only a completed import prunes older undo archives.
     if let Ok(dir) = open_directory_at(&guard.0, OsStr::new("backups"), false) {
-        prune(&stage_contents(&dir), &state.join("backups"), keyring, &protected, input_salt.as_deref());
+        prune(&stage_contents(&dir), &state.join("backups"), &protected);
+        forget_keys(&dir, keyring, None, input_salt.as_deref());
     }
     Ok(Imported { manifest, files: written - usize::from(own_file), secrets: stored, before, settings, notes })
 }
@@ -3855,8 +3950,8 @@ struct Undo {
     /// The files it holds (their names in a backup): the only ones its
     /// import can put back.
     captured: std::collections::HashSet<PathBuf>,
-    /// The salt naming the keyring key it is sealed with.
-    salt: Option<String>,
+    /// The key of a draft that might still be withdrawn on refusal.
+    key: Option<UndoKey>,
     /// The file as Backup wrote it (`held`), read before it was published:
     /// what has its name now may be another program's.
     own: Written,
@@ -4006,8 +4101,8 @@ fn stop_retention<'a>(path: &Path, published_name: &'a std::ffi::OsStr) -> Optio
 /// file Backup wrote (`Undo::own`). Such a file is moved into a private
 /// folder first, and removed there only if it is still that file (`held`).
 /// Anything else, such as the undo backup rewritten in place or a file
-/// that couldn't be read to tell, goes back (`put_back`). Its key goes as
-/// a pruned backup's does (`forget_keys`). Where anything is in doubt, the
+/// that couldn't be read to tell, goes back (`put_back`). Only a confirmed
+/// removal can retire a refused import's key. Where anything is in doubt, the
 /// file and its key stay. Where a file Backup didn't delete can't go back
 /// under its name, what is said of it, to follow the refusal: its name,
 /// and where it is now.
@@ -4067,9 +4162,7 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
         match here.files.remove(None, &aside) {
             Ok(()) => {
                 let _ = std::fs::remove_dir(&private);
-                if let Some(salt) = &undo.salt {
-                    forget_keys(&dir, here.keyring, std::collections::HashSet::from([salt.clone()]), input_salt);
-                }
+                forget_keys(&undo.directory, here.keyring, undo.key.as_ref(), input_salt);
                 return None;
             }
             Err(e) => tracing::warn!("backup: couldn't remove {}: {e}", shown_aside.display()),
@@ -4123,7 +4216,7 @@ fn put_back(files: &dyn Files, from: &Path, wanted: &Path, shown: &Path, avoid: 
 fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, directory: File, here: &Here, cancel: &AtomicBool, targets: &[&Path], changes: &[Change<'_>]) -> Result<Undo, String> {
     let held_dir = stage_contents(&directory);
     let staging = tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(&held_dir).map_err(|e| e.to_string())?;
-    let mut draft = tempfile::NamedTempFile::new_in(staging.path()).map_err(|e| e.to_string())?.into_temp_path();
+    let draft = staging.path().join("archive");
     let shown_draft = dir.join(name_of(staging.path())).join(name_of(&draft));
     let (manifest, saved) = write_backup(roots, (&draft, &shown_draft), &Seal::Keyring, here, Include::Undo(targets, changes), &|_, _| {}, cancel)?;
     let pool_key = manifest.secrets.iter().any(|w| w == secrets::POOL_KEY.what);
@@ -4150,7 +4243,7 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, directory: File, h
             let suffix = if n == 1 { String::new() } else { format!(" {n}") };
             let name = format!("{stem}{suffix}.{EXTENSION}");
             let path = held_dir.join(&name);
-            match draft.persist_noclobber(&path) {
+            match rename_noreplace(&draft, &path) {
                 Ok(()) => {
                     let shown = dir.join(&name);
                     sync_folder(&path, &shown);
@@ -4160,20 +4253,19 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, directory: File, h
                     });
                     return Ok((shown, own, retention));
                 }
-                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => draft = e.path,
-                Err(e) => return Err(e.error),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
             }
         }
         Err(io::ErrorKind::AlreadyExists.into())
     };
     let (path, own, retention) = publish().map_err(|e| {
-        if let Some(seal) = &manifest.sealed {
-            let _ = here.keyring.delete(&backup_key_attrs(&seal.salt));
+        if let Some(key) = &saved.undo_key {
+            key.discard_draft(roots, here.keyring);
         }
         e.to_string()
     })?;
-    let salt = manifest.sealed.map(|s| s.salt);
-    Ok(Undo { path, directory, pair: saved.pool, passwords: saved.passwords, pool_key, captured, salt, own, retention })
+    Ok(Undo { path, directory, pair: saved.pool, passwords: saved.passwords, pool_key, captured, key: saved.undo_key, own, retention })
 }
 
 const PRUNE_STAGE: &str = ".olo-prune-";
@@ -4343,7 +4435,7 @@ impl PruneCandidate {
         Some(Self { path, id: (m.dev(), m.ino()), marker })
     }
 
-    fn verify(&self, mut file: &File) -> Option<(Metadata, Option<String>)> {
+    fn verify(&self, mut file: &File) -> Option<Metadata> {
         let before = file.metadata().ok()?;
         if !self.marker.matches(&before) || (before.dev(), before.ino()) != self.id {
             return None;
@@ -4353,23 +4445,22 @@ impl PruneCandidate {
             return None;
         }
         file.rewind().ok()?;
-        let seal = manifest_of(open_file(file.take(self.marker.len)).ok()?).ok()?.sealed;
-        let salt = seal.filter(|s| s.with == "keyring").map(|s| s.salt);
+        manifest_of(open_file(file.take(self.marker.len)).ok()?).ok()?;
         if Retention::read(file).as_ref() != Some(&self.marker) {
             return None;
         }
         let after = file.metadata().ok()?;
-        (revision(&before) == revision(&after) && self.marker.matches(&after)).then_some((after, salt))
+        (revision(&before) == revision(&after) && self.marker.matches(&after)).then_some(after)
     }
 
     fn survivor(&self) -> Option<PruneSurvivor> {
         let file = open_regular(&self.path).ok()?;
-        let (verified, _) = self.verify(&file)?;
+        let verified = self.verify(&file)?;
         let survivor = PruneSurvivor { path: self.path.clone(), verified, _file: file };
         survivor.still_here().then_some(survivor)
     }
 
-    fn remove(&self, dir: &Path, display_dir: &Path, keep: &[PruneSurvivor]) -> io::Result<Option<String>> {
+    fn remove(&self, dir: &Path, display_dir: &Path, keep: &[PruneSurvivor]) -> io::Result<()> {
         let (stage, private) = prune_stage(dir, self.marker.directory, &self.marker.name)?;
         let aside = stage_contents(&private).join(&self.marker.name);
         #[cfg(test)]
@@ -4388,19 +4479,17 @@ impl PruneCandidate {
                 return Err(io::Error::other("staged path is not a regular file"));
             }
             let file = open_regular(&aside)?;
-            let (verified, salt) = self.verify(&file).ok_or_else(|| io::Error::other("staged archive could not be verified"))?;
+            let verified = self.verify(&file).ok_or_else(|| io::Error::other("staged archive could not be verified"))?;
             let checked = PruneSurvivor { path: aside.clone(), verified, _file: file };
             if !keep.iter().all(PruneSurvivor::still_here) || !checked.still_here() {
                 return Err(io::Error::other("an undo archive changed during pruning"));
             }
-            std::fs::remove_file(&aside)?;
-            Ok(salt)
+            std::fs::remove_file(&aside)
         };
         let result = remove();
         if result.is_err() {
             return_staged(&aside, &self.path, &stage, display_dir)?;
         }
-        // Only release the salt after syncing the removal.
         sync_file(&private)?;
         std::fs::remove_dir(stage)?;
         sync_directory(dir)?;
@@ -4408,8 +4497,9 @@ impl PruneCandidate {
     }
 }
 
-/// Keep the newest verified undo backups and forget the keys of those removed.
-fn prune(dir: &Path, display_dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: Option<&str>) {
+/// Prune only the archive files. A copy taken to another folder or
+/// offline disk still needs the original key in this login keyring.
+fn prune(dir: &Path, display_dir: &Path, protected: &[Identity]) {
     let Ok(meta) = dir.metadata() else { return };
     if let Err(e) = recover_prune(dir, display_dir, meta.ino()) {
         tracing::warn!("backup: couldn't recover interrupted pruning in {}: {e}", display_dir.display());
@@ -4432,50 +4522,119 @@ fn prune(dir: &Path, display_dir: &Path, keyring: &dyn Keyring, protected: &[Ide
         let Some(candidate) = candidates.pop() else { return };
         keep.extend(candidate.survivor());
     }
-    let mut removed = std::collections::HashSet::new();
     for candidate in candidates {
         if !keep.iter().all(PruneSurvivor::still_here) {
             break;
         }
-        match candidate.remove(dir, display_dir, &keep) {
-            Ok(salt) => removed.extend(salt),
-            Err(e) => {
-                tracing::warn!("backup: couldn't prune {}: {e}", display_dir.join(&candidate.marker.name).display());
-            }
+        if let Err(e) = candidate.remove(dir, display_dir, &keep) {
+            tracing::warn!("backup: couldn't prune {}: {e}", display_dir.join(&candidate.marker.name).display());
         }
     }
-    forget_keys(dir, keyring, removed, input_salt);
 }
 
-/// The keys of `salts` deleted, but for any a file left in `dir` names, or
-/// the backup being imported (`input_salt`). Copies share their archive's
-/// key. Keep every key if a regular file cannot be inspected or a stage
-/// may hold an archive.
-fn forget_keys(dir: &Path, keyring: &dyn Keyring, mut salts: std::collections::HashSet<String>, input_salt: Option<&str>) {
-    if let Some(salt) = input_salt {
-        salts.remove(salt);
+/// Only an unpublished draft or an undo removed after a refusal can
+/// leave a key to discard. A retry must still find the same key.
+#[derive(Clone)]
+struct UndoKey {
+    salt: String,
+    check: [u8; 32],
+}
+
+impl UndoKey {
+    fn discard(&self, keyring: &dyn Keyring) -> bool {
+        let attrs = backup_key_attrs(&self.salt);
+        match keyring.find(&attrs) {
+            Ok(Some(value)) => digest(&Zeroizing::new(value)) != self.check || keyring.delete(&attrs).is_ok(),
+            Ok(None) => true,
+            Err(_) => false,
+        }
     }
-    if salts.is_empty() {
+
+    fn discard_draft(&self, roots: &[(&'static str, PathBuf)], keyring: &dyn Keyring) {
+        if !self.discard(keyring)
+            && let Ok(dir) = open_root(&roots[1].1, false).and_then(|root| open_directory_at(&root, OsStr::new("backups"), false))
+        {
+            self.defer(&dir);
+        }
+    }
+
+    // Save only the key ID and fingerprint, never the key. Create one
+    // private record per failed deletion under the excluded backups tree.
+    fn defer(&self, dir: &File) {
+        let write = || -> io::Result<()> {
+            let pending = open_directory_at(dir, OsStr::new(".discarded-keys"), true)?;
+            let path = stage_contents(&pending).join(&self.salt);
+            let mut file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
+            file.write_all(&self.check)?;
+            sync_file(&file)?;
+            sync_file(&pending)
+        };
+        if let Err(e) = write() {
+            tracing::warn!("backup: couldn’t record a pending key removal: {e}");
+        }
+    }
+
+    fn pending(entry: std::fs::DirEntry) -> Option<Self> {
+        let salt = entry.file_name().into_string().ok()?;
+        if salt.len() != 16 || !salt.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut file = open_regular(&entry.path()).ok()?;
+        let meta = file.metadata().ok()?;
+        // SAFETY: geteuid has no preconditions.
+        if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 || meta.nlink() != 1 || meta.len() != 32 {
+            return None;
+        }
+        let mut check = [0; 32];
+        file.read_exact(&mut check).ok()?;
+        Some(Self { salt, check })
+    }
+}
+
+/// A file that names a key, including an input outside this folder,
+/// retires the pending deletion. An unreadable file postpones it.
+fn forget_keys(directory: &File, keyring: &dyn Keyring, discarded: Option<&UndoKey>, input_salt: Option<&str>) {
+    let pending = open_directory_at(directory, OsStr::new(".discarded-keys"), false).ok();
+    let mut keys = Vec::new();
+    if let Some(folder) = &pending
+        && let Ok(files) = std::fs::read_dir(stage_contents(folder))
+    {
+        keys.extend(files.flatten().filter_map(UndoKey::pending));
+    }
+    let deferred = keys.len();
+    keys.extend(discarded.cloned());
+    if keys.is_empty() {
         return;
     }
-    let Ok(meta) = dir.metadata() else { return };
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries {
-        let Ok(entry) = entry else { return };
-        let Ok(kind) = entry.file_type() else { return };
-        if kind.is_dir() && is_prune_stage(&entry.file_name()) && !matches!(read_prune_stage(&entry.path(), meta.ino()), StageInspection::ConfirmedUnrelated) {
-            return;
+    let mut eligible: std::collections::HashSet<&str> = keys.iter().map(|k| k.salt.as_str()).filter(|salt| Some(*salt) != input_salt).collect();
+    let mut inspect = || -> Option<()> {
+        let id = directory.metadata().ok()?.ino();
+        for entry in std::fs::read_dir(stage_contents(directory)).ok()? {
+            let entry = entry.ok()?;
+            let kind = entry.file_type().ok()?;
+            if kind.is_dir() && is_prune_stage(&entry.file_name()) && !matches!(read_prune_stage(&entry.path(), id), StageInspection::ConfirmedUnrelated) {
+                return None;
+            }
+            if kind.is_file() {
+                let manifest = manifest_of(open_file(open_regular(&entry.path()).ok()?).ok()?).ok()?;
+                if let Some(s) = manifest.sealed {
+                    eligible.remove(s.salt.as_str());
+                }
+            }
         }
-        if !kind.is_file() {
-            continue;
+        Some(())
+    };
+    let certain = inspect().is_some();
+    for (index, key) in keys.iter().enumerate() {
+        if eligible.contains(key.salt.as_str()) && (!certain || !key.discard(keyring)) {
+            if index >= deferred {
+                key.defer(directory);
+            }
+        } else if index < deferred
+            && let Some(folder) = &pending
+        {
+            let _ = std::fs::remove_file(stage_contents(folder).join(&key.salt));
         }
-        let Ok(m) = open_regular(&entry.path()).map_err(|e| e.to_string()).and_then(|file| manifest_of(open_file(file)?)) else { return };
-        if let Some(s) = m.sealed {
-            salts.remove(&s.salt);
-        }
-    }
-    for salt in salts {
-        let _ = keyring.delete(&backup_key_attrs(&salt));
     }
 }
 
@@ -4880,8 +5039,17 @@ impl State {
                 self.phase = Phase::Idle;
                 self.read_parts(None);
                 self.exported = Some(match r {
-                    Ok(m) if m.sealed.is_some() => (true, format!("Saved “{}”, sealed.", name_of(&dest))),
-                    Ok(_) => (true, format!("Saved “{}”.", name_of(&dest))),
+                    Ok(m) => {
+                        let mut text = if m.sealed.is_some() { format!("Saved “{}”, sealed.", name_of(&dest)) } else { olo_kit::tr!("Saved “{}”.", name_of(&dest)) };
+                        if let Some((first, rest)) = m.skipped.split_first() {
+                            text.push(' ');
+                            text.push_str(first);
+                            if !rest.is_empty() {
+                                text = olo_kit::tr!("{} (and {} more)", text, rest.len());
+                            }
+                        }
+                        (m.skipped.is_empty(), text)
+                    }
                     Err(e) => (false, olo_kit::tr!("Not saved: {}", e)),
                 });
             }
@@ -5420,6 +5588,7 @@ mod tests {
 
     thread_local! {
         pub(super) static SKIP_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static NO_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     // The parent keeps the directory until the kit has reaped the child,
@@ -6744,7 +6913,7 @@ mod tests {
         setup.assert_pruned(&previous, &current);
         import(&setup.roots, &external, None, &setup.here(), &|_, _| {}, &setup.cancel).expect("the external archive lost its key");
         assert_eq!(std::fs::read(clock).unwrap(), b"external backup");
-        assert!(setup.keys.lookup(&backup_key_attrs(&old_salt)).unwrap().is_none());
+        assert!(setup.keys.lookup(&backup_key_attrs(&old_salt)).unwrap().is_some());
     }
 
     #[test]
@@ -6963,7 +7132,7 @@ mod tests {
         assert_eq!(std::fs::read(&personal).expect("unrelated staging lookalike was moved"), b"personal archive");
         assert!(!stage.exists());
         setup.assert_pruned(&previous, &current);
-        assert!(setup.keys.lookup(&backup_key_attrs(&removed_salt)).unwrap().is_none());
+        assert!(setup.keys.lookup(&backup_key_attrs(&removed_salt)).unwrap().is_some());
     }
 
     #[test]
@@ -7633,6 +7802,7 @@ mod tests {
             let me = on(&keys, &here("/home/sam", "Blue"));
             let no = AtomicBool::new(false);
             export(&source, &archive, &Seal::Open, &me, &|_, _| {}, &no).unwrap();
+            assert_eq!(archive.metadata().unwrap().mode() & 0o777, 0o600);
             import(&roots, &archive, None, &me, &|_, _| {}, &no).unwrap();
             assert_eq!(fs::read(&settings).unwrap(), b"incoming");
             assert_eq!(fs::metadata(&settings).unwrap().permissions().mode() & 0o777, 0o640);
@@ -8043,7 +8213,7 @@ mod tests {
         assert_eq!(std::fs::read(&vault).unwrap(), b"new vault");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), if supports_retention { KEEP } else { KEEP + 1 });
         assert_eq!(oldest.exists(), !supports_retention);
-        assert_eq!(local.lookup(&backup_key_attrs(&seal.salt)).unwrap().is_some(), !supports_retention);
+        assert!(local.lookup(&backup_key_attrs(&seal.salt)).unwrap().is_some());
         import(&roots, &undo, None, &here, &|_, _| {}, &no).unwrap();
         assert_eq!(local.get(secrets::PASSWORDS_KEY).unwrap(), b"old key");
         assert_eq!(std::fs::read(&vault).unwrap(), b"old vault");
@@ -8190,6 +8360,7 @@ mod tests {
             sealed: Some(Sealing { with: "passphrase".into(), salt: b64().encode(salt), m_kib: ARGON_M_KIB, passes: ARGON_PASSES }),
             secrets: vec!["A secret".into()],
             omitted_login: false,
+            skipped: Vec::new(),
         };
         append(&mut archive, MANIFEST, &serde_json::to_vec(&manifest).unwrap(), 0o644).unwrap();
         append(&mut archive, SEALED, &seal(&key, &inner.into_inner().unwrap().finish().unwrap()), 0o600).unwrap();
@@ -8541,7 +8712,7 @@ mod tests {
         import(&roots, &undo, None, &me, &|_, _| {}, &no).unwrap();
         assert_eq!((read(&clock), read(&moded), mode(&moded), read(&session)), ("here".into(), "same".into(), 0o644, "here".into()));
         let remaining = if supports_retention { KEEP } else { KEEP + 3 };
-        assert_eq!((backups().len(), backup_keys()), (remaining, remaining));
+        assert_eq!((backups().len(), backup_keys()), (remaining, KEEP + 3));
     }
 
     /// Which names in a folder were opened or moved away since the watch
@@ -8582,6 +8753,45 @@ mod tests {
             }
             names
         }
+    }
+
+    #[test]
+    fn unsupported_no_replace_keeps_the_refused_undo_and_its_key() {
+        let setup = Pruning::new();
+        let files = Faulty::new(vec![("clock.json", Fault::Write)]).meanwhile(|path, _| {
+            if path.is_some_and(|p| p.ends_with("clock.json")) {
+                NO_RENAME.set(true);
+            }
+        });
+        let mut here = setup.here();
+        here.files = &files;
+        let result = import(&setup.roots, &setup.incoming, None, &here, &|_, _| {}, &setup.cancel);
+        NO_RENAME.set(false);
+        refused(result, "unsupported no-replace move");
+        let original = std::fs::read_dir(&setup.dir).unwrap().next().expect("the unmovable archive was unlinked").unwrap().path();
+        import(&setup.roots, &original, None, &setup.here(), &|_, _| {}, &setup.cancel).unwrap();
+    }
+
+    #[test]
+    fn a_refused_import_retries_only_its_own_key_after_a_blocker_is_removed() {
+        let setup = Pruning::new();
+        let published = save_undo(&setup.roots, &setup.dir, &setup.here(), &setup.cancel);
+        let outside = setup.base.path().join("saved.olo-backup");
+        std::fs::rename(published, &outside).unwrap();
+        let blocked = setup.dir.join("unreadable");
+        fixture_file(&blocked, b"could be another backup");
+        let files = Faulty::new(vec![("clock.json", Fault::Write)]);
+        let mut here = setup.here();
+        here.files = &files;
+        refused(import(&setup.roots, &setup.incoming, None, &here, &|_, _| {}, &setup.cancel), "refusal");
+        let earlier = setup.keys.items.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(earlier.len(), 2);
+        std::fs::remove_file(&blocked).unwrap();
+        setup.import();
+        let remaining = earlier.iter().filter(|attrs| setup.keys.items.lock().unwrap().contains_key(*attrs)).count();
+        assert_eq!(remaining, 1, "retry only the refused import’s key");
+        import(&setup.roots, &outside, None, &setup.here(), &|_, _| {}, &setup.cancel).expect("a moved archive still needs its key");
+        assert_eq!(std::fs::read(setup.roots[0].1.join("clock.json")).unwrap(), b"before");
     }
 
     #[test]
@@ -8787,8 +8997,8 @@ mod tests {
     }
 
     #[test]
-    fn undo_pruning_keeps_a_key_used_by_a_copy() {
-        let (_base, roots) = dirs("copied");
+    fn undo_pruning_keeps_a_key_used_by_an_external_copy() {
+        let (base, roots) = dirs("copied");
         let dir = backups_dir(&roots).unwrap();
         let keys = Memory::default();
         let here = on(&keys, &here("/home/alice", "mac"));
@@ -8799,14 +9009,14 @@ mod tests {
         if !retention_supported(&dir) {
             return;
         }
-        let retained = dir.join("saved copy");
+        let retained = base.path().join("saved copy");
         std::fs::copy(&undo, &retained).unwrap();
         set_undo_modified(&undo, SystemTime::UNIX_EPOCH + Duration::from_secs(1));
         for _ in 0..KEEP {
             save_undo(&roots, &dir, &here, &no);
         }
         write_atomic(&target, b"after", 0o600).unwrap();
-        prune(&dir, &dir, &keys, &[], None);
+        prune(&dir, &dir, &[]);
         assert!(!undo.exists());
         import(&roots, &retained, None, &here, &|_, _| {}, &no).unwrap();
         assert_eq!(std::fs::read(target).unwrap(), b"before");
@@ -9209,7 +9419,7 @@ mod tests {
             (self.meanwhile.lock().unwrap())(Some(shown), n);
             match self.fault(shown).or_else(|| self.fault(shown.parent()?)) {
                 Some(Fault::Rename) => Err(io::Error::other("the disk is full")),
-                _ => rename_new(from, to),
+                _ => rename_noreplace(from, to),
             }
         }
         fn lock_folder(&self, folder: &File, dest: &Path) -> io::Result<()> {
@@ -10126,7 +10336,11 @@ mod tests {
         let me = here("/home/ben", "mac");
         export(&roots, &file, &Seal::Open, &on(&None_, &me), &|_, _| {}, &no).unwrap();
         let i = import(&roots, &file, None, &on(&None_, &me), &|_, _| {}, &no).unwrap();
-        assert!(inspect(i.before.as_ref().unwrap()).unwrap().sealed.is_none());
+        let undo = i.before.unwrap();
+        let manifest = inspect(&undo).unwrap();
+        assert!(manifest.sealed.is_none() && manifest.secrets.is_empty());
+        assert_eq!(undo.metadata().unwrap().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(undo.parent().unwrap()).unwrap().count(), 1, "only the undo archive belongs here");
         let k = Memory::default();
         k.put(secrets::PASSWORDS_KEY, b"key A");
         write_atomic(&roots[0].1.join("passwords.vault"), b"vault A", 0o600).unwrap();
@@ -10381,6 +10595,34 @@ mod tests {
     }
 
     #[test]
+    fn a_cross_computer_import_preserves_numbers_and_escapes_home_paths() {
+        for old in ["/home/sam", "/home/sam\"\\old"] {
+            let new = "/home/new\"\\name";
+            let (base, source) = dirs("settings-source");
+            let (_target, target) = dirs("settings-target");
+            let file = base.path().join("in.olo-backup");
+            let keys = Memory::default();
+            let no = AtomicBool::new(false);
+            let number = "184467440737095516161";
+            let path = serde_json::to_string(&format!("{old}/src")).unwrap();
+            let settings = format!(r#"{{"display":{{"main":"DP-1","newer":{number}}},"newer":{number}}}"#);
+            fixture_file(&source[0].1.join("app_server.json"), settings.as_bytes());
+            fixture_file(&source[0].1.join("places.json"), format!(r#"{{"path":{path},"newer":{number}}}"#).as_bytes());
+            export(&source, &file, &Seal::Open, &on(&keys, &here(old, "source")), &|_, _| {}, &no).unwrap();
+            import(&target, &file, None, &on(&keys, &here(new, "other")), &|_, _| {}, &no).unwrap();
+            let read = |name: &str| serde_json::from_slice::<Fields>(&std::fs::read(target[0].1.join(name)).unwrap()).unwrap();
+            let places = read("places.json");
+            assert_eq!(serde_json::from_str::<String>(places["path"].get()).unwrap(), format!("{new}/src"));
+            assert_eq!(places["newer"].get(), number);
+            let settings = read("app_server.json");
+            assert_eq!(settings["newer"].get(), number);
+            let display: Fields = serde_json::from_str(settings["display"].get()).unwrap();
+            assert_eq!(display["newer"].get(), number);
+            assert_eq!(display["main"].get(), "null");
+        }
+    }
+
+    #[test]
     fn moves_paths_to_the_new_home() {
         assert_eq!(rehome("\"/home/ben\"", "/home/ben", "/home/b").as_deref(), Some("\"/home/b\""));
         assert_eq!(rehome("cd /home/ben/src && ls", "/home/ben", "/home/b").as_deref(), Some("cd /home/b/src && ls"));
@@ -10438,6 +10680,20 @@ mod tests {
             assert_eq!(std::fs::read(setup.roots[0].1.join("clock.json")).unwrap(), b"before");
             assert!(std::fs::read_dir(&setup.dir).unwrap().next().is_none());
         }
+    }
+
+    #[test]
+    fn inspect_and_import_refuse_a_fifo_without_waiting_for_a_writer() {
+        in_own_scratch(|| {
+            let setup = Pruning::new();
+            let pipe = setup.base.path().join("pipe.olo-backup");
+            let name = CString::new(pipe.as_os_str().as_bytes()).unwrap();
+            // SAFETY: the test owns the folder and the NUL-terminated name.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            assert!(inspect(&pipe).is_err());
+            refused(import(&setup.roots, &pipe, None, &setup.here(), &|_, _| {}, &setup.cancel), "pipe");
+            assert_eq!(std::fs::read(setup.roots[0].1.join("clock.json")).unwrap(), b"before");
+        });
     }
 
     #[test]
@@ -10549,14 +10805,15 @@ mod tests {
             w(4, Measure::Cpu { cores: true }),
             w(5, Measure::Disk { device: Some("nvme0n1".into()), read: true, write: false }),
         ];
-        let json = serde_json::to_vec(&s).unwrap();
+        let json = serde_json::to_string(&s).unwrap().replacen(r#""pci":"#, r#""newer":184467440737095516161,"pci":"#, 1);
         let here = meters::Sources {
             gpus: vec![("0000:00:02.0".into(), "Intel".into())],
             disks: vec![("nvme0n1".into(), "SSD".into())],
             interfaces: vec![("enp1s0".into(), "Ethernet".into())],
             ..Default::default()
         };
-        let (moved, said) = widgets_here(&json, &here).unwrap();
+        let (moved, said) = widgets_here(json.as_bytes(), &here).unwrap();
+        assert!(std::str::from_utf8(&moved).unwrap().contains("184467440737095516161"));
         let s: Settings = serde_json::from_slice(&moved).unwrap();
         let m: Vec<Measure> = s.deskbar.widgets.iter().map(|w| w.measure.clone()).collect();
         assert_eq!(

@@ -13267,24 +13267,23 @@ lint at a time).
   backups without the attribute.
   They still open in Backup. Filesystems that omit or strip the attribute
   leave the archive available and exempt from pruning.
-  Pruning reads the manifests and checks the checksums of five backups
-  it can keep before trying to remove an older one. Backup records the
-  original name on a private staging folder and moves the old candidate
-  there without overwriting anything. It checks the staged file's
-  identity, checksum and retention attribute before deleting it. It
-  reads the manifest from the same descriptor to identify the key to
-  remove once the deletion is synced. If the name held a replacement,
-  Backup moves it back without overwriting anything. After an
-  interruption, the next prune uses the staging folder's record to return
-  its file before counting backups. If Backup can't inspect or recover a
-  staging folder, it skips pruning.
-  Pruning and a refused import's cleanup keep the key for the archive
-  being imported. Before deleting any other key, Backup inspects every
-  regular file left in the backups folder, regardless of name. It opens
-  each without following a link or waiting on a pipe. If it finds an
-  unreadable file or a staging folder that may hold an archive, Backup
-  keeps every key. A copy stored outside the backups folder may lose
-  access when Backup prunes the last archive that names its key.
+  Pruning checks the manifests and checksums of five backups it can
+  keep before removing an older one. Backup records the original name
+  on a private staging folder and moves the old candidate there without
+  overwriting anything. If the file's identity, checksum or retention
+  attribute changed, it puts the file back without replacing anything.
+  After an interruption it uses the same record to return the file.
+  If it can't inspect or recover a staging folder, it skips pruning.
+
+  Pruning keeps the login keyring key of every published backup.
+  Someone may still have a copy on another drive. The keyring can
+  therefore hold more than five keys. Only an unpublished draft or
+  an undo file removed after a refused import can leave a key to
+  discard. If deletion fails, Backup keeps the key ID and a 32-byte
+  fingerprint in a private file under `backups/.discarded-keys`.
+  Before retrying it checks the fingerprint, the current input and
+  the remaining archives. A file it can't read postpones deletion.
+  It never searches the keyring for keys with no matching local file.
   Before publishing
   the automatic backup, storing its key, pruning, updating keyring
   secrets or replacing any file, Backup checks that every existing local
@@ -13330,8 +13329,10 @@ lint at a time).
   existing value, or to import the backup again once the login keyring
   answers when adding a new one. Backup also removes the draft's own
   random key if its store reports an error before refusing or falling
-  back. Ordinary export still skips unreadable entries (and logs if the
-  Power plan cannot be read). This check does not cover another program
+  back. An ordinary export keeps the readable entries. Backup reports
+  skipped paths locally in the panel or on standard error. It leaves
+  those paths out of the archive and makes an unsealed export private
+  (mode 0600). This check does not cover another program
   replacing an ordinary file after the last check.
   Token Manager's pair and key go in first, as one (`put_pool`), under
   its store lock held to the last check. The undo backup records each

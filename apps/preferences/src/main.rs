@@ -1270,6 +1270,9 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
     use std::sync::atomic::AtomicBool;
     let no = AtomicBool::new(false);
     let show = |m: &backup::Manifest| {
+        for warning in &m.skipped {
+            eprintln!("olo-preferences: {warning}");
+        }
         println!("made {}, {} {}, {}", m.created, m.files.len(), if m.files.len() == 1 { "file" } else { "files" }, backup::size_text(m.bytes()));
         for (part, files, bytes) in m.parts() {
             match files {
