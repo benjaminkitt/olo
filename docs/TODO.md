@@ -26,13 +26,20 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Plain `op` in a Rex shell.** With Olo installed on the host,
-  `op inject` can stop at an unconfigured local Passwords account.
-  Look up local references first and ask the connected desktop for
-  missing ones with the host's existing permission.
-- **An inherited Rex pane in a background shell.** With five sessions
-  and a closed pane's ID, `olo op` failed before the bridge ran.
-  Keep explicit targets and refuse an ambiguous desktop.
+- **Graphics buffers on two GPUs ([#318](https://github.com/benmyles/olo/pull/318)).**
+  A GPU that only supplies window pictures keeps every readback buffer.
+  Check repeated copies, an open picture and a resize.
+- **Raising a window after a reminder ([#310](https://github.com/benmyles/olo/pull/310)).**
+  If Calendar is closed, Show opens it on its assigned workspace but
+  leaves the reminder’s workspace on screen.
+- **Terminal misses a newly installed font ([#311](https://github.com/benmyles/olo/pull/311)).**
+  Choosing it while Terminal is open still shows the fallback font.
+- **Stale controls after a layout change.** A reopened form shows an
+  old nested view ([#314](https://github.com/benmyles/olo/pull/314)).
+  A banner takes focus from a list ([#315](https://github.com/benmyles/olo/pull/315)).
+  A scroll view hides a field’s suggestions and drops clicks on them
+  ([#316](https://github.com/benmyles/olo/pull/316)).
+
 - **Activity Monitor's last minute of touches.** A quiet touchpad
   leaves old counts on screen. The totals also survive a trip to
   another section.
@@ -35988,6 +35995,15 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Rex shells can use the connected desktop’s vaults.**~~ The
+  installed `op` link looks up references locally and asks the
+  desktop for missing names. A lock or a refusal stops the lookup.
+  Files and commands stay on the host. In a background shell, an
+  inherited pane ID no longer makes Rex guess among open sessions.
+  The private checks cover both forms of `op inject` with 96 dummy
+  references. Incomplete document replies leave an existing file
+  intact (`293422061`, `f629abe44`).
 
 - ~~**Interrupted file moves and host settings changes.**~~ Tracker
   keeps the source if the destination cannot flush its copy. Rex
