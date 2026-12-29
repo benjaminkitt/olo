@@ -2164,7 +2164,11 @@ impl ArmadaEngine {
             }
             return Some(if self.codex_wait_holds(stored, &sess.active_bottom_text(u16::MAX)) { KeptBecause::CodexWaitMenu } else { KeptBecause::NoPrompt });
         }
-        self.submitted_to(&key, &sess.pty_id);
+        // Pi handles local commands such as /help entirely at the
+        // prompt. If a command starts work its transcript will say so.
+        if stored.manifest.cli != CliKind::Pi || !olo_armada_proto::is_own_command(text) {
+            self.submitted_to(&key, &sess.pty_id);
+        }
         if !seen {
             let items = self.db.list_inbox_ids(ids).unwrap_or_default();
             self.given(tree, handle, DeliveryRoad::Typed, &items);

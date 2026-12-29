@@ -964,6 +964,7 @@ struct ClaudeRestore {
     submissions: u64,
     settled: u64,
     submitted_before: bool,
+    hooked: bool,
     prefix: OnceLock<crate::harness::RestorePrefix>,
     prompt_seen: OnceLock<()>,
     busy_seen: OnceLock<()>,
@@ -979,7 +980,7 @@ struct ClaudeWatch {
 }
 
 // The step is already on disk. Only its notification needs a retry.
-struct ClaudeIdle {
+struct UnsentIdle {
     generation: u64,
     conversation: String,
     words: Option<String>,
@@ -1032,12 +1033,12 @@ impl ClaudePrompt {
 }
 
 impl ClaudeRestore {
-    fn at_restore(eng: &ArmadaEngine, agent: &StoredAgent, pty_id: &str, submissions: u64, last: Option<&ClaudePrompt>) -> Option<Self> {
+    fn at_restore(eng: &ArmadaEngine, agent: &StoredAgent, pty_id: &str, submissions: u64, last: Option<&ClaudePrompt>, hooked: bool) -> Option<Self> {
         if agent.manifest.cli != CliKind::Claude {
             return None;
         }
         let conversation = agent.lineage.conversation_id.clone()?;
-        let mut restore = Self { pty_id: pty_id.to_owned(), conversation, submissions, ..Self::default() };
+        let mut restore = Self { pty_id: pty_id.to_owned(), conversation, submissions, hooked, ..Self::default() };
         let position = ClaudePrompt::position(eng, agent, &restore.conversation).ok()?;
         if let Some(last) = last
             && last.conversation == restore.conversation
@@ -1084,16 +1085,15 @@ impl ClaudeRestore {
         // The watcher may have counted the turn before Claude wrote
         // the prompt reported by its hook. An earlier reply still belongs
         // to the older request even if its newline came after Restore.
-        let awaiting_input = self.submitted_before && !prefix.started;
-        let from = if awaiting_input {
-            RestoreStart::AwaitingFirstPrompt
+        let from = if prefix.awaiting > 0 {
+            RestoreStart::AwaitingPrompts(prefix.awaiting)
         } else if self.previous.get() == Some(&PreviousTurn::Ongoing) && !prefix.started && !prefix.reply.finished {
             RestoreStart::Ongoing
         } else {
             RestoreStart::Previous
         };
         let mut turns = crate::harness::claude_turns_in(file, prefix.complete..end, from).ok()?;
-        if !awaiting_input && !turns.previous.finished {
+        if prefix.awaiting == 0 && !turns.previous.finished {
             turns.previous.clone_from(&prefix.reply);
         }
         Some(turns)
@@ -1119,6 +1119,10 @@ impl ClaudeRestore {
         }
         if self.previous_due() && self.prefix.get().is_none() {
             let mut prefix = crate::harness::claude_before_restore(&file, self.settled..*after).ok()?;
+            // Without hooks the screen can finish before Claude writes
+            // even the user row. That row belongs to the counted screen.
+            let waiting = self.previous.get() == Some(&PreviousTurn::WaitingForWords) && !self.hooked;
+            prefix.awaiting = usize::from(!prefix.started && (self.submitted_before || (waiting && !prefix.reply.finished)));
             if let Some(turn) = previous.and_then(|wait| wait.after.as_ref()) {
                 let start = turn.record();
                 if start.pty_id != self.pty_id || start.conversation != self.conversation {
@@ -1129,10 +1133,13 @@ impl ClaudeRestore {
                     return None;
                 }
                 let prior = start.read_until(&file, *offset, *after)?;
+                prefix.awaiting = prior.awaiting;
                 if matches!(turn, ClaudeTurn::Current(_)) {
-                    // A second Restore can still see the first prompt.
-                    // Only the counted screen's own input starts this reply.
-                    prefix.started = prior.prompt;
+                    // Both screens may still be waiting for their user
+                    // rows. Skip the first request before reading this one.
+                    if !prior.prompt && (self.submitted_before || (waiting && !prior.current.finished)) {
+                        prefix.awaiting += 1;
+                    }
                 }
                 prefix.reply = turn.reply(prior);
             }
@@ -1214,6 +1221,19 @@ impl TurnWait {
             return None;
         }
         let Some(after) = &self.after else {
+            // Pi can append several answers before this wait runs. Use
+            // the first unsaved reply, including an empty stop.
+            if stored.manifest.cli == CliKind::Pi
+                && let Some((reader, _)) = &read.answer
+            {
+                let words = reader.lock().unwrap_or_else(|e| e.into_inner()).pending_end()?;
+                if let Some(words) = words {
+                    eng.waits.said(stored, crate::harness::FROM_RECORD, words);
+                } else {
+                    stored.last_message = None;
+                }
+                return Some(());
+            }
             let record = record_named(stored);
             let claude = stored.manifest.cli == CliKind::Claude;
             let screen = if claude { "" } else { fallback };
@@ -1564,6 +1584,7 @@ impl RunMarks {
             saved: true,
             began_seen: true,
             taken_up: true,
+            record_news: stored.manifest.cli == CliKind::Pi && stored.lineage.fresh_unconfirmed,
             codex_wait: codex_wait::WaitPicker::taken_up(&stored.state),
             ..RunMarks::new()
         }
@@ -2740,6 +2761,16 @@ impl ArmadaEngine {
             // screen. One that can't be looked at now is read on once it can be.)
             CliKind::Codex => agent.lineage.transcript_path.as_deref().map(PathBuf::from).filter(|path| crate::conversations::may_be_rollout(path)),
             CliKind::Antigravity => Some(self.store_of(&agent.manifest).agy_log(id)),
+            CliKind::Pi => {
+                if let Some(path) = &agent.lineage.transcript_path {
+                    return Some(path.into());
+                }
+                // A fresh session can spend many looks in its first
+                // turn before the watcher saves its path.
+                let key = (agent.manifest.tree_id.clone(), agent.manifest.handle.clone());
+                let known = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&key).and_then(|marks| marks.turn_record.as_ref().map(|(path, _)| path.clone()));
+                known.or_else(|| crate::conversations::pi_record(&self.store_of(&agent.manifest), id))
+            }
             _ => None,
         }
     }
@@ -2811,31 +2842,38 @@ impl ArmadaEngine {
         }
     }
 
-    /// Only turns this run saw begin. Release the shared lock before
+    /// Pi also needs the position at a quiet prompt. A whole turn
+    /// can arrive during handoff. Release the shared lock before
     /// waiting for a watcher that may be reading a large transcript.
-    pub fn open_turns(&self) -> (OpenTurns, OpenTurns) {
-        let (mut codex, mut agy) = (OpenTurns::new(), OpenTurns::new());
+    pub fn open_turns(&self) -> (OpenTurns, OpenTurns, OpenTurns) {
+        let (mut codex, mut agy, mut pi) = (OpenTurns::new(), OpenTurns::new(), OpenTurns::new());
         for session in self.ptys.all() {
             let key = (session.tree_id.clone(), session.handle.clone());
             let record = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&key).and_then(|m| m.turn_record.as_ref().map(|(_, r)| Arc::clone(r)));
             if let Some(record) = record
                 && let Some((cli, turn)) = record.lock().unwrap_or_else(|e| e.into_inner()).open_turn()
             {
-                let turns = if cli == CliKind::Antigravity { &mut agy } else { &mut codex };
+                let turns = match cli {
+                    CliKind::Codex => &mut codex,
+                    CliKind::Antigravity => &mut agy,
+                    CliKind::Pi => &mut pi,
+                    _ => continue,
+                };
                 turns.insert(session.pty_id.clone(), turn);
             }
         }
-        (codex, agy)
+        (codex, agy, pi)
     }
 
     /// Install the reader before the terminal becomes visible to the watcher.
     /// The first screen it sees may be a prompt in the middle of a tool call.
-    pub fn take_up_turns(&self, entries: &[olo_armada_pty::HandoffEntry], mut codex: OpenTurns, mut agy: OpenTurns) {
+    pub fn take_up_turns(&self, entries: &[olo_armada_pty::HandoffEntry], mut codex: OpenTurns, mut agy: OpenTurns, mut pi: OpenTurns) {
         for entry in entries {
             let id = &entry.pty_id;
-            let (cli, turn) = match (codex.remove(id), agy.remove(id)) {
-                (Some(turn), None) => (CliKind::Codex, turn),
-                (None, Some(turn)) => (CliKind::Antigravity, turn),
+            let (cli, turn) = match (codex.remove(id), agy.remove(id), pi.remove(id)) {
+                (Some(turn), None, None) => (CliKind::Codex, turn),
+                (None, Some(turn), None) => (CliKind::Antigravity, turn),
+                (None, None, Some(turn)) => (CliKind::Pi, turn),
                 _ => continue,
             };
             if let Ok(agent) = self.db.get_agent(&entry.tree_id, &entry.handle)
@@ -3328,7 +3366,7 @@ impl ArmadaEngine {
                 // its state saved, its event held until they are, `TURN_WORDS_WAIT` at most.)
                 held_turn_end: HashMap<String, TurnWait>,
                 earlier_turn: HashMap<String, EarlierTurn>,
-                unsent_idle: HashMap<String, ClaudeIdle>,
+                unsent_idle: HashMap<String, UnsentIdle>,
                 // (An agent's end whose save the database refused, by agent: its run's terminal,
                 // said once a run.)
                 end_unsaved: HashMap<(String, String), String>,
@@ -3549,7 +3587,8 @@ impl ArmadaEngine {
                                             crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), "")
                                         }
                                     } else {
-                                        crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), &screen_tail)
+                                        let fallback = if stored.manifest.cli == CliKind::Pi { crate::harness::pi_output(&screen_tail) } else { &screen_tail };
+                                        crate::harness::extract_last_assistant_message_detail(record_named(&stored).as_ref(), fallback)
                                     };
                                     if let Some(detail) = detail {
                                         eng.waits.said(&mut stored, detail.from(), detail.text);
@@ -3875,7 +3914,7 @@ impl ArmadaEngine {
                                 other => searched = Some(other),
                             }
                         }
-                        // (Its harness's own record of its turns, Codex's or Antigravity's, once its
+                        // (Its harness's own record of its turns, once its
                         // conversation is known: a turn under way is work, whatever its screen shows
                         // of a prompt under a long answer; one begun and ended between two looks is a
                         // turn's end all the same; and its last message is the one its record gives,
@@ -3921,6 +3960,9 @@ impl ArmadaEngine {
                                 // there are no new bytes to read.
                                 let watching = record.asked.watching();
                                 let bytes = record.read_on();
+                                if cli == CliKind::Pi {
+                                    record.pi_prompt(at_rest, eng.clock_at(), TURN_CORRECTION_WAIT);
+                                }
                                 if !same_pty() {
                                     return (false, None, false, false);
                                 }
@@ -3958,10 +4000,15 @@ impl ArmadaEngine {
                             // (Not where its limit's reset has passed with its line still over its
                             // prompt: Antigravity's record holds the turn its line ended, with no
                             // answer, under way for good; at rest it is idle.)
-                            if under_way && at_rest && !reset_passed {
+                            // The screen can finish before Pi writes either
+                            // message. Its wait already owns the step. Leave
+                            // both the late prompt and reply with that wait.
+                            let pi_waiting = cli == CliKind::Pi && matches!(prev_state, AgentState::Idle)
+                                && (held_turn_end.contains_key(&sess.pty_id) || awaiting_final_turn.contains_key(&sess.pty_id));
+                            if under_way && at_rest && !reset_passed && !pi_waiting {
                                 next_state = AgentState::Working;
                             }
-                            record_turn_end = untold.is_some();
+                            record_turn_end = untold.is_some() && !pi_waiting;
                             record_said = untold.flatten();
                         } else if stored.manifest.cli == CliKind::Codex {
                             // Keep watching the path after dropping the reader. A new
@@ -4718,7 +4765,7 @@ impl ArmadaEngine {
                         let mut finish_previous = None;
                         let mut wait_after = None;
                         let mut earlier = None;
-                        let mut record_finished = false;
+                        let mut record_finished = cli == CliKind::Pi && record_turn_end;
                         let mut previous_preview = None;
                         let working = matches!(prev_state, AgentState::Working);
                         let idle_screen = matches!(next_state, AgentState::Idle);
@@ -5096,7 +5143,8 @@ impl ArmadaEngine {
                             } else if codex_reader.is_none() {
                                 // (Codex's from the file found above, whatever is at its path now.)
                                 let record = record.or_else(|| record_named(&stored).filter(|_| stored.manifest.cli != CliKind::Codex));
-                                let detail = crate::harness::extract_last_assistant_message_detail(record.as_ref(), &bottom);
+                                let fallback = if cli == CliKind::Pi { crate::harness::pi_output(&bottom) } else { &bottom };
+                                let detail = crate::harness::extract_last_assistant_message_detail(record.as_ref(), fallback);
                                 hold_turn_end = stored.lineage.transcript_path.is_some() && !detail.as_ref().is_some_and(|d| d.from_record && d.is_final_turn);
                                 if let Some(detail) = detail {
                                     eng.waits.said(&mut stored, detail.from(), detail.text);
@@ -5183,11 +5231,11 @@ impl ArmadaEngine {
                         };
                         // A refused insert cannot undo a saved step. Retry
                         // its exact words before reading a newer screen.
-                        let mut announce_claude = |saved: &StoredAgent, end: Arc<replies::TurnEnd>| {
+                        let mut announce_turn = |saved: &StoredAgent, end: Arc<replies::TurnEnd>| {
                             if let Some(seq) = eng.tell_turn_end(saved, &end) {
                                 eng.forget_stood_in_seq(seq);
                             } else if let Some(conversation) = &saved.lineage.conversation_id {
-                                let pending = ClaudeIdle { generation: prompt.generation, conversation: conversation.clone(), words: saved.last_message.clone(), end };
+                                let pending = UnsentIdle { generation: prompt.generation, conversation: conversation.clone(), words: saved.last_message.clone(), end };
                                 unsent_idle.insert(sess.pty_id.clone(), pending);
                             }
                         };
@@ -5229,7 +5277,7 @@ impl ArmadaEngine {
                                     held_turn_end.insert(sess.pty_id.clone(), TurnWait::new(&eng, wait_after, &prior));
                                 }
                             }
-                        } else if restoring_record && record_finished && at_idle {
+                        } else if (restoring_record || cli == CliKind::Pi) && record_finished && at_idle {
                             // The reply can land while the prompt stays idle.
                             // A refused save leaves Restore open.
                             stored.state = AgentState::Idle;
@@ -5239,7 +5287,7 @@ impl ArmadaEngine {
                                 continue;
                             }
                             let end = Arc::new(eng.turn_end(&stored));
-                            announce_claude(&stored, end);
+                            announce_turn(&stored, end);
                         } else if late_answer {
                             // The screen already ended this turn. Save its final
                             // words and correct only the event that announced it.
@@ -5394,8 +5442,8 @@ impl ArmadaEngine {
                                 if !awaiting || wait.preview_due(&eng) {
                                     let Some(saved) = save(stored, &mut read) else { continue };
                                     stored = saved;
-                                    if !awaiting && wait.after.is_some() {
-                                        announce_claude(&stored, Arc::clone(&wait.end));
+                                    if !awaiting && (wait.after.is_some() || stored.manifest.cli == CliKind::Pi) {
+                                        announce_turn(&stored, Arc::clone(&wait.end));
                                     } else {
                                         let told = eng.tell_turn_end(&stored, &wait.end);
                                         if told.is_none() && wait.after.is_some() {
@@ -5423,10 +5471,10 @@ impl ArmadaEngine {
                                     stop_waiting = true;
                                 } else if wait.finish(&eng, &mut stored, &mut read, &bottom, earlier_turn.get(&sess.pty_id)).is_some() {
                                     if stored.last_message == prev_sent {
-                                        // Claude's final row settles the prompt even
+                                        // The final row settles the prompt even
                                         // when the preview needs no correction. Retire
                                         // the wait only after the save below succeeds.
-                                        stop_waiting = stored.manifest.cli == CliKind::Claude;
+                                        stop_waiting = matches!(stored.manifest.cli, CliKind::Claude | CliKind::Pi);
                                     } else {
                                         let Some(saved) = save(stored, &mut read) else { continue };
                                         stored = saved;
@@ -6996,17 +7044,16 @@ impl ArmadaEngine {
             self.db.retire_drain_notice(tree, handle).map_err(dbe)?;
             // The run hold excludes other restores and replacements. A delivery
             // or an answer can still cancel this marker while we publish it.
-            let (submissions, last, previous) = self.with_run(&held.key, |m| {
+            let (submissions, last, previous, hooked) = self.with_run(&held.key, |m| {
                 m.prompt.generation += 1;
                 let previous = std::mem::replace(&mut m.prompt.restore, Restore::Publishing);
-                (m.prompt.submissions, m.claude_prompt.clone(), previous)
+                (m.prompt.submissions, m.claude_prompt.clone(), previous, m.hooked)
             });
-            // Pause can win after the watcher reads a reply but before
-            // it saves the step, even at a previously settled prompt.
-            // Keep the reader it started. A fresh offset would skip the reply.
+            // A second pause can precede even the first look. Keep
+            // the original boundary until the watcher saves the reply.
             let record = match previous {
-                Restore::Pending(Some(record)) if record.previous.get().is_some() && record.pty_id == id && ag.lineage.conversation_id.as_ref() == Some(&record.conversation) => Some(record),
-                _ => ClaudeRestore::at_restore(self, &ag, &id, submissions, last.as_deref()).map(Arc::new),
+                Restore::Pending(Some(record)) if record.pty_id == id && ag.lineage.conversation_id.as_ref() == Some(&record.conversation) => Some(record),
+                _ => ClaudeRestore::at_restore(self, &ag, &id, submissions, last.as_deref(), hooked).map(Arc::new),
             };
             let result = self.db.update_agent_if(tree, handle, |current| {
                 if !eligible(current) {
@@ -10495,11 +10542,23 @@ impl ArmadaEngine {
         // (Nor what was kept of its last run: its folder's trust, its prompt seen, what auto
         // mode refused it; its roads for messages, and whether its rules go with the first
         // thing typed, as it starts now.)
+        let turn_record = if stored.manifest.cli == CliKind::Pi
+            && let (Some(id), Some(file)) = (&resume_id, &record)
+        {
+            crate::harness::TurnRecord::of(CliKind::Pi, file.path.clone()).map(|reader| {
+                let mut reader = reader.of_conversation(id, &stored.manifest.cwd);
+                reader.pi_start(before_bytes);
+                (file.path.clone(), Arc::new(Mutex::new(reader)))
+            })
+        } else {
+            None
+        };
         let marks = RunMarks {
             hooked: stored.manifest.cli == CliKind::Claude && no_hooks.is_none(),
             rules_due: rules_by_message,
             asked: resume_id.clone().or_else(|| fresh_session_id.clone()),
-            record_news: stored.manifest.cli == CliKind::Codex && resume_id.is_none(),
+            turn_record,
+            record_news: matches!(stored.manifest.cli, CliKind::Codex | CliKind::Pi) && resume_id.is_none(),
             codex_wait: codex_wait::WaitPicker::with_default_keys(codex_picker_keys),
             ..RunMarks::new()
         };

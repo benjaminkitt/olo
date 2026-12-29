@@ -251,12 +251,18 @@ fn codex_trust_words(screen: &str) -> Option<String> {
 /// - Antigravity's `transcript.jsonl`, a line a step written when done: `USER_INPUT`
 ///   begins a turn, and the first `PLANNER_RESPONSE` with no `tool_calls` after it ends it,
 ///   its `content` the last message. Seen, 1.5.26.
+/// - Pi writes user and assistant messages. A tool call, steering
+///   input or an automatic retry can come before the final assistant row.
 #[derive(Clone, Debug, Default)]
 pub struct TurnRecord {
     pub path: PathBuf,
-    agy: bool,
-    /// Codex's: the conversation the rollout has to say it is, and the folder that was begun
-    /// in ([`Self::of_conversation`]).
+    cli: CliKind,
+    /// A Pi error can be followed by another attempt without a new user row.
+    pi_retry: bool,
+    pi_idle_since: Option<std::time::Instant>,
+    /// Where to resume if the daemon hands over an unsaved Pi reply.
+    pi_reply_at: u64,
+    /// The conversation and working folder named by the record's header.
     its: Option<(String, String)>,
     /// How the rollout read begins, once it was found to be its conversation's: one written
     /// over in place begins otherwise.
@@ -373,7 +379,12 @@ const ROLLOUT_HEAD: u64 = 1 << 10;
 /// text is needed. A long line may still be passing under the reader.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct OpenTurn {
-    path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<PathBuf>,
+    /// A Pi session can live under a non-UTF-8 folder. Compare the
+    /// original bytes only with the path discovered on this host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path_bytes: Option<Vec<u8>>,
     turn: String,
     read_to: u64,
     passing: bool,
@@ -389,11 +400,13 @@ fn nothing_reported(bytes: &u64) -> bool {
 impl OpenTurn {
     /// The saved path is a check. Read only the current conversation's file.
     pub(crate) fn resume(self, cli: CliKind, path: PathBuf) -> Option<TurnRecord> {
-        if path != self.path {
-            return None;
+        match (self.path, self.path_bytes) {
+            (Some(saved), None) if saved == path => {}
+            (None, Some(raw)) if cli == CliKind::Pi && raw.as_slice() == path.as_os_str().as_encoded_bytes() => {}
+            _ => return None,
         }
         let mut record = TurnRecord::of(cli, path)?;
-        if record.agy {
+        if cli == CliKind::Antigravity {
             // Antigravity names no turns. Its next answer needs a new
             // number or the watcher can mistake it for one already told.
             record.begun = self.turn.parse().ok()?;
@@ -401,8 +414,13 @@ impl OpenTurn {
                 return None;
             }
         }
-        record.under_way = Some(self.turn);
-        record.begun_seen = true;
+        if cli == CliKind::Pi {
+            record.first_is_news = true;
+        }
+        if cli != CliKind::Pi || !self.turn.is_empty() {
+            record.under_way = Some(self.turn);
+            record.begun_seen = true;
+        }
         record.read_to = self.read_to;
         record.passing = self.passing;
         record.told_through = self.told_through;
@@ -413,24 +431,44 @@ impl OpenTurn {
 impl TurnRecord {
     /// `cli`'s record at `path`; none for a harness whose record isn't read so.
     pub fn of(cli: CliKind, path: PathBuf) -> Option<TurnRecord> {
-        matches!(cli, CliKind::Codex | CliKind::Antigravity).then(|| TurnRecord { path, agy: cli == CliKind::Antigravity, look_bytes: RECORD_LOOK_BYTES, ..TurnRecord::default() })
+        matches!(cli, CliKind::Codex | CliKind::Antigravity | CliKind::Pi).then(|| TurnRecord { path, cli, look_bytes: RECORD_LOOK_BYTES, ..TurnRecord::default() })
     }
 
-    /// Codex's: read only where the file opened says it is conversation `id`'s, begun in
+    /// Read only where the file opened says it is conversation `id`'s, begun in
     /// `cwd`. Another conversation's may be put at its path at any time, and its turns and
     /// their words are not this agent's.
     pub(crate) fn of_conversation(mut self, id: &str, cwd: &str) -> Self {
-        self.its = (!self.agy).then(|| (id.to_owned(), cwd.to_owned()));
+        self.its = (self.cli != CliKind::Antigravity).then(|| (id.to_owned(), cwd.to_owned()));
         self
+    }
+
+    /// Pi may answer before the watcher sees even its first prompt.
+    /// Everything after the size seen at launch belongs to this run.
+    pub(crate) fn pi_start(&mut self, bytes: u64) {
+        self.read_to = bytes;
+        self.first_is_news = true;
     }
 
     /// An unfinished turn from the history of an earlier run stays history.
     pub(crate) fn open_turn(&self) -> Option<(CliKind, OpenTurn)> {
+        if self.cli == CliKind::Pi && self.read_to != 0 {
+            // A turn can start and end during the handoff. Save the
+            // position even at an idle prompt. Replay any answer whose
+            // database write has yet to succeed, without copying its words.
+            let pending = self.unsaved_end();
+            let replay = pending.is_some() || self.pi_retry;
+            let turn = pending.map(|(id, _)| id).or_else(|| self.under_way.as_ref().filter(|_| self.begun_seen));
+            let read_to = if replay { self.pi_reply_at } else { self.read_to };
+            let (path, path_bytes) = match self.path.to_str() {
+                Some(_) => (Some(self.path.clone()), None),
+                None => (None, Some(self.path.as_os_str().as_encoded_bytes().to_vec())),
+            };
+            return Some((self.cli, OpenTurn { turn: turn.cloned().unwrap_or_default(), path, path_bytes, read_to, passing: !replay && self.passing, told_through: self.told_through }));
+        }
         if !self.begun_seen {
             return None;
         }
-        let cli = if self.agy { CliKind::Antigravity } else { CliKind::Codex };
-        Some((cli, OpenTurn { turn: self.under_way.clone()?, path: self.path.clone(), read_to: self.read_to, passing: self.passing, told_through: self.told_through }))
+        Some((self.cli, OpenTurn { turn: self.under_way.clone()?, path: Some(self.path.clone()), path_bytes: None, read_to: self.read_to, passing: self.passing, told_through: self.told_through }))
     }
 
     /// Read at most [`Self::look_bytes`] and return the byte count.
@@ -440,6 +478,11 @@ impl TurnRecord {
     /// finish. For a longer line than one read can hold, read its
     /// head and skip the rest. Parse only lines naming events we use.
     pub fn read_on(&mut self) -> u64 {
+        // Preserve a refused Pi save even if another answer arrives.
+        if self.cli == CliKind::Pi && self.unsaved_end().is_some() {
+            self.has_more = true;
+            return 0;
+        }
         self.read_observed(fs::metadata(&self.path))
     }
 
@@ -450,7 +493,7 @@ impl TurnRecord {
         }
         // Keep the file identity with the cursor, and the task ID
         // until its end. Neither vouches for the cached words.
-        if !self.agy && self.file_id.is_some() && !self.missing {
+        if self.cli == CliKind::Codex && self.file_id.is_some() && !self.missing {
             self.missing = true;
             self.boundary(true);
             self.catching_up = false;
@@ -460,7 +503,7 @@ impl TurnRecord {
 
     /// Its reader as it is before anything is read.
     fn begun_again(&mut self) -> TurnRecord {
-        TurnRecord { path: std::mem::take(&mut self.path), agy: self.agy, its: self.its.take(), look_bytes: self.look_bytes, ..TurnRecord::default() }
+        TurnRecord { path: std::mem::take(&mut self.path), cli: self.cli, its: self.its.take(), look_bytes: self.look_bytes, ..TurnRecord::default() }
     }
 
     /// The file at its path isn't found to be its conversation's: what was read of that one is
@@ -482,7 +525,7 @@ impl TurnRecord {
         if self.refused.as_ref() == Some(&stamp) {
             return 0;
         }
-        let mut replaced = !self.agy && self.file_id.is_some_and(|old| old != id(&file));
+        let mut replaced = self.cli != CliKind::Antigravity && self.file_id.is_some_and(|old| old != id(&file));
         let unknown = self.its.is_some() && self.head.is_empty();
         let restamped = (self.its.is_some() || self.rollout_check.is_some()) && self.question_file.as_ref().is_some_and(|old| !old.can_append(&stamp));
         // A quiet pass only needs the path's metadata. Before using
@@ -490,9 +533,8 @@ impl TurnRecord {
         let mut input = None;
         let mut head = Vec::new();
         if file.len() != self.read_to || replaced || restamped || (unknown && file.len() > 0) {
-            let cli = if self.agy { CliKind::Antigravity } else { CliKind::Codex };
-            let Ok(opened) = crate::conversations::open_transcript(cli, &self.path) else { return self.unavailable() };
-            if !self.agy {
+            let Ok(opened) = crate::conversations::open_transcript(self.cli, &self.path) else { return self.unavailable() };
+            if self.cli != CliKind::Antigravity {
                 let Ok(actual) = opened.metadata() else { return self.unavailable() };
                 replaced |= id(&actual) != id(&file);
                 file = actual;
@@ -506,7 +548,8 @@ impl TurnRecord {
                     // A same-size rewrite can change an ID beyond the
                     // prefix while leaving the cursor at end of file.
                     if unknown || replaced || restamped || file.len() < self.read_to {
-                        match crate::conversations::codex_file_is(&opened, conversation, cwd) {
+                        let owns = if self.cli == CliKind::Pi { crate::conversations::pi_file_is(&opened, conversation, cwd) } else { crate::conversations::codex_file_is(&opened, conversation, cwd) };
+                        match owns {
                             Ok(Some(true)) => {}
                             Ok(Some(false)) => return self.refuse(Some(quick_record::Stamp::of(&file))),
                             // (Its first line is being written: whose it is isn't known yet.)
@@ -532,7 +575,7 @@ impl TurnRecord {
             } else {
                 self.asked.invalidate();
             }
-            if !self.agy {
+            if self.cli == CliKind::Codex {
                 // An append can advance ctime before the file grows. Keep the
                 // pending screen correction only if the bytes at the cursor
                 // still belong to that turn. A cached answer needs a new input.
@@ -575,7 +618,7 @@ impl TurnRecord {
         // A fresh rollout can already hold megabytes of tool output
         // after task_started. Read from the start, one chunk per look.
         // Keep the single tail read for history and Antigravity.
-        let from = if history || (first && self.agy) { len.saturating_sub(bound) } else { self.read_to };
+        let from = if history || (first && self.cli == CliKind::Antigravity) { len.saturating_sub(bound) } else { self.read_to };
         if first && self.first_end_told {
             self.told_through = len;
         }
@@ -588,7 +631,7 @@ impl TurnRecord {
             return self.unavailable();
         }
         let read = added.len() as u64;
-        self.catching_up = !self.agy && upto < len;
+        self.catching_up = self.cli != CliKind::Antigravity && upto < len;
         self.has_more = upto < len;
         if upto == end {
             self.told_through = 0;
@@ -606,10 +649,17 @@ impl TurnRecord {
         }
         match added[start..].iter().rposition(|&b| b == b'\n') {
             Some(end) => {
+                self.read_to = from + start as u64;
                 for line in added[start..start + end].split(|&b| b == b'\n') {
                     self.line(line, history);
+                    self.read_to += line.len() as u64 + 1;
+                    // Save each Pi reply before consuming a later request.
+                    if self.cli == CliKind::Pi && !history && !already_told && self.unsaved_end().is_some() {
+                        self.catching_up = false;
+                        self.has_more = self.read_to < len;
+                        break;
+                    }
                 }
-                self.read_to = from + (start + end + 1) as u64;
             }
             // (A whole look within one line: known by its head, the rest passed over.)
             None if read == bound && start == 0 => {
@@ -625,11 +675,11 @@ impl TurnRecord {
         }
         if history || already_told {
             self.told = self.ended.as_ref().map(|(turn, _)| turn.clone());
-            if !self.agy {
+            if self.cli == CliKind::Codex {
                 self.boundary(false);
             }
         }
-        if !self.agy && self.read_to > from {
+        if self.cli == CliKind::Codex && self.read_to > from {
             self.rollout_check = (!self.passing && !self.catching_up && self.awaiting_codex_words()).then(|| (from, fingerprint(&added[..(self.read_to - from) as usize])));
         }
         read
@@ -642,7 +692,9 @@ impl TurnRecord {
 
     /// The words a line of this record must hold to be one of its events read here.
     fn events(&self) -> &'static [&'static [u8]] {
-        if self.agy {
+        if self.cli == CliKind::Pi {
+            &[br#""user""#, br#""assistant""#]
+        } else if self.cli == CliKind::Antigravity {
             &[b"USER_INPUT", b"PLANNER_RESPONSE"]
         } else {
             &[b"task_started", b"task_complete", b"turn_aborted", br#""assistant""#, br#""user""#, br#""user_message""#, br#""agent_message""#, br#""UserMessage""#, br#""AgentMessage""#, br#""questions""#]
@@ -651,7 +703,7 @@ impl TurnRecord {
 
     fn line(&mut self, line: &[u8], first: bool) {
         let interesting = self.events().iter().any(|event| holds(line, event));
-        let interesting = interesting || (!self.agy && (holds(line, b"request_user_input_async") || holds(line, b"\"compacted\"")));
+        let interesting = interesting || (self.cli == CliKind::Codex && (holds(line, b"request_user_input_async") || holds(line, b"\"compacted\"")));
         if !interesting {
             return;
         }
@@ -659,7 +711,11 @@ impl TurnRecord {
             self.asked.invalidate();
             return;
         };
-        if self.agy {
+        if self.cli == CliKind::Pi {
+            self.pi_step(&entry, first);
+            return;
+        }
+        if self.cli == CliKind::Antigravity {
             self.agy_step(&entry, first);
             return;
         }
@@ -733,7 +789,11 @@ impl TurnRecord {
     /// then told with no words of its own; Antigravity's step is a turn's start, or a
     /// response whose tool calls can't be read, whose end is left to its screen.
     fn line_head(&mut self, head: &[u8], first: bool) {
-        if self.agy {
+        if self.cli == CliKind::Pi {
+            // A partial row cannot prove an answer.
+            return;
+        }
+        if self.cli == CliKind::Antigravity {
             if holds(head, b"\"USER_INPUT\"") {
                 self.begun += 1;
                 self.under_way = Some(self.begun.to_string());
@@ -749,6 +809,46 @@ impl TurnRecord {
             self.codex_line(&entry, first, true);
         } else {
             self.asked.invalidate();
+        }
+    }
+
+    fn pi_step(&mut self, entry: &serde_json::Value, history: bool) {
+        if entry["type"] != "message" || history {
+            return;
+        }
+        let message = &entry["message"];
+        match message["role"].as_str() {
+            Some("user") => {
+                // A steering message can arrive between two tool calls.
+                if self.under_way.is_none() {
+                    self.under_way = Some(self.read_to.to_string());
+                    self.begun_seen = true;
+                }
+                self.pi_retry = false;
+                self.pi_idle_since = None;
+            }
+            Some("assistant") if self.under_way.is_some() => {
+                self.pi_reply_at = self.read_to;
+                self.pi_idle_since = None;
+                self.pi_retry = message["stopReason"] == "error";
+                if self.pi_retry || pi_tool_call(message) {
+                    return;
+                }
+                let words = pi_words(message);
+                self.ended = self.under_way.take().map(|turn| (turn, words));
+            }
+            _ => {}
+        }
+    }
+
+    /// An error can end a request or precede a retry. Give Pi the
+    /// existing correction interval at a quiet prompt to try again.
+    pub(crate) fn pi_prompt(&mut self, idle: bool, now: std::time::Instant, wait: std::time::Duration) {
+        if !idle || !self.pi_retry || self.catching_up {
+            self.pi_idle_since = None;
+        } else if now.saturating_duration_since(*self.pi_idle_since.get_or_insert(now)) >= wait {
+            self.pi_retry = false;
+            self.ended = self.under_way.take().map(|turn| (turn, None));
         }
     }
 
@@ -823,11 +923,11 @@ impl TurnRecord {
         if self.catching_up {
             return None;
         }
-        let (turn, said) = self.ended.as_ref()?;
-        if self.told.as_ref() == Some(turn) {
-            return None;
-        }
-        Some(said.clone())
+        self.unsaved_end().map(|(_, said)| said.clone())
+    }
+
+    fn unsaved_end(&self) -> Option<&(String, Option<String>)> {
+        self.ended.as_ref().filter(|(id, _)| self.told.as_ref() != Some(id))
     }
 
     /// Read and acknowledge an end in one step for callers without a separate save.
@@ -2282,12 +2382,14 @@ pub(crate) struct RestoreReply {
 pub(crate) struct RestorePrefix {
     pub complete: u64,
     pub started: bool,
+    pub awaiting: usize,
     pub reply: RestoreReply,
 }
 
 #[derive(Default)]
 pub(crate) struct RestoreTurns {
     pub previous: RestoreReply,
+    pub awaiting: usize,
     pub prompt: bool,
     pub current: RestoreReply,
     pub partial: bool,
@@ -2300,8 +2402,8 @@ pub(crate) enum RestoreStart {
     Previous,
     // The screen showed work. Either the prompt or its reply can come first.
     Ongoing,
-    // The hook reported a submission whose prompt is still missing.
-    AwaitingFirstPrompt,
+    // How many counted requests still lack their user row.
+    AwaitingPrompts(usize),
 }
 
 enum RestoreRow {
@@ -2354,7 +2456,7 @@ pub(crate) fn claude_before_restore(file: &fs::File, range: std::ops::Range<u64>
     // Progress after the last idle prompt also belongs to a request
     // that has started. The next user row starts a different one.
     let started = prompt || reply.as_ref().is_some_and(|row| !row.finished);
-    Ok(RestorePrefix { complete: complete.max(range.start), started, reply: reply.unwrap_or_default() })
+    Ok(RestorePrefix { complete: complete.max(range.start), started, awaiting: 0, reply: reply.unwrap_or_default() })
 }
 
 /// The first new prompt separates the two answers. A third turn
@@ -2362,6 +2464,9 @@ pub(crate) fn claude_before_restore(file: &fs::File, range: std::ops::Range<u64>
 pub(crate) fn claude_turns_in(mut file: &fs::File, range: std::ops::Range<u64>, mut at: RestoreStart) -> std::io::Result<RestoreTurns> {
     use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
     let mut turns = RestoreTurns { through: range.start, ..Default::default() };
+    if let RestoreStart::AwaitingPrompts(count) = at {
+        turns.awaiting = count;
+    }
     if range.is_empty() {
         return Ok(turns);
     }
@@ -2392,8 +2497,14 @@ pub(crate) fn claude_turns_in(mut file: &fs::File, range: std::ops::Range<u64>, 
         }
         let Some(row) = claude_restore_row(&line) else { continue };
         match (&at, row) {
-            (RestoreStart::AwaitingFirstPrompt, RestoreRow::Reply(_)) => continue,
-            (RestoreStart::AwaitingFirstPrompt | RestoreStart::Ongoing, RestoreRow::Prompt) => at = RestoreStart::Previous,
+            (RestoreStart::AwaitingPrompts(_), RestoreRow::Reply(_)) => continue,
+            (RestoreStart::AwaitingPrompts(_), RestoreRow::Prompt) => {
+                turns.awaiting -= 1;
+                if turns.awaiting == 0 {
+                    at = RestoreStart::Previous;
+                }
+            }
+            (RestoreStart::Ongoing, RestoreRow::Prompt) => at = RestoreStart::Previous,
             (_, RestoreRow::Prompt) if turns.prompt => {
                 turns.through = row_start;
                 break;
@@ -2496,6 +2607,7 @@ pub(crate) fn extract_last_assistant_message_detail(record: Option<&RecordFile>,
         let mut codex_boundary = false;
         let mut tail = codex_last::Tail::default();
         let mut given_since = false;
+        let mut pi_message = false;
         let mut found = None;
         let _ = lines_from_end(file, WORDS_LOOK_MAX, |line| {
             let t = line.trim();
@@ -2503,6 +2615,13 @@ pub(crate) fn extract_last_assistant_message_detail(record: Option<&RecordFile>,
                 return false;
             }
             let Ok(v) = serde_json::from_str::<serde_json::Value>(t) else { return false };
+            // An empty Pi stop must not resurrect an older answer,
+            // including a tool call's progress text.
+            if v["type"] == "message" && matches!(v["message"]["role"].as_str(), Some("user" | "assistant" | "toolResult")) {
+                pi_message = true;
+                found = pi_words(&v["message"]).map(|text| ExtractedMessage { text, is_final_turn: true, from_record: true });
+                return true;
+            }
             if v["payload"]["type"] == "item_completed" && tail.turn.as_deref().is_some_and(|turn| codex_last::foreign(&v, turn)) {
                 return false;
             }
@@ -2527,7 +2646,7 @@ pub(crate) fn extract_last_assistant_message_detail(record: Option<&RecordFile>,
         if codex_boundary {
             return tail.words().map(|text| ExtractedMessage { text, is_final_turn: true, from_record: true });
         }
-        if found.is_some() {
+        if found.is_some() || pi_message {
             return found;
         }
     }
@@ -2562,6 +2681,17 @@ fn given_to_model(v: &serde_json::Value) -> bool {
     }
     let said = v.get("message").and_then(|m| m.get("content")).and_then(|c| c.as_str()).unwrap_or_default().trim_start();
     !(said.starts_with("<command-") || said.starts_with("<local-command-"))
+}
+
+fn pi_tool_call(message: &serde_json::Value) -> bool {
+    message["stopReason"] == "toolUse" || message["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "toolCall"))
+}
+
+fn pi_words(message: &serde_json::Value) -> Option<String> {
+    if message["role"] != "assistant" || matches!(message["stopReason"].as_str(), Some("error" | "aborted")) || pi_tool_call(message) {
+        return None;
+    }
+    extract_assistant_text_from_json(message).filter(|(text, finished)| *finished && !text.trim().is_empty()).map(|(text, _)| truncate_chars(text.trim(), olo_armada_proto::WORDS_MAX))
 }
 
 fn extract_assistant_text_from_json(v: &serde_json::Value) -> Option<(String, bool)> {
@@ -3127,6 +3257,23 @@ pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_s
     } else {
         (AgentState::Working, compacted)
     }
+}
+
+/// Stop before Pi's input field. If only the bottom rule of a
+/// multiline draft is visible, none of the preceding text is safe.
+pub(crate) fn pi_output(screen: &str) -> &str {
+    let mut end = 0;
+    let rule = |line: &str| line.trim().chars().count() >= 12 && line.trim().chars().all(|c| c == '─');
+    for line in screen.split_inclusive('\n') {
+        if rule(line) {
+            return if screen[end + line.len()..].lines().any(rule) { &screen[..end] } else { "" };
+        }
+        if pi_prompt_row(line) {
+            return &screen[..end];
+        }
+        end += line.len();
+    }
+    screen
 }
 
 /// Pi's default editor draws one empty row between two rules. The working

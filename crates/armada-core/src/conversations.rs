@@ -353,10 +353,28 @@ fn pi_filename(path: &Path, id: &str) -> bool {
 }
 
 fn pi_header(path: &Path) -> Option<(String, PathBuf)> {
+    let file = open_record(path).ok()??;
+    pi_line(&pi_header_bytes(&file).ok()?)
+}
+
+fn pi_header_bytes(file: &fs::File) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
     let mut header = Vec::new();
-    BufReader::new(open_record(path).ok()??).take(8193).read_until(b'\n', &mut header).ok()?;
-    pi_line(&header)
+    BufReader::new(file).take(8193).read_until(b'\n', &mut header)?;
+    Ok(header)
+}
+
+/// Check the open file. A different session may now occupy the path
+/// found during discovery, and a new header may still be incomplete.
+pub(crate) fn pi_file_is(file: &fs::File, id: &str, cwd: &str) -> std::io::Result<Option<bool>> {
+    let header = pi_header_bytes(file)?;
+    let its = pi_line(&header).is_some_and(|(actual, dir)| actual == id && same_folder(&dir, Path::new(cwd)));
+    Ok((its || header.ends_with(b"\n") || header.len() > 8192).then_some(its))
+}
+
+fn pi_session_at(path: PathBuf, id: &str, cwd: &str) -> std::io::Result<Option<RecordFile>> {
+    let Some(file) = open_record(&path)? else { return Ok(None) };
+    Ok((pi_file_is(&file, id, cwd)? == Some(true)).then(|| RecordFile::opened(path, file)))
 }
 
 pub(crate) fn pi_line(header: &[u8]) -> Option<(String, PathBuf)> {
@@ -528,10 +546,9 @@ pub(crate) fn open_record(path: &Path) -> std::io::Result<Option<fs::File>> {
     }
 }
 
-/// `cli`'s record at `path`, opened to read: Codex's, whatever its name, only where it is a
-/// file itself ([`open_record`]).
+/// Read Codex and Pi records only from regular files ([`open_record`]).
 pub(crate) fn open_transcript(cli: CliKind, path: &Path) -> std::io::Result<fs::File> {
-    if cli == CliKind::Codex {
+    if matches!(cli, CliKind::Codex | CliKind::Pi) {
         return open_record(path)?.ok_or_else(|| std::io::ErrorKind::NotFound.into());
     }
     open_quietly(path)
@@ -1274,6 +1291,9 @@ fn its_record(files: Vec<PathBuf>, cwd: &str, id: &str) -> std::io::Result<Optio
 /// may have been put there since, of another conversation or folder. An error is one that
 /// couldn't be looked at.
 pub(crate) fn record_named(cli: CliKind, cwd: &str, id: &str, path: &str) -> std::io::Result<Option<RecordFile>> {
+    if cli == CliKind::Pi {
+        return pi_session_at(path.into(), id, cwd);
+    }
     let Some(record) = RecordFile::recorded(cli, path.into())? else { return Ok(None) };
     let its = record.read.as_deref().map_or(Ok(true), |file| codex_file_says(file, id).map(|said| begun_in(&said, cwd)))?;
     Ok(its.then_some(record))
@@ -1289,7 +1309,13 @@ pub(crate) fn record_looked_for(cli: CliKind, store: &Store, cwd: &str, id: &str
     if let Some(Ok(Some(record))) = named {
         return Ok(Some(record));
     }
-    let found = crate::harness::record_of(cli, store, cwd, id);
+    // Discovery by ID alone may find the same file again.
+    // Validate its working folder on the handle used for the read.
+    let found = if cli == CliKind::Pi {
+        pi_record(store, id).map_or(Ok(None), |path| pi_session_at(path, id, cwd))
+    } else {
+        crate::harness::record_of(cli, store, cwd, id)
+    };
     match named {
         Some(Err(error)) if !matches!(found, Ok(Some(_))) => Err(error),
         _ => Ok(found.ok().flatten()),

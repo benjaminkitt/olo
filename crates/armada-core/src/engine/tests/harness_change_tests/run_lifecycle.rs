@@ -1321,6 +1321,323 @@ mod queued_restore {
         writeln!(file, "{entry}").unwrap();
     }
 
+    #[test]
+    fn a_pi_answer_between_two_idle_looks_is_delivered_once() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, path) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        person_input(&eng, 1, b"Review this.\r", vec![]);
+        append(&path, serde_json::json!({"type":"message", "id":"a1", "message":{"role":"user", "content":"Review this."}}));
+        append(
+            &path,
+            serde_json::json!({"type":"message", "id":"a2", "parentId":"a1", "message":{
+                "role":"assistant", "stopReason":"stop", "content":[{"type":"text","text":"The complete answer."}]
+            }}),
+        );
+        show(&work, 1, "\x1b[999;1HThe complete answer.\r\n> ");
+        until("Pi back at its prompt", 60, &|| visible(&eng, "The complete answer.") && visible(&eng, ">"));
+        refuse_saves(&eng);
+        let held = next_look(&eng, held);
+        assert_eq!(turn_counts(&eng), (steps, events));
+        allow_saves(eng.db.path());
+        let _done = next_look(&eng, next_look(&eng, next_look(&eng, held)));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["The complete answer."]);
+    }
+
+    #[test]
+    fn pi_does_not_count_a_late_transcript_as_another_turn() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, path) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        person_input(&eng, 1, b"Review this.\r", vec![]);
+        show(&work, 1, "\x1b[999;1HWorking…");
+        until("Pi at work", 60, &|| visible(&eng, "Working"));
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        // The model change proves Pi resumed the session. Both messages
+        // are still in its write buffer when it draws the answer.
+        append(&path, serde_json::json!({"type":"model_change","modelId":"private-test"}));
+        show(&work, 2, "\x1b[999;1HPreview.\r\n> ");
+        until("Pi prompt after its reply", 60, &|| visible(&eng, "Preview.") && visible(&eng, ">"));
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Idle);
+        assert_eq!(turn_counts(&eng), (steps + 1, events));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"user","content":"Review this."}}));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"The whole reply."}}));
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["The whole reply."]);
+    }
+
+    #[test]
+    fn pi_retries_a_refused_idle_event_without_recounting_the_saved_step() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (_, path) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let sql = refuse_second_event(&eng);
+        append(&path, serde_json::json!({"type":"message","message":{"role":"user","content":"Review this."}}));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"Second answer."}}));
+        let held = next_look(&eng, held);
+        assert_eq!(turn_counts(&eng), (steps + 1, events));
+        sql.execute_batch("DROP TRIGGER refuse_second").unwrap();
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["Second answer."]);
+    }
+
+    #[test]
+    fn pi_never_uses_an_answer_from_another_folder_at_the_sessions_path() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, path) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        show(&work, 1, "\x1b[999;1HWorking…");
+        until("Pi at work", 60, &|| visible(&eng, "Working"));
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        let foreign = dir.join("elsewhere.jsonl");
+        let header = serde_json::json!({"type":"session","id":RECORDED,"cwd":dir.to_string_lossy()});
+        std::fs::write(&foreign, format!("{header}\n")).unwrap();
+        append(&foreign, serde_json::json!({"type":"message","message":{"role":"user","content":"A different project."}}));
+        append(&foreign, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"Private answer."}}));
+        std::fs::rename(foreign, &path).unwrap();
+        show(&work, 2, "\x1b[999;1HBack at the prompt.\r\n> ");
+        until("our Pi at its prompt", 60, &|| visible(&eng, "Back at the prompt.") && visible(&eng, ">"));
+        finish_screen_turn(&eng, held);
+        assert_ne!(eng.db.get_agent("site", BUILDER).unwrap().last_message.as_deref(), Some("Private answer."));
+        assert!(words_told(&eng).iter().all(|words| !words.contains("Private answer.")));
+    }
+
+    #[test]
+    fn pi_keeps_a_tool_call_and_its_retry_open_until_the_final_answer() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (_, path) = pi_prompt(&eng, &dir);
+        let mut held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let row = |message: serde_json::Value| append(&path, serde_json::json!({"type":"message","message":message}));
+        row(serde_json::json!({"role":"user","content":"Review this."}));
+        row(serde_json::json!({"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"Checking."},{"type":"toolCall","name":"read"}]}));
+        held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        row(serde_json::json!({"role":"toolResult","content":"Read."}));
+        row(serde_json::json!({"role":"user","content":"Check this too."}));
+        row(serde_json::json!({"role":"assistant","stopReason":"error","errorMessage":"Temporarily unavailable.","content":[]}));
+        held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        assert_eq!(turn_counts(&eng), (steps, events));
+        row(serde_json::json!({"role":"assistant","stopReason":"stop","content":"Both checked."}));
+        held = next_look(&eng, held);
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["Both checked."]);
+        row(serde_json::json!({"role":"user","content":"Finish silently."}));
+        row(serde_json::json!({"role":"assistant","stopReason":"stop","content":[]}));
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 2, events + 2));
+        assert!(events_of(&eng, EventKind::AgentIdle).last().unwrap().last_message.is_none());
+        assert!(eng.db.get_agent("site", BUILDER).unwrap().last_message.is_none());
+    }
+
+    #[test]
+    fn pi_finishes_a_tool_call_and_retries_a_refused_reply_across_handoff() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, original) = pi_with_a_record(&eng, &dir);
+        // Pi can keep a session under a working folder whose Unix
+        // name cannot be written directly in the JSON handoff.
+        let folder = original.parent().unwrap().join(std::ffi::OsStr::from_bytes(b"pi-\xff"));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join(original.file_name().unwrap());
+        std::fs::rename(original, &path).unwrap();
+        show(&work, 0, "\x1b[999;1H> ");
+        assert!(start(&eng, BUILDER).ok);
+        until("Pi prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+        eng.hold_clock();
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let handoff = || {
+            let pty = eng.ptys.get("site", BUILDER).unwrap();
+            let entry = serde_json::from_value(serde_json::json!({
+                "tree_id":"site","handle":BUILDER,"pty_id":pty.pty_id,
+                "pid":pty.pid,"cols":80,"rows":24,"master_fd":-1
+            }))
+            .unwrap();
+            let wire = serde_json::to_vec(&eng.open_turns()).unwrap();
+            let (codex, agy, pi) = serde_json::from_slice(&wire).unwrap();
+            // Make a new reader from the handed-over plan alone.
+            eng.runs.lock().unwrap().remove(&key());
+            eng.take_up_turns(&[entry], codex, agy, pi);
+        };
+        append(&path, serde_json::json!({"type":"message","message":{"role":"user","content":"Review this."}}));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"toolUse","content":"Reading."}}));
+        let held = next_look(&eng, held);
+        handoff();
+        let held = next_look(&eng, held);
+        assert_eq!(state_of(&eng), AgentState::Working);
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"First answer."}}));
+        refuse_saves(&eng);
+        let held = next_look(&eng, held);
+        allow_saves(eng.db.path());
+        assert_eq!(turn_counts(&eng), (steps, events));
+        handoff();
+        append(&path, serde_json::json!({"type":"message","message":{"role":"user","content":"Review this too."}}));
+        append(&path, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"Second answer."}}));
+        let _done = next_look(&eng, next_look(&eng, next_look(&eng, held)));
+        assert_eq!(turn_counts(&eng), (steps + 2, events + 2));
+        assert_eq!(words_told(&eng), ["First answer.", "Second answer."]);
+    }
+
+    #[test]
+    fn pi_reads_the_first_turn_of_a_new_session_from_the_start() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, _) = pi_with_a_record(&eng, &dir);
+        eng.db
+            .update_agent("site", BUILDER, |a| {
+                a.lineage.conversation_id = None;
+                a.lineage.conversation_cli = None;
+            })
+            .unwrap();
+        show(&work, 0, "\x1b[999;1H> ");
+        assert!(start(&eng, BUILDER).ok);
+        until("fresh Pi prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+        eng.hold_clock();
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let lineage = eng.db.get_agent("site", BUILDER).unwrap().lineage;
+        assert!(lineage.fresh_unconfirmed);
+        let id = lineage.conversation_id.unwrap();
+        let file = dir.join("pi-records").join(format!("2026-12-23_{id}.jsonl"));
+        let session = serde_json::json!({"type":"session","id":id,"cwd":work});
+        std::fs::write(&file, format!("{session}\n")).unwrap();
+        append(&file, serde_json::json!({"type":"message","message":{"role":"user","content":"First request."}}));
+        append(&file, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"First answer."}}));
+        show(&work, 1, "\x1b[999;1HFirst answer.\r\n> ");
+        until("Pi's first answer", 60, &|| visible(&eng, "First answer.") && visible(&eng, ">"));
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["First answer."]);
+        assert!(!eng.db.get_agent("site", BUILDER).unwrap().lineage.fresh_unconfirmed);
+    }
+
+    #[test]
+    fn pi_restore_with_a_local_command_does_not_claim_a_turn() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, _) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        let before = turn_counts(&eng);
+        pause_at_prompt(&eng);
+        eng.tree_restore(&CallerContext::operator(), target(), Default::default(), None, Some("/help".into())).unwrap();
+        until("Pi received /help", 60, &|| std::fs::read_to_string(work.join("keys")).unwrap_or_default().contains("/help"));
+        let _done = next_look(&eng, next_look(&eng, held));
+        assert_eq!(turn_counts(&eng), before);
+        assert_eq!(state_of(&eng), AgentState::Idle);
+        assert!(eng.pending_stage2_verify.lock().unwrap().contains_key(&key()));
+    }
+
+    #[test]
+    fn pi_exit_does_not_tell_the_others_an_unsent_draft() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let (work, _) = pi_prompt(&eng, &dir);
+        let held = hold_look(&eng);
+        show(&work, 1, "────────────────────────────────────────\r\nprivate draft\r\n────────────────────────────────────────\r\n~/site\r\n4%/100k");
+        until("Pi draft editor", 60, &|| visible(&eng, "private draft") && visible(&eng, "4%/100k"));
+        ends_by_itself(&eng);
+        drop(held);
+        until("Pi exit announced", 60, &|| !events_of(&eng, EventKind::AgentExited).is_empty());
+        assert!(events_of(&eng, EventKind::AgentExited)[0].last_message.is_none());
+        assert!(eng.db.get_agent("site", BUILDER).unwrap().last_message.is_none());
+    }
+
+    #[test]
+    fn a_second_restore_before_the_first_look_keeps_the_reply_in_between() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = claude_at_rest(&eng, &dir);
+        let held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let path = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        pause_at_prompt(&eng);
+        restore_with_a_draft(&eng);
+        claude_prompt(&eng);
+        append(&path, serde_json::json!({"type":"user","message":{"role":"user","content":"Review this."}}));
+        append(&path, claude_answer("Between pauses."));
+        show(&work, 1, &CLAUDE_IDLE.replace("Done.", "Between pauses."));
+        until("the answer between pauses", 60, &|| visible(&eng, "Between pauses.") && visible(&eng, "shortcuts"));
+        pause_at_prompt(&eng);
+        restore_with_a_draft(&eng);
+        let _done = next_look(&eng, next_look(&eng, next_look(&eng, held)));
+        assert_eq!(turn_counts(&eng), (steps + 1, events + 1));
+        assert_eq!(words_told(&eng), ["Between pauses."]);
+    }
+
+    fn repeated_bare_restore(replies: &[&str]) {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = with_fake_claude(&eng, &dir, SHOWS, Default::default(), vec!["--bare".into()]);
+        claude_record(&eng, &work, RECORDED);
+        current(&eng, RECORDED);
+        show(&work, 0, CLAUDE_IDLE);
+        assert!(start(&eng, BUILDER).ok);
+        until("bare Claude at its prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+        eng.hold_clock();
+        let mut held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let path = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        // Claude can update the session before it writes the user's
+        // prompt. This proves it resumed the right conversation.
+        append(&path, serde_json::json!({"type":"file-history-snapshot","messageId":"before-prompt","snapshot":{}}));
+        for (i, _) in replies.iter().enumerate() {
+            person_input(&eng, i as u64 + 1, format!("Request {i}.\r").as_bytes(), vec![]);
+            show(&work, 2 * i + 1, THINKING);
+            until("Claude working", 60, &|| visible(&eng, "Thinking"));
+            held = next_look(&eng, held);
+            let preview = format!("Preview {i}.");
+            show(&work, 2 * i + 2, &CLAUDE_IDLE.replace("Done.", &preview));
+            until("Claude answered on screen", 60, &|| visible(&eng, &preview) && visible(&eng, "shortcuts"));
+            held = next_look(&eng, held);
+            assert_eq!(state_of(&eng), AgentState::Idle);
+            assert_eq!(turn_counts(&eng), (steps + i as u64 + 1, events));
+            pause_at_prompt(&eng);
+            restore_with_a_draft(&eng);
+            held = next_look(&eng, held);
+            assert_eq!(turn_counts(&eng), (steps + i as u64 + 1, events));
+        }
+        if replies.len() == 1 {
+            pause_at_prompt(&eng);
+            restore_with_a_draft(&eng);
+        }
+        for (i, answer) in replies.iter().enumerate() {
+            append(&path, serde_json::json!({"type":"user","message":{"role":"user","content":format!("Request {i}.")}}));
+            append(&path, claude_answer(answer));
+        }
+        for _ in 0..4 {
+            held = next_look(&eng, held);
+        }
+        assert_eq!(turn_counts(&eng), (steps + replies.len() as u64, events + replies.len()));
+        assert_eq!(words_told(&eng), replies);
+    }
+
+    #[test]
+    fn bare_claude_counts_one_late_prompt_once_across_two_restores() {
+        repeated_bare_restore(&["First answer."]);
+    }
+
+    #[test]
+    fn bare_claude_counts_two_late_prompts_once_each_across_two_restores() {
+        repeated_bare_restore(&["First answer.", "Second answer."]);
+    }
+
     fn unfinished_row(path: &Path, entry: serde_json::Value) -> std::fs::File {
         use std::io::Write as _;
         let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();

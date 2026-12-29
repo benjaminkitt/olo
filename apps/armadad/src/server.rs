@@ -488,7 +488,7 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // a folder every agent's sandbox hid, while there were sandboxes.)
 
     if !taken.terminals.is_empty() {
-        engine.take_up_turns(&taken.terminals, taken.codex_turns, taken.agy_turns);
+        engine.take_up_turns(&taken.terminals, taken.codex_turns, taken.agy_turns, taken.pi_turns);
         // SAFETY: entries came from our previous process right before exec.
         let adopted = unsafe { engine.adopt_handoff(&taken.terminals) };
         engine.take_up_submissions(taken.codex_submissions);

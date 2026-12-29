@@ -407,7 +407,7 @@ impl TurnRecord {
     /// still accepts a correction when Codex writes the final words.
     pub(crate) fn end_saved(&mut self, from_record: bool) {
         self.mark_told();
-        if !self.agy {
+        if self.cli == super::CliKind::Codex {
             self.last.end = match self.last.end {
                 End::Cancelled => End::Open,
                 _ if from_record => End::Answered,

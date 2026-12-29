@@ -2548,7 +2548,7 @@ mod quick {
 
     fn hand_over_reader(rig: &CodexWaitPty) {
         let held = rig.hold_watcher();
-        let (turns, agy) = rig.eng.open_turns();
+        let (turns, agy, pi) = rig.eng.open_turns();
         let pty = rig.eng.ptys.get("site", "builder").unwrap();
         assert!(turns.contains_key(&pty.pty_id));
         // Hand over only the turn reader. The same test PTY keeps
@@ -2558,7 +2558,7 @@ mod quick {
             "pid":pty.pid,"cols":80,"rows":24,"master_fd":-1
         }))
         .unwrap();
-        rig.eng.take_up_turns(&[entry], turns, agy);
+        rig.eng.take_up_turns(&[entry], turns, agy, pi);
         drop(held);
         rig.wait_for_redraw_check();
         assert!(rig.visible(|s| s.contains("Which plot?")));
