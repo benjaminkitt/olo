@@ -1652,7 +1652,7 @@ impl DocView {
     /// and the revision written. Its text, mode, selection and Undo stay
     /// as they are.
     fn adopt(&mut self, at: &Path, written: doc::Written, stamp: Stamp, generation: u64, cx: &mut Cx<Self>) {
-        self.change_waits = false;
+        self.change_waits = true;
         self.stamps += 1;
         self.on_disk = stamp;
         self.identity = Some(written.identity);

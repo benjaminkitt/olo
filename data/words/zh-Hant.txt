@@ -10546,6 +10546,18 @@ Limits:
 Line
 行
 
+Line {}, Column {}
+第 {} 行，第 {} 欄
+
+{n} words
+other: {n} 個詞
+
+{} of {n} words
+other: 已選 {} 個詞，共 {n} 個詞
+
+Latin-1 (saved as UTF-8)
+Latin-1（儲存為 UTF-8）
+
 Line Numbers
 行號
 
@@ -37266,6 +37278,15 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 無法存放它的圖片。請釋出個人資料夾中的空間，然後重新開啟。
+
+The picture couldn’t be pasted.
+無法貼上圖片。
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit 無法儲存圖片。請釋出個人資料夾中的空間，然後重新貼上。
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit 無法儲存圖片。{}。
 
 Its pictures couldn’t be stored. {}
 無法存放它的圖片。{}

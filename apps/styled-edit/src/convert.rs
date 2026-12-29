@@ -253,8 +253,8 @@ struct Builder {
     /// The paragraph being filled, and that one is.
     para: Para,
     open: bool,
-    /// Pictures' formatting is whole ([`from_own_rich`]).
-    whole_pictures: bool,
+    /// StyledEdit saves the full style of each picture and cell end.
+    own_rtf: bool,
 }
 
 impl Builder {
@@ -280,12 +280,10 @@ impl Builder {
         base(self.para.kind)
     }
 
-    /// `sp`'s formatting on the paragraph's own style (a link's look
-    /// too), its text and picture aside. A picture's formatting, when it
-    /// is whole ([`from_own_rich`]), takes only its size from the
-    /// paragraph, and only when it has none.
+    /// Only inherited styles take their paragraph's bold, italic and
+    /// font defaults or their link's colour and underline.
     fn styled(&self, sp: &olo_richtext::Span) -> Style {
-        let whole = self.whole_pictures && sp.picture.is_some();
+        let whole = sp.exact || (self.own_rtf && sp.text.is_empty());
         let mut s = match whole {
             true => Style { size: self.base().size, ..Style::default() },
             false => self.base(),
@@ -297,10 +295,10 @@ impl Builder {
         if let Some(size) = sp.size {
             s.size = size;
         }
-        if sp.monospace {
-            s.family = MONOSPACE.into();
-        } else if let Some(f) = &sp.font {
+        if let Some(f) = &sp.font {
             s.family = f.clone();
+        } else if sp.monospace {
+            s.family = MONOSPACE.into();
         }
         s.color = sp.color.or(s.color);
         if let Some(url) = &sp.link {
@@ -370,17 +368,14 @@ pub fn from_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Ru
     read_rich(doc, false)
 }
 
-/// [`from_rich`] for a Rich Text file StyledEdit wrote, its mark
-/// standing. StyledEdit wrote each picture's formatting there whole
-/// (`\plain`), and it is read back as written: the look of its paragraph
-/// or link adds nothing to it, so a heading's picture made not bold stays
-/// so.
+/// Read a Rich Text file whose StyledEdit mark still matches. Older files
+/// have full styles on pictures and cell ends but inherited styles on text.
 pub fn from_own_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Run>, Vec<Para>)> {
     read_rich(doc, true)
 }
 
-fn read_rich(doc: olo_richtext::Document, whole_pictures: bool) -> std::io::Result<(String, Vec<Run>, Vec<Para>)> {
-    let mut b = Builder { whole_pictures, ..Builder::default() };
+fn read_rich(doc: olo_richtext::Document, own_rtf: bool) -> std::io::Result<(String, Vec<Run>, Vec<Para>)> {
+    let mut b = Builder { own_rtf, ..Builder::default() };
     for p in doc.paragraphs {
         match &p.table {
             // A table: its rows, each cell's paragraphs a space apart
@@ -389,7 +384,8 @@ fn read_rich(doc: olo_richtext::Document, whole_pictures: bool) -> std::io::Resu
             // end's style (`Table::ends`).
             Some(t) => {
                 for (r, row) in t.rows.iter().enumerate() {
-                    b.start(Para { row: Some(Row { header: r == 0 && t.header, columns: t.widths.clone() }), ..Para::default() });
+                    let layout = row.first().and_then(|cell| cell.first()).map(rich_para).unwrap_or_default();
+                    b.start(Para { row: Some(Row { header: r == 0 && t.header, columns: t.widths.clone() }), ..layout });
                     for (c, cell) in row.iter().enumerate() {
                         if c > 0 {
                             let s = match t.ends.get(r).and_then(|ends| ends.get(c - 1)) {
@@ -553,25 +549,6 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
     // The table being made of rows one after another.
     let mut table: Option<rt::Table> = None;
     for (r, p) in paragraphs(text, paras) {
-        if let Some(row) = &p.row {
-            let t = table.get_or_insert_with(|| rt::Table { header: row.header, widths: row.columns.clone(), ..rt::Table::default() });
-            let (mut cells_of_row, mut ends) = (Vec::new(), Vec::new());
-            for c in cells(text, r) {
-                // Each cell's end: the tab after it, in its own style where
-                // that isn't Body's, the look its cell is written and read
-                // back in, whatever the row's kind (`Table::ends`). The
-                // last cell has none, and ends plain.
-                let tab = spans(runs, c.end..c.end + 1).next().filter(|_| text[c.end..].starts_with('\t'));
-                ends.push(tab.filter(|(_, s)| **s != base(Kind::Body)).map_or_else(rt::Span::default, |(_, s)| rich_span("", s)));
-                cells_of_row.push(vec![rt::Paragraph { spans: rich(c), ..rt::Paragraph::default() }]);
-            }
-            t.rows.push(cells_of_row);
-            t.ends.push(ends);
-            continue;
-        }
-        if let Some(t) = table.take() {
-            doc.paragraphs.push(rt::Paragraph { table: Some(t), ..rt::Paragraph::default() });
-        }
         let kind = match p.kind {
             Kind::Body => rt::Kind::Body,
             Kind::Title => rt::Kind::Title,
@@ -617,6 +594,23 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
             tabs: tabs.clone(),
             picture: None,
         };
+        if let Some(row) = &p.row {
+            let t = table.get_or_insert_with(|| rt::Table { header: row.header, widths: row.columns.clone(), ..rt::Table::default() });
+            let (mut cells_of_row, mut ends) = (Vec::new(), Vec::new());
+            for c in cells(text, r) {
+                // The row's paragraph settings apply to every cell. The
+                // separating tab has its own formatting and link.
+                let tab = spans(runs, c.end..c.end + 1).next().filter(|_| text[c.end..].starts_with('\t'));
+                ends.push(tab.filter(|(_, s)| p.kind != Kind::Body || **s != base(Kind::Body)).map_or_else(rt::Span::default, |(_, s)| rich_span("", s)));
+                cells_of_row.push(vec![para(rich(c))]);
+            }
+            t.rows.push(cells_of_row);
+            t.ends.push(ends);
+            continue;
+        }
+        if let Some(t) = table.take() {
+            doc.paragraphs.push(rt::Paragraph { table: Some(t), ..rt::Paragraph::default() });
+        }
         // A picture alone on a plain line, in the plain style and with no
         // link: a picture paragraph, placed by its alignment,
         // the form readers give such a line (`Document::tidy`).
@@ -640,6 +634,7 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
 fn rich_span(text: &str, s: &Style) -> olo_richtext::Span {
     olo_richtext::Span {
         text: text.to_owned(),
+        exact: !text.is_empty(),
         bold: s.bold,
         italic: s.italic,
         underline: s.underline,
@@ -1508,10 +1503,40 @@ mod tests {
         (text, runs, paras, file)
     }
 
+    #[test]
+    fn a_named_monospace_font_and_the_default_one_stay_distinct() {
+        let runs = ["Fira Code", MONOSPACE].map(|family| Run { len: 1, style: Style { family: family.into(), ..Style::default() } });
+        let doc = to_rich("ab", &runs, &[Para::default()], Align::Left);
+        for (name, bytes) in [("file.rtf", olo_richtext::write_rtf(&doc)), ("file.docx", olo_richtext::write_docx(&doc)), ("file.odt", olo_richtext::write_odt(&doc))] {
+            let back = olo_richtext::read_bytes(std::path::Path::new(name), &bytes.unwrap()).unwrap();
+            assert_eq!(from_rich(back).unwrap().1, runs, "{name}");
+        }
+    }
+
+    #[test]
+    fn rich_text_keeps_style_overrides_and_the_table_rows_layout_and_links() {
+        let heading = base(Kind::Heading1);
+        let no_bold = Style { bold: false, ..heading.clone() };
+        let link = Style { link: Some("https://example.org/item".into()), underline: false, ..heading.clone() };
+        let quote = Style { italic: false, ..base(Kind::Quote) };
+        let code = Style { family: "Georgia".into(), ..base(Kind::Code) };
+        let text = "A\tB\nC\nD";
+        // Paragraph breaks take the preceding character's style.
+        let runs = [Run { len: 1, style: no_bold }, Run { len: 3, style: link }, Run { len: 2, style: quote }, Run { len: 1, style: code }];
+        let paras = [
+            Para { kind: Kind::Heading1, level: 2, align: Some(Align::Right), row: Some(Row { columns: vec![0.25, 0.75], header: true }), ..Para::default() },
+            Para { kind: Kind::Quote, ..Para::default() },
+            Para { kind: Kind::Code, ..Para::default() },
+        ];
+        let rtf = olo_richtext::write_rtf(&to_rich(text, &runs, &paras, Align::Left)).unwrap();
+        let (back, styles, layout) = from_own_rich(olo_richtext::read_rtf(&rtf).unwrap()).unwrap();
+        assert_eq!(back, text);
+        assert_eq!(layout, paras);
+        assert_eq!(styles, runs);
+    }
+
     /// A table row in a heading's look keeps that look in the tab
-    /// between its cells, read back from Rich Text. Before, the tab, in
-    /// the row's own look, was written plain, and its cells, read back as
-    /// body text, gave it body text's look.
+    /// between its cells, read back from Rich Text.
     #[test]
     fn a_heading_rows_tab_keeps_its_look_in_rich_text() {
         let heading = base(Kind::Heading1);

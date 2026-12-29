@@ -694,11 +694,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
             s.size = Some(v);
         }
         if let Some(f) = find(&styles, name, &|p| p.font.clone()) {
-            if is_mono(&f) {
-                s.monospace = true;
-            } else {
-                s.font = Some(f);
-            }
+            s.monospace = is_mono(&f);
+            s.font = (!f.eq_ignore_ascii_case(MONO)).then_some(f);
         }
         s
     };

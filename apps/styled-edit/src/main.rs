@@ -185,15 +185,14 @@ enum DocMsg {
     /// error: the file is there and couldn't be looked at), for a window
     /// restored over it with unsaved changes.
     Styles(PathBuf, Stamp, std::io::Result<doc::Seen>),
-    /// The stamp of the file `.0` once a save ended, taken on a worker,
-    /// for the window holding document `.1` (`DocView::documents`) after
-    /// `.2` saves begun.
-    Stamped(PathBuf, u64, u64, Stamp),
+    /// A check of the file on a worker, numbered by `DocView::stamps`.
+    Stamped(PathBuf, u64, StampFor, std::io::Result<Stamp>),
     /// A picture to put in at the selection: its file, its size in
     /// pixels (none: it can't be read), the text pasted with it, which
     /// goes in instead when it can't, and the picture decoded, when its
     /// worker decoded it (a paste's), so it isn't decoded again.
     Picture(PathBuf, Option<(u32, u32)>, Option<String>, Option<Arc<olo_kit::RenderImage>>),
+    PicturePasteFailed(std::io::Error),
     /// One of its pictures decoded: drawn from now on.
     PictureLoaded(pictures::Loaded),
     /// A copy written in another format, with its upgrade guard.
@@ -575,6 +574,9 @@ struct DocView {
     /// stamp, and before it waits for them (`tests::stamp_taken`).
     #[cfg(test)]
     stamp_taken: Option<std::sync::mpsc::Sender<()>>,
+    /// Hold the next reader's reply after the file has been read.
+    #[cfg(test)]
+    read_reply: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
     /// Told the next time a writer's answer has been taken
     /// (`tests::saved_next`).
     #[cfg(test)]
@@ -917,14 +919,18 @@ impl EditorHost for DocView {
             let to = cx.messenger();
             let pasted = self.pictures.borrow().pasted();
             std::thread::spawn(move || {
-                if let Ok(path) = pictures::hold(&data) {
-                    // (Decoded whole before it goes in, once for each
-                    // picture: a picture whose header reads but whose
-                    // pixels don't is its text.)
-                    let decoded = pasted.decoded(&path);
-                    let px = decoded.as_ref().map(|d| d.1);
-                    to.send(DocMsg::Picture(path, px, text, decoded.map(|d| d.0)));
-                }
+                let path = match pictures::hold(&data) {
+                    Ok(path) => path,
+                    Err(e) => {
+                        to.send(DocMsg::PicturePasteFailed(e));
+                        return;
+                    }
+                };
+                // Only a picture that fails to decode can fall back to
+                // its text. A storage error leaves the selection intact.
+                let decoded = pasted.decoded(&path);
+                let px = decoded.as_ref().map(|d| d.1);
+                to.send(DocMsg::Picture(path, px, text, decoded.map(|d| d.0)));
             });
         }
         cx.invalidate();
@@ -1059,6 +1065,8 @@ impl DocView {
             held: None,
             #[cfg(test)]
             stamp_taken: None,
+            #[cfg(test)]
+            read_reply: None,
             #[cfg(test)]
             saved_tell: None,
             asking: false,
@@ -1386,20 +1394,19 @@ impl DocView {
     /// The status line: where the caret is and what the file is.
     fn status(&mut self) -> String {
         let (line, col) = self.editor.line_col(self.doc.text(), self.editor.caret());
-        let mut info = format!("Line {line}, Column {col}");
-        if let Some(words) = self.word_count() {
-            let n = |k: usize| if k == 1 { "1 word".to_owned() } else { format!("{k} words") };
+        let mut info = olo_kit::tr!("Line {}, Column {}", line, col);
+        if let Some((selected, all)) = self.word_count() {
             info.push_str("   ");
-            info.push_str(&match words {
-                (Some(sel), all) => format!("{sel} of {}", n(all)),
-                (None, all) => n(all),
+            info.push_str(&match selected {
+                Some(sel) => olo_kit::words::fill(&olo_kit::words::count(all as u64, "{} of 1 word", "{} of {n} words"), &[&sel]),
+                None => olo_kit::words::count(all as u64, "1 word", "{n} words"),
             });
         }
         if self.loading() {
-            info = "Loading…".into();
+            info = olo_kit::words::tr("Loading…").into();
         }
         let activity = match self.work {
-            Work::Writing { .. } => Some("Saving…"),
+            Work::Writing { .. } => Some(olo_kit::words::tr("Saving…")),
             Work::Exporting { .. } => Some(olo_kit::words::tr("Exporting…")),
             _ => None,
         };
@@ -1417,7 +1424,8 @@ impl DocView {
             info.push_str(olo_kit::words::tr("Styles unreadable"));
         }
         if self.latin1 {
-            info.push_str("   Latin-1 (saved as UTF-8)");
+            info.push_str("   ");
+            info.push_str(olo_kit::words::tr("Latin-1 (saved as UTF-8)"));
         }
         if let Some(name) = self.mode.name() {
             info.push_str("   ");
@@ -3080,15 +3088,24 @@ fn chosen(pages: Vec<olo_print::Page>, range: Option<(u32, u32)>) -> Vec<olo_pri
     }
 }
 
+/// What the window is waiting to check against the file.
+enum StampFor {
+    /// Another program may have changed this document's file.
+    Change(u64),
+    /// The reader found no file, even during a Revert.
+    Missing(Stamp),
+    /// A restored window with unsaved work needs to check its styles.
+    Styles(Stamp, std::io::Result<doc::Seen>),
+}
+
 /// What a look at a file found. Two looks that are equal saw the same
 /// file, unchanged between them.
 #[derive(Clone, Copy, Debug)]
 enum Stamp {
-    /// It is there: when it was last written, when anything of it last
-    /// changed, and how long it is. (A document's styles are stored in
-    /// its file's attributes, and a program that writes those alone
-    /// moves only the second time.)
-    There(std::time::SystemTime, (i64, i64), u64),
+    /// The identity includes the device, inode, size and last write.
+    /// Keep the change time too, since an edit to the file's attributes
+    /// can leave its contents untouched.
+    There(olo_kit::files::Identity, (i64, i64)),
     /// Nothing is there: the system says so.
     Missing,
     /// It couldn't be looked at (a folder on the way can't be
@@ -3100,7 +3117,7 @@ enum Stamp {
 impl PartialEq for Stamp {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::There(written, changed, len), Self::There(w, c, l)) => (written, changed, len) == (w, c, l),
+            (Self::There(id, changed), Self::There(i, c)) => id == i && changed == c,
             (Self::Missing, Self::Missing) => true,
             _ => false,
         }
@@ -3112,7 +3129,7 @@ impl PartialEq for Stamp {
 fn look(path: &Path) -> std::io::Result<Stamp> {
     use std::os::unix::fs::MetadataExt as _;
     match std::fs::metadata(path) {
-        Ok(m) => Ok(Stamp::There(m.modified().unwrap_or(std::time::UNIX_EPOCH), (m.ctime(), m.ctime_nsec()), m.len())),
+        Ok(m) => Ok(Stamp::There(olo_kit::files::Identity::of(&m), (m.ctime(), m.ctime_nsec()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Stamp::Missing),
         Err(e) => Err(e),
     }
@@ -3121,6 +3138,15 @@ fn look(path: &Path) -> std::io::Result<Stamp> {
 /// `path` as a look finds it now.
 fn stamp(path: &Path) -> Stamp {
     look(path).unwrap_or(Stamp::Unseen)
+}
+
+/// Installing the draft changes its ctime. Only take that time from
+/// the file we sealed. A replacement already at the name needs a read.
+fn installed_stamp(path: &Path, installed: olo_kit::files::Identity) -> Stamp {
+    match stamp(path) {
+        seen @ Stamp::There(id, _) if id == installed => seen,
+        _ => Stamp::Unseen,
+    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -3775,8 +3801,8 @@ impl DocView {
                 #[cfg(test)]
                 self.tell_rest();
             }
-            DocMsg::Stamped(path, document, number, now) => {
-                self.stamped(path, document, number, now, cx);
+            DocMsg::Stamped(path, number, purpose, now) => {
+                self.stamped(path, number, purpose, now, cx);
                 #[cfg(test)]
                 self.tell_rest();
             }
@@ -3790,8 +3816,26 @@ impl DocView {
             DocMsg::PanelFolder => self.send_notes(),
             DocMsg::OnDisk(paths) => {
                 if self.path.as_ref().is_some_and(|p| paths.contains(p)) {
+                    // A pending check can be stale even when unsaved
+                    // work prevents an ordinary read of the file.
+                    if self.loading() || self.checking_styles {
+                        self.stamps += 1;
+                    }
                     self.read_again_if_changed(cx);
                 }
+            }
+            DocMsg::PicturePasteFailed(e) => {
+                let why = match e.kind() {
+                    std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => {
+                        olo_kit::words::tr("StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.").to_owned()
+                    }
+                    _ => {
+                        let reason = e.to_string();
+                        let reason = reason.split_once(" (os error ").map_or(reason.as_str(), |(why, _)| why);
+                        olo_kit::tr!("StyledEdit couldn’t store the picture. {}.", reason.trim_end_matches('.'))
+                    }
+                };
+                self.error(format!("{}\n\n{why}", olo_kit::words::tr("The picture couldn’t be pasted.")), cx);
             }
             DocMsg::Picture(path, px, text, decoded) => {
                 // (Chosen while the document could be changed. It can't
@@ -3910,7 +3954,7 @@ impl DocView {
         cx.invalidate();
         let to = cx.messenger();
         #[cfg(test)]
-        let held = self.held.take();
+        let (held, reply) = (self.held.take(), self.read_reply.take());
         std::thread::spawn(move || {
             #[cfg(test)]
             wait_for_test(held);
@@ -3922,6 +3966,11 @@ impl DocView {
                 Ok(seen) => (seen, doc::load(&path).map(Box::new)),
                 Err(e) => (Stamp::Unseen, Err(e)),
             };
+            #[cfg(test)]
+            if let Some((read, release)) = reply {
+                let _ = read.send(());
+                wait_for_test(Some(release));
+            }
             to.send(DocMsg::Loaded(path, read_at, r));
         });
     }
@@ -3933,16 +3982,13 @@ impl DocView {
     /// ruling A on finding 9): the kind of document the panel was opened
     /// for stays, and `save_ended` looks again.
     fn read_again_if_changed(&mut self, cx: &mut Cx<Self>) {
-        let Some(path) = self.path.clone() else { return };
-        if self.doc.edited() {
+        if self.path.is_none() || self.doc.edited() {
             return;
         }
-        if self.work != Work::Idle || self.saving.is_some() {
-            self.change_waits = true;
-            return;
+        self.change_waits = true;
+        if self.saving.is_none() {
+            self.stamp_if_waiting(cx);
         }
-        let now = stamp(&path);
-        self.read_again_if_stamped(path, now, cx);
     }
 
     /// The file at `path` read again if it is there with another stamp
@@ -3965,12 +4011,29 @@ impl DocView {
         self.load(path, cx);
     }
 
+    /// Keep the window in its pending read or style check through the
+    /// last look. A change while that look was out needs another one.
+    fn stamped(&mut self, path: PathBuf, number: u64, purpose: StampFor, now: std::io::Result<Stamp>, cx: &mut Cx<Self>) {
+        match purpose {
+            StampFor::Change(document) => self.change_stamped(path, document, number, now.unwrap_or(Stamp::Unseen), cx),
+            _ if self.path.as_ref() != Some(&path) => {}
+            StampFor::Missing(_) if !self.loading() => {}
+            StampFor::Styles(..) if !self.checking_styles => {}
+            pending if number != self.stamps => self.take_stamp(path, pending, cx),
+            StampFor::Missing(read_at) => {
+                self.missing_checked(path, read_at, now, cx);
+                self.next_alert(cx);
+            }
+            StampFor::Styles(looked_at, looked) => self.styles_checked(path, looked_at, looked, now, cx),
+        }
+    }
+
     /// The file's stamp a worker took after a save ended: read again as
     /// any change is, if the window is as it was then. (Only the stamp
     /// wanted last answers: an older one, asked for before another save
     /// ended, or before a save or a read, can't end a wait that came
     /// after it, and another is taken then if the change still waits.)
-    fn stamped(&mut self, path: PathBuf, document: u64, number: u64, now: Stamp, cx: &mut Cx<Self>) {
+    fn change_stamped(&mut self, path: PathBuf, document: u64, number: u64, now: Stamp, cx: &mut Cx<Self>) {
         if self.stamping != Some(number) {
             return;
         }
@@ -4003,6 +4066,9 @@ impl DocView {
         // (The answer of the read that is under way, and of no other.)
         if self.work != Work::Reading(path.clone()) || self.path.as_ref() != Some(&path) {
             return;
+        }
+        if result.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return self.take_stamp(path, StampFor::Missing(read_at), cx);
         }
         self.work = Work::Idle;
         cx.invalidate();
@@ -4072,9 +4138,14 @@ impl DocView {
                     }
                 }
             }
-            // Nothing was there when the worker read. That answer is as
-            // old as any read's, so the window looks again now.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match look(&path) {
+            Err(e) => self.cant_read(&path, read_at, &e, cx),
+        }
+    }
+
+    fn missing_checked(&mut self, path: PathBuf, read_at: Stamp, now: std::io::Result<Stamp>, cx: &mut Cx<Self>) {
+        self.work = Work::Idle;
+        cx.invalidate();
+        match now {
                 // Still nothing: a new file, made on the first save.
                 // (Nothing is left then of styles that couldn't be
                 // read: a window restored over a file that has gone
@@ -4103,8 +4174,6 @@ impl DocView {
                 // typed since.)
                 Ok(_) => self.load(path, cx),
                 Err(e) => self.cant_read(&path, read_at, &e, cx),
-            },
-            Err(e) => self.cant_read(&path, read_at, &e, cx),
         }
     }
 
@@ -4207,10 +4276,11 @@ impl DocView {
         if !self.checking_styles || self.path.as_ref() != Some(&path) {
             return;
         }
-        // The answer is as old as the worker's look, and changes to the
-        // file aren't followed under unsaved work, so the window looks
-        // again now and goes by both.
-        let looked = match look(&path) {
+        self.take_stamp(path, StampFor::Styles(looked_at, looked), cx);
+    }
+
+    fn styles_checked(&mut self, path: PathBuf, looked_at: Stamp, looked: std::io::Result<doc::Seen>, now: std::io::Result<Stamp>, cx: &mut Cx<Self>) {
+        let looked = match now {
             Ok(now) if now == looked_at => looked,
             // The file has changed since: its styles are looked at
             // again. The window stays as it is meanwhile, its text
@@ -4844,11 +4914,15 @@ impl DocView {
             return;
         }
         self.stamping = Some(self.stamps);
-        let (to, document, number) = (cx.messenger(), self.documents, self.stamps);
+        self.take_stamp(path, StampFor::Change(self.documents), cx);
+    }
+
+    fn take_stamp(&mut self, path: PathBuf, purpose: StampFor, cx: &mut Cx<Self>) {
+        let (to, number) = (cx.messenger(), self.stamps);
         #[cfg(test)]
         let (held, taken) = (self.held.take(), self.stamp_taken.take());
         std::thread::spawn(move || {
-            let now = stamp(&path);
+            let now = look(&path);
             #[cfg(test)]
             {
                 if let Some(taken) = taken {
@@ -4856,7 +4930,7 @@ impl DocView {
                 }
                 wait_for_test(held);
             }
-            to.send(DocMsg::Stamped(path, document, number, now));
+            to.send(DocMsg::Stamped(path, number, purpose, now));
         });
     }
 
@@ -5025,15 +5099,15 @@ impl DocView {
         cx.invalidate();
         let name = file_name(&path);
         match outcome {
-            saving::Outcome::Saved { written, kept, text, elsewhere } => {
+            saving::Outcome::Saved { written, stamp, kept, text, elsewhere } => {
                 // (A panel with formats said in its note what wouldn't be
                 // kept there.)
                 let noted = self.saving.take().is_some_and(|s| s.formats);
-                // (Written over whatever came meanwhile: a stamp out for it
-                // no longer counts.)
-                self.change_waits = false;
+                // A change notification can arrive before this reply,
+                // even while the window still counts the text as edited.
+                self.change_waits = true;
                 self.stamps += 1;
-                self.on_disk = stamp(&path);
+                self.on_disk = stamp;
                 self.identity = Some(written.identity);
                 self.known = Some((written.identity, written.entry.clone()));
                 // (A file of this save's own now: no old attributes.)
@@ -5133,8 +5207,9 @@ impl DocView {
                     // letter typed, a picture that arrived), it is unsaved
                     // again, and `leave` asks about those changes before
                     // it lets them go.
-                    self.leave(after, cx);
+                    return self.leave(after, cx);
                 }
+                self.stamp_if_waiting(cx);
             }
             // It would lose more than the note said: the panel again, with
             // the note for the text it had.
@@ -9248,6 +9323,55 @@ mod tests {
         close_what_is_left();
     }
 
+    #[test]
+    fn the_status_line_counts_selected_words_in_the_windows_language() {
+        let ran = olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_LANGUAGE", "de");
+        });
+        if ran.is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("Wiese.txt");
+        std::fs::write(&path, b"Gr\xfcne Wiese").unwrap();
+        let window = open(Some(&path));
+        settled(&window, "opened the Latin-1 file");
+        assert!(says("Zeile 1, Spalte 1") && says("2 Wörter") && says("Latin-1 (wird als UTF-8 gespeichert)"), "{:?}", said());
+        on(&window, |d, cx| {
+            d.select_bytes(0.."Grüne".len());
+            cx.invalidate();
+        });
+        assert!(says("1 von 2 Wörtern"), "{:?}", said());
+        window.close();
+    }
+
+    #[test]
+    fn picture_paste_reports_storage_failure_without_replacing_the_selection() {
+        if crate::pictures::tests::own_cache("tests::picture_paste_reports_storage_failure_without_replacing_the_selection").is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let cache = crate::pictures::holding();
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        std::fs::write(&cache, b"not a directory").unwrap();
+        let window = open(None);
+        let picture = olo_kit::Image::from_bytes(olo_kit::ImageFormat::Png, std::fs::read(PRINTER).unwrap());
+        let item = ClipboardItem::from_entries(vec![ClipboardEntry::Image(picture), ClipboardEntry::String(olo_kit::ClipboardString::new("replacement".into()))]);
+        on(&window, move |d, cx| {
+            d.reset(doc::Doc::new("original".into(), None), 0..8);
+            olo_kit::editor::paste_read(d, 0, item, cx);
+        });
+        let until = std::time::Instant::now() + Duration::from_secs(8);
+        while !says("The picture couldn’t be pasted.") {
+            assert!(std::time::Instant::now() < until, "no alert after a failed picture paste: {:?}", said());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(says("couldn’t store") && !says("(os error"), "{:?}", said());
+        assert_eq!(on(&window, |d, _| (d.doc.text().to_owned(), d.bytes(), d.doc.undo_name().is_some())), ("original".to_owned(), 0..8, false));
+        close_what_is_left();
+    }
+
     /// Paste in a styled document takes a picture only when StyledEdit
     /// can read it, and keeps the text that came with it. An empty picture
     /// or a drawing (SVG) offered beside text pastes the text. So does a
@@ -9759,6 +9883,7 @@ mod tests {
         // The answer comes while the Save panel is open. The next Save
         // still needs permission to replace the file.
         on(window, move |d, cx| d.styles_looked_at(path.clone(), stamp(&path), doc::styles_seen(&path), cx));
+        settled(window, "checked the file under the open panel");
         assert!(on(window, |d, _| !d.saving() && d.doc.edited()), "the answer about the file saved the document by itself");
         assert_eq!(std::fs::read(&unlooked).unwrap(), stored);
         let panel = save_panel(window);
@@ -9825,13 +9950,10 @@ mod tests {
         );
         window.close();
 
-        // A read that found nothing, overtaken the same way. The read
-        // is under way (a new document's first, or a Revert's over
-        // unsaved work), a file with torn styles is put at its path,
-        // and then the read's answer comes: nothing was there. Told of
-        // the change while it read, the window left it for the read.
-        // It must show that file, not a new document that a Save would
-        // write over it.
+        // A file appears after a read found nothing. On a first read
+        // the file appears before the reader answers. On Revert it
+        // appears after the final check but before the window hears
+        // back. Both windows must show the file with the torn styles.
         for unsaved in [false, true] {
             let road = if unsaved { "a file put there during a Revert’s read" } else { "a file put there during a first read" };
             let appeared = dir.join(if unsaved { "Reverted.txt" } else { "Appeared.txt" });
@@ -9845,11 +9967,23 @@ mod tests {
                 // (The read under way, its answer held here.)
                 d.work = Work::Reading(d.path.clone().unwrap());
             });
+            let missing = || window.messenger().send(DocMsg::Loaded(appeared.clone(), Stamp::Missing, Err(std::io::ErrorKind::NotFound.into())));
+            let checking = unsaved.then(|| {
+                let (release, taken) = (hold_next(&window), stamp_taken(&window));
+                missing();
+                taken.recv_timeout(HANG_GUARD).expect("waiting for the missing file check");
+                release
+            });
             damaged(dir, appeared.file_name().unwrap().to_str().unwrap());
             let stored = std::fs::read(&appeared).unwrap();
             window.messenger().send(DocMsg::OnDisk(vec![appeared.clone()]));
-            window.messenger().send(DocMsg::Loaded(appeared.clone(), Stamp::Missing, Err(std::io::ErrorKind::NotFound.into())));
-            settled(&window, road);
+            if let Some(release) = checking {
+                assert!(!can_be_changed(&window), "Revert let the window change while it checked the file");
+                released(&window, release, road);
+            } else {
+                missing();
+                settled(&window, road);
+            }
             assert_kept_as_read(&window, road);
             assert!(says(&alert_about(&super::file_name(&appeared))), "{road}: {:?}", said());
             assert!(!on(&window, |d, cx| {
@@ -9940,6 +10074,7 @@ mod tests {
                 d.checking_styles = true;
                 d.styles_looked_at(path, Stamp::Missing, Ok(doc::Seen { unreadable: false, ..doc::Seen::default() }), cx);
             });
+            settled(window, "checked the restored file in an inaccessible folder");
             searchable(&shut, true);
             assert!(!can_be_changed(window), "an answer about styles that couldn’t be checked left the file writable");
             assert!(!on(window, |d, cx| {
@@ -10537,6 +10672,7 @@ mod tests {
         let look_in = |window: &WindowHandle<DocView>, path: &Path| {
             let path = path.to_owned();
             on(window, move |d, cx| d.styles_looked_at(path.clone(), stamp(&path), doc::styles_seen(&path), cx));
+            settled(window, "checked the Rich Text file under the open panel");
         };
         // Kept unsaved over such a file by a build that kept no identity.
         let notes = styled(dir, "Notes.rtf");
@@ -10739,6 +10875,37 @@ mod tests {
         settled(&window, "opened");
         assert_eq!(on(&window, |d, _| (d.mode.id(), d.doc.align, d.legacy)), ("styled".to_owned(), Align::Center, Some(true)));
         window.close();
+    }
+
+    #[test]
+    fn a_replacement_before_the_save_reply_is_read_again() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("Report.txt");
+        for notify_first in [true, false] {
+            std::fs::write(&path, "Draft").unwrap();
+            let window = open(Some(&path));
+            settled(&window, "opened the draft");
+            let (generation, known, text) = on(&window, |d, cx| {
+                typed(d, " saved");
+                d.start_writing(d.path.clone().unwrap(), d.doc.generation, After::Nothing, cx);
+                (d.doc.generation, d.known.clone(), d.doc.text().to_owned())
+            });
+            let outcome = crate::saving::save_text(&path, known.as_ref(), &text, true, None, &crate::entry::System);
+            assert_eq!(text_in(&path), text);
+            put_theirs(&path, "Their file")();
+            let changed = || window.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
+            if notify_first {
+                changed();
+            }
+            window.messenger().send(DocMsg::Saved(generation, path.clone(), Box::new(outcome)));
+            if !notify_first {
+                changed();
+            }
+            settled(&window, "reading the replacement");
+            assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "Their file", "notification before reply: {notify_first}");
+            window.close();
+        }
     }
 
     /// A change on disk to the window's file waits while a Save is in

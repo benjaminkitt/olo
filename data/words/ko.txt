@@ -10546,6 +10546,18 @@ Limits:
 Line
 줄
 
+Line {}, Column {}
+{}행 {}열
+
+{n} words
+other: 단어 {n}개
+
+{} of {n} words
+other: 단어 {n}개 중 {}개
+
+Latin-1 (saved as UTF-8)
+Latin-1(UTF-8로 저장)
+
 Line Numbers
 줄 번호
 
@@ -37266,6 +37278,15 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 그림을 저장할 수 없습니다. 홈 폴더의 공간을 확보한 다음 다시 여세요.
+
+The picture couldn’t be pasted.
+그림을 붙여넣을 수 없습니다.
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit에서 그림을 저장할 수 없습니다. 홈 폴더의 공간을 확보한 다음 다시 붙여넣으세요.
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit에서 그림을 저장할 수 없습니다. {}.
 
 Its pictures couldn’t be stored. {}
 그림을 저장할 수 없습니다. {}

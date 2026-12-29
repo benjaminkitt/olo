@@ -10621,6 +10621,20 @@ Grenzen:
 Line
 Zeile
 
+Line {}, Column {}
+Zeile {}, Spalte {}
+
+{n} words
+one: {n} Wort
+other: {n} Wörter
+
+{} of {n} words
+one: {} von {n} Wort
+other: {} von {n} Wörtern
+
+Latin-1 (saved as UTF-8)
+Latin-1 (wird als UTF-8 gespeichert)
+
 Line Numbers
 Zeilennummern
 
@@ -37597,6 +37611,15 @@ Dieses Laufwerk kann sie nicht mit „{}“ aufbewahren. Der Text wurde gesicher
 
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Seine Bilder konnten nicht gespeichert werden. Geben Sie Platz in Ihrem Benutzerordner frei, und öffnen Sie es dann erneut.
+
+The picture couldn’t be pasted.
+Das Bild konnte nicht eingefügt werden.
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit konnte das Bild nicht speichern. Geben Sie Platz in Ihrem Benutzerordner frei und fügen Sie das Bild dann erneut ein.
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit konnte das Bild nicht speichern. {}.
 
 Its pictures couldn’t be stored. {}
 Seine Bilder konnten nicht gespeichert werden. {}

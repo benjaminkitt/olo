@@ -24911,9 +24911,12 @@ its text, runs, paragraphs and header and footer compared field by
 field (`saving::tests::a_rich_text_save_reads_back_as_the_document_it_was`).
 That document's newlines are in the style of the text before them, as
 typing leaves them: a newline styled apart, an empty paragraph's too,
-comes back in the style before it. A table row's kind comes back as
-body text. Before, a picture beside text was written on a line of its
-own, which Quick Look showed as three paragraphs.
+comes back in the style before it. A table row takes its paragraph kind, alignment,
+tabs and indentation from the first paragraph of the first cell.
+A link on the tab between cells belongs to the end of the first cell.
+StyledEdit marks complete text styles with `Span::exact` so a heading
+can have ordinary text and a link can have no underline. It still
+applies inherited defaults when older files omit those overrides.
 
 The window reads a file with a `.rtf` name that starts `{\rtf` as the
 document in it (`doc::load`, `load_rich_text`): opened again, read again

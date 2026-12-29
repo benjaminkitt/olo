@@ -10621,6 +10621,20 @@ Limieten:
 Line
 Regel
 
+Line {}, Column {}
+Regel {}, kolom {}
+
+{n} words
+one: {n} woord
+other: {n} woorden
+
+{} of {n} words
+one: {} van {n} woord
+other: {} van {n} woorden
+
+Latin-1 (saved as UTF-8)
+Latin-1 (wordt opgeslagen als UTF-8)
+
 Line Numbers
 Regelnummers
 
@@ -37597,6 +37611,15 @@ Deze schijf kan ze niet bij ‘{}’ bewaren. De tekst is opgeslagen, en de kop-
 
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 De afbeeldingen ervan konden niet worden opgeslagen. Maak ruimte vrij in uw thuismap en open het daarna opnieuw.
+
+The picture couldn’t be pasted.
+De afbeelding kon niet worden geplakt.
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit kon de afbeelding niet opslaan. Maak ruimte vrij in uw thuismap en plak de afbeelding opnieuw.
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit kon de afbeelding niet opslaan. {}.
 
 Its pictures couldn’t be stored. {}
 De afbeeldingen ervan konden niet worden opgeslagen. {}

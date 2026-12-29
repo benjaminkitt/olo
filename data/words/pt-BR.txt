@@ -10621,6 +10621,20 @@ Limites:
 Line
 Linha
 
+Line {}, Column {}
+Linha {}, coluna {}
+
+{n} words
+one: {n} palavra
+other: {n} palavras
+
+{} of {n} words
+one: {} de {n} palavra
+other: {} de {n} palavras
+
+Latin-1 (saved as UTF-8)
+Latin-1 (será salvo como UTF-8)
+
 Line Numbers
 Números de linha
 
@@ -37602,6 +37616,15 @@ Este disco não consegue guardá-los com “{}”. O texto foi salvo, e o cabeç
 
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Não foi possível guardar as imagens dele. Libere espaço na sua pasta pessoal e abra-o de novo.
+
+The picture couldn’t be pasted.
+Não foi possível colar a imagem.
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+O StyledEdit não conseguiu salvar a imagem. Libere espaço na sua pasta pessoal e cole a imagem de novo.
+
+StyledEdit couldn’t store the picture. {}.
+O StyledEdit não conseguiu salvar a imagem. {}.
 
 Its pictures couldn’t be stored. {}
 Não foi possível guardar as imagens dele. {}

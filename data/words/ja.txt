@@ -10546,6 +10546,18 @@ Limits:
 Line
 行
 
+Line {}, Column {}
+{} 行、{} 列
+
+{n} words
+other: {n} 語
+
+{} of {n} words
+other: {n} 語中 {} 語
+
+Latin-1 (saved as UTF-8)
+Latin-1（UTF-8 で保存）
+
 Line Numbers
 行番号
 
@@ -37266,6 +37278,15 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 画像を保存できませんでした。ホームフォルダーの空き容量を増やしてから、もう一度開いてください。
+
+The picture couldn’t be pasted.
+画像を貼り付けられませんでした。
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit で画像を保存できませんでした。ホームフォルダーの空き容量を増やしてから、もう一度貼り付けてください。
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit で画像を保存できませんでした。{}。
 
 Its pictures couldn’t be stored. {}
 画像を保存できませんでした。{}

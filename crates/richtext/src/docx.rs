@@ -833,11 +833,8 @@ fn char_property(span: &mut Span, name: &str, a: &[(String, String)]) {
         "sz" => span.size = attr(a, "val").and_then(|v| v.parse::<f32>().ok()).map(|h| h / 2.0),
         "rFonts" => {
             if let Some(f) = attr(a, "ascii").or(attr(a, "hAnsi")) {
-                if is_mono(f) {
-                    span.monospace = true;
-                } else {
-                    span.font = Some(f.to_owned());
-                }
+                span.monospace = is_mono(f);
+                span.font = (!f.eq_ignore_ascii_case(MONO)).then(|| f.to_owned());
             }
         }
         _ => {}

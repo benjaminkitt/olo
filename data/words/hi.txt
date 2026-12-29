@@ -10621,6 +10621,20 @@ Limits:
 Line
 पंक्ति
 
+Line {}, Column {}
+पंक्ति {}, स्तंभ {}
+
+{n} words
+one: {n} शब्द
+other: {n} शब्द
+
+{} of {n} words
+one: {n} शब्द में से {}
+other: {n} शब्दों में से {}
+
+Latin-1 (saved as UTF-8)
+Latin-1 (UTF-8 में सहेजा जाएगा)
+
 Line Numbers
 पंक्ति क्रमांक
 
@@ -37598,6 +37612,15 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 इसके चित्र रखे नहीं जा सके। अपने होम फ़ोल्डर में जगह खाली करें, फिर इसे दोबारा खोलें।
+
+The picture couldn’t be pasted.
+चित्र पेस्ट नहीं किया जा सका।
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit चित्र सहेज नहीं सका। अपने होम फ़ोल्डर में जगह खाली करें, फिर चित्र दोबारा पेस्ट करें।
+
+StyledEdit couldn’t store the picture. {}.
+StyledEdit चित्र सहेज नहीं सका। {}।
 
 Its pictures couldn’t be stored. {}
 इसके चित्र रखे नहीं जा सके। {}

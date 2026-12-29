@@ -126,6 +126,7 @@ pub enum Outcome {
     /// was kept in, when it isn't the folder the panel showed.
     Saved {
         written: doc::Written,
+        stamp: crate::Stamp,
         kept: entry::Saved,
         text: Option<String>,
         elsewhere: Option<PathBuf>,
@@ -216,7 +217,7 @@ pub fn save_text(path: &Path, known: Option<&(Identity, PathBuf)>, text: &str, w
         Err(e) => return Outcome::Failed(e),
     };
     match doc::save_text(&entry, known, text, wrap, page, calls) {
-        Ok(written) => Outcome::Saved { written, kept: entry::Saved::Done, text: None, elsewhere: None },
+        Ok(written) => Outcome::Saved { stamp: crate::installed_stamp(path, written.identity), written, kept: entry::Saved::Done, text: None, elsewhere: None },
         Err(Refused::Changed { .. } | Refused::Taken) => {
             let there = olo_kit::file_panel::replacing(path);
             Outcome::Refused(Refused::Changed { kept: None }, None, Found { there, ..Found::default() })
@@ -224,7 +225,7 @@ pub fn save_text(path: &Path, known: Option<&(Identity, PathBuf)>, text: &str, w
         Err(r) => {
             let mut found = Found::default();
             match &r {
-                Refused::Failed { put: Some((written, _)), .. } => found.own_put = Some(crate::stamp(written)),
+                Refused::Failed { put: Some((written, id)), .. } => found.own_put = Some(crate::installed_stamp(written, *id)),
                 Refused::Unfinished { .. } => found.elsewhere = elsewhere(&entry, path.parent().unwrap_or(path)),
                 _ => {}
             }
@@ -369,7 +370,8 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
     match done {
         Ok(kept) => {
             let elsewhere = matches!(job.road, Road::Keep { .. }).then(|| elsewhere(&entry, &job.dir)).flatten();
-            Outcome::Saved { written: doc::Written { page: page_kept, identity, entry: entry.path() }, kept, text, elsewhere }
+            let stamp = crate::installed_stamp(&job.path, identity);
+            Outcome::Saved { written: doc::Written { page: page_kept, identity, entry: entry.path() }, stamp, kept, text, elsewhere }
         }
         Err(r) => refused(&entry, job, r),
     }
@@ -391,7 +393,7 @@ fn refused(entry: &Entry, job: &Job, r: Refused) -> Outcome {
         _ => None,
     };
     let own_put = match &r {
-        Refused::Failed { put: Some((written, _)), .. } if job.mine.as_ref().and_then(|m| m.file.entry()).is_some_and(|own| own == *written) => Some(crate::stamp(written)),
+        Refused::Failed { put: Some((written, id)), .. } if job.mine.as_ref().and_then(|m| m.file.entry()).is_some_and(|own| own == *written) => Some(crate::installed_stamp(written, *id)),
         _ => None,
     };
     let elsewhere = (matches!(road, Road::Keep { .. }) || matches!(r, Refused::Unfinished { .. })).then(|| elsewhere(entry, &job.dir)).flatten();
@@ -531,7 +533,9 @@ fn row_refused(r: Refused, entry: &Entry, at: &Path) -> RowOutcome {
             let shown = at.parent().unwrap_or(at);
             failed(RowWhy::Said(crate::unfinished_said(&crate::file_name(at), &displaced.to_string_lossy(), back, elsewhere(entry, shown).as_deref())))
         }
-        Refused::Failed { error, put, .. } => RowOutcome::Failed { why: RowWhy::Io(at.to_path_buf(), error), put: put.map(|(written, id)| (written.clone(), id, crate::stamp(&written))) },
+        Refused::Failed { error, put, .. } => {
+            RowOutcome::Failed { why: RowWhy::Io(at.to_path_buf(), error), put: put.map(|(written, id)| (written.clone(), id, crate::installed_stamp(&written, id))) }
+        }
         Refused::CantKeep | Refused::SecondTaken => failed(RowWhy::Io(at.to_path_buf(), io::Error::other("refused"))),
     }
 }
@@ -562,7 +566,7 @@ fn in_place(body: &Body<'_>, path: &Path, known: Option<&(Identity, PathBuf)>, c
         Some(there) => entry.replace(draft, there, calls),
     };
     match done {
-        Ok(_) => RowOutcome::Saved { at: path.to_path_buf(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::stamp(path) },
+        Ok(_) => RowOutcome::Saved { at: path.to_path_buf(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::installed_stamp(path, identity) },
         Err(r) => row_refused(r, &entry, path),
     }
 }
@@ -632,7 +636,7 @@ fn new_file(body: &Body<'_>, to: &Path, next: &NextName, promised: &[(PathBuf, S
             return RowOutcome::Stopped;
         }
         match entry.put_new(draft, calls) {
-            Ok(_) => return RowOutcome::Saved { at: at.clone(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::stamp(&at) },
+            Ok(_) => return RowOutcome::Saved { at: at.clone(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::installed_stamp(&at, identity) },
             Err(Refused::Taken) => continue,
             Err(Refused::Failed { error, .. }) => return failed(RowWhy::Io(at, error)),
             Err(r) => return row_refused(r, &entry, &at),

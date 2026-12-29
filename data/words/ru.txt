@@ -10771,6 +10771,24 @@ Limits:
 Line
 Строка
 
+Line {}, Column {}
+Строка {}, столбец {}
+
+{n} words
+one: {n} слово
+few: {n} слова
+many: {n} слов
+other: {n} слова
+
+{} of {n} words
+one: {} из {n} слова
+few: {} из {n} слов
+many: {} из {n} слов
+other: {} из {n} слов
+
+Latin-1 (saved as UTF-8)
+Latin-1 (при сохранении UTF-8)
+
 Line Numbers
 Номера строк
 
@@ -38262,6 +38280,15 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Не удалось сохранить его изображения. Освободите место в домашней папке и откройте его снова.
+
+The picture couldn’t be pasted.
+Не удалось вставить изображение.
+
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+Приложению StyledEdit не удалось сохранить изображение. Освободите место в домашней папке и снова вставьте изображение.
+
+StyledEdit couldn’t store the picture. {}.
+Приложению StyledEdit не удалось сохранить изображение. {}.
 
 Its pictures couldn’t be stored. {}
 Не удалось сохранить его изображения. {}

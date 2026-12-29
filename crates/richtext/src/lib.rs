@@ -211,14 +211,13 @@ pub struct Table {
     /// Each column's width, relative to the others (any unit); none:
     /// as wide as each other.
     pub widths: Vec<f32>,
-    /// Each cell's end, by row and column: its character formatting, as
-    /// a span with no text (and no link: that is the text's). A program
+    /// Each cell's end, by row and column, as a span with no text.
+    /// RTF also keeps a link on the cell end itself. A program
     /// that keeps a row as one line gives it to the tab between two
     /// cells. RTF writes it in a group around the cell's `\cell` that
     /// starts again from `\plain`, Word as the cell's last paragraph
-    /// mark; OpenDocument has no place for it. A monospaced family's name
-    /// reads back as `monospace`, as in text ([`Span::font`]). Empty when
-    /// every end is plain (`Document::tidy`).
+    /// mark. OpenDocument has no place for it. Empty when every end is
+    /// plain (`Document::tidy`).
     pub ends: Vec<Vec<Span>>,
 }
 
@@ -271,16 +270,17 @@ impl Table {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Span {
     pub text: String,
+    /// This text specifies its full style. A heading may turn bold off,
+    /// for example, or a link may turn off its underline.
+    pub exact: bool,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
     pub size: Option<f32>,
     pub color: Option<[u8; 3]>,
-    /// A font family of its own. The readers take a family whose name
-    /// holds "mono", "courier", "consolas", "menlo", "code" or "fixed"
-    /// (Consolas, Fira Code) as `monospace` with no family, in text and
-    /// in cells' ends alike. The writers write a family as named.
+    /// The font family, including named monospaced faces. Each format's
+    /// default monospaced face reads back as `monospace` alone.
     pub font: Option<String>,
     /// Monospaced, in the writer's own monospaced family when `font` is
     /// none.
@@ -295,8 +295,8 @@ impl Span {
     /// Text in the same style and link (a picture span's picture is not
     /// copied).
     pub fn with_text(&self, text: impl Into<String>) -> Span {
-        let Span { bold, italic, underline, strike, size, color, ref font, monospace, ref link, .. } = *self;
-        Span { text: text.into(), bold, italic, underline, strike, size, color, font: font.clone(), monospace, link: link.clone(), picture: None }
+        let Span { exact, bold, italic, underline, strike, size, color, ref font, monospace, ref link, .. } = *self;
+        Span { text: text.into(), exact, bold, italic, underline, strike, size, color, font: font.clone(), monospace, link: link.clone(), picture: None }
     }
 
     /// Whether two spans have the same character formatting (their
@@ -311,7 +311,7 @@ impl Span {
     /// Whether two spans of text look the same and link to the same
     /// place. A picture span is like no other.
     fn same_style(&self, o: &Span) -> bool {
-        self.picture.is_none() && o.picture.is_none() && self.same_format(o) && self.link == o.link
+        self.picture.is_none() && o.picture.is_none() && self.exact == o.exact && self.same_format(o) && self.link == o.link
     }
 
     /// Whether it has no character formatting of its own.
@@ -425,7 +425,8 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
             // Empty rows go, and their ends with them. (A table whose
             // ends are all plain has none to keep: nothing is made for it.)
             let mut ends = std::mem::take(&mut t.ends);
-            if ends.iter().flatten().all(Span::plain) {
+            let plain = |end: &Span| end.plain() && end.link.is_none();
+            if ends.iter().flatten().all(plain) {
                 ends.clear();
                 t.rows.retain(|r| !r.is_empty());
             } else {
@@ -440,13 +441,12 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
                 t.widths.clear();
             }
             t.widths = if t.widths.is_empty() { Vec::new() } else { t.shares() };
-            // One end a cell, its formatting alone, while an end of a
-            // cell kept has some.
-            if ends.iter().zip(&t.rows).any(|(row, cells)| row.iter().take(cells.len()).any(|e| !e.plain())) {
+            // Keep the style and link of each remaining cell end.
+            if ends.iter().zip(&t.rows).any(|(row, cells)| row.iter().take(cells.len()).any(|e| !plain(e))) {
                 for (row, cells) in ends.iter_mut().zip(&t.rows) {
                     row.resize_with(cells.len(), Span::default);
                     for end in row.iter_mut() {
-                        (end.text, end.picture, end.link) = (String::new(), None, None);
+                        (end.text, end.picture) = (String::new(), None);
                     }
                 }
                 t.ends = ends;

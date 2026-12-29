@@ -3513,6 +3513,10 @@ Limit what waits to be written to them
 Limits a Linux machine comes with, raised for long builds and many sessions.
 Limits:
 Line
+Line {}, Column {}
+{n} words
+{} of {n} words
+Latin-1 (saved as UTF-8)
 Line Numbers
 Line:
 Lingering was disabled before Olo Agent Armada was set up; turning it back off restores the original state.
@@ -12420,6 +12424,9 @@ The picture “{}” can’t be read. Put its file back or remove it from the do
 The header and footer weren’t saved
 This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+The picture couldn’t be pasted.
+StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
+StyledEdit couldn’t store the picture. {}.
 Its pictures couldn’t be stored. {}
 Save changes to “{}” before closing?
 Save changes to “{}” before quitting?

@@ -2698,6 +2698,18 @@ fn a_header_and_footer_alert_waits_for_no_read_error_that_isnt_shown() {
     quits_without_notes(&app);
 }
 
+/// Replace the file with a folder and hold the reader's error until the
+/// test releases it. The file watcher may start a stamp check first.
+fn hold_folder_read(window: &WindowHandle<DocView>, path: &Path) -> mpsc::Sender<()> {
+    let (tell, read) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    on(window, move |d, _| d.read_reply = Some((tell, wait)));
+    let _ = folder_at(path);
+    window.messenger().send(DocMsg::OnDisk(vec![path.to_owned()]));
+    read.recv_timeout(HANG_GUARD).expect("waiting for the reader to find the folder");
+    release
+}
+
 /// One alert at a time while the file is read: a read (of a folder put
 /// at its name) still out when the run's report is put away holds the
 /// alert about the header and footer back; the read failing, its error
@@ -2712,10 +2724,7 @@ fn a_header_and_footer_alert_and_a_read_error_come_one_at_a_time() {
     let app = App::start();
     let (question, plan, alert) = page_not_said(&app);
     let path = app.dir.join("Plan.md");
-    let release = hold_next(&plan);
-    let _ = folder_at(&path);
-    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
-    assert!(on(&plan, |d, _| matches!(d.work, Work::Reading(_))), "the file wasn't read again");
+    let release = hold_folder_read(&plan, &path);
     press(&question, "OK");
     assert_eq!(app.act_ended(), "ended");
     on(&plan, |_, _| ());
@@ -2751,10 +2760,7 @@ fn a_quit_over_a_read_error_leaves_it_the_keyboard() {
     let app = App::start();
     let (question, plan, alert) = page_not_said(&app);
     let path = app.dir.join("Plan.md");
-    let release = hold_next(&plan);
-    let _ = folder_at(&path);
-    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
-    assert!(on(&plan, |d, _| matches!(d.work, Work::Reading(_))), "the file wasn't read again");
+    let release = hold_folder_read(&plan, &path);
     press(&question, "OK");
     assert_eq!(app.act_ended(), "ended");
     released(&plan, release, "the read of a folder");
@@ -2792,19 +2798,11 @@ fn a_change_told_while_a_failed_read_was_out_is_read() {
     let app = App::start();
     let (question, plan, alert) = page_not_said(&app);
     let path = app.dir.join("Plan.md");
-    let release = hold_next(&plan);
-    let _ = folder_at(&path);
-    let read_at = crate::stamp(&path);
-    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
-    assert!(on(&plan, |d, _| matches!(d.work, Work::Reading(_))), "the file wasn't read again");
+    let release = hold_folder_read(&plan, &path);
     std::fs::remove_dir(&path).unwrap();
     put_theirs(&path, "Their plan")();
     plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
-    // (The held read's answer as the folder gave it. Let go, that read
-    // answers no read under way.)
-    plan.messenger().send(DocMsg::Loaded(path.clone(), read_at, Err(std::io::Error::from_raw_os_error(libc::EISDIR))));
-    settled(&plan, "read again");
-    drop(release);
+    released(&plan, release, "read the replacement after the folder");
     assert_eq!(on(&plan, |d, _| d.doc.text().to_owned()), "Their plan", "the change told during the read was dropped");
     assert_eq!(minutes(&plan).0.as_deref(), Some("Minutes"));
     press(&question, "OK");

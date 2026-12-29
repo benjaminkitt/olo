@@ -367,8 +367,7 @@ fn paragraph(out: &mut String, p: &Paragraph, numbering: &mut Numbering, t: &mut
     while i < p.spans.len() {
         match &p.spans[i].link {
             Some(url) => {
-                // (A quotation mark would end the field's argument.)
-                let _ = write!(out, "{{\\field{{\\*\\fldinst{{HYPERLINK \"{}\"}}}}{{\\fldrslt", text(&url.replace('"', "%22")));
+                open_link(out, url);
                 while i < p.spans.len() && p.spans[i].link.as_ref() == Some(url) {
                     run(out, &p.spans[i], true, p.kind, t);
                     i += 1;
@@ -387,6 +386,11 @@ fn paragraph(out: &mut String, p: &Paragraph, numbering: &mut Numbering, t: &mut
     }
 }
 
+fn open_link(out: &mut String, url: &str) {
+    // A quotation mark would end the field's argument.
+    let _ = write!(out, "{{\\field{{\\*\\fldinst{{HYPERLINK \"{}\"}}}}{{\\fldrslt", text(&url.replace('"', "%22")));
+}
+
 /// Whether a cell's end or a picture, in a paragraph of `kind`, is
 /// written with formatting of its own: in a group that starts again from
 /// `\plain`, so every reader gives it that formatting and this one reads
@@ -400,10 +404,16 @@ fn own_look(s: &Span, kind: Kind) -> bool {
 /// A cell's end, in its last paragraph's kind: `\cell`, in the kind's
 /// look or one of its own ([`own_look`]).
 fn cell_end(out: &mut String, end: &Span, kind: Kind, t: &mut Tables) {
-    if own_look(end, kind) {
+    if let Some(url) = &end.link {
+        open_link(out, url);
+    }
+    if end.link.is_some() || own_look(end, kind) {
         let _ = writeln!(out, "{{\\plain{} \\cell}}", words(end, false, t));
     } else {
         out.push_str("\\cell\n");
+    }
+    if end.link.is_some() {
+        out.push_str("}}");
     }
 }
 
@@ -434,8 +444,8 @@ fn picture(out: &mut String, pic: &Picture) {
 /// picture. A picture's formatting is its own ([`own_look`]), and a link's
 /// look is its text's, not a picture's.
 fn run(out: &mut String, s: &Span, link: bool, kind: Kind, t: &mut Tables) {
-    let own = s.picture.is_some() && own_look(s, kind);
-    let words = words(s, link && s.picture.is_none(), t);
+    let own = s.exact || (s.picture.is_some() && own_look(s, kind));
+    let words = words(s, link && !own && s.picture.is_none(), t);
     out.push('{');
     if own {
         out.push_str("\\plain");
@@ -1095,29 +1105,15 @@ impl Reader {
         let (font, monospace, color, size) = formatting(st, &self.fonts, self.deff, &self.colors);
         if let Some(last) = self.spans.last_mut()
             && last.picture.is_none()
+            && last.exact == st.own
             && (last.bold, last.italic, last.underline, last.strike, last.size, last.color, last.font.as_deref(), last.monospace, last.link.as_ref())
                 == (st.bold, st.italic, st.underline, st.strike, size, color, font, monospace, st.link.as_ref())
         {
             last.text.push(c);
             return;
         }
-        let span = Span { text: c.to_string(), ..self.styled() };
+        let span = Span { text: c.to_string(), exact: st.own, ..self.styled() };
         self.spans.push(span);
-    }
-
-    /// A span's formatting as its own, after a `\plain` in its group: a
-    /// size only as set, and a font only as set (the document's too; a
-    /// monospaced one's name as `monospace`, as text's is).
-    fn own_formatting(&self, mut s: Span) -> Span {
-        if !self.st.size_set {
-            s.size = None;
-        }
-        if self.st.font_set
-            && let Some((name, _)) = self.fonts.get(&self.st.font)
-        {
-            (s.font, s.monospace) = if is_mono(name) { (None, true) } else { (Some(name.clone()), false) };
-        }
-        s
     }
 
     /// The character formatting that holds, as a span with no text.
@@ -1126,6 +1122,7 @@ impl Reader {
         let (font, monospace, color, size) = formatting(st, &self.fonts, self.deff, &self.colors);
         Span {
             text: String::new(),
+            exact: false,
             bold: st.bold,
             italic: st.italic,
             underline: st.underline,
@@ -1196,10 +1193,8 @@ impl Reader {
                 let span = Span { picture: Some(picture), ..self.styled() };
                 if self.st.own {
                     self.own_spans.push(self.spans.len());
-                    self.spans.push(self.own_formatting(span));
-                } else {
-                    self.spans.push(span);
                 }
+                self.spans.push(span);
             }
             _ => {}
         }
@@ -1460,7 +1455,7 @@ impl Reader {
                 // font only as set; else its last paragraph's look comes
                 // off, as its text's does.
                 let own = self.st.own;
-                let mut end = if own { self.own_formatting(self.styled()) } else { self.styled() };
+                let mut end = self.styled();
                 let p = self.take_paragraph();
                 if !own {
                     unlook(&mut end, &look(p.kind));
@@ -1566,7 +1561,7 @@ impl Reader {
         // (The places of spans of their own come in order: one pass.)
         let mut own = std::mem::take(&mut self.own_spans).into_iter().peekable();
         for (k, s) in spans.iter_mut().enumerate() {
-            if own.next_if_eq(&k).is_none() {
+            if own.next_if_eq(&k).is_none() && !s.exact {
                 unlook(s, &lk);
             }
         }
@@ -1597,20 +1592,15 @@ fn unlook(s: &mut Span, lk: &Look) {
     }
 }
 
-/// The character formatting that holds, as a span has it: its font (a
-/// monospaced one as `monospace`), colour and size.
+/// The current font, colour and size. A named monospaced face keeps its
+/// name so StyledEdit can use it again.
 fn formatting<'a>(st: &State, fonts: &'a HashMap<i32, (String, Option<u16>)>, deff: i32, colors: &[Option<[u8; 3]>]) -> (Option<&'a str>, bool, Option<[u8; 3]>, Option<f32>) {
     let (font, monospace) = match fonts.get(&st.font) {
-        Some((name, _)) if st.font != deff => {
-            if is_mono(name) {
-                (None, true)
-            } else {
-                (Some(name.as_str()), false)
-            }
-        }
+        Some((name, _)) if st.font != deff || (st.own && st.font_set) => ((!name.eq_ignore_ascii_case(MONO)).then_some(name.as_str()), is_mono(name)),
         _ => (None, false),
     };
-    (font, monospace, colors.get(st.color).copied().flatten(), Some(st.size as f32 / 2.0))
+    let size = (!st.own || st.size_set).then_some(st.size as f32 / 2.0);
+    (font, monospace, colors.get(st.color).copied().flatten(), size)
 }
 
 #[cfg(test)]
@@ -1734,13 +1724,13 @@ mod tests {
 
     /// A cell's end in `{\plain … \cell}` is its own formatting: a
     /// `\pard` in a group before it ends with that group, and a
-    /// monospaced font's name reads as `monospace`, as text's does.
+    /// named monospaced font keeps its name.
     #[test]
     fn ends_of_their_own() {
         let doc =
             read(br"{\rtf1\deff0{\fonttbl{\f0 Times New Roman;}{\f1 Consolas;}}\trowd\cellx1000\cellx2000\pard\intbl A{\pard\intbl B}{\plain\fs24 \cell}\pard\intbl C{\plain\f1 \cell}\row}").unwrap();
         let t = doc.paragraphs[0].table.as_ref().expect("the table");
-        assert_eq!(t.ends, [[Span { size: Some(12.0), ..Span::default() }, Span { monospace: true, ..Span::default() }]]);
+        assert_eq!(t.ends, [[Span { size: Some(12.0), ..Span::default() }, Span { font: Some("Consolas".into()), monospace: true, ..Span::default() }]]);
     }
 
     /// A file this build wrote (the sample), kept: every later build
