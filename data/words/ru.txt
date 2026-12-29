@@ -9352,6 +9352,12 @@ Not delivered: {} is a command and takes no messages
 Not saved: choose which “{}” to keep.
 Не сохранено: выберите, какое значение «{}» оставить.
 
+A hidden copy may remain at “{}”.
+Возможно, осталась скрытая копия по пути «{}».
+
+Not shown. Agents can’t sign in through SSH with it.
+Не показывается. Агенты не могут входить с ним по SSH.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 Не показывается. Агенты смогут входить с ним по SSH, когда к нему откроют доступ.
 

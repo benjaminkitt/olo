@@ -9242,6 +9242,12 @@ Niet bezorgd: {} is een opdracht en neemt geen berichten aan
 Not saved: choose which “{}” to keep.
 Niet opgeslagen: kies welke ‘{}’ u wilt behouden.
 
+A hidden copy may remain at “{}”.
+Mogelijk staat er nog een verborgen kopie op ‘{}’.
+
+Not shown. Agents can’t sign in through SSH with it.
+Niet getoond. Agents kunnen er niet via SSH mee inloggen.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 Niet getoond. Agents kunnen er via SSH mee inloggen zodra deze is gedeeld.
 

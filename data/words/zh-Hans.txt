@@ -9187,6 +9187,12 @@ Not delivered: {} is a command and takes no messages
 Not saved: choose which “{}” to keep.
 未保存：请选择要保留哪个“{}”。
 
+A hidden copy may remain at “{}”.
+“{}”处可能仍有隐藏的副本。
+
+Not shown. Agents can’t sign in through SSH with it.
+不显示。代理无法用它通过 SSH 登录。
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 不显示。共享后，代理可用它通过 SSH 登录。
 

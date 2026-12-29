@@ -9242,6 +9242,12 @@ Nicht zugestellt: {} ist ein Befehl und nimmt keine Nachrichten an
 Not saved: choose which “{}” to keep.
 Nicht gesichert: Wählen Sie, welcher Wert für „{}“ bleiben soll.
 
+A hidden copy may remain at “{}”.
+Unter „{}“ liegt möglicherweise noch eine versteckte Kopie.
+
+Not shown. Agents can’t sign in through SSH with it.
+Nicht angezeigt. Agenten können sich damit nicht über SSH anmelden.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 Nicht angezeigt. Agenten können sich damit über SSH anmelden, sobald er geteilt ist.
 

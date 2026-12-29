@@ -3060,6 +3060,8 @@ Not delivered: {} has left the project
 Not delivered: {} have left the project
 Not delivered: {} is a command and takes no messages
 Not saved: choose which “{}” to keep.
+A hidden copy may remain at “{}”.
+Not shown. Agents can’t sign in through SSH with it.
 Not shown. Agents can sign in through SSH with it once it is shared.
 Not shown. Agents sign in through SSH with it.
 Not shown. Nothing uses it while Key Use is Disabled.

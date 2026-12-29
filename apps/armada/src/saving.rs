@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::files::{self as f, Delivery, FileAnswer, FileAsk, size_said};
+use olo_armada_proto::files::{self as f, Delivery, FileAnswer, FileAsk};
+use olo_kit_base::files::format_size;
+use olo_xdg::file::Published;
 use sha2::Digest as _;
 
 use crate::transport::ArmadaConn;
@@ -99,37 +101,28 @@ pub(crate) fn write_checked(name: &str, size: u64, sha256: &str, bytes: &mut dyn
     write_checked_cancel(name, size, sha256, bytes, folder, crate::transfers::Cancel::user(stop), progress)
 }
 
-fn write_checked_cancel(
-    name: &str,
-    size: u64,
-    sha256: &str,
-    bytes: &mut dyn Read,
-    folder: &Path,
-    cancel: crate::transfers::Cancel<'_>,
-    progress: &mut dyn FnMut(u64),
-) -> Result<PathBuf, String> {
-    write_with_mode(name, size, sha256, bytes, folder, cancel, progress, (0o644, olo_xdg::file::rename_new))
+fn write_checked_cancel(name: &str, size: u64, sha256: &str, bytes: &mut dyn Read, folder: &Path, cancel: crate::transfers::Cancel<'_>, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
+    write_with_mode(name, size, sha256, bytes, (folder, &mut None), cancel, progress, (0o644, |from, to| olo_xdg::file::rename_new(from, to).map(|()| Published::Alone)))
 }
 
 /// [`write_checked`] for a Vault item's attachment, which may be a key or a certificate:
 /// readable by the person alone (mode 0600) from the moment it is made, and given its name
 /// only in a way that can't replace a file of that name.
-pub(crate) fn write_private(name: &str, size: u64, sha256: &str, bytes: &mut dyn Read, folder: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
-    write_with_mode(name, size, sha256, bytes, folder, crate::transfers::Cancel::user(stop), progress, (0o600, published))
-}
-
-/// [`olo_xdg::file::publish_new`]. A file that has its name is saved, though the one it was
-/// written under couldn't be removed: taken for a failure, it would be saved again under the
-/// next name.
-fn published(from: &Path, to: &Path) -> std::io::Result<()> {
-    if let olo_xdg::file::Published::Twice(why) = olo_xdg::file::publish_new(from, to)? {
-        tracing::warn!("saved {}, which is also still {}: {why}", to.display(), from.display());
-    }
-    Ok(())
+/// Report any hidden name left behind, even when the user pressed Stop.
+pub(crate) fn write_private(
+    name: &str,
+    size: u64,
+    sha256: &str,
+    bytes: &mut dyn Read,
+    destination: (&Path, &mut Option<PathBuf>),
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<PathBuf, String> {
+    write_with_mode(name, size, sha256, bytes, destination, crate::transfers::Cancel::user(stop), progress, (0o600, olo_xdg::file::publish_new))
 }
 
 /// How a file, once whole, is given its name in the folder.
-type Publish = fn(&Path, &Path) -> std::io::Result<()>;
+type Publish = fn(&Path, &Path) -> std::io::Result<Published>;
 
 #[allow(clippy::too_many_arguments)]
 fn write_with_mode(
@@ -137,17 +130,28 @@ fn write_with_mode(
     size: u64,
     sha256: &str,
     bytes: &mut dyn Read,
-    folder: &Path,
+    (folder, hidden): (&Path, &mut Option<PathBuf>),
     cancel: crate::transfers::Cancel<'_>,
     progress: &mut dyn FnMut(u64),
     (mode, publish): (u32, Publish),
 ) -> Result<PathBuf, String> {
+    *hidden = None;
     #[cfg(test)]
     crate::picture_window::saved_io_test::reach(folder);
-    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let name = f::safe_name(name);
+    let file_error = |error| olo_kit::widgets::alert::save_all::FailureWords::file_error(&folder.join(&name), folder, &error);
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        // A file can block an earlier part of the path. Name it only
+        // while we can still see which component isn't a directory.
+        if matches!(error.kind(), std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotADirectory)
+            && let Some(at) = folder.ancestors().find(|path| path.metadata().is_ok_and(|m| !m.is_dir()))
+        {
+            return Err(olo_kit::tr!("“{}” isn’t a folder.", at.display()));
+        }
+        return Err(file_error(error));
+    }
     let part = folder.join(format!(".{}.olo-part-{}", name.chars().take(40).collect::<String>(), olo_armada_proto::new_id()));
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode_of(mode).open(&part).map_err(|e| e.to_string())?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode_of(mode).open(&part).map_err(file_error)?;
     let kept = (|| -> Result<PathBuf, String> {
         let mut hash = sha2::Sha256::new();
         let mut buf = vec![0u8; crate::transfers::COPY_BUF_BYTES];
@@ -174,18 +178,18 @@ fn write_with_mode(
                 Err(e) => return Err(e.to_string()),
             };
             hash.update(&buf[..n]);
-            file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            file.write_all(&buf[..n]).map_err(file_error)?;
             got += n as u64;
             progress(got);
         }
         if got != size {
-            return Err(olo_kit::tr!("the host stopped sending it ({} of {})", size_said(got), size_said(size)));
+            return Err(olo_kit::tr!("the host stopped sending it ({} of {})", format_size(got), format_size(size)));
         }
         let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if digest != sha256 {
             return Err(olo_kit::tr!("what came isn’t what was sent (its SHA-256 differs)").to_owned());
         }
-        file.sync_all().map_err(|e| e.to_string())?;
+        file.sync_all().map_err(file_error)?;
         drop(file);
         // (Stop or abort set during the last read, the check or the sync: nothing is put
         // in the folder, as where it is set between reads.)
@@ -194,15 +198,21 @@ fn write_with_mode(
             if cancel.is_cancelled() {
                 return Err(olo_xdg::trash::Moved::Nowhere(std::io::ErrorKind::Interrupted.into()));
             }
-            publish(from, to).map_err(olo_xdg::trash::Moved::Nowhere)
+            // The final name is already in place. Retrying would create a
+            // second numbered file, even though only cleanup failed.
+            if let Published::Twice(why) = publish(from, to).map_err(olo_xdg::trash::Moved::Nowhere)? {
+                *hidden = Some(from.to_owned());
+                tracing::warn!("saved {}, which is also still {}: {why}", to.display(), from.display());
+            }
+            Ok(())
         })
-        .map_err(|e| if cancel.is_cancelled() { String::new() } else { e.to_string() })
+        .map_err(|e| if cancel.is_cancelled() { String::new() } else { file_error(e) })
     })();
     if kept.is_err()
         && let Err(why) = std::fs::remove_file(&part)
         && why.kind() != std::io::ErrorKind::NotFound
     {
-        // (Of a save the person stopped too, which ends with nothing to say to them.)
+        *hidden = Some(part.clone());
         tracing::warn!("{name} was not saved, and some or all of it may still be in {}, which could not be removed: {why}", part.display());
     }
     kept
@@ -467,6 +477,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_local_save_failure_names_the_blocking_path_in_the_windows_language() {
+        let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own(std::thread::current().name().unwrap()) else { return };
+        olo_kit::words::set("de");
+        let obstacle = home.join("Reports");
+        std::fs::write(&obstacle, b"keep").unwrap();
+        let bytes = b"sample";
+        let it = item(bytes);
+        let stop = AtomicBool::new(false);
+        let failure = |folder: &Path| write_checked("Report", it.size, &it.sha256, &mut &bytes[..], folder, &stop, &mut |_| {}).unwrap_err();
+        let direct = failure(&obstacle);
+        let nested = failure(&obstacle.join("Monday/Drafts"));
+        let full = write_with_mode(
+            "Report",
+            it.size,
+            &it.sha256,
+            &mut &bytes[..],
+            (&home, &mut None),
+            crate::transfers::Cancel::user(&stop),
+            &mut |_| {},
+            (0o600, |_, _| Err(std::io::ErrorKind::StorageFull.into())),
+        )
+        .unwrap_err();
+        let expected = format!("„{}“ ist kein Ordner.", obstacle.display());
+        assert_eq!((direct, nested, full), (expected.clone(), expected, "Auf dem Laufwerk ist nicht genug Platz für „Report“.".into()));
+        assert_eq!(std::fs::read(&obstacle).unwrap(), b"keep");
+        let reason = "Host busy (os error 51)";
+        let refused = FileAnswer { error: Some(reason.into()), ..Default::default() };
+        assert_eq!(receive(&it, &refused, &mut &bytes[..], &home, &stop, &mut |_| {}).unwrap_err(), reason);
+    }
+
     /// An attachment that couldn't be saved, whose hidden file couldn't be removed either, is
     /// not saved for the reason it wasn't, and the log names the file, for its owner to remove.
     /// (Fault: nothing said that a key or a password was still in the folder.)
@@ -510,15 +551,18 @@ mod tests {
         tracing::subscriber::set_global_default(Log).unwrap();
         let sent = b"-----BEGIN PRIVATE KEY-----";
         let digest: String = sha2::Sha256::digest(sent).iter().map(|b| format!("{b:02x}")).collect();
-        // (Whole, then stopped as it comes: that one ends with nothing to say to the person.)
+        // Both the failed and stopped saves can leave a partial file.
         for (stopped, sum) in [(false, digest.as_str()), (true, digest.as_str())] {
             let folder = home.join(format!("saved-{stopped}"));
             let stop = AtomicBool::new(false);
-            let why = write_private("a.key", sent.len() as u64, sum, &mut Shutting(&folder, sent), &folder, &stop, &mut |_| stop.store(stopped, Ordering::Relaxed)).unwrap_err();
+            let mut hidden = None;
+            let why = write_private("a.key", sent.len() as u64, sum, &mut Shutting(&folder, sent), (&folder, &mut hidden), &stop, &mut |_| stop.store(stopped, Ordering::Relaxed)).unwrap_err();
             std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-            assert_eq!(why.contains("Permission denied"), !stopped, "stopped: {stopped}: {why:?}");
+            let expected = if stopped { String::new() } else { olo_kit::tr!("You don’t have permission to save in “{}”.", "saved-false") };
+            assert_eq!(why, expected, "stopped: {stopped}");
             let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
             assert_eq!(left.len(), 1, "stopped: {stopped}: {left:?}");
+            assert_eq!(hidden.as_ref(), Some(&left[0]), "the Vault did not learn the hidden file's name");
             let logged = std::mem::take(&mut *LOGGED.lock().unwrap());
             assert!(logged.contains(&left[0].display().to_string()) && logged.contains("Permission denied") && !logged.contains("BEGIN"), "stopped: {stopped}: {logged:?}");
         }
@@ -527,13 +571,16 @@ mod tests {
         let folder = home.join("shut");
         std::fs::create_dir(&folder).unwrap();
         std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-        let made = write_private("a.key", sent.len() as u64, &digest, &mut &sent[..], &folder, &AtomicBool::new(false), &mut |_| {});
+        let mut hidden = None;
+        let made = write_private("a.key", sent.len() as u64, &digest, &mut &sent[..], (&folder, &mut hidden), &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(hidden, None);
         std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        assert!(made.is_err_and(|why| why.contains("Permission denied")));
+        assert_eq!(made.unwrap_err(), olo_kit::tr!("You don’t have permission to save in “{}”.", "shut"));
         assert_eq!((std::fs::read_dir(&folder).unwrap().count(), LOGGED.lock().unwrap().as_str()), (0, ""));
         // (One that leaves nothing says nothing.)
         let folder = home.join("cut");
-        assert!(write_private("a.key", 9, &digest, &mut &sent[..5], &folder, &AtomicBool::new(false), &mut |_| {}).is_err());
+        assert!(write_private("a.key", 9, &digest, &mut &sent[..5], (&folder, &mut hidden), &AtomicBool::new(false), &mut |_| {}).is_err());
+        assert_eq!(hidden, None);
         assert_eq!((std::fs::read_dir(&folder).unwrap().count(), LOGGED.lock().unwrap().as_str()), (0, ""));
     }
 
@@ -594,6 +641,34 @@ mod tests {
     }
 
     #[test]
+    fn an_attachment_with_a_second_name_is_saved_once_and_reports_both_names() {
+        let dir = crate::test_dir::TestDir::new("hidden-name");
+        let bytes = b"sample";
+        let it = item(bytes);
+        let mut hidden = None;
+        let saved = write_with_mode(
+            "report",
+            it.size,
+            &it.sha256,
+            &mut &bytes[..],
+            (&dir, &mut hidden),
+            crate::transfers::Cancel::user(&AtomicBool::new(false)),
+            &mut |_| {},
+            (0o600, |from, to| {
+                std::fs::hard_link(from, to)?;
+                Ok(Published::Twice(std::io::ErrorKind::PermissionDenied.into()))
+            }),
+        )
+        .unwrap();
+        assert_eq!(saved, dir.join("report"));
+        let hidden = hidden.expect("the other name");
+        assert_ne!(saved, hidden);
+        assert_eq!(std::fs::read(&hidden).unwrap(), bytes);
+        assert_eq!(std::fs::read(&saved).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    #[test]
     fn stop_during_a_name_collision_does_not_publish_the_next_copy() {
         static STOP: AtomicBool = AtomicBool::new(false);
         let dir = crate::test_dir::TestDir::new("stop-at-collision");
@@ -606,7 +681,7 @@ mod tests {
             it.size,
             &it.sha256,
             &mut &bytes[..],
-            &dir,
+            (&dir, &mut None),
             crate::transfers::Cancel::user(&STOP),
             &mut |_| {},
             (0o644, |from, to| {
@@ -614,7 +689,7 @@ mod tests {
                 if result.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) {
                     STOP.store(true, Ordering::Relaxed);
                 }
-                result
+                result.map(|()| Published::Alone)
             }),
         );
         assert!(STOP.load(Ordering::Relaxed));

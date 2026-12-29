@@ -9187,6 +9187,12 @@ Not delivered: {} is a command and takes no messages
 Not saved: choose which “{}” to keep.
 저장되지 않음: 어느 ‘{}’을(를) 유지할지 선택하세요.
 
+A hidden copy may remain at “{}”.
+‘{}’에 숨겨진 복사본이 남아 있을 수 있습니다.
+
+Not shown. Agents can’t sign in through SSH with it.
+표시하지 않습니다. 에이전트는 이 키로 SSH에 로그인할 수 없습니다.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 표시하지 않습니다. 공유하면 에이전트가 이 키로 SSH에 로그인할 수 있습니다.
 

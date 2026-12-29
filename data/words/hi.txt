@@ -9242,6 +9242,12 @@ Not delivered: {} is a command and takes no messages
 Not saved: choose which “{}” to keep.
 सहेजा नहीं गया: चुनें कि कौन-सा “{}” रखना है।
 
+A hidden copy may remain at “{}”.
+“{}” पर एक छिपी हुई कॉपी बची हो सकती है।
+
+Not shown. Agents can’t sign in through SSH with it.
+दिखाई नहीं जाती। एजेंट इससे SSH पर साइन इन नहीं कर सकते।
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 दिखाई नहीं जाती। साझा किए जाने पर एजेंट इससे SSH पर साइन इन कर सकेंगे।
 

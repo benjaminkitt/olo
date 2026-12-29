@@ -9187,6 +9187,12 @@ Not delivered: {} is a command and takes no messages
 Not saved: choose which “{}” to keep.
 保存していません：どちらの「{}」を残すか選んでください。
 
+A hidden copy may remain at “{}”.
+「{}」に隠しファイルとしてコピーが残っている可能性があります。
+
+Not shown. Agents can’t sign in through SSH with it.
+表示しません。エージェントはこの鍵で SSH にサインインできません。
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 表示しません。共有すると、エージェントがこの鍵で SSH にサインインできます。
 

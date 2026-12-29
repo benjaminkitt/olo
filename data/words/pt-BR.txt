@@ -9242,6 +9242,12 @@ Não entregue: {} é um comando e não recebe mensagens
 Not saved: choose which “{}” to keep.
 Não salvo: escolha qual “{}” manter.
 
+A hidden copy may remain at “{}”.
+Talvez ainda haja uma cópia oculta em “{}”.
+
+Not shown. Agents can’t sign in through SSH with it.
+Não exibida. Os agentes não podem usá-la para entrar por SSH.
+
 Not shown. Agents can sign in through SSH with it once it is shared.
 Não exibida. Os agentes poderão usá-la para entrar por SSH quando for compartilhada.
 
