@@ -2056,8 +2056,28 @@ pub struct Imported {
     /// app_server's settings from the backup, to hand to it (it keeps its
     /// own copy and would write the old one back).
     pub settings: Option<Settings>,
+    /// The import included the desktop's separate command list.
+    commands: bool,
     /// What didn't come along, or came differently, and why.
     pub notes: Vec<String>,
+}
+
+impl Imported {
+    /// Refresh a running desktop after the import has released its file
+    /// locks. With no desktop, the next sign-in reads the restored list.
+    pub fn reload_commands(&mut self) {
+        if !self.commands {
+            return;
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let Ok(mut client) = olo_protocol::Client::connect_until(deadline) else { return };
+        let warning = match client.request(&olo_protocol::Request::ReloadCommands) {
+            Ok(olo_protocol::Reply::Ok) => return,
+            Err(olo_protocol::ClientError::Server(_)) => olo_kit::words::tr("Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active."),
+            _ => olo_kit::words::tr("Olo couldn’t read command shortcuts. Check that the desktop is up to date."),
+        };
+        self.notes.push(warning.into());
+    }
 }
 
 /// An import that didn't finish.
@@ -3002,6 +3022,7 @@ pub fn import_selected(
     // the person, if its folder is another one each time.
     let total: u64 = files.iter().map(|(_, _, b)| b.len() as u64).sum();
     let (mut done, mut settings): (u64, Option<Settings>) = (0, None);
+    let mut commands = false;
     let (mut gpus, mut vault) = (None, None);
     let (mut others, mut new_here, mut kept, mut desktop_written) = (0usize, 0usize, 0usize, false);
     for (name, mode, bytes) in files {
@@ -3028,6 +3049,7 @@ pub fn import_selected(
         let incoming_len = bytes.len() as u64;
         let mut bytes = moved.unwrap_or(bytes);
         let desktop = name == Path::new(SETTINGS);
+        commands |= name == Path::new(COMMANDS);
         if desktop {
             if elsewhere && let Some(own) = without_connectors(&bytes) {
                 bytes = Zeroizing::new(own);
@@ -3232,7 +3254,7 @@ pub fn import_selected(
         prune(&stage_contents(&dir), &state.join("backups"), &protected);
         forget_keys(&dir, keyring, None, input_salt.as_deref());
     }
-    Ok(Imported { manifest, files: written - usize::from(own_file), secrets: stored, before, settings, notes })
+    Ok(Imported { manifest, files: written - usize::from(own_file), secrets: stored, before, settings, commands, notes })
 }
 
 /// What Token Manager's part of an import did.
@@ -4773,6 +4795,7 @@ impl Report {
             }
             Err(ImportError::Refused(why)) => Report::Imported(Err(why)),
             Ok(mut imported) => {
+                imported.reload_commands();
                 if let Some(s) = &mut imported.settings {
                     for_here(s, settings_here().as_ref());
                 }
@@ -7030,16 +7053,16 @@ mod tests {
         use std::os::unix::{ffi::OsStrExt as _, fs::FileTypeExt as _};
         const NAME: &str = "backup::tests::prune_skips_a_fifo_that_takes_an_undo_name";
         const CHILD: &str = "OLO_TEST_PRUNE_FIFO";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_PRUNE_PARENT", test: NAME, args: &["--exact", NAME, "--nocapture"] };
         const STEP: &str = "prune test step: ";
         const HANG_GUARD: Duration = Duration::from_secs(75);
         let vars = |scratch: &Path| -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> { [CHILD, "HOME", "TMPDIR"].into_iter().map(|k| (k.into(), scratch.into())).collect() };
-        let Some(scratch) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        let Some(scratch) = std::env::var_os(CHILD).filter(|_| invocation.is_child()).map(PathBuf::from) else {
             let dir = test_dir::new("olo-backup-prune-fifo-");
             // (As the child finds its working folder: through any link.)
             let scratch = dir.path().canonicalize().unwrap();
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", NAME, "--nocapture"])
-                .env_clear()
+            let mut child = invocation
+                .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
                 .envs(vars(&scratch))
                 .current_dir(&scratch)
                 .stdout(std::process::Stdio::piped())
@@ -7074,9 +7097,9 @@ mod tests {
         };
         // Only a child this test started goes on: a test runner that
         // inherited the variable isn't one.
-        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-        let started =
-            args == ["--exact", NAME, "--nocapture"] && std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>() == vars(&scratch) && std::env::current_dir().is_ok_and(|cwd| cwd == scratch);
+        let mut expected = vars(&scratch);
+        expected.insert(invocation.marker.into(), std::env::var_os(invocation.marker).unwrap());
+        let started = std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>() == expected && std::env::current_dir().is_ok_and(|cwd| cwd == scratch);
         assert!(started, "{scratch:?}: not a child this test started");
         let step = |name: &str| println!("{STEP}{name}");
         step("the setup");
@@ -10882,14 +10905,16 @@ mod tests {
         use std::{os::unix::fs::DirBuilderExt as _, process::Command};
 
         const CHILD: &str = "OLO_BACKUP_EXPORT_TEST_PROFILE";
-        let Some(profile) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        const TEST: &str = "backup::tests::export_keeps_the_parts_chosen_before_the_save_panel_opens";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_BACKUP_EXPORT_TEST_PARENT", test: TEST, args: &[TEST, "--exact", "--ignored", "--nocapture"] };
+        let Some(profile) = std::env::var_os(CHILD).filter(|_| invocation.is_child()).map(PathBuf::from) else {
             let profile = test_dir::new("olo-backup-export-panel-");
             let home = profile.path().join("home");
             let runtime = profile.path().join("runtime");
             std::fs::create_dir(&home).unwrap();
             std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
-            let status = Command::new(std::env::current_exe().unwrap())
-                .args(["backup::tests::export_keeps_the_parts_chosen_before_the_save_panel_opens", "--exact", "--ignored", "--nocapture"])
+            let status = invocation
+                .prepare(&mut Command::new(std::env::current_exe().unwrap()))
                 .env(CHILD, profile.path())
                 .env("HOME", &home)
                 .env("XDG_CONFIG_HOME", profile.path().join("config"))

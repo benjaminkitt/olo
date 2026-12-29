@@ -488,6 +488,9 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
 }
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
+    if st.bluetooth.shared.lock().unwrap().unavailable {
+        return ui.add(EmptyState::new("Bluetooth isn’t available on this screen.").icon("phone"));
+    }
     let link = st.link;
     let (state, settings, known, error) = {
         let s = link.shared.lock().unwrap();

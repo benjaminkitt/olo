@@ -37653,6 +37653,12 @@ Salvar as alterações em “{}” antes de reverter?
 Save changes to “{}” before moving on?
 Salvar as alterações em “{}” antes de continuar?
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+O Olo não conseguiu carregar os atalhos de comandos restaurados. Os atalhos anteriores continuam ativos.
+
+Bluetooth isn’t available on this screen.
+O Bluetooth não está disponível nesta tela.
+
 Some folder names can’t be shown.
 Não foi possível mostrar alguns nomes de pasta.
 

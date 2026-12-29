@@ -701,14 +701,7 @@ mod tests {
     fn the_time_field_reads_its_own_clock_in_every_language() {
         // The catalog is process-wide. Exercise the actual field and its
         // parser together without switching the other panels' language.
-        const CHILD: &str = "OLO_TEST_PREFERENCES_CLOCK";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "datetime::tests::the_time_field_reads_its_own_clock_in_every_language", "--nocapture"])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{output:?}");
+        if olo_kit::lint::own_program("datetime::tests::the_time_field_reads_its_own_clock_in_every_language").is_some() {
             return;
         }
         for language in &olo_kit::words::LANGUAGES {

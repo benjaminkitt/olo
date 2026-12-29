@@ -1659,7 +1659,11 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Reply::Ok
             }
             Request::Commands => Reply::Commands { commands: self.commands.clone() },
-            Request::SetCommands { commands, was, recorded } => match self.set_commands(commands, was, recorded, conn.clone()) {
+            Request::SetCommands { commands, was, recorded } => match self.update_commands(crate::desktop::CommandUpdate::Edit { commands, was, recorded }, conn.clone()) {
+                Ok(()) => return None,
+                Err(message) => Reply::Error { message },
+            },
+            Request::ReloadCommands => match self.update_commands(crate::desktop::CommandUpdate::Restore, conn.clone()) {
                 Ok(()) => return None,
                 Err(message) => Reply::Error { message },
             },

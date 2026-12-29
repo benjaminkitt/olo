@@ -148,6 +148,30 @@ pub(super) fn click(window: &olo_kit::WindowHandle<PanelView>, role: &'static st
     olo_kit::lint::nodes(window)
 }
 
+#[test]
+fn an_agent_screen_has_no_bluetooth_controls_in_either_panel() {
+    if olo_kit::lint::own_program_with("lint::an_agent_screen_has_no_bluetooth_controls_in_either_panel", |child| {
+        child.env("OLO_SCREEN", "private-agent").env("OLO_REAL_SESSION", "1").env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent").env_remove("OLO_BLUETOOTH_DEMO").env_remove("OLO_PHONE_DEMO");
+    })
+    .is_some()
+    {
+        return;
+    }
+    let mut lint = Lint::new();
+    fresh();
+    for panel in [Panel::Bluetooth, Panel::Phone] {
+        let (w, h) = PanelView::design(panel);
+        let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let nodes = lint.tree_after(&options, move |cx| PanelView::new(panel, Settings::default(), cx), |_, _| {});
+        let shows = |text| nodes.iter().any(|n| n.name.as_deref() == Some(text) || n.value.as_deref() == Some(text));
+        assert!(shows(olo_kit::words::tr("Bluetooth isn’t available on this screen.")), "{}", panel.window_title());
+        assert!(!nodes.iter().any(|n| n.role == "CheckBox" && n.name.as_deref() == Some(olo_kit::words::tr("Bluetooth"))));
+        for action in ["Turn On Bluetooth", "Pair", "Connect", "Disconnect", "Search", "Searching…"] {
+            assert!(!shows(olo_kit::words::tr(action)), "{action}");
+        }
+    }
+}
+
 /// Doctor cut the Russian Performance row while the tree still gave
 /// agents its whole name. Check the room the window gives that row.
 #[test]
@@ -155,15 +179,11 @@ fn translated_sections_fit_beside_the_doctor_page() {
     use olo_kit::widgets::sidebar::{Row, width};
 
     // The language belongs to the process.
-    const CHILD: &str = "OLO_TEST_DOCTOR_SIDEBAR";
-    if std::env::var_os(CHILD).is_none() {
-        let run = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "lint::translated_sections_fit_beside_the_doctor_page", "--nocapture"])
-            .env(CHILD, "1")
-            .env("OLO_LANGUAGE", "ru")
-            .output()
-            .unwrap();
-        assert!(run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&run.stderr));
+    if olo_kit::lint::own_program_with("lint::translated_sections_fit_beside_the_doctor_page", |child| {
+        child.env("OLO_LANGUAGE", "ru");
+    })
+    .is_some()
+    {
         return;
     }
 
@@ -815,7 +835,9 @@ fn ui_lint_touches_go_back_after_the_server_is_upgraded() {
     let upgraded = |touches: u8| {
         let mut settings = Settings::default();
         settings.security.keys.set_touches(touches);
-        crate::prefs().message(crate::Msg::Settings(settings.into()));
+        let mut prefs = crate::prefs();
+        let edit = prefs.server.latest_edit();
+        prefs.message(crate::Msg::Settings(settings.into(), edit));
     };
     crate::set_for_tests(Prefs { settings: Some(older(true)), ..fresh_prefs() });
     let panel = Panel::Security;
@@ -1760,15 +1782,17 @@ fn opening_language_leaves_other_programs_alone() {
     use std::{fs, io::Read, os::fd::FromRawFd, path::PathBuf, process::Command};
 
     const CHILD: &str = "OLO_TEST_LANGUAGE_HOME";
+    const TEST: &str = "lint::opening_language_leaves_other_programs_alone";
+    let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_LANGUAGE_PARENT", test: TEST, args: &["--exact", TEST, "--show-output"] };
     const BEFORE: &str = "LANG=it_IT.UTF-8\nLANGUAGE=fr_FR:fr\n";
     const HANG_GUARD: u32 = 75;
-    let Some(home) = std::env::var_os(CHILD) else {
+    let Some(home) = std::env::var_os(CHILD).filter(|_| invocation.is_child()) else {
         let home = test_dir::new("language-");
         let config = home.path().join("config");
         fs::create_dir(&config).unwrap();
         fs::write(config.join("locale.conf"), BEFORE).unwrap();
-        let result = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "lint::opening_language_leaves_other_programs_alone", "--show-output"])
+        let result = invocation
+            .prepare(&mut Command::new(std::env::current_exe().unwrap()))
             .env(CHILD, home.path())
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", config)

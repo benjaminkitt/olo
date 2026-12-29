@@ -38317,6 +38317,12 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 Сохранить изменения в «{}» перед тем как продолжить?
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Не удалось загрузить восстановленные сочетания клавиш для команд. Прежние сочетания по-прежнему действуют.
+
+Bluetooth isn’t available on this screen.
+На этом экране Bluetooth недоступен.
+
 Some folder names can’t be shown.
 Некоторые имена папок невозможно отобразить.
 

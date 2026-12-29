@@ -37649,6 +37649,12 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 आगे बढ़ने से पहले “{}” में किए बदलाव सहेजें?
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo बहाल किए गए कमांड शॉर्टकट लोड नहीं कर सका। पहले के शॉर्टकट अभी भी काम कर रहे हैं।
+
+Bluetooth isn’t available on this screen.
+इस स्क्रीन पर ब्लूटूथ उपलब्ध नहीं है।
+
 Some folder names can’t be shown.
 कुछ फ़ोल्डरों के नाम नहीं दिखाए जा सकते।
 

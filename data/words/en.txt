@@ -12436,6 +12436,8 @@ Save changes to “{}” before closing?
 Save changes to “{}” before quitting?
 Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Bluetooth isn’t available on this screen.
 Some folder names can’t be shown.
 The folder path isn’t valid UTF-8.
 The host couldn’t start reading it.

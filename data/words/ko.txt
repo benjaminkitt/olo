@@ -37315,6 +37315,12 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 계속하기 전에 ‘{}’의 변경 내용을 저장할까요?
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo가 복원된 명령 단축키를 불러오지 못했습니다. 이전 단축키가 계속 적용됩니다.
+
+Bluetooth isn’t available on this screen.
+이 화면에서는 Bluetooth를 사용할 수 없습니다.
+
 Some folder names can’t be shown.
 일부 폴더 이름을 표시할 수 없습니다.
 

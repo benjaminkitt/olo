@@ -22,6 +22,9 @@ mod appearance;
 mod backup;
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
@@ -106,7 +109,7 @@ const APP_ID: &str = "olo.preferences";
 
 pub enum Msg {
     Refused(server::Refusal),
-    Settings(Box<Settings>),
+    Settings(Box<Settings>, u64),
     Outputs(Vec<OutputInfo>),
     Power(PowerStatus),
     /// Something a panel shows changed (it reads it from the server).
@@ -465,7 +468,11 @@ impl Prefs {
                 olo_kit::widgets::open_app_alert("Preferences", "warning", &refusal.text(), &["OK"], |_| {});
                 return;
             }
-            Msg::Settings(mut s) => {
+            Msg::Settings(mut s, edit) => {
+                // An edit can also arrive while the reply waits on this looper.
+                if edit != self.server.latest_edit() {
+                    return;
+                }
                 // Undo must send Off when the previous settings omitted the
                 // field, or the server keeps the key the user just chose.
                 s.keyboard.drag_windows.get_or_insert(olo_protocol::DragKey::Off);
@@ -1315,7 +1322,8 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
             let manifest = &selected.manifest;
             let choice = choose(manifest.parts())?;
             let words = if manifest.needs_passphrase() { Some(passphrase()?) } else { None };
-            backup::import_selected(&roots, &selected, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
+            backup::import_selected(&roots, &selected, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|mut i| {
+                i.reload_commands();
                 show(&i.manifest);
                 println!("imported {} {}, {} {}", i.files, if i.files == 1 { "file" } else { "files" }, i.secrets, if i.secrets == 1 { "password or sign-in" } else { "passwords and sign-ins" });
                 for note in &i.notes {

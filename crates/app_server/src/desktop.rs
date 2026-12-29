@@ -588,7 +588,7 @@ pub fn load_commands(keyboard: &KeyboardSettings, raw: &str, letters: impl Fn(&K
     let on = serde_json::from_str(raw).ok().and_then(|raw| commands_on(&raw)).unwrap_or_else(|| (keyboard.layout.clone(), keyboard.variant.clone()));
     let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
     let has = InSettings::of(raw);
-    let found = find_commands(EarlierCommands { on, in_settings: has.commands.clone(), unread: false }, letters, &mut file, false);
+    let found = find_commands(EarlierCommands { on, in_settings: has.commands.clone(), unread: false }, letters, &mut file, ReadCommands::AtStart);
     *EARLIER_COMMANDS.lock().unwrap() = found.earlier;
     hold_settings_file().has = has;
     found.commands
@@ -632,9 +632,21 @@ struct FoundCommands {
     earlier: Option<EarlierCommands>,
 }
 
+enum ReadCommands {
+    AtStart,
+    BeforeEdit,
+    /// A complete list should be on disk. Take it as it is.
+    Restored,
+}
+
+pub(crate) enum CommandUpdate {
+    Edit { commands: Vec<CommandShortcut>, was: Option<Vec<CommandShortcut>>, recorded: Vec<String> },
+    Restore,
+}
+
 /// [`load_commands`], with what the settings file has of an `earlier`
 /// version. Reads files, and may write one and compile a layout. `file` is
-/// what [`COMMANDS_FILE`] holds, and `wait` is for [`save_commands`].
+/// what [`COMMANDS_FILE`] holds. A restore never writes the file.
 ///
 /// Commands in `commands.json` that don't say their layout are on the one that
 /// the settings file has with them ([`recorded_by_the_settings`]), or on the
@@ -642,7 +654,7 @@ struct FoundCommands {
 /// there, and again before the list is written with it. Where it can't be read
 /// the list isn't either, and stays as it is. `file` is then what it was before,
 /// also if the list could be read once: a save must look at it again.
-fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSettings) -> Option<olo_protocol::letters::Letters>, file: &mut Option<String>, wait: bool) -> FoundCommands {
+fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSettings) -> Option<olo_protocol::letters::Letters>, file: &mut Option<String>, read_for: ReadCommands) -> FoundCommands {
     let path = commands_path();
     let (on, had) = (earlier.on.clone(), file.clone());
     loop {
@@ -650,6 +662,9 @@ fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSetting
         let text = commands_text();
         let no_file = matches!(text, Ok(None));
         let read = || {
+            if no_file && matches!(read_for, ReadCommands::Restored) {
+                return Err("the restored command list is missing".to_owned());
+            }
             let saved = text.clone()?.map_or_else(in_settings, |text| commands_in(&text))?;
             let undated = !no_file && need_layout(&saved);
             let said = if undated { recorded_by_the_settings().map_err(|e| format!("the settings may say which layout they were recorded on: {e}"))? } else { None };
@@ -676,11 +691,11 @@ fn find_commands(mut earlier: EarlierCommands, letters: impl Fn(&KeyboardSetting
             command.recorded_on(&earlier.on);
         }
         name_commands(&mut commands, |layout, variant| letters(&KeyboardSettings { layout: layout.into(), variant: variant.into(), ..Default::default() }));
-        if commands == saved && (commands.is_empty() || !no_file) {
+        if matches!(read_for, ReadCommands::Restored) || commands == saved && (commands.is_empty() || !no_file) {
             return FoundCommands { commands, earlier: None };
         }
         let same = || !undated || recorded_by_the_settings().is_ok_and(|now| now == said);
-        match save_commands(&commands, None, from.as_deref(), file, wait, same) {
+        match save_commands(&commands, None, from.as_deref(), file, matches!(read_for, ReadCommands::BeforeEdit), same) {
             Ok(()) => return FoundCommands { commands, earlier: None },
             // (There are others by now: those are read.)
             Err(NotSaved::Changed) => {}
@@ -3650,7 +3665,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// program has put there since, or what couldn't be read as app_server
     /// started and can be now: where that has other commands, they are the
     /// ones there are from here on, and `commands` isn't saved.
-    pub fn set_commands(&mut self, mut commands: Vec<CommandShortcut>, was: Option<Vec<CommandShortcut>>, recorded: Vec<String>, conn: std::rc::Rc<crate::ipc::Conn>) -> Result<(), String> {
+    pub(crate) fn update_commands(&mut self, update: CommandUpdate, conn: std::rc::Rc<crate::ipc::Conn>) -> Result<(), String> {
         use olo_protocol::Reply;
         use smithay::reexports::calloop::channel;
         use std::{collections::HashSet, sync::atomic::Ordering::SeqCst};
@@ -3729,7 +3744,24 @@ impl<B: Backend + 'static> AnvilState<B> {
         if std::thread::Builder::new()
             .name("save-commands".into())
             .spawn(move || {
+                let restoring = matches!(&update, CommandUpdate::Restore);
                 let save = || {
+                    let CommandUpdate::Edit { mut commands, was, recorded } = update else {
+                        // Backup already wrote the list. Keep future fields
+                        // intact and publish only after reading every row.
+                        let commands = {
+                            let mut file = COMMANDS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+                            let found = find_commands(others, crate::computer_layout::letters, &mut file, ReadCommands::Restored);
+                            if found.earlier.is_some_and(|earlier| earlier.unread) {
+                                return Outcome::Failed("The restored command shortcuts could not be read.".into());
+                            }
+                            COMMANDS_LIST.fetch_add(1, SeqCst);
+                            *EARLIER_COMMANDS.lock().unwrap() = None;
+                            found.commands
+                        };
+                        let runnable = commands.iter().map(|c| command_problem(c).is_none()).collect();
+                        return Outcome::Saved(commands, runnable, Vec::new());
+                    };
                     // Without those of keys that no longer wait in what the
                     // client made of them: recorded again, or gone. Keys may
                     // have their name already when they are recorded again. The
@@ -3765,7 +3797,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                         // file has been read by now.)
                         let unread = EARLIER_COMMANDS.lock().unwrap().clone().filter(|e| e.unread);
                         if unread.is_some() || !commands_text().is_ok_and(|there| there == *file) {
-                            let found = find_commands(unread.as_ref().unwrap_or(&others).clone(), crate::computer_layout::letters, &mut file, true);
+                            let found = find_commands(unread.as_ref().unwrap_or(&others).clone(), crate::computer_layout::letters, &mut file, ReadCommands::BeforeEdit);
                             let read = found.earlier.as_ref().is_none_or(|e| !e.unread);
                             // (Also where this comes to nothing: once the file
                             // was read, the settings' copy is never used
@@ -3798,6 +3830,12 @@ impl<B: Backend + 'static> AnvilState<B> {
                     }
                 };
                 let outcome = save();
+                // ReloadCommands only reads the list. A commands-only
+                // restore must leave the desktop settings file alone.
+                if restoring {
+                    let _ = tx.send(outcome);
+                    return;
+                }
                 hold_tidying().asked = true;
                 let _ = tx.send(outcome);
                 // (Nobody waits for this.)

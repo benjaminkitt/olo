@@ -37648,6 +37648,12 @@ Wijzigingen in ‘{}’ opslaan voordat u terugkeert naar de opgeslagen versie?
 Save changes to “{}” before moving on?
 Wijzigingen in ‘{}’ opslaan voordat u verdergaat?
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo kon de herstelde sneltoetsen voor opdrachten niet laden. De vorige sneltoetsen zijn nog actief.
+
+Bluetooth isn’t available on this screen.
+Bluetooth is niet beschikbaar op dit scherm.
+
 Some folder names can’t be shown.
 Sommige mapnamen kunnen niet worden getoond.
 

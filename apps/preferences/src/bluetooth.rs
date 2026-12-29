@@ -27,12 +27,15 @@ use crate::{Msg, PanelView, form::Ui, panel};
 const SEARCH: Duration = Duration::from_secs(30);
 
 pub(crate) enum Request {
+    Changed,
     Power(String, bool),
     Search(String),
 }
 
 #[derive(Default)]
 pub(crate) struct Shared {
+    /// This screen cannot use the computer's adapter.
+    pub(crate) unavailable: bool,
     /// None until first read; Err when BlueZ isn't running.
     pub(crate) status: Option<Result<Status, String>>,
     /// What's being done to which device ("Pairing…").
@@ -107,6 +110,10 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
     static LINK: OnceLock<Link> = OnceLock::new();
     LINK.get_or_init(|| {
         let shared: Arc<Mutex<Shared>> = Default::default();
+        if std::env::var_os("OLO_SCREEN").is_some() {
+            shared.lock().unwrap().unavailable = true;
+            return Link { shared, tx: channel().0, proxy };
+        }
         // Tests (the layout lint) and a look headless: an adapter and
         // devices named as long as real ones, and never the real adapter
         // (a search on it).
@@ -115,11 +122,18 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
             return Link { shared, tx: channel().0, proxy };
         }
         let (tx, rx) = channel::<Request>();
+        let refresh = tx.clone();
         let (sh, out) = (shared.clone(), proxy.clone());
         std::thread::Builder::new()
             .name("bluetooth".into())
             .spawn(move || {
                 let proxy = out;
+                // Checking which display owns the session can read the disk.
+                if !olo_system::env::at_the_computer() {
+                    sh.lock().unwrap().unavailable = true;
+                    proxy.send(Msg::Redraw);
+                    return;
+                }
                 let agent = {
                     let (sh, proxy) = (sh.clone(), proxy.clone());
                     Agent::register(move |e| {
@@ -133,40 +147,60 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
                 if let Err(e) = &agent {
                     tracing::warn!("bluetooth agent: {e}");
                 }
+                use std::sync::atomic::{AtomicBool, Ordering};
+                let looking = Arc::new(AtomicBool::new(false));
+                let scan = looking.clone();
+                let changed = move || {
+                    let _ = refresh.send(Request::Changed);
+                };
+                if let Err(e) = bt::watch_nearby(move || scan.load(Ordering::Relaxed), changed.clone()) {
+                    tracing::warn!("bluetooth: can't follow the adapter: {e}");
+                    changed();
+                }
                 let mut searching: Option<(String, Instant)> = None;
                 loop {
-                    if let Some((adapter, at)) = &searching
-                        && at.elapsed() > SEARCH
+                    // The first read and each change come from BlueZ. Only
+                    // the end of a search needs a timer.
+                    let next = match &searching {
+                        Some((_, started)) => rx.recv_timeout(SEARCH.saturating_sub(started.elapsed())),
+                        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    };
+                    if let Some((adapter, started)) = &searching
+                        && started.elapsed() >= SEARCH
                     {
                         let _ = bt::stop_discovery(adapter);
                         searching = None;
                     }
-                    let status = Some(bt::status().map_err(|e| e.to_string()));
-                    let changed = {
-                        let mut s = sh.lock().unwrap();
-                        std::mem::replace(&mut s.status, status.clone()) != status
-                    };
-                    if changed {
-                        proxy.send(Msg::Redraw);
-                    }
-                    let req = match rx.recv_timeout(Duration::from_secs(1)) {
-                        Ok(r) => r,
-                        Err(RecvTimeoutError::Timeout) => continue,
+                    let action = match next {
                         Err(RecvTimeoutError::Disconnected) => break,
-                    };
-                    let r = match req {
-                        Request::Power(adapter, on) => bt::set_powered(&adapter, on).map_err(|e| (e, "Bluetooth couldn't be turned on or off.")),
-                        Request::Search(adapter) => {
+                        Err(RecvTimeoutError::Timeout) | Ok(Request::Changed) => None,
+                        Ok(Request::Power(adapter, on)) => Some(bt::set_powered(&adapter, on).map_err(|e| (e, "Bluetooth couldn't be turned on or off."))),
+                        Ok(Request::Search(adapter)) => {
                             let r = bt::start_discovery(&adapter);
-                            searching = Some((adapter, Instant::now()));
+                            if r.is_ok() {
+                                searching = Some((adapter, Instant::now()));
+                            }
                             // Already searching is fine.
-                            r.or_else(|e| if e.to_string().contains("InProgress") { Ok(()) } else { Err(e) }).map_err(|e| (e, "Couldn't search for devices."))
+                            Some(r.or_else(|e| if e.to_string().contains("InProgress") { Ok(()) } else { Err(e) }).map_err(|e| (e, "Couldn't search for devices.")))
                         }
                     };
-                    sh.lock().unwrap().error = r.err().map(|(e, what)| {
-                        tracing::warn!("bluez: {e}");
-                        olo_kit::words::tr(what).to_owned()
-                    });
+                    let status = bt::status_if_running().map_err(|e| e.to_string()).and_then(|s| s.ok_or_else(|| "BlueZ isn't running".to_owned()));
+                    let adapter = status.as_ref().ok().and_then(|s| s.adapter.as_ref());
+                    if searching.as_ref().is_some_and(|(name, _)| adapter.is_none_or(|a| a.path != *name)) {
+                        searching = None;
+                    }
+                    looking.store(searching.is_some() || adapter.is_some_and(|a| a.discovering), Ordering::Relaxed);
+                    let mut s = sh.lock().unwrap();
+                    if let Some(result) = action {
+                        s.error = result.err().map(|(e, what)| {
+                            tracing::warn!("bluez: {e}");
+                            olo_kit::words::tr(what).to_owned()
+                        });
+                    } else if s.status.as_ref() == Some(&status) {
+                        continue;
+                    }
+                    s.status = Some(status);
+                    drop(s);
                     proxy.send(Msg::Redraw);
                 }
                 drop(agent);
@@ -178,6 +212,9 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
 
 /// Do something slow to a device on its own thread.
 pub(crate) fn act(link: &'static Link, device: String, doing: &'static str, failed: &'static str, f: impl FnOnce(&str) -> olo_system::Result<()> + Send + 'static) {
+    if demo() || link.shared.lock().unwrap().unavailable {
+        return;
+    }
     link.shared.lock().unwrap().doing.insert(device.clone(), doing);
     link.proxy.send(Msg::Redraw);
     std::thread::spawn(move || {
@@ -198,7 +235,9 @@ pub(crate) fn act(link: &'static Link, device: String, doing: &'static str, fail
 
 pub(crate) fn cancel_pairing(device: String) {
     std::thread::spawn(move || {
-        let _ = bt::cancel_pairing(&device);
+        if !demo() && olo_system::env::at_the_computer() {
+            let _ = bt::cancel_pairing(&device);
+        }
     });
 }
 
@@ -255,6 +294,10 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let link = st.link;
     let (status, doing, error) = {
         let sh = link.shared.lock().unwrap();
+        if sh.unavailable {
+            drop(sh);
+            return ui.add(EmptyState::new("Bluetooth isn’t available on this screen.").icon("bluetooth"));
+        }
         (sh.status.clone(), sh.doing.clone(), sh.error.clone())
     };
     let status = match status {

@@ -824,6 +824,33 @@ fn commands_that_cannot_be_read_are_not_lost() {
 /// Settings that nobody wrote again.
 const AS_IT_WAS: &str = r#"{"as":"it was"}"#;
 
+#[test]
+fn restoring_commands_keeps_the_last_working_shortcuts_on_a_read_error() {
+    isolated("input_handler::keyboard_layout_tests::restoring_commands_keeps_the_last_working_shortcuts_on_a_read_error", || {
+        let mut rig = Rig::start();
+        let reload = |rig: &mut Rig| {
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            rig.state.handle_ipc(Request::ReloadCommands, &conn).unwrap_or_else(|| read_reply(rig, &peer))
+        };
+        let restored = r#"[{"name":"Read","command":"/bin/true","keys":["Cmd+F7"],"recorded_on":[],"category":"book"}]"#;
+        std::fs::create_dir_all(commands_path().parent().unwrap()).unwrap();
+        std::fs::write(commands_path(), restored).unwrap();
+        assert_eq!(reload(&mut rig), Reply::Ok);
+        assert_eq!(std::fs::read_to_string(commands_path()).unwrap(), restored);
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::write(commands_path(), "[").unwrap();
+        assert!(matches!(reload(&mut rig), Reply::Error { .. }));
+        assert_eq!(std::fs::read_to_string(commands_path()).unwrap(), "[");
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::remove_file(commands_path()).unwrap();
+        assert!(matches!(reload(&mut rig), Reply::Error { .. }));
+        assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7"]);
+        std::fs::write(commands_path(), "[]").unwrap();
+        assert_eq!(reload(&mut rig), Reply::Ok);
+        assert!(rig.state.told_settings().keyboard.command_keys.is_empty());
+    });
+}
+
 /// Another program puts other commands in their file while Olo is up, as a
 /// restored backup does, or takes the file away. A change that a client makes
 /// of those there were is refused, and from then on the others are the ones

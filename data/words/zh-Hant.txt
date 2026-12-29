@@ -37315,6 +37315,12 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 繼續前要儲存對「{}」的變更嗎？
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo 無法載入還原的指令快速鍵。原有的快速鍵仍然有效。
+
+Bluetooth isn’t available on this screen.
+此螢幕無法使用藍牙。
+
 Some folder names can’t be shown.
 部分檔案夾名稱無法顯示。
 

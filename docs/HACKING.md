@@ -15060,6 +15060,11 @@ import the settings alone. It is written before the settings, and if that
 fails the import ends without them. An empty list there, or one that can't be
 read, replaces nothing.
 
+After importing `commands.json`, the Backup panel and the command line
+release their file locks and ask the running desktop to reload the list.
+This includes a list restored from the old `keyboard.commands` field.
+If no desktop is running, the next sign-in reads it.
+
 If the backup has a `commands.json`, the commands in its settings are never
 used. When only the settings are imported, Preferences takes those commands
 out of them (`without_commands`). Otherwise app_server would use them at its
@@ -15725,6 +15730,10 @@ executable file. A program can still fail to start or disappear later.
 uses `CommandKeys` for active names and keys only. Clients with access
 to app_server's socket can read full arguments with `Commands` and
 replace the whole list with `SetCommands` (an empty list clears it).
+After a restore, `ReloadCommands` asks the same worker to read the file
+without writing it. The request carries no command arguments. If the file
+is missing or unreadable, app_server keeps the previous shortcuts active.
+
 Send a row's `recorded_on` back as it came, without the keys that were
 recorded again. Send the list as `Commands` gave it in `was`. app_server
 then refuses the change if another client has changed the commands since.

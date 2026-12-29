@@ -37315,6 +37315,12 @@ Save changes to “{}” before reverting?
 Save changes to “{}” before moving on?
 次へ進む前に「{}」の変更を保存しますか？
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+復元したコマンドのショートカットを読み込めませんでした。以前のショートカットが引き続き有効です。
+
+Bluetooth isn’t available on this screen.
+この画面ではBluetoothを使用できません。
+
 Some folder names can’t be shown.
 表示できないフォルダ名があります。
 

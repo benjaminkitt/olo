@@ -441,6 +441,9 @@ pub enum Request {
     /// (`commands.json`), so their programs and arguments never reach
     /// the apps that read settings.
     Commands,
+    /// Backup restored `commands.json`. Read it again without saving an
+    /// edit. A missing or unreadable list leaves the current shortcuts active.
+    ReloadCommands,
     /// Replace the person's command shortcuts with `commands` (an empty
     /// list clears them) and save them. `SetSettings` never changes them.
     SetCommands {

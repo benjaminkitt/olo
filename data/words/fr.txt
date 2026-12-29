@@ -37652,6 +37652,12 @@ Enregistrer les modifications de « {} » avant de revenir à la version enreg
 Save changes to “{}” before moving on?
 Enregistrer les modifications de « {} » avant de continuer ?
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo n’a pas pu charger les raccourcis de commande restaurés. Les anciens raccourcis sont toujours actifs.
+
+Bluetooth isn’t available on this screen.
+Le Bluetooth n’est pas disponible sur cet écran.
+
 Some folder names can’t be shown.
 Certains noms de dossier ne peuvent pas être affichés.
 

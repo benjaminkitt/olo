@@ -37653,6 +37653,12 @@ Salvare le modifiche a “{}” prima di ripristinare?
 Save changes to “{}” before moving on?
 Salvare le modifiche a “{}” prima di continuare?
 
+Olo couldn’t load the restored command shortcuts. The previous shortcuts are still active.
+Olo non ha potuto caricare le scorciatoie ripristinate per i comandi. Le scorciatoie precedenti sono ancora attive.
+
+Bluetooth isn’t available on this screen.
+Il Bluetooth non è disponibile su questo schermo.
+
 Some folder names can’t be shown.
 Non è possibile mostrare i nomi di alcune cartelle.
 

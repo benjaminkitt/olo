@@ -7,6 +7,7 @@ use std::{
     io::ErrorKind,
     sync::{
         Arc,
+        atomic::{AtomicU64, Ordering},
         mpsc::{Sender, channel},
     },
     time::Duration,
@@ -20,7 +21,8 @@ use crate::{Msg, PanelMsg};
 pub const OTALK_IN_USE: &str = "Close all OTalk windows before turning off OTalk.";
 
 enum Out {
-    Settings(Box<Settings>, Purpose),
+    Settings(Box<Settings>, Purpose, u64),
+    ReadSettings,
     Output(String, OutputConfig, Option<Arc<()>>),
     Caffeinated(bool),
     Mode(olo_protocol::power_mode::Mode),
@@ -39,6 +41,9 @@ type Change = (Out, Option<Messenger<PanelMsg>>);
 pub struct Server {
     tx: Sender<Change>,
     pane: Option<Messenger<PanelMsg>>,
+    /// The most recent edit a panel queued, including edits the writer
+    /// has yet to send.
+    edits: Arc<AtomicU64>,
     /// The keys app_server recorded for a shortcut (see `record_shortcut`).
     recorded: Recorded,
 }
@@ -47,9 +52,9 @@ type Recorded = Arc<olo_sync::Mutex<Option<Option<String>>>>;
 
 impl Server {
     pub fn start(proxy: Proxy) -> Server {
-        let recorded = Recorded::default();
-        watch(proxy.clone(), recorded.clone());
-        Self::writer(proxy, recorded)
+        let server = Self::writer(proxy.clone(), Recorded::default());
+        watch(proxy, server.clone());
+        server
     }
 
     fn writer(proxy: Proxy, recorded: Recorded) -> Self {
@@ -58,8 +63,12 @@ impl Server {
             .name("prefs-writer".into())
             .spawn(move || {
                 let mut client = None;
+                let mut edit = 0;
                 let mut write = |(out, pane): Change| {
-                    if let Some(refusal) = send(&mut client, out) {
+                    if let Out::Settings(_, _, n) = &out {
+                        edit = *n;
+                    }
+                    if let Some(refusal) = send(&mut client, out, &proxy, edit) {
                         let warning = Warning { refusal: Some(refusal), proxy: proxy.clone() };
                         if let Some(pane) = pane {
                             pane.send(PanelMsg::Refused(warning));
@@ -79,7 +88,7 @@ impl Server {
                 }
             })
             .expect("thread");
-        Server { tx, recorded, pane: None }
+        Server { tx, recorded, pane: None, edits: Arc::default() }
     }
 
     pub fn for_pane(&self, pane: Messenger<PanelMsg>) -> Self {
@@ -94,7 +103,7 @@ impl Server {
     /// layout lint).
     #[cfg(test)]
     pub fn detached() -> Server {
-        Server { tx: channel().0, pane: None, recorded: Recorded::default() }
+        Server { tx: channel().0, pane: None, recorded: Recorded::default(), edits: Arc::default() }
     }
 
     /// `keys` come from app_server for the shortcut being recorded.
@@ -111,13 +120,13 @@ impl Server {
         std::thread::spawn(move || {
             while let Ok((out, _)) = rx.recv() {
                 let _ = match out {
-                    Out::Settings(settings, _) => sent.send(Some(*settings)),
+                    Out::Settings(settings, ..) => sent.send(Some(*settings)),
                     Out::LoadKeyboardLayout => sent.send(None),
                     _ => Ok(()),
                 };
             }
         });
-        Server { tx, pane: None, recorded: Recorded::default() }
+        Server { tx, pane: None, recorded: Recorded::default(), edits: Arc::default() }
     }
 
     pub fn set_settings(&self, settings: Settings) {
@@ -125,7 +134,12 @@ impl Server {
     }
 
     pub fn set_settings_for(&self, settings: Settings, purpose: Purpose) {
-        self.queue(Out::Settings(Box::new(settings), purpose));
+        let edit = self.edits.fetch_add(1, Ordering::Relaxed) + 1;
+        self.queue(Out::Settings(Box::new(settings), purpose, edit));
+    }
+
+    pub fn latest_edit(&self) -> u64 {
+        self.edits.load(Ordering::Relaxed)
     }
 
     /// Load the keyboard's layout again, as the settings have it.
@@ -188,7 +202,8 @@ impl Server {
 fn supersedes(next: &Out, out: &Out) -> bool {
     let layout = |s: &Settings| (s.keyboard.layout.clone(), s.keyboard.variant.clone(), s.keyboard.options.clone(), s.keyboard.layout_from_computer);
     match (out, next) {
-        (Out::Settings(a, pa), Out::Settings(b, pb)) => a.otalk_enabled == b.otalk_enabled && pa == pb && layout(a) == layout(b),
+        (Out::Settings(a, pa, _), Out::Settings(b, pb, _)) => a.otalk_enabled == b.otalk_enabled && pa == pb && layout(a) == layout(b),
+        (Out::ReadSettings, Out::ReadSettings) => true,
         (Out::KeyboardBacklight(_), Out::KeyboardBacklight(_)) => true,
         (Out::Brightness(a, _), Out::Brightness(b, _)) => a == b,
         _ => false,
@@ -267,11 +282,12 @@ impl Drop for Warning {
     }
 }
 
-fn send(client: &mut Option<Client>, out: Out) -> Option<Refusal> {
+fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Option<Refusal> {
     let mut preview = None;
     let mut purpose = Purpose::Do;
     let req = match out {
-        Out::Settings(settings, action) => {
+        Out::ReadSettings => Request::GetSettings,
+        Out::Settings(settings, action, _) => {
             purpose = action;
             Request::SetSettings { settings: *settings }
         }
@@ -293,6 +309,10 @@ fn send(client: &mut Option<Client>, out: Out) -> Option<Refusal> {
             *client = Some(Client::connect().inspect_err(|e| tracing::warn!("Connecting to app_server: {e}")).ok()?);
         }
         match client.as_mut()?.request(&req) {
+            Ok(Reply::Settings { settings }) => {
+                proxy.send(Msg::Settings(Box::new(settings), edit));
+                return None;
+            }
             Ok(_) => return None,
             Err(ClientError::Server(reason)) => {
                 let output = match req {
@@ -319,42 +339,54 @@ fn send(client: &mut Option<Client>, out: Out) -> Option<Refusal> {
     None
 }
 
-fn watch(proxy: Proxy, recorded: Recorded) {
+fn watch(proxy: Proxy, server: Server) {
     std::thread::Builder::new()
         .name("prefs-watch".into())
         .spawn(move || {
             loop {
-                if let Ok(mut c) = Client::connect() {
-                    if let Ok(Reply::Settings { settings }) = c.request(&Request::GetSettings) {
-                        proxy.send(Msg::Settings(Box::new(settings)));
-                    }
-                    if let Ok(Reply::Outputs { outputs }) = c.request(&Request::Outputs) {
-                        proxy.send(Msg::Outputs(outputs));
-                    }
-                    if let Ok(Reply::Power { status }) = c.request(&Request::PowerStatus) {
-                        proxy.send(Msg::Power(status));
-                    }
-                    if let Ok(events) = c.into_events_of(&[EventKind::Settings, EventKind::Outputs, EventKind::Power, EventKind::ShortcutRecorded]) {
-                        for e in events.flatten() {
-                            match e {
-                                Event::SettingsChanged { settings } => proxy.send(Msg::Settings(Box::new(settings))),
-                                Event::OutputsChanged { outputs } => proxy.send(Msg::Outputs(outputs)),
-                                Event::PowerChanged { status } => proxy.send(Msg::Power(status)),
-                                Event::ShortcutRecorded { keys } => {
-                                    if let Ok(mut r) = recorded.lock() {
-                                        *r = Some(keys);
-                                    }
-                                    proxy.send(Msg::Redraw);
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
+                let _ = listen(&proxy, &server);
                 std::thread::sleep(Duration::from_secs(1));
             }
         })
         .expect("thread");
+}
+
+fn listen(proxy: &Proxy, server: &Server) -> Result<(), ClientError> {
+    let mut c = Client::connect()?;
+    match c.subscribe_to(&[EventKind::Settings, EventKind::Outputs, EventKind::Power, EventKind::ShortcutRecorded]) {
+        Ok(()) => {}
+        Err(ClientError::Server(_)) => c.subscribe()?,
+        Err(e) => return Err(e),
+    }
+    // An event can arrive between any two replies. Client::request
+    // discards those events, so read both in the order app_server sent them.
+    for request in [Request::GetSettings, Request::Outputs, Request::PowerStatus] {
+        c.send(&request)?;
+    }
+    loop {
+        match c.read()? {
+            Reply::Settings { settings } | Reply::Event { event: Event::SettingsChanged { settings } } => {
+                // The watcher and writer use different sockets. Once a
+                // panel edits settings, even a newly read event could be
+                // older than the last write. Read back on the writer's
+                // socket, in order with the edits.
+                if server.latest_edit() == 0 {
+                    proxy.send(Msg::Settings(Box::new(settings), 0));
+                } else {
+                    server.queue(Out::ReadSettings);
+                }
+            }
+            Reply::Outputs { outputs } | Reply::Event { event: Event::OutputsChanged { outputs } } => proxy.send(Msg::Outputs(outputs)),
+            Reply::Power { status } | Reply::Event { event: Event::PowerChanged { status } } => proxy.send(Msg::Power(status)),
+            Reply::Event { event: Event::ShortcutRecorded { keys } } => {
+                if let Ok(mut r) = server.recorded.lock() {
+                    *r = Some(keys);
+                }
+                proxy.send(Msg::Redraw);
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -364,7 +396,7 @@ mod test_dir;
 #[cfg(test)]
 #[test]
 fn a_settings_import_cannot_replace_a_queued_otalk_choice() {
-    let request = |otalk_enabled| Out::Settings(Box::new(Settings { otalk_enabled, ..Settings::default() }), Purpose::Do);
+    let request = |otalk_enabled| Out::Settings(Box::new(Settings { otalk_enabled, ..Settings::default() }), Purpose::Do, 1);
     let import = request(None);
     for enabled in [true, false] {
         assert!(!supersedes(&import, &request(Some(enabled))));
@@ -382,17 +414,16 @@ fn only_a_closed_connection_repeats_a_change() {
     };
     let thread = thread::current();
     let name = thread.name().unwrap();
-    if std::env::var_os("OLO_TEST_PREFS_WRITER").is_none() {
+    let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_PREFS_WRITER", test: name, args: &["--exact", name] };
+    if !invocation.is_child() {
         let home = test_dir::new("writer-");
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name])
-            .env_clear()
+        let output = invocation
+            .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
             .env("HOME", home.path())
             .env("TMPDIR", home.path())
             .env("XDG_RUNTIME_DIR", home.path())
             .env("OLO_SOCKET", home.path().join("server"))
             .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
-            .env("OLO_TEST_PREFS_WRITER", "1")
             .envs(["OLO_DATA", "CARGO_MANIFEST_DIR"].into_iter().filter_map(|key| Some((key, std::env::var_os(key)?))))
             .output()
             .unwrap();
@@ -517,4 +548,110 @@ fn every_layout_chosen_is_sent() {
     answer.send(()).unwrap();
     drop(writer);
     assert_eq!(heard.iter().collect::<Vec<_>>(), [Some(("de".into(), 30)), Some(("fr".into(), 50))]);
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+    use olo_kit::lint::{HANG_GUARD, own_program_with};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::{UnixListener, UnixStream},
+        sync::mpsc::Receiver,
+    };
+
+    fn settings(rate: i32) -> Settings {
+        let mut s = Settings::default();
+        s.keyboard.repeat_rate_hz = rate;
+        s
+    }
+
+    fn request(stream: &mut BufReader<UnixStream>) -> Request {
+        let mut line = String::new();
+        stream.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn reply(stream: &BufReader<UnixStream>, answer: Reply) {
+        writeln!(stream.get_ref(), "{}", serde_json::to_string(&answer).unwrap()).unwrap();
+    }
+
+    fn connected() -> Option<(crate::Prefs, Receiver<Msg>, UnixListener, BufReader<UnixStream>)> {
+        let home = test_dir::new("prefs-sync-");
+        if own_program_with(std::thread::current().name().unwrap(), |command| {
+            command.env("HOME", home.path()).env(olo_protocol::SOCKET_ENV, home.path().join("server"));
+        })
+        .is_some()
+        {
+            return None;
+        }
+        let listener = UnixListener::bind(olo_protocol::socket_path().unwrap()).unwrap();
+        let (tx, rx) = channel();
+        let mut prefs = crate::lint::fresh_prefs();
+        prefs.server = Server::start(Proxy::new(move |message| {
+            let _ = tx.send(*message.downcast::<Msg>().unwrap());
+        }));
+        let mut stream = BufReader::new(listener.accept().unwrap().0);
+        let mut watching = false;
+        for _ in 0..4 {
+            let result = match request(&mut stream) {
+                Request::SubscribeTo { .. } => {
+                    watching = true;
+                    Reply::Ok
+                }
+                Request::GetSettings => Reply::Settings { settings: settings(30) },
+                Request::Outputs => {
+                    // Another panel changes the keyboard after the initial
+                    // settings reply and before the displays arrive.
+                    if watching {
+                        reply(&stream, Reply::Event { event: Event::SettingsChanged { settings: settings(40) } });
+                        reply(&stream, Reply::Event { event: Event::ShortcutRecorded { keys: Some("Cmd+J".into()) } });
+                    }
+                    Reply::Outputs { outputs: Vec::new() }
+                }
+                Request::PowerStatus => Reply::Power { status: Default::default() },
+                other => panic!("unexpected startup request {other:?}"),
+            };
+            reply(&stream, result);
+        }
+        loop {
+            let message = rx.recv_timeout(HANG_GUARD).unwrap();
+            let done = matches!(message, Msg::Power(_));
+            prefs.message(message);
+            if done {
+                break;
+            }
+        }
+        Some((prefs, rx, listener, stream))
+    }
+
+    #[test]
+    fn preferences_keeps_changes_during_the_initial_display_read() {
+        let Some((p, ..)) = connected() else { return };
+        assert_eq!(p.settings.unwrap().keyboard.repeat_rate_hz, 40);
+        assert_eq!(p.server.take_recorded(), Some(Some("Cmd+J".into())));
+    }
+
+    #[test]
+    fn an_old_settings_echo_cannot_undo_a_newer_edit() {
+        let Some((mut p, messages, listener, watch)) = connected() else { return };
+        let echo = |rate| reply(&watch, Reply::Event { event: Event::SettingsChanged { settings: settings(rate) } });
+        echo(35);
+        let delayed = messages.recv_timeout(HANG_GUARD).unwrap();
+        p.edit(|s| s.keyboard.repeat_rate_hz = 50);
+        p.message(delayed);
+        assert_eq!(p.settings.as_ref().unwrap().keyboard.repeat_rate_hz, 50);
+        let mut writer = BufReader::new(listener.accept().unwrap().0);
+        assert!(matches!(request(&mut writer), Request::SetSettings { settings } if settings.keyboard.repeat_rate_hz == 50));
+        reply(&writer, Reply::Ok);
+        // A delayed echo can also be on the socket. A later change made
+        // by a different program still has to reach Preferences.
+        for (signal, current) in [(35, 50), (45, 45)] {
+            echo(signal);
+            assert!(matches!(request(&mut writer), Request::GetSettings));
+            reply(&writer, Reply::Settings { settings: settings(current) });
+            p.message(messages.recv_timeout(HANG_GUARD).unwrap());
+            assert_eq!(p.settings.as_ref().unwrap().keyboard.repeat_rate_hz, current);
+        }
+    }
 }
