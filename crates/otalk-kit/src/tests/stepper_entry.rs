@@ -703,6 +703,7 @@ fn stepper_edit_retries_a_rejected_value_only_on_request() {
         on(w, |w, cx| w.enqueue(Task::Refresh, None, cx));
     });
     let w = &hub.windows[&1];
+    dismiss_alert(w);
     type_key(w, "tab");
     assert_eq!(read(w, "Count"), "009");
     assert_eq!(read(w, "Stored"), "4/0/0/0");
@@ -863,9 +864,7 @@ fn an_older_response_cannot_acknowledge_a_blocked_invalid_count() {
         assert!(on(w, |w, _| w.edits.deferred > 0 && w.error.as_deref() == Some(RETRY_COMMAND)));
     });
     let w = &hub.windows[&1];
-    let dismiss = center(w, "Dismiss");
-    click_at(w, dismiss, olo_kit::MouseButton::Left, true);
-    click_at(w, dismiss, olo_kit::MouseButton::Left, false);
+    dismiss_alert(w);
     assert_eq!(read(w, "Count"), "1000");
     assert_eq!(read(w, "Stored"), "9/1/0/0");
     save_count_shortcut(w);
@@ -884,7 +883,8 @@ fn stepper_edit_guards_shortcuts_when_the_invalid_count_report_fails() {
         assert_eq!(read(w, "Count"), "1000");
         assert_eq!(read(w, "Stored"), "9/1/0/0");
         on(w, |w, cx| w.enqueue(Task::Refresh, None, cx));
-        wait(w);
+        lint::until_drawn(w, "the refreshed count", |w, _| w.running.is_none() && w.queue.is_empty());
+        assert!(lint::nodes(w).iter().any(|node| node.role == "Alert"));
         assert_eq!(read(w, "Stored"), "9/1/0/0");
         save_count_shortcut(w);
         wait(w);

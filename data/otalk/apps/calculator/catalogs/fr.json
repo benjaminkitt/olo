@@ -1,0 +1,13 @@
+{
+  "spec.calculator.errors": "Si un calcul échoue, DeskCalc explique l’erreur dans votre langue. L’expression reste sur l’afficheur pour que vous puissiez la modifier.",
+  "spec.calculator.modes": "Faites un clic droit ou appuyez sur Shift+F10 pour choisir un pavé numérique ou ouvrir « Modifier l’app ». DeskCalc mémorise votre choix de pavé.",
+  "degrees.label": "Degrés",
+  "display.name": "Afficheur",
+  "entry.name": "Expression",
+  "keypad-basic.label": "Pavé simple",
+  "keypad-compact.label": "Sans pavé numérique",
+  "keypad-scientific.label": "Pavé scientifique",
+  "keys.name": "Pavé numérique",
+  "options.label": "DeskCalc",
+  "radians.label": "Radians"
+}

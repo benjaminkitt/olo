@@ -26,6 +26,66 @@ fn call(client: &Client, app: &str, base: &str, request: &str, id: &str, mut mes
 }
 
 #[test]
+fn an_update_can_show_the_same_session_color_chooser_before_and_after() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let registry = Registry::new(temp.path());
+    let client = Client::new(temp.path());
+    let history = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../otalk-examples/history");
+    let mut installed = registry.propose(Package::open(history.join("rex-v3"))?)?;
+    installed.put(Layer::parse(&std::fs::read_to_string(history.join("layers/rex-swatches.otalk"))?)?)?;
+    let live = activate(&registry, &installed, "Session colors")?;
+    let base = &live.revision;
+    let question = format!("update-{}-12345678123456781234567812345678", otalk_examples::demo("rex")?.manifest.version);
+    let ask = "Show how the color chooser looks without my swatches.";
+    requests::ask(&registry, "rex", &question, base, None, ask)?;
+    let send = |id: &str, plan: Value| call(&client, "rex", base, &question, id, plan);
+    let layer = send("find-controls", json!({"op":"update_info","path":"layers/rex-swatches.otalk"}))?;
+    assert_eq!(layer.result["total_targets"], 1);
+    let point = &layer.result["targets"][0];
+    assert_eq!(point["target"], "session-swatches");
+    for key in ["original", "current", "upstream"] {
+        let path = point[key]["path"].as_str().unwrap();
+        let at = point[key]["line"].as_u64().unwrap() as usize;
+        let module = send(&format!("see-{key}"), json!({"op":"update_info","path":path}))?;
+        assert_eq!(module.result[key].as_str().unwrap().lines().nth(at - 1).unwrap().trim(), "// @id session-swatches");
+    }
+    let example = json!({"width":800,"height":480,"steps":[
+        {"op":"command","key":"workspace","action":"change","args":["session:00000000000000000000000000000000"]},
+        {"op":"click","key":"session-color"}
+    ]});
+    let mut plan = json!({"op":"update_plan","choices":{"disable/rex-swatches":"update"},"example":example});
+    let mut bad = plan.clone();
+    bad["example"]["steps"].as_array_mut().unwrap().push(json!({"op":"click","key":"session-swatch-1"}));
+    let wrong_side = send("missing", bad)?;
+    assert_eq!(wrong_side.result["valid"], false, "{wrong_side:?}");
+    assert_eq!(wrong_side.result["diagnostics"][0]["preview"], json!({"side":"after","list":"steps","index":2}));
+    assert!(requests::update_answer(&registry, "rex", &question, base)?.is_none());
+    let trial = send("try", plan.clone())?;
+    assert_eq!(trial.result["valid"], true, "{trial:?}");
+    let preview = &trial.result["preview"];
+    for (side, visible) in [("before", true), ("after", false)] {
+        let controls = preview[side]["view"].to_string();
+        assert!(controls.contains("session-hex"));
+        assert_eq!(controls.contains("session-swatch-1"), visible);
+    }
+    plan["submit"] = json!(true);
+    plan["summary"] = json!("The wheel stays. Your three swatches would be turned off.");
+    let submitted = send("answer", plan.clone())?;
+    assert_eq!(submitted.result["submitted"], true, "{submitted:?}");
+    let saved = requests::ask_with_summary(&registry, "rex", &question, base, None, ask)?.unwrap();
+    assert_eq!(serde_json::to_value(saved.example)?, example);
+    // An example replaced after checking must invalidate both a retry and approval.
+    let path = requests::path(&registry, "rex", &question)?;
+    let mut item: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    item["reply"]["example"]["width"] = json!(320);
+    std::fs::write(path, serde_json::to_vec(&item)?)?;
+    assert!(!send("answer", plan)?.ok);
+    assert!(requests::with_update_answer(&registry, "rex", &question, base, |_, _| -> Result<()> { panic!("Approved a different example") }).is_err());
+    assert_eq!(registry.status("rex")?.revision, *base);
+    Ok(())
+}
+
+#[test]
 fn repairing_a_removed_target_keeps_unrelated_source_and_layer_settings() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let registry = Registry::new(temp.path());
@@ -59,6 +119,9 @@ fn pageOrder() -> List<Text> for line activity.pages { ["CPU"] }
     let send = |id: &str, command: Value| call(&client, APP, base, QUESTION, id, command);
     let info = send("layers", json!({"op":"update_info","path":"layers/retired.otalk"}))?;
     assert!(info.ok, "{info:?}");
+    let target = &info.result["targets"][0];
+    assert_eq!(target["current"]["path"], "app.otalk");
+    assert!(target["original"].is_null() && target["upstream"].is_null());
     assert_eq!(info.result["conflicts"], json!(["app.otalk"]));
     assert_eq!(info.result["layers"][0]["status"], "older");
     assert_eq!(info.result["layers"][0]["dependents"], json!(["companion"]));
@@ -145,8 +208,9 @@ fn explicit_restore_and_failed_first_frame_both_allow_a_fresh_question() -> Resu
         requests::ask(&registry, APP, QUESTION, &live.revision, None, ASK)?;
         let reply = call(&client, APP, &live.revision, QUESTION, "submitted", json!({"op":"update_plan","submit":true,"summary":"Use the new Activity layout."}))?;
         assert_eq!(reply.result["submitted"], true, "{reply:?}");
-        let newer = requests::with_update_answer(&registry, APP, QUESTION, &live.revision, |draft, words| {
-            assert_eq!(words, "Use the new Activity layout.");
+        let newer = requests::with_update_answer(&registry, APP, QUESTION, &live.revision, |draft, reply| {
+            assert_eq!(reply.summary.as_deref(), Some("Use the new Activity layout."));
+            assert!(reply.example.is_none());
             activate(&registry, draft, "Update from Olo")
         })?;
         let restored = if fallback {

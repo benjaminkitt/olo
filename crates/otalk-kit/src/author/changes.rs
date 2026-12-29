@@ -3,10 +3,10 @@
 
 use anyhow::{Context as _, Result, ensure};
 use olo_kit::{
-    Child, Cx, Element, InteractiveElement as _, KeyDownEvent, Menu, ParentElement as _, Proxy, Styled as _, div, metrics as m, px, style, watch,
+    Child, Cx, Element, InteractiveElement as _, KeyDownEvent, Menu, ParentElement as _, Proxy, Styled as _, div, metrics as m, px, style, tr, watch,
     widgets::{Button, EmptyState, RadioButton, StringView},
 };
-use otalk_tools::{Operation, Request, Response, VERSION};
+use otalk_tools::{Operation, Request, Response, VERSION, requests::CheckedReply};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc,
@@ -64,13 +64,12 @@ enum Answer {
 
 struct Review {
     id: String,
-    draft: String,
-    token: String,
+    reply: CheckedReply,
+    token: otalk_tools::requests::ReviewToken,
     changed: Arc<AtomicBool>,
     _watch: Option<watch::Watch>,
-    files: String,
     sample: [String; 2],
-    details_at: usize,
+    overview: std::ops::Range<usize>,
 }
 
 pub(crate) struct Finish {
@@ -91,6 +90,7 @@ pub(super) struct Changes {
     actions: Option<Actions>,
     pub(super) page: Child<Page>,
     pub(super) open_after_load: bool,
+    pub(super) standalone: bool,
     original: Option<Question>,
     mode: Mode,
     answer: Option<Box<Review>>,
@@ -100,13 +100,14 @@ pub(super) struct Changes {
     watching: Option<watch::Watch>,
     check_again: bool,
     show_question: bool,
+    show_details: bool,
     screen: Option<Screen>,
     running: Option<Arc<AtomicBool>>,
 }
 
 impl Changes {
-    pub(super) fn new(actions: Option<Actions>, open_after_load: bool, cx: &mut Cx<Author>) -> Self {
-        let page = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, true).named("Requested change"));
+    pub(super) fn new(actions: Option<Actions>, open_after_load: bool, standalone: bool, cx: &mut Cx<Author>) -> Self {
+        let page = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, true).named(tr!("Requested change")));
         cx.subscribe(&page, |a: &mut Author, _: &Edited, cx| {
             if a.changes.editing()
                 && let Some(question) = &mut a.work.question
@@ -126,6 +127,7 @@ impl Changes {
             actions,
             page,
             open_after_load,
+            standalone,
             original: None,
             mode: Mode::Hidden,
             answer: None,
@@ -135,6 +137,7 @@ impl Changes {
             watching: None,
             check_again: false,
             show_question: false,
+            show_details: false,
             screen: None,
             running: None,
         }
@@ -149,6 +152,7 @@ impl Changes {
         self.mode == Mode::Editing
     }
     pub(super) fn hide(&mut self) {
+        self.standalone = false;
         self.detach();
         self.mode = Mode::Hidden;
         self.original = None;
@@ -193,54 +197,134 @@ fn sample(draft: &serde_json::Value, lines: &super::PreviewLines) -> [String; 2]
     let plan = &draft["summary"]["layers_plan"];
     let layers = |k: &str| {
         let names = super::items(&plan[k]).filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
-        if names.is_empty() { "Base app".to_owned() } else { short(&names.join(", ")) }
+        if names.is_empty() { tr!("Base app").to_owned() } else { short(&names.join(", ")) }
     };
-    let [before, after] = lines.each_ref().map(|side| side.as_deref().unwrap_or_default());
-    let (old, new) = if plan["before"] != plan["after"] {
-        (layers("before"), layers("after"))
-    } else if before != after {
-        let at = before.iter().zip(after).take_while(|(a, b)| a == b).count();
-        (before.get(at).map_or_else(|| "Absent".into(), |s| short(s)), after.get(at).map_or_else(|| "Removed".into(), |s| short(s)))
-    } else {
-        ("Current app".into(), "Same sample summary".into())
-    };
-    [old, new]
+    let [before, after] = lines.each_ref().map(|side| side.as_ref().map_or(&[][..], |page| page.lines.as_slice()));
+    if before == after {
+        return if plan["before"] != plan["after"] { [layers("before"), layers("after")] } else { [tr!("Current app").to_owned(), tr!("The example shows the same text.").to_owned()] };
+    }
+    // A new button between two existing controls must not look as if
+    // it replaced the next one. Include a shared neighbour when it fits.
+    let start = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let end = before[start..].iter().rev().zip(after[start..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let changes = [&before[start..before.len() - end], &after[start..after.len() - end]];
+    if changes.iter().any(|items| items.is_empty()) {
+        let context = if start > 0 { before.get(start - 1) } else { before.get(before.len() - end) };
+        if let Some(label) = context {
+            let pair = changes.map(|part| {
+                if part.is_empty() {
+                    label.clone()
+                } else {
+                    let joined = part[..part.len().min(2)].join(" · ");
+                    if start > 0 { format!("{label} · {joined}") } else { format!("{joined} · {label}") }
+                }
+            });
+            if pair.iter().all(|line| line.chars().count() <= 40 && !line.contains('\n')) {
+                return pair;
+            }
+        }
+    }
+    changes.map(|part| part.first().map_or_else(|| tr!("Not shown").to_owned(), |s| short(s)))
 }
 
 // Put new and missing text in reach even if both windows start with a
 // long toolbar or list. The full examples keep row order and duplicates.
-fn changed_text(text: &mut String, lines: &super::PreviewLines) {
-    let [Some(before), Some(after)] = lines else { return };
+fn changed_text(text: &mut String, lines: &super::PreviewLines, sample: [&str; 2]) {
+    let [Some(before), Some(after)] = lines.each_ref().map(|page| page.as_ref().map(|page| &page.lines)) else { return };
     if before == after || before.len() + after.len() <= 12 {
         return;
     }
-    for (title, side, opposite) in [("Only before", before, after), ("Only after", after, before)] {
-        let mut seen: std::collections::HashSet<_> = opposite.iter().collect();
-        let mut unique = side.iter().filter(|line| seen.insert(*line));
-        let mut changed = unique.by_ref().take(6).map(|s| short(s)).collect::<Vec<_>>();
-        if !changed.is_empty() {
-            if unique.next().is_some() {
-                changed.push("…".into());
+    let mut reordered = true;
+    for (title, side, opposite, example) in [(tr!("Removed items"), before, after, sample[0]), (tr!("Added items"), after, before, sample[1])] {
+        let mut remaining = std::collections::HashMap::new();
+        for item in opposite {
+            *remaining.entry(item).or_insert(0usize) += 1;
+        }
+        let mut unique = std::collections::HashSet::new();
+        let mut changed = Vec::new();
+        for line in side {
+            if let Some(count) = remaining.get_mut(line)
+                && *count != 0
+            {
+                *count -= 1;
+                continue;
             }
+            reordered = false;
+            if !unique.insert(line) || example == line || example.split(" · ").any(|label| label == line.as_str()) {
+                continue;
+            }
+            if changed.len() == 6 {
+                changed.push("…".into());
+                break;
+            }
+            changed.push(short(line));
+        }
+        if !changed.is_empty() {
             text.push_str(&format!("{title}\n{}\n\n", changed.join("\n")));
         }
     }
-}
-
-fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewLines, files: &str) -> (String, usize, [String; 2]) {
-    let [old, new] = sample(draft, lines);
-    let first = short(question);
-    let mut text = format!("{first}\n{files}\n\nInstalled    {old}\nProposed    {new}\n\n");
-    let details_at = text.len();
-    changed_text(&mut text, lines);
-    if first != question {
-        text.push_str(question);
+    if reordered {
+        text.push_str(tr!("Reordered"));
         text.push_str("\n\n");
     }
-    text.push_str(&preview_text(lines, ["Before", "After"]));
+}
+
+fn comparison(question: &str, draft: &serde_json::Value, lines: &super::PreviewLines, files: &str, reply: Option<&CheckedReply>) -> (String, std::ops::Range<usize>, [String; 2]) {
+    let example = reply.is_some_and(|r| r.example.is_some());
+    let mut pair = sample(draft, lines);
+    if example && let [Some(before), Some(after)] = lines {
+        // A click can take the two apps to different screens. Prefer
+        // their distinct headings over the first navigation button.
+        for ((page, other), label) in [(before, after), (after, before)].into_iter().zip(&mut pair) {
+            if let Some(title) = page.heading.and_then(|i| page.lines.get(i))
+                && !other.lines.contains(title)
+            {
+                *label = short(title);
+            }
+        }
+    }
+    let [old, new] = pair;
+    let mut text = format!("{}    {old}\n{}    {new}\n\n", tr!("Installed"), tr!("Proposed"));
+    let start = text.len();
+    let summary = &draft["summary"];
+    let unchecked = super::items(&summary["unchecked_layers"]).filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
+    if draft["valid"] == true {
+        let checks = if unchecked.is_empty() { tr!("Checks passed.") } else { tr!("Active checks passed.") };
+        let access = super::items(&summary["new_access"]).filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
+        if !access.is_empty() {
+            text.push_str(&format!("{}\n{}\n\n", tr!("The app requests new access."), access.join("\n")));
+        } else if summary["recheck_access"] == true {
+            text.push_str(&format!("{checks} {}\n\n", tr!("Review record access again after accepting this change.")));
+        } else {
+            text.push_str(&format!("{checks} {}\n\n", tr!("No new permissions requested.")));
+        }
+        let data = super::items(&summary["migrations"]).filter_map(serde_json::Value::as_str).collect::<Vec<_>>();
+        if !data.is_empty() {
+            text.push_str(&format!("{}\n{}\n\n", tr!("Data changes"), data.join("\n")));
+        }
+    }
+    if !unchecked.is_empty() {
+        text.push_str(&format!("{}\n{}\n\n", tr!("OTalk skipped checks for disabled layers."), unchecked.join(", ")));
+    }
+    if example {
+        text.push_str(tr!("OTalk tried the same steps in both versions with sample data."));
+        text.push_str("\n\n");
+    }
+    if let Some(words) = reply.and_then(|r| r.summary.as_deref()) {
+        text.push_str(&format!("{}\n{words}\n\n", tr!("Agent’s proposal")));
+    }
+    // An action can hide a whole page without removing any of its tools.
+    // Show the complete states, in order, under Show Details.
+    if !example {
+        changed_text(&mut text, lines, [&old, &new]);
+    }
+    text.push_str(&format!("{}\n{question}", tr!("Your request")));
+    let overview = start..text.len();
+    text.push_str(&format!("\n\n{files}\n\n"));
+    text.push_str(&preview_text(lines, [tr!("Before"), tr!("After")]));
     text.push_str("\n\n");
     text.push_str(&describe(draft));
-    (text, details_at, [old, new])
+    (text, overview, [old, new])
 }
 
 impl Author {
@@ -250,7 +334,7 @@ impl Author {
 
     fn compare_target(&self) -> Option<&str> {
         if self.changes.active() {
-            self.changes.current().map(|review| review.draft.as_str())
+            self.changes.current().map(|review| review.reply.draft.as_str())
         } else if self.valid {
             self.draft.as_deref()
         } else {
@@ -298,7 +382,7 @@ impl Author {
             question.request.base = base;
             question.request.id = request_id();
             question.saved = false;
-            self.status = "The app changed since you asked. Review your request before asking again.".into();
+            self.status = tr!("The app changed since you asked. Review your request before asking again.").into();
         } else {
             self.status.clear();
         }
@@ -307,7 +391,7 @@ impl Author {
         self.tab = 3;
         self.changes.page.update(cx, |page, cx| {
             page.set(&question.request.text, style::PLAIN_SIZE, true, cx);
-            page.labels("Requested change", "Describe what should change and how to check it.", cx);
+            page.labels(tr!("Requested change"), tr!("Describe what should change and how to check it."), cx);
         });
         self.changes.page.focus(cx);
         cx.invalidate();
@@ -395,7 +479,7 @@ impl Author {
             return false;
         };
         if question.request.text.trim().is_empty() || question.request.text.len() > 16 * 1024 {
-            self.status = "Write a request of up to 16 KiB.".into();
+            self.status = tr!("Write a request of up to 16 KiB.").into();
             cx.invalidate();
             return true;
         }
@@ -412,6 +496,7 @@ impl Author {
         self.changes.mode = Mode::Waiting;
         self.changes.answer = None;
         self.changes.compared = false;
+        self.changes.show_details = false;
         self.tab = 3;
         self.results = request.text.clone();
         self.refresh(cx);
@@ -419,42 +504,43 @@ impl Author {
         let client = self.client.clone();
         let notify = cx.messenger();
         let status = if choose {
-            "Preparing the request…"
+            tr!("Preparing the request…")
         } else if saved {
-            "Checking for a reply…"
+            tr!("Checking for a reply…")
         } else {
-            "Saving the request…"
+            tr!("Saving the request…")
         };
         self.trusted_job(status, cx, move |id, cancel| {
-            let draft = match host.ask(&request) {
+            let reply = match host.ask_with_summary(&request) {
                 Ok(None) if choose && !cancel.load(Ordering::Acquire) => return Ok(Answer::Picker(host.agent_request(&request, &cancel).map(|r| r.map(Box::new)).map_err(|e| e.to_string()))),
                 Ok(None) => return Ok(Answer::Pending),
-                Ok(Some(draft)) => draft,
+                Ok(Some(reply)) => reply,
                 Err(error) if !saved => return Ok(Answer::Unsent(error.to_string())),
                 Err(error) => return Err(error),
             };
-            ensure!(!cancel.load(Ordering::Relaxed), "Check cancelled.");
+            ensure!(!cancel.load(Ordering::Relaxed), tr!("Check cancelled."));
             let changed = Arc::new(AtomicBool::new(false));
             let current = id.clone();
             let dirty = changed.clone();
-            let files = client.review_paths(&app, &draft)?;
+            let files = client.review_paths(&app, &reply.draft)?;
             let paths = files.into_iter().chain(client.question_paths(&app, &request.id)?);
             let watcher = watch::watch(paths, move |_| {
                 if !dirty.swap(true, Ordering::AcqRel) {
                     notify.send(Msg::ReviewChanged(current.clone()));
                 }
             });
-            let review = client.review_reply(&app, &draft, &request.base, &host.review_example()?, cancel.clone())?;
-            ensure!(!cancel.load(Ordering::Relaxed), "Check cancelled.");
-            ensure!(host.ask(&request)?.as_deref() == Some(&draft), "The reply changed. Refresh the review.");
-            let files = if review.files.is_empty() { "No source files changed.".to_owned() } else { format!("Changed files    {}", review.files.join(", ")) };
+            let opening = if reply.example.is_some() { Default::default() } else { host.review_example()? };
+            let review = client.review_proposal(&app, &request.id, &reply, &request.base, &opening, cancel.clone())?;
+            ensure!(!cancel.load(Ordering::Relaxed), tr!("Check cancelled."));
+            ensure!(host.ask_with_summary(&request)?.as_ref() == Some(&reply), tr!("The reply changed. Refresh the review."));
+            let files = if review.files.is_empty() { tr!("No source files changed.").to_owned() } else { format!("{}    {}", tr!("Changed files"), review.files.join(", ")) };
             let Some(preview) = review.preview else {
                 let description = format!("{}\n{files}\n\n{}", request.text, describe(&review.checked));
                 return Ok(Answer::Reply { review: None, description });
             };
             let lines = preview_lines(&preview);
-            let (description, details_at, sample) = comparison(&request.text, &review.checked, &lines, &files);
-            let reviewed = Review { id, draft, token: review.token, changed, _watch: watcher, files, sample, details_at };
+            let (description, overview, sample) = comparison(&request.text, &review.checked, &lines, &files, Some(&reply));
+            let reviewed = Review { id, reply, token: review.token, changed, _watch: watcher, sample, overview };
             Ok(Answer::Reply { review: Some(Box::new(reviewed)), description })
         });
         true
@@ -463,7 +549,7 @@ impl Author {
     pub(super) fn change_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         let Some(actions) = &self.changes.actions else { return false };
         if command == "review-access" {
-            actions.hub.send(HubEvent::Author(crate::drafts::Owner::Author, "otalk-access".into()));
+            actions.hub.send(HubEvent::Author(crate::drafts::Owner::Author, "otalk-access".into(), olo_kit::agent::take_invocation_activation(cx)));
             return true;
         }
         if command == "defer-change" && self.changes.embedded() && self.changes.mode == Mode::Waiting && self.changes.cancel() {
@@ -483,6 +569,10 @@ impl Author {
             "view-question" if self.changes.embedded() && self.changes.mode == Mode::Waiting => {
                 self.changes.show_question = !self.changes.show_question;
                 cx.invalidate();
+            }
+            "view-details" if self.changes.current().is_some() => {
+                self.changes.show_details = !self.changes.show_details;
+                self.refresh(cx);
             }
             "revise-request" if self.can_ask() && !self.changes.editing() => {
                 let Some(question) = self.work.question.as_mut().filter(|q| q.saved) else { return false };
@@ -517,7 +607,9 @@ impl Author {
                 // A reply can arrive while the editor is closed. Going
                 // back to its terminal must keep the reviewed draft.
                 let request = question.request.clone();
-                self.trusted_job("Opening the agent picker…", cx, move |_, cancel| Ok(Answer::Picker(host.agent_request(&request, &cancel).map(|r| r.map(Box::new)).map_err(|e| e.to_string()))));
+                self.trusted_job(tr!("Opening the agent picker…"), cx, move |_, cancel| {
+                    Ok(Answer::Picker(host.agent_request(&request, &cancel).map(|r| r.map(Box::new)).map_err(|e| e.to_string())))
+                });
             }
             "choose-agent"
                 if self.can_ask() && self.changes.workspace.is_none() && (self.changes.mode == Mode::Waiting || self.changes.editing() && self.work.question.as_ref().is_some_and(|q| !q.local)) =>
@@ -530,6 +622,7 @@ impl Author {
                 if cancelled {
                     self.work.question = self.changes.original.take();
                 }
+                let close = self.changes.standalone;
                 self.changes.hide();
                 self.changes.screen = None;
                 let empty = self.work.question.as_ref().is_some_and(|q| !q.saved && q.request.text.trim().is_empty());
@@ -537,6 +630,12 @@ impl Author {
                     self.work.question = None;
                 }
                 self.keep(cx);
+                // A request opened from the app has no prior source tab.
+                // Return to the app instead of showing unrelated rules.
+                if close {
+                    cx.request_close();
+                    return true;
+                }
                 self.results.clear();
                 self.tab = 1;
                 self.status = if cancelled {
@@ -551,19 +650,19 @@ impl Author {
             }
             "compare-windows" if self.changes.screen.is_none() => {
                 let Some(draft) = self.compare_target().map(str::to_owned) else { return false };
-                self.trusted_job("Opening the preview windows…", cx, move |_, cancel| {
+                self.trusted_job(tr!("Opening the preview windows…"), cx, move |_, cancel| {
                     let name = match host.compare(&draft) {
                         Ok(name) => name,
                         Err(error) => return Ok(Answer::CompareFailed(error.to_string())),
                     };
                     let screen = Screen { name, draft, host };
-                    ensure!(!cancel.load(Ordering::Relaxed), "Preview cancelled.");
+                    ensure!(!cancel.load(Ordering::Relaxed), tr!("Preview cancelled."));
                     Ok(Answer::Screen(screen))
                 });
             }
             "stop-preview" => {
                 let Some(mut screen) = self.changes.screen.take() else { return false };
-                self.trusted_job("Closing the preview…", cx, move |_, _| {
+                self.trusted_job(tr!("Closing the preview…"), cx, move |_, _| {
                     host.stop_preview(&screen.name)?;
                     screen.name.clear();
                     Ok(Answer::Stopped)
@@ -585,15 +684,15 @@ impl Author {
         let Some(review) = self.changes.current().filter(|r| r.id == id) else { return };
         let Some(question) = self.work.question.clone().filter(|q| q.saved) else { return };
         let Some(actions) = &self.changes.actions else { return };
-        let (draft, token, changed) = (review.draft.clone(), review.token.clone(), review.changed.clone());
+        let (reply, token, changed) = (review.reply.clone(), review.token.clone(), review.changed.clone());
         let host = actions.host.clone();
         let app = self.work.app.clone();
         let client = self.client.clone();
-        self.trusted_job("Applying the reply…", cx, move |id, cancel| {
-            let current = host.ask(&question.request)?.context("The reply is no longer available.")?;
-            ensure!(draft == current && !changed.load(Ordering::Acquire), "The reply changed. Refresh the review.");
-            ensure!(!cancel.load(Ordering::Relaxed), "Apply cancelled.");
-            let request = Request { version: VERSION, app, id, window: None, base: Some(question.request.base), operation: Operation::Apply { draft } };
+        self.trusted_job(tr!("Applying the reply…"), cx, move |id, cancel| {
+            let current = host.ask_with_summary(&question.request)?.context(tr!("The reply is no longer available."))?;
+            ensure!(reply == current && !changed.load(Ordering::Acquire), tr!("The reply changed. Refresh the review."));
+            ensure!(!cancel.load(Ordering::Relaxed), tr!("Apply cancelled."));
+            let request = Request { version: VERSION, app, id, window: None, base: Some(question.request.base), operation: Operation::Apply { draft: reply.draft } };
             Ok(Answer::Applied(Box::new(client.apply_reviewed(request, &token, cancel))))
         });
     }
@@ -606,9 +705,17 @@ impl Author {
         match finish.result {
             Ok(Answer::Applied(response)) => {
                 if response.error.is_none() {
+                    let close = self.changes.standalone && !self.dirty();
                     self.work.question = None;
                     self.changes.hide();
                     self.changes.screen = None;
+                    if close {
+                        self.request = None;
+                        self.work.base = response.revision;
+                        self.keep(cx);
+                        cx.request_close();
+                        return;
+                    }
                 } else {
                     self.changes.answer = None;
                     self.changes.compared = false;
@@ -617,32 +724,32 @@ impl Author {
                 return;
             }
             Ok(Answer::Screen(screen)) if !cancelled && self.compare_target() == Some(screen.draft.as_str()) => {
-                self.status = "Preview open".into();
+                self.status = tr!("Preview open").into();
                 self.changes.screen = Some(screen);
                 self.tab = 3;
             }
-            Ok(Answer::Screen(_)) => self.status = "Preview cancelled.".into(),
+            Ok(Answer::Screen(_)) => self.status = tr!("Preview cancelled.").into(),
             Ok(Answer::CompareFailed(error)) => {
-                self.status = format!("Couldn’t open the preview windows. {error}");
+                self.status = tr!("Couldn’t open the preview windows. {}", error);
             }
-            Ok(Answer::Stopped) => self.status = "Preview closed.".into(),
+            Ok(Answer::Stopped) => self.status = tr!("Preview closed.").into(),
             Ok(Answer::Unsent(error)) => {
                 if let Some(question) = self.work.question.as_mut() {
                     question.saved = false;
                 }
                 self.edit_question(cx);
                 self.keep(cx);
-                self.status = format!("Request not saved. {error}");
+                self.status = tr!("Request not saved. {}", error);
             }
             Ok(Answer::Picker(result)) if self.changes.mode == Mode::Reply => {
                 self.status = match result {
-                    _ if cancelled => "The review is still open.".into(),
+                    _ if cancelled => tr!("The review is still open.").into(),
                     Ok(Some(agent)) => {
                         self.changes.compared = false;
                         self.attach(*agent, cx);
-                        "Review the reply before accepting it.".into()
+                        tr!("Review the reply before accepting it.").into()
                     }
-                    Ok(None) => "Choose an agent in Rex.".into(),
+                    Ok(None) => tr!("Choose an agent in Rex.").into(),
                     Err(reason) => reason.replace(['\n', '\r'], " "),
                 };
             }
@@ -651,18 +758,18 @@ impl Author {
                 let question = self.work.question.as_ref().unwrap();
                 self.results = question.request.text.clone();
                 self.status = match answer {
-                    _ if cancelled => "Request saved here.".into(),
+                    _ if cancelled => tr!("Request saved here.").into(),
                     Answer::Picker(Ok(Some(agent))) => {
                         self.attach(*agent, cx);
                         String::new()
                     }
-                    Answer::Picker(Ok(None)) => "Choose an agent in Rex. Your request is saved here.".into(),
+                    Answer::Picker(Ok(None)) => tr!("Choose an agent in Rex. Your request is saved here.").into(),
                     Answer::Picker(Err(error)) => {
                         self.results.push_str(&format!("\n\n{error}"));
-                        "Rex couldn’t open. Your request is saved here.".into()
+                        tr!("Rex couldn’t open. Your request is saved here.").into()
                     }
                     _ if self.changes.embedded() => String::new(),
-                    _ => "No reply yet. Your request is saved here.".into(),
+                    _ => tr!("No reply yet. Your request is saved here.").into(),
                 };
                 // The agent can answer a saved request from any local client.
                 // Watch the question even when this window has no terminal.
@@ -670,17 +777,17 @@ impl Author {
                     self.follow_question(request_id(), cx);
                 }
             }
-            Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = "Check cancelled.".into(),
+            Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = tr!("Check cancelled.").into(),
             Ok(Answer::Reply { review, description }) => {
                 self.changes.mode = Mode::Reply;
                 self.changes.answer = review;
                 self.results = description;
                 self.status = if self.changes.answer.is_none() {
-                    "The reply failed its checks. The app is unchanged."
+                    tr!("The reply failed its checks. The app is unchanged.")
                 } else if self.changes.current().is_none() {
-                    "The reply changed. Refresh the review."
+                    tr!("The reply changed. Refresh the review.")
                 } else {
-                    "Reply checked. Review the changes."
+                    ""
                 }
                 .into();
             }
@@ -689,7 +796,7 @@ impl Author {
                     self.changes.answer = None;
                     self.changes.compared = false;
                 }
-                self.status = "Review the results.".into();
+                self.status = tr!("Review the results.").into();
                 self.results = error;
                 self.tab = 3;
             }
@@ -716,16 +823,28 @@ impl Author {
             self.changes.compared = false;
             self.changes.retire_preview();
             if self.request.is_none() {
-                self.status = "The reply changed. Refresh the review.".into();
+                self.status = tr!("The reply changed. Refresh the review.").into();
             }
             cx.invalidate();
         }
     }
 
     pub(super) fn change_description(&self) -> String {
-        // The split view pins the file list and comparison above the report.
-        let report = self.changes.current().filter(|_| self.changes.embedded()).and_then(|r| self.results.get(r.details_at..)).unwrap_or(&self.results);
-        if let Some(screen) = &self.changes.screen { format!("Preview screen “{}”\nThe two windows use sample records.\n\n{report}", screen.name) } else { report.to_owned() }
+        let mut report = self.results.as_str();
+        if let Some(review) = self.changes.answer.as_deref() {
+            // The split view already pins both examples above the report.
+            let start = if self.changes.embedded() { review.overview.start } else { 0 };
+            let end = if self.changes.show_details { report.len() } else { review.overview.end };
+            report = report.get(start..end).unwrap_or(report);
+        }
+        if let Some(screen) = &self.changes.screen { format!("{}\n{}\n\n{report}", tr!("Preview screen “{}”", screen.name), tr!("The two windows use sample records.")) } else { report.to_owned() }
+    }
+
+    fn details_button(&self, cx: &Cx<Self>) -> Button {
+        Button::new(if self.changes.show_details { "Hide Details" } else { "Show Details" })
+            .id("change-details")
+            .enabled(self.request.is_none() && self.changes.current().is_some())
+            .on_click(cx.msg_with(|_| Msg::Command("view-details")))
     }
 
     fn note_visible_review(&self, cx: &mut Cx<Self>) {
@@ -782,11 +901,17 @@ impl Author {
             if stack {
                 pair = pair.flex_col();
             }
-            for (label, value) in ["Installed", "Proposed"].into_iter().zip(&review.sample) {
+            for (label, value) in [tr!("Installed"), tr!("Proposed")].into_iter().zip(&review.sample) {
                 let item = div().min_w_0().child(StringView::new(format!("{label}    {value}")).cut(true));
                 pair = pair.child(if stack { item } else { item.flex_1() });
             }
-            companion = companion.child(StringView::new(review.files.clone()).height(m::CONTROL_HEIGHT + 4.).cut(true)).child(pair);
+            let title = div()
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .child(div().flex_1().child(StringView::new("Review").bold(true).height(m::CONTROL_HEIGHT + 4.)))
+                .child(self.details_button(cx).height(m::CONTROL_HEIGHT + 4.));
+            companion = companion.child(title).child(pair);
         }
         companion = if waiting && !self.changes.show_question {
             let well = olo_kit::canvas(|g, b| {
@@ -856,23 +981,25 @@ impl Author {
     pub(super) fn change_view(&self, cx: &mut Cx<Self>) -> Element {
         let app = self.info["manifest"]["name"].as_str().unwrap_or(&self.work.app);
         let title = if self.changes.editing() {
-            format!("What should change in {app}?")
+            tr!("What should change in {}?", app)
         } else {
-            self.work.question.as_ref().and_then(|q| q.request.rule.as_ref()).map_or_else(|| format!("Request for {app}"), |rule| format!("Request for {rule}"))
+            self.work.question.as_ref().and_then(|q| q.request.rule.as_ref()).map_or_else(|| tr!("Request for {}", app), |rule| tr!("Request for {}", rule))
         };
         let gap = px(m::WINDOW_INSET / 2.);
+        let compact = f32::from(cx.viewport_size().width) < 480.;
         let local = self.work.question.as_ref().is_some_and(|q| q.local);
         let mut heading = div().flex().items_center().flex_shrink_0().gap(gap).child(div().flex_1().min_w_0().child(StringView::new(title).bold(true).cut(true)));
-        if !local && self.changes.mode == Mode::Reply {
+        if self.changes.current().is_some() {
+            heading = heading.child(self.details_button(cx));
+        }
+        if self.changes.mode == Mode::Waiting || !local && self.changes.mode == Mode::Reply {
             heading = heading.child(Button::new("Choose Agent…").enabled(self.request.is_none()).on_click(cx.msg_with(|_| Msg::Command("choose-agent"))));
         }
         let mut body = div().flex().flex_col().flex_1().min_h_0().p(px(m::SPACING)).gap(gap).child(heading);
         if self.changes.editing() {
-            let choices = div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(m::WINDOW_INSET))
+            let choices = div().flex().flex_shrink_0();
+            let choices = if compact { choices.flex_col().items_start().gap(px(m::TIGHT)) } else { choices.items_center().gap(px(m::WINDOW_INSET)) };
+            let choices = choices
                 .child(RadioButton::new("Ask with Rex", !local).on_select(cx.msg_with(|_| Msg::Command("ask-rex"))))
                 .child(RadioButton::new("Save here for later", local).on_select(cx.msg_with(|_| Msg::Command("ask-local"))));
             body = body.child(div().flex_1().min_h_0().child(&self.changes.page)).child(choices).child(StringView::new("Your records and notes stay out of the prompt.").wrap(true));
@@ -883,7 +1010,6 @@ impl Author {
         if !self.status.is_empty() {
             body = body.child(StringView::new(self.status.clone()).wrap(true));
         }
-        let compact = f32::from(cx.viewport_size().width) < 480.;
         let button = |name: &'static str, command: &'static str| {
             Button::new(name).min_width(if compact { 0. } else { m::BUTTON_MIN_WIDTH }).height(m::CONTROL_HEIGHT + 4.).on_click(cx.msg_with(move |_| Msg::Command(command)))
         };
@@ -893,8 +1019,6 @@ impl Author {
         } else {
             if self.changes.editing() {
                 footer = footer.child(button("Cancel", "cancel-change"));
-            } else if self.changes.mode == Mode::Waiting {
-                footer = footer.child(button("Choose Agent…", "choose-agent"));
             } else if self.changes.current().is_some() {
                 footer = if self.changes.screen.is_some() { footer.child(button("Stop Preview", "stop-preview")) } else { footer.child(button("Compare", "compare-windows")) };
             }
@@ -929,12 +1053,26 @@ mod tests {
 
     #[test]
     fn a_long_example_shows_the_change_above_the_shared_controls() {
-        let entries = |name: &str| Some([vec!["Same".into(); 20], vec![name.to_owned(); 2]].concat());
+        let entries = |name: &str| Some(super::super::PreviewPage { lines: [vec!["Same".into(); 20], vec![name.to_owned(); 2], vec![format!("{name} total")]].concat(), heading: None });
         let lines = [entries("Monday"), entries("Atlas")];
-        let (text, start, _) = comparison("Group by project.", &json!({}), &lines, "app.otalk");
-        assert!(text[start..].starts_with("Only before\nMonday\n\nOnly after\nAtlas\n\nBefore\nSame"));
-        assert!(text.contains("Monday\nMonday\n\nAfter\nSame"));
+        let (text, start, _) = comparison("Group by project.", &json!({}), &lines, "app.otalk", None);
+        assert!(text[start].starts_with("Removed items\nMonday total\n\nAdded items\nAtlas total\n\nYour request"));
+        assert!(text.contains("Monday\nMonday\nMonday total\n\nAfter\nSame"));
         assert!(text.contains("Atlas\nAtlas"));
+    }
+
+    #[test]
+    fn adding_a_command_keeps_the_next_control_out_of_the_replacement_pair() {
+        let calc = |extras: &[&str]| Some(super::super::PreviewPage { lines: ["Basic", "Degrees"].iter().chain(extras).chain(["Display"].iter()).map(|s| s.to_string()).collect(), heading: None });
+        let original = calc(&[]);
+        let extended = calc(&["Add 20%", "Remove 20% tax"]);
+        let draft = json!({"summary":{"layers_plan":{"before":[],"after":["tax-twenty"]}}});
+        let (_, _, [before, after]) = comparison("Adjust the tax.", &draft, &[original.clone(), extended.clone()], "layers/tax-twenty.otalk", None);
+        assert!(before.contains("Degrees") && after.contains("Degrees"));
+        assert!(after.contains("Add 20%") && after.contains("Remove 20% tax"));
+        assert!(!before.contains("Display") && !after.contains("Display"));
+        let (_, _, undo) = comparison("Remove the tax commands.", &json!({}), &[extended, original], "layers/tax-twenty.otalk", None);
+        assert_eq!(undo, [after, before]);
     }
 
     #[test]
@@ -950,13 +1088,41 @@ mod tests {
             json!({"view":View { nodes, ..Default::default() }})
         };
         let result = json!({"before":sample("Marked"),"after":sample("Paid")});
-        let (review, details_at, _) = comparison("Rename the check.", &json!({}), &preview_lines(&result), "app.otalk");
-        assert!(review.starts_with("Rename the check.\napp.otalk\n\nInstalled    Marked    unchecked\nProposed    Paid    unchecked"), "{review}");
-        assert!(review[details_at..].starts_with("Before\nMarked    unchecked\n\nAfter\nPaid    unchecked"));
+        let (review, overview, _) = comparison("Rename the check.", &json!({"valid":true,"summary":{"recheck_access":true}}), &preview_lines(&result), "app.otalk", None);
+        assert!(review.starts_with("Installed    Marked    unchecked\nProposed    Paid    unchecked"), "{review}");
+        assert!(review[overview.clone()].contains("Review record access again"));
+        assert!(review[overview.end..].starts_with("\n\napp.otalk\n\nBefore\nMarked    unchecked\n\nAfter\nPaid    unchecked"));
         assert_eq!(review.matches("Installed").count(), 1);
         assert_eq!(review.matches("Proposed").count(), 1);
         assert_eq!(review.matches("Paid").count(), 2);
         assert!(!review.contains("private"));
+    }
+
+    #[test]
+    fn the_same_click_can_disable_an_action_without_changing_its_caption() {
+        let disabled = tr!("Disabled");
+        let marked = format!("Export ({disabled})");
+        let run = |guard: &str| {
+            let source = r#"app Log {
+                state editing = false
+                view {
+                    Button("Edit", id: "edit", press: () => editing = true)
+                    Button("This Week", name: "This Week", id: "week", disabled: GUARD, press: () => {})
+                    Button(CAPTION, id: "export", disabled: true, press: () => {})
+                }
+            }"#
+            .replace("GUARD", guard)
+            .replace("CAPTION", &json!(marked).to_string());
+            let program = otalk_lang::compile(otalk_lang::Inputs { app: &source, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show()));
+            otalk_check::preview(Arc::new(program), &Default::default(), &[otalk_check::Step::Click { key: "edit".into() }]).unwrap()
+        };
+        let lines = preview_lines(&json!({"before":run("false"), "after":run("editing")}));
+        let (_, _, [before, after]) = comparison("Keep the week while editing.", &json!({}), &lines, "app.otalk", None);
+        assert_eq!(before, "This Week");
+        assert_eq!(after, format!("This Week    {disabled}"));
+        for side in lines.into_iter().flatten() {
+            assert!(side.lines.contains(&marked), "{side:?}");
+        }
     }
 
     #[test]
@@ -976,10 +1142,43 @@ mod tests {
             ("Text", json!({"content":"Marked","value":"State"}), json!({"content":"Paid","value":"State"})),
         ] {
             let rendered = json!({"before":sample(kind, before),"after":sample(kind, after)});
-            let (output, _, _) = comparison("Rename it.", &json!({}), &preview_lines(&rendered), "app.otalk");
+            let (output, _, _) = comparison("Rename it.", &json!({}), &preview_lines(&rendered), "app.otalk", None);
             assert_eq!(output.matches("Marked").count(), 2, "{kind} {output}");
             assert_eq!(output.matches("Paid").count(), 2, "{kind} {output}");
         }
+    }
+
+    #[test]
+    fn a_review_names_the_screen_reached_after_discard_and_preserves_control_order_in_details() {
+        let steps = vec![otalk_check::Step::Click { key: "discard".into() }];
+        let simulate = |to: &str| {
+            let source = r#"app Notes {
+                state page = "edit"
+                view {
+                    if page == "edit" { Button("Discard", id: "discard", press: () => page = DESTINATION) }
+                    if page == "log" {
+                        Button("Previous", id: "back", press: () => {})
+                        Text("This week", name: "Week of", style: .heading)
+                        Text("No entries this week.", style: .heading)
+                    }
+                    if page == "check" {
+                        Confirmation("Discard this entry?", "Discard Entry", id: "ask",
+                            cancel_label: "Keep Editing", accept: () => page = "log", cancel: () => page = "edit")
+                    }
+                }
+            }"#
+            .replace("DESTINATION", &json!(to).to_string());
+            let program = otalk_lang::compile(otalk_lang::Inputs { app: &source, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show()));
+            otalk_check::preview(Arc::new(program), &Default::default(), &steps).unwrap()
+        };
+        let lines = preview_lines(&json!({"before":simulate("log"),"after":simulate("check")}));
+        let reply = CheckedReply { draft: "notes".into(), summary: Some("Choose Discard to see both options.".into()), example: Some(otalk_tools::ReplyExample { width: None, height: None, steps }) };
+        let (text, overview, pair) = comparison("Ask before discarding.", &json!({}), &lines, "app.otalk", Some(&reply));
+        assert_eq!(pair, ["No entries this week.", "Discard this entry?"]);
+        assert!(text[overview.clone()].contains("same steps"));
+        let details = &text[overview.end..];
+        assert!(details.contains("Previous\nWeek of    This week\nNo entries this week."), "{details}");
+        assert!(details.contains("Keep Editing\nDiscard Entry"), "{details}");
     }
 
     #[test]
@@ -1009,7 +1208,7 @@ mod tests {
         }
 
         fn permissions(&self) -> Result<Vec<Permission>> {
-            Ok(vec![Permission { label: "Read entries".into(), operation: "selected".into() }])
+            Ok(vec![Permission { label: "Read entries".into(), detail: None, operation: "selected".into(), can_revoke: true }])
         }
 
         fn review(&self, operation: &str, revoke: bool, _: crate::ReviewWindow) -> Result<()> {
@@ -1019,6 +1218,10 @@ mod tests {
 
         fn ask(&self, request: &ChangeRequest) -> Result<Option<String>> {
             requests::ask(&self.registry, "counter", &request.id, &request.base, request.rule.as_deref(), &request.text)
+        }
+
+        fn ask_with_summary(&self, request: &ChangeRequest) -> Result<Option<CheckedReply>> {
+            requests::ask_with_summary(&self.registry, "counter", &request.id, &request.base, request.rule.as_deref(), &request.text)
         }
 
         fn choose_agent(&self, request: &ChangeRequest, cancel: &AtomicBool) -> Result<()> {
@@ -1050,8 +1253,15 @@ mod tests {
         lint::drawn(&editor, |cx| {
             cx.update_main_view(|a: &mut Author, cx| {
                 let question = a.work.question.as_ref().unwrap().request.id.clone();
-                let review =
-                    Review { id: "check".into(), draft: "draft".into(), token: "test".into(), changed: Arc::default(), _watch: None, files: String::new(), sample: Default::default(), details_at: 0 };
+                let review = Review {
+                    id: "check".into(),
+                    reply: CheckedReply { draft: "draft".into(), summary: None, example: None },
+                    token: Default::default(),
+                    changed: Arc::default(),
+                    _watch: None,
+                    sample: Default::default(),
+                    overview: 0..0,
+                };
                 let checked = Answer::Reply { review: Some(Box::new(review)), description: "Late reply".into() };
                 for result in [Ok(checked), Ok(Answer::Pending), Err("Check cancelled.".to_owned())] {
                     // Hold the worker's reply while a change notification and Cancel arrive.
@@ -1283,6 +1493,7 @@ mod tests {
         lint::until_drawn(&editor, "the checked reply", |a, cx| a.can_accept(cx));
         let review = lint::drawn(&editor, |cx| {
             cx.update_main_view(|a: &mut Author, _| {
+                assert!(!a.change_description().contains("app.otalk"));
                 assert!(a.results.contains("Changed files    app.otalk"));
                 a.changes.current().unwrap().id.clone()
             })
@@ -1349,12 +1560,13 @@ mod tests {
             app: "counter".into(),
             window: None,
             base: Some(receipt.revision.clone()),
-            operation: Operation::Reply { request: request["id"].as_str().unwrap().into(), draft: draft.into() },
+            operation: Operation::Reply { request: request["id"].as_str().unwrap().into(), draft: draft.into(), summary: Some("There’s a hint below the button.".into()), example: None },
         });
         assert!(reply.ok, "{reply:?}");
         lint::until_drawn(&editor, "a reply to the saved request", |a, _| a.request.is_none() && a.changes.mode == Mode::Reply);
         let display = details(&editor);
         assert!(display.contains("Installed") && display.contains("Each press adds one."), "{display}");
+        assert!(display.contains("Agent’s proposal\nThere’s a hint below the button."), "{display}");
         assert!(display.lines().take(5).any(|s| s.starts_with("Proposed")));
         assert!(command(&editor, "compare-windows"));
         wait(&editor);
@@ -1368,17 +1580,22 @@ mod tests {
         let direct = super::super::open(root.path(), "counter", "Counter", "otalk-ask", None, actions());
         wait(&direct);
         assert_eq!(details(&direct), display);
+        assert_eq!(lint::drawn(&direct, |cx| cx.window_title()).as_ref(), "Counter · Change Request");
         host.unavailable.store(true, Ordering::Release);
         assert!(command(&direct, "compare-windows"));
         wait(&direct);
         assert_eq!(details(&direct), display);
         assert!(observe.try_recv().is_err());
+        direct.messenger().send(Msg::Tab(0));
+        lint::until_drawn(&direct, "the source editor", |a, _| !a.changes.active() && a.request.is_none());
+        assert_eq!(lint::drawn(&direct, |cx| cx.window_title()).as_ref(), "Counter · Source");
         direct.close();
         let reopened = super::super::open(root.path(), "counter", "Counter", "otalk-source", None, actions());
         wait(&reopened);
         assert!(command(&reopened, "ask-change"));
         wait(&reopened);
         assert_eq!(details(&reopened), display);
+        assert_eq!(lint::drawn(&reopened, |cx| cx.window_title()).as_ref(), "Counter · Source");
         assert!(!command(&reopened, "accept-change"));
         lint::until_drawn(&reopened, "the exact reply on screen", |a, cx| a.can_accept(cx));
         lint::drawn(&reopened, |cx| {

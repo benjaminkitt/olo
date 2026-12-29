@@ -2056,7 +2056,11 @@ cannot reverse a more recent decision. An unavailable store still
 allows the temporary choice. Never treat a failed save as consent.
 Recheck the grant before delivering a delayed result. The host's
 `on_change` callback tells open windows and **Review Access…** to
-refresh. Pause the affected controls and retain unsaved edits.
+refresh. Pause the affected controls and retain unsaved edits. A new
+grant leaves the revocation epoch unchanged. When two windows have
+the same permission question open, check `allows` as well as `epoch`
+and close any question the other window already answered. Closing
+that question must never start a second capture or open a Rex tool.
 
 Keep record decisions in `otalk_store`. They include the operation,
 fields, caller and layer. Changing a mapping, choosing a destination,
@@ -2090,14 +2094,26 @@ and the publication barrier still cover every window. Keep the same
 revision through comparison, approval and activation. Restore walks
 past personal edits to the snapshot before the last publisher change.
 
-The first page describes the update without showing source. **Ask an
-Agent…** opens a conversation about the user's features. Use
-`otalk guide update` for the client messages. `update_info` reads the
-requested file at the three revisions. `update_plan` prepares and tests
-a candidate. Submission binds the summary and draft to this request,
+The first page describes the update without showing source. Keep the
+release rules in `spec.md` current. `Package::release_notes` reads new
+and revised rules without their IDs or setting markup. A catalog entry
+such as `spec.rex.hosts` can translate a rule when the English entry
+matches its current wording. Keep manual choices behind **Show Code**.
+
+**Ask an Agent…** opens a conversation about the user's features.
+Use `otalk guide update` for the client messages. `update_info`
+returns `upstream_notes` or a requested file at the three revisions.
+`update_plan` prepares and tests a candidate. Its optional `example`
+replays the same steps in two fresh sandboxes with empty records and
+settings. **Compare** opens those screens for the user to try. When
+two copies won't fit at the example width, a selector switches between
+them. Keep the step deadline separate from the time a user spends
+trying the controls.
+
+Submission binds the summary, example and draft to this request,
 installed generation and bundled release. The desktop checks them again
-when the user confirms **Update…**. Keep conflict text and manual
-choices behind **Show Code**.
+when the user confirms **Update…**. Keep the old receipt format for
+saved proposals without an example.
 
 Test a reply while the review is closed, an unfinished revision request
 over a reload and a late reply after cancellation. Replacing a proposal
@@ -2148,6 +2164,22 @@ When the row also draws the reading, pass the same formatted text to
 `Slider::external_value_text`. Agents then get the visible reading and
 the slider leaves the space above the track to the row.
 
+The kit sends an unclaimed Enter to the window and then to its default
+button. In OTalk those callbacks run on a worker. The button depends on
+the key handler and any submitted fields. A failure cancels the queued
+click. After a successful handler, `View::same_default` checks the new
+view before the host, checks or preview can invoke that button. Test a
+confirmation that closes on Enter with Save underneath it.
+
+When an action fails, keep the alert through key release, changes of
+focus and repaints. Measure the alert and fixed rows in the window's
+content coordinates. An expanding editor needs room for its compact
+layout. Pass the result to `olo_kit::set_content_height`. Passing `None`
+restores the normal height and clears the old scroll position.
+If the user scrolls down to try again and the action fails again, call
+`olo_kit::reveal_content_top`. The message comes back into view without
+moving focus or scrolling a list or editor inside the form.
+
 A `Stepper` uses two `olo_kit::widgets::buttons::step_button` controls and one
 native `TextField` with `text_field::Align::Center`. The field owns the
 Tab stop. A button press leaves the keyboard in the field. Include the
@@ -2174,12 +2206,16 @@ indices and the requested value. Use `current` to highlight a column
 without moving the cursor. Omit the change handler for a read-only
 grid that still accepts arrow keys.
 
-Tracker, DiskUsage, Activity and Screenshot expose their native views
-as Rust libraries. The otalk host verifies each installed base against
-its bundled source before mounting a view. It keeps the same child while
-a layer changes the app. `olo_kit::keys::use_command_profile` resolves
+Tracker, DiskUsage and Activity compose controls around `FolderModel`,
+`UsageModel` and `MonitorModel`. For example, Activity keeps its page
+order and history in OTalk. Its CPU page can hide `ProcessorCores`
+without stopping the readings behind `ProcessorUse`. Screenshot combines
+form fields with `TakeScreenshot`, `CapturePreview` and `SaveScreenshot`.
+The host verifies an installed base against its bundled source before
+opening these services. It keeps the same service while a layer changes
+the controls. `olo_kit::keys::use_command_profile` resolves
 the original shortcuts while the pilot keeps its own app ID. File paths,
-process handles and pictures stay with the child. Desktop task requests
+process handles and pictures stay with the service. Desktop task requests
 are a separate interface for scripts. A worker receives bounded replies
 and opaque tokens after approval. Isolated checks never open a panel.
 
@@ -2198,6 +2234,10 @@ menus in `olo_kit::menu::offer_context` after `MenuBar::of`. They remain
 available to Command Palette and agents without adding titles to the bar.
 The desktop reads the selected surface’s commands on a worker. It checks
 the window ID, process, surface and app again when the user picks one.
+An app with a `Commands` popup also gets **Change App** at the bottom.
+DeskCalc and Screenshot use this menu for right-click and Shift+F10.
+Use `Authoring::current_command` to recheck the chosen label, rule and
+window before invoking a local command.
 
 **Ask for a Change…** and **New App…** share
 [`agent::Workspace`](../crates/otalk-kit/src/agent.rs). Each terminal
@@ -2208,8 +2248,16 @@ detaches. **Insert Prompt** rechecks the connection, pane, foreground
 process and empty editor, then sends one bracketed paste without Return.
 The account's desktop client can keep running throughout.
 
-The host watches for a checked reply to the original question. Accept
-checks the saved source and edits against the version it displayed.
+The host watches for a checked reply to the original question.
+`Client::review_proposal` checks the draft, summary and any shared
+preview steps. OTalk replays those steps against both versions using
+empty records. It refuses input to secret fields before invoking the
+callback. Without steps, the host uses the app's usual sample data.
+Accept checks the saved question, answer, source and edits against
+the review. The last check runs after the other windows have voted
+and before the registry changes the active version. While holding
+the registry lock, read the saved question directly. Asking again
+would take the question and registry locks in the opposite order.
 New App watches the staging folder. It opens a sandbox with synthetic
 data in a child view and keeps the previous view until the next one
 renders. It checks the submitted package and local schema again before
@@ -2265,6 +2313,14 @@ to build its programs as part of that run.
 /usr/bin/python3 -IB tools/dev/otalk-upgrade
 /usr/bin/python3 -IB tools/dev/otalk-faults
 ```
+
+`otalk-faults --case memory` launches Hours with an inherited limit of
+384 MiB on release builds. Linux counts the program's mapped code and
+assets against that limit. For a large debug build the test counts the
+read-only ELF segments and allows another 96 MiB, below the worker's
+128 MiB allowance above the same image. The test records its actual
+limit. It also denies the record service space for a new thread, checks
+the earlier connection and tries a new one after restoring the limit.
 
 During development, use `jato dev check -p olo-otalk --all-targets` and
 `jato dev test -p olo-otalk TESTNAME`. Include affected library crates.
@@ -4822,7 +4878,18 @@ and `TextField::is_composing()`. While either returns true the input method
 still owns marked text. Keep that child alive until the input method
 commits or cancels the composition.
 Use `Editor::set_name` to label an editor in the agent tree. Choose a
-label that stays the same as the document changes.
+label that stays the same as the document changes. The tree keeps
+leading and trailing whitespace in `TextInput` and `Cell` values.
+A filename can start with a space and a draft can end in a newline.
+Use the whole value when verifying edits.
+
+For a field with a storage limit, set `TextField::set_byte_limit(Some(n))`
+when you load the value. Subscribe to `widgets::ByteLimitExceeded`
+to explain a rejected edit. The field counts UTF-8 bytes after replacing
+the selection. It rejects the whole edit and keeps Undo and Redo intact.
+For example, Databases gives each cell the smaller of 4 KiB and the
+space left by the other cells in its row. Use `max_len` only where a
+partial entry up to a character limit is useful.
 
 Before replacing a view, check `widgets::control::pointer_held(cx)`,
 `Editor::is_dragging()` and `TextField::is_dragging()`. A text move
@@ -7421,7 +7488,7 @@ it.
   to agents too) having them as submenus, as Qt's menu bar extension and
   the toolbar's » (`title_rects`, `toolbar::chevrons`); BeOS cut them
   off, and the live review called the cut title an error.
-  `agent::invoking(cx)` says whether the command being run came through
+  `agent::invoking()` says whether the command being run came through
   the commands socket (an agent's `invoke`, the palette) rather than a
   hand on the display (a click, a key): for the few a program mustn't
   give itself (Terminal's Auto Approve asks the person first then).
@@ -7512,6 +7579,13 @@ it.
 - `WindowCx::activate_window_with_token(token)` raises a
   window with an activation token another program gave (a notification
   clicked: `NoteEvent::Action`'s), which lets it take the focus.
+  To bring back an existing panel from a desktop menu, call
+  `window_actions::Activation::request` before closing the menu.
+  Call `Activation::wait` on a worker and pass the token through
+  `commands::invoke_window_with_activation`. The command handler can
+  take it once with `agent::take_invocation_activation(cx)`. This lets
+  a minimized OTalk review regain focus. The command still counts as
+  an invocation for `agent::invoking()` and permission checks.
 - `WindowCx::asked_forward()` says when the window last asked to come
   forward (`activate_window`, `activate_window_with_token`): a count the
   program's windows share, taken as each asks (0: never). It is the
@@ -7956,6 +8030,12 @@ it.
   The three fields share the widest translated label. If a label
   needs more than 56 points, the ramps narrow to leave room for
   three digits in every field. The total width stays the same.
+  Build the control with the owning view's `Cx<V>`. Use
+  `cx.keyed_view_state(id, make)` for controls that keep child views
+  between frames. Two previews can use the same ID in one window
+  without sharing fields or callbacks. Removing a preview releases
+  its controls. Use `WindowCx::keyed_state` for state that should
+  belong to the whole window.
   `pictures::thumbnail(cx, path, px)`: a picture file no bigger than `px`
   device pixels, decoded on a thread of its own and kept by path, mtime
   and size; None until it's ready, then every window is drawn again (so

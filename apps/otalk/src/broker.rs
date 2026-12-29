@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use otalk_package::{Draft, Effective, Registry};
-use otalk_store::{Long, Parts, Ready, Scope, Store};
+use otalk_store::{Long, Parts, Ready, Scope, Store, gate::AccessChoice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -23,7 +23,7 @@ use crate::wire;
 const PROTOCOL: u32 = 1;
 
 fn hello(profile: &Profile) -> Value {
-    json!({"profile":profile.key,"protocol":PROTOCOL,"permission_labels":true})
+    json!({"profile":profile.key,"protocol":PROTOCOL,"permission_labels":true,"scoped_permissions":true})
 }
 
 fn compatible(profile: &Profile, greeting: &Value) -> Result<()> {
@@ -167,6 +167,42 @@ fn read_scopes(source: &Effective, program: &otalk_lang::Program) -> Result<(Val
     Ok((serde_json::to_value(reads)?, serde_json::to_value(offers)?))
 }
 
+fn current_callers(profile: &Profile, id: &str, scopes: &mut Vec<Scope>) -> Result<()> {
+    if scopes.iter().any(|s| !s.caller.is_empty()) {
+        let callers: BTreeSet<_> = profile.registry().list()?.into_iter().filter(|app| app.enabled && app.dependencies.contains_key(id)).map(|app| caller_key(&app.id, &app.revision)).collect();
+        scopes.retain(|s| s.caller.is_empty() || callers.contains(&s.caller));
+    }
+    Ok(())
+}
+
+// A safe window binds the published base to the record store. It does
+// not use a layer's grants. On return, verify both programs and the
+// installation before recovering decisions missing from that binding.
+fn after_safe_start(profile: &Profile, store: &Store, id: &str, expected: &str, previous: &Ready, current: &Ready) -> Result<()> {
+    let interim = &previous.version.parts.extra;
+    if interim.get("otalk_revision").and_then(Value::as_str) != Some(expected) || !interim.get("otalk_layers").and_then(Value::as_object).is_some_and(|layers| layers.is_empty()) {
+        return Ok(());
+    }
+    let Some(prior) = store.previous_version(previous)? else { return Ok(()) };
+    if store.version(prior)?.parts != current.version.parts {
+        return Ok(());
+    }
+    let published = load(profile, id, true)?;
+    if published.expected.as_deref() != Some(expected) || parts(&published, published.effective()?) != *previous.version.parts {
+        return Ok(());
+    }
+    let original = store.ready(prior)?;
+    let active = current.version.parts.extra.get("otalk_layers").and_then(Value::as_object);
+    let same_base = interim.get("otalk_base") == current.version.parts.extra.get("otalk_base");
+    let mut scopes = store.decision_scopes(&original)?;
+    scopes.retain(|s| if s.layer.is_empty() { !same_base } else { active.is_some_and(|layers| layers.contains_key(&s.layer)) });
+    current_callers(profile, id, &mut scopes)?;
+    if !scopes.is_empty() {
+        store.resume_grants(&original, previous, current, &scopes, now())?;
+    }
+    Ok(())
+}
+
 pub fn bind(profile: &Profile, store: &Store, id: &str, safe: bool, expected: &str) -> Result<Arc<Ready>> {
     fn inner(profile: &Profile, store: &Store, id: &str, safe: bool, expected: &str, stack: &mut BTreeSet<String>) -> Result<Arc<Ready>> {
         ensure!(stack.len() < 32 && stack.insert(id.to_owned()), "Dependency cycle or excessive depth at {id}.");
@@ -228,19 +264,15 @@ pub fn bind(profile: &Profile, store: &Store, id: &str, safe: bool, expected: &s
             {
                 store.restore_grants(&store.ready(prior)?, &old, &ready, now())?;
             } else if last.get("otalk_base").is_some() && last.get("otalk_base") == current.get("otalk_base") {
-                let mut scopes = vec![Scope::default()];
-                for caller in profile.registry().consumers(id)? {
-                    let key = caller_key(&caller.id, &profile.registry().status(&caller.id)?.revision);
-                    scopes.push(Scope { caller: key, ..Default::default() });
-                }
-                if let (Some(before), Some(after)) = (last.get("otalk_layers").and_then(Value::as_object), current.get("otalk_layers").and_then(Value::as_object)) {
-                    for (layer, digest) in before {
-                        if after.get(layer) == Some(digest) {
-                            scopes.push(Scope { layer: layer.clone(), ..Default::default() });
-                        }
-                    }
-                }
+                let mut scopes = store.decision_scopes(&old)?;
+                let before = last.get("otalk_layers").and_then(Value::as_object);
+                let after = current.get("otalk_layers").and_then(Value::as_object);
+                scopes.retain(|scope| scope.layer.is_empty() || before.and_then(|v| v.get(&scope.layer)).is_some_and(|digest| after.and_then(|v| v.get(&scope.layer)) == Some(digest)));
+                current_callers(profile, id, &mut scopes)?;
                 store.carry_grants_for(&old, &ready, &scopes, now())?;
+            }
+            if !safe && active.revision == expected && active.publisher == draft.base.manifest.publisher {
+                after_safe_start(profile, store, id, expected, &old, &ready)?;
             }
         }
         Ok(ready)
@@ -255,6 +287,7 @@ enum Request {
     Inputs(String),
     MissingRead(String),
     AlwaysAllowed { id: String, revision: String },
+    AccessChoices { id: String, revision: String },
     PreviousBases(String, i64),
     Context { app: String, base: String, draft: String, kinds: Vec<String> },
     Migration { id: String, draft: String },
@@ -270,6 +303,11 @@ enum Request {
 fn handle(p: &Profile, store: &Store, request: Request) -> Result<Value> {
     match request {
         Request::Hello => Ok(hello(p)),
+        Request::AccessChoices { id, revision } => {
+            let ready = store.bound(&id)?;
+            ensure!(ready.version.parts.extra.get("otalk_revision").and_then(Value::as_str) == Some(&revision), "The app changed. Reload its permissions.");
+            Ok(serde_json::to_value(store.access_choices(&ready, now())?)?)
+        }
         Request::AlwaysAllowed { id, revision } => {
             let ready = store.bound(&id)?;
             ensure!(ready.version.parts.extra.get("otalk_revision").and_then(Value::as_str) == Some(&revision), "The app changed. Reload its permissions.");
@@ -330,6 +368,9 @@ fn handle(p: &Profile, store: &Store, request: Request) -> Result<Value> {
             if let Some(app) = store.apps()?.into_iter().find(|a| a.origin == id) {
                 store.switch_in(&otalk_store::Change { apps: vec![otalk_store::To::Remove { app: app.id }], who: "owner".into(), sort: "removed".into(), at: now(), ..Default::default() })?;
             }
+            if remove {
+                store.forget_installation_access(&id)?;
+            }
             let changed = if remove { reg.remove(&id)? } else { reg.enable(&id, false)? };
             Ok(serde_json::to_value(changed)?)
         }
@@ -347,6 +388,7 @@ type Reply = std::result::Result<Value, String>;
 pub struct Broker {
     _lease: File,
     permission_labels: bool,
+    scoped_permissions: bool,
     control: PathBuf,
     pub socket: PathBuf,
 }
@@ -358,7 +400,7 @@ impl Broker {
         let lease = profile.lock("lease")?;
         lease.lock_shared()?;
         let dir = profile.run()?;
-        let mut broker = Self { _lease: lease, permission_labels: false, control: dir.join("control"), socket: dir.join("data") };
+        let mut broker = Self { _lease: lease, permission_labels: false, scoped_permissions: false, control: dir.join("control"), socket: dir.join("data") };
         match UnixStream::connect(&broker.control) {
             Ok(connection) => {
                 wire::configure(&connection)?;
@@ -366,6 +408,7 @@ impl Broker {
                 let hello = wire::receive::<Reply>(&connection)?.map_err(anyhow::Error::msg)?;
                 compatible(profile, &hello)?;
                 broker.permission_labels = hello["permission_labels"] == true;
+                broker.scoped_permissions = hello["scoped_permissions"] == true;
             }
             Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {
                 let (reader, writer) = UnixStream::pair()?;
@@ -386,6 +429,7 @@ impl Broker {
                 let greeting = wire::receive::<Reply>(&reader).context("The data owner stopped during startup.")?.map_err(anyhow::Error::msg)?;
                 compatible(profile, &greeting)?;
                 broker.permission_labels = greeting["permission_labels"] == true;
+                broker.scoped_permissions = greeting["scoped_permissions"] == true;
             }
             Err(e) => return Err(e.into()),
         }
@@ -418,14 +462,23 @@ impl Broker {
         Ok(())
     }
 
-    pub fn always_allowed(&self, id: &str, revision: &str) -> Result<BTreeSet<(String, String)>> {
+    pub fn scoped_permissions(&self) -> bool {
+        self.scoped_permissions
+    }
+
+    pub fn access_choices(&self, id: &str, revision: &str) -> Result<Vec<AccessChoice>> {
+        if self.scoped_permissions {
+            let choices = self.request(Request::AccessChoices { id: id.into(), revision: revision.into() })?;
+            return Ok(serde_json::from_value(choices)?);
+        }
         // An owner from before the upgrade can still serve other windows.
         // Keep its original picker until the owner restarts.
         if !self.permission_labels {
-            return Ok(BTreeSet::new());
+            return Ok(Vec::new());
         }
         let approved = self.request(Request::AlwaysAllowed { id: id.into(), revision: revision.into() })?;
-        Ok(serde_json::from_value(approved)?)
+        let labels: Vec<(String, String)> = serde_json::from_value(approved)?;
+        Ok(labels.into_iter().map(|(layer, operation)| AccessChoice { scope: Scope { layer, ..Scope::default() }, operation, always: true, active: true, limited: None }).collect())
     }
 
     pub fn missing_read(&self, id: &str) -> Result<Option<otalk_kit::AccessRequest>> {
@@ -511,6 +564,20 @@ fn start(profile: &Profile) -> Result<(Store, otalk_data::Service, UnixListener)
 }
 
 pub fn serve(profile: &Profile) -> Result<()> {
+    // The owner starts a thread for each client. With a tight address
+    // limit, glibc can reserve the last 64 MiB for one thread's arena,
+    // leaving too little space even to answer the first client.
+    #[cfg(target_env = "gnu")]
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: limit lives through getrlimit. Set the arena count
+        // before starting the owner's listener and client threads.
+        unsafe {
+            if libc::getrlimit(libc::RLIMIT_AS, &mut limit) == 0 && limit.rlim_cur <= 1 << 30 {
+                libc::mallopt(libc::M_ARENA_MAX, 1);
+            }
+        }
+    }
     let mut stdout = io::stdout();
     let lease = profile.lock("lease")?;
     let owner = profile.lock("owner")?;
@@ -622,6 +689,24 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_caller_forgets_its_record_requests_but_preserves_the_providers_access() -> Result<()> {
+        let parent = tempfile::tempdir()?;
+        let path = parent.path().join("records");
+        initialize(&path, "blank")?;
+        let profile = Profile::new(Some(&path))?;
+        let store = Store::open(&profile.records()?)?;
+        let hours = store.bound("hours")?;
+        let caller = caller_key("billing", &profile.registry().status("billing")?.revision);
+        let choices = || store.access_choices(&hours, now());
+        assert!(choices()?.iter().any(|c| c.scope.caller == caller));
+        handle(&profile, &store, Request::Deactivate { id: "billing".into(), remove: true })?;
+        let remaining = choices()?;
+        assert!(remaining.iter().all(|c| c.scope.caller.is_empty()));
+        assert!(remaining.iter().any(|c| c.operation == "read Entry" && c.always));
+        Ok(())
+    }
+
+    #[test]
     fn each_demo_gets_a_new_profile_with_one_app() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let other = dir.path().join("other");
@@ -647,6 +732,96 @@ mod tests {
             assert!(initialize_demo(&path, id).is_err());
             assert_eq!(profile.registry().list()?, installed);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn changing_a_setting_keeps_the_same_callers_limited_layer_permission() -> Result<()> {
+        use otalk_store::{Door, May};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("records");
+        initialize(&path, "blank")?;
+        let profile = Profile::new(Some(&path))?;
+        let registry = profile.registry();
+        let store = Store::open(&profile.records()?)?;
+        let mut draft = registry.edit("hours")?;
+        let (_, source) = otalk_examples::layers().into_iter().find(|(name, _)| *name == "weekly-totals").unwrap();
+        draft.put(otalk_package::Layer::parse(source)?)?;
+        let publish = |draft: &Draft| {
+            let installed = otalk_tools::activate(&registry, draft, "test")?;
+            bind(&profile, &store, "hours", false, &installed.revision)
+        };
+        let ready = publish(&draft)?;
+        let scope = Scope { layer: "weekly-totals".into(), caller: caller_key("billing", &registry.status("billing")?.revision) };
+        store.grant_read(&ready, "Entry", &scope, Long::Always, now(), &["deleted", "start"])?;
+        let mut draft = registry.edit("hours")?;
+        draft.settings.insert("grouping".into(), json!("Day"));
+        let next = publish(&draft)?;
+        let read = Access::Read("Entry".into());
+        let mut door = Door::new(&store, next);
+        door.scope = scope.clone();
+        assert_eq!(door.may_now(&read, now())?, May::Yes);
+        door.check_fields("Entry", ["deleted", "start"])?;
+        assert!(door.check_fields("Entry", ["note"]).is_err());
+        door.scope.caller.clear();
+        assert_eq!(door.may_now(&read, now())?, May::Ask);
+
+        let revision = registry.status("hours")?.revision;
+        bind(&profile, &store, "hours", true, &revision)?;
+        let mut resumed = Door::new(&store, bind(&profile, &store, "hours", false, &revision)?);
+        resumed.scope = scope.clone();
+        assert_eq!(resumed.may_now(&read, now())?, May::Yes);
+        resumed.check_fields("Entry", ["deleted", "start"])?;
+        assert!(resumed.check_fields("Entry", ["note"]).is_err());
+
+        let mut draft = registry.edit("hours")?;
+        draft.put(otalk_package::Layer::parse(&source.replace("Show a subtotal", "Show each subtotal"))?)?;
+        let mut changed = Door::new(&store, publish(&draft)?);
+        changed.scope = scope;
+        assert_eq!(changed.may_now(&read, now())?, May::Ask);
+
+        // A different Billing revision cannot use the earlier caller's choice.
+        store.grant_read(&changed.ready, "Entry", &changed.scope, Long::Always, now(), &["deleted", "start"])?;
+        let revision = registry.status("hours")?.revision;
+        bind(&profile, &store, "hours", true, &revision)?;
+        let mut billing = registry.edit("billing")?;
+        billing.base.files.get_mut("app.otalk").unwrap().extend_from_slice(b"\n// Review the draft invoice before sending it.\n");
+        let caller = otalk_tools::activate(&registry, &billing, "test")?;
+        let mut reopened = Door::new(&store, bind(&profile, &store, "hours", false, &revision)?);
+        reopened.scope = changed.scope;
+        assert_ne!(reopened.may_now(&read, now())?, May::Yes);
+        let current = caller_key("billing", &caller.revision);
+        assert_ne!(reopened.scope.caller, current);
+        reopened.scope.caller = current;
+        assert_ne!(reopened.may_now(&read, now())?, May::Yes);
+        Ok(())
+    }
+
+    #[test]
+    fn safe_start_does_not_share_the_edited_base_or_revive_its_withdrawn_read() -> Result<()> {
+        use otalk_store::{Door, May};
+        let dir = tempfile::tempdir()?;
+        let profile = Profile::new(Some(&dir.path().join("profile")))?;
+        let store = Store::open(&profile.records()?)?;
+        let registry = profile.registry();
+        let package = otalk_examples::hours_release(3)?;
+        otalk_tools::activate(&registry, &registry.propose(package)?, "install")?;
+        let mut draft = registry.edit("hours")?;
+        draft.base.files.get_mut("app.otalk").unwrap().extend_from_slice(b"\n// My time sheet\n");
+        let receipt = otalk_tools::activate(&registry, &draft, "test")?;
+        let launch = |safe| bind(&profile, &store, "hours", safe, &receipt.revision);
+        let app = launch(false)?;
+        let entry = Access::Read("Entry".into());
+        let project = Access::Read("Project".into());
+        for kind in [&entry, &project] {
+            store.grant(&app, kind, Long::Always, now())?;
+        }
+        let safe = launch(true)?;
+        assert_eq!(Door::new(&store, safe.clone()).may_now(&entry, now())?, May::Ask);
+        store.revoke(&safe, &entry)?;
+        let back = Door::new(&store, launch(false)?);
+        assert_ne!(back.may_now(&entry, now())?, May::Yes);
+        assert_eq!(back.may_now(&project, now())?, May::Yes);
         Ok(())
     }
 
@@ -684,6 +859,28 @@ if let last = rows.last {
         assert!(door.window_reads().is_err());
         store.grant_scoped(&ready, &Access::Read("Project".into()), &layer, Long::Always, now())?;
         assert!(door.window_reads().is_ok());
+
+        let safe = bind(&profile, &store, "hours", true, &installed.revision)?;
+        assert!(otalk_store::Door::new(&store, safe).window_reads().is_ok());
+        let reopened = bind(&profile, &store, "hours", false, &installed.revision)?;
+        assert!(otalk_store::Door::new(&store, reopened).window_reads().is_ok(), "Safe start must keep both permissions for the unchanged Latest project layer");
+        let read = Access::Read("Entry".into());
+        let at = now();
+        for (duration, issued) in [(Long::Once, at), (Long::Quarter, at - 900_001), (Long::Day, at), (Long::Always, at)] {
+            let current = bind(&profile, &store, "hours", false, &installed.revision)?;
+            store.grant_scoped(&current, &read, &layer, duration, issued)?;
+            let safe = bind(&profile, &store, "hours", true, &installed.revision)?;
+            let mut safe_window = otalk_store::Door::new(&store, safe.clone());
+            safe_window.scope = layer.clone();
+            assert_ne!(safe_window.may_now(&read, now())?, otalk_store::May::Yes, "Safe start must not use the layer grant");
+            if duration == Long::Always {
+                store.decide(&safe, &read, &layer, None, now())?;
+            }
+            let mut normal = otalk_store::Door::new(&store, bind(&profile, &store, "hours", false, &installed.revision)?);
+            normal.scope = layer.clone();
+            assert_ne!(normal.may_now(&read, now())?, otalk_store::May::Yes, "resumed {duration:?} after a temporary choice or withdrawal");
+            assert_eq!(normal.may_now(&Access::Read("Project".into()), now())?, otalk_store::May::Yes);
+        }
         assert!(bind(&profile, &store, "hours", false, "stale").is_err());
         Ok(())
     }

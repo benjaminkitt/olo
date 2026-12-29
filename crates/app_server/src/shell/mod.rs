@@ -957,7 +957,7 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
         }
     }
     if !hold_w && !hold_h && (restored || previous.is_some()) {
-        next = wm::clear_after_resize(&map, display, window, before, next).unwrap_or(next);
+        next = wm::fit_after_resize(&map, display, Some((window, before)), next);
     }
     drop(map);
     if next.size != geo.size {
@@ -1361,14 +1361,15 @@ pub fn fixup_positions(space: &mut Space<WindowElement>, display: &olo_protocol:
     // be under none, or another) and where on it, so screens moving in the
     // arrangement take their windows along.
     let was = |o: &Output| o.user_data().get::<Arranged>().and_then(|a| a.0.get()).or_else(|| space.output_geometry(o));
-    let on: Vec<(WindowElement, Output, Point<i32, Logical>, Rectangle<i32, Logical>)> = space
+    let on: Vec<_> = space
         .elements()
         .filter_map(|w| {
             let loc = space.element_location(w)?;
             let f = space.element_geometry(w)?;
             let middle = (f.loc + f.size.downscale(2).to_point()).to_f64();
             let o = outputs.iter().find(|o| was(o).is_some_and(|g| g.to_f64().contains(middle))).cloned().or_else(|| space.output_under(middle).next().cloned())?;
-            Some((w.clone(), o.clone(), loc - was(&o)?.loc, f))
+            let old = was(&o)?;
+            Some((w.clone(), o, loc - old.loc, f, old))
         })
         .collect();
     for (output, at) in outputs.iter().zip(positions) {
@@ -1385,18 +1386,29 @@ pub fn fixup_positions(space: &mut Space<WindowElement>, display: &olo_protocol:
             a.0.set(space.output_geometry(o));
         }
     }
-    for (w, o, offset, f) in on {
+    for (w, o, offset, f, old) in on {
         if let Some(g) = space.output_geometry(&o) {
             let mut to = g.loc + offset;
             // Its screen got smaller under it: in from the side it went
             // past, so it stays on its own screen (not the one beside).
             let at = to + (f.loc - space.element_location(&w).unwrap_or(to));
             let middle = (at + f.size.downscale(2).to_point()).to_f64();
-            if !g.to_f64().contains(middle) {
-                let fit = |pos: i32, len: i32, lo: i32, span: i32| if len <= span { pos.clamp(lo, lo + span - len) } else { lo };
-                let x = fit(at.x, f.size.w, g.loc.x, g.size.w);
-                let y = fit(at.y, f.size.h, g.loc.y, g.size.h);
-                to += Point::from((x - at.x, y - at.y));
+            let frame = Rectangle::new(at, f.size);
+            // A dialog's buttons can go off screen while its tab and
+            // centre are still visible. Keep a dialog that fitted before
+            // the change on its display, including its bottom edge.
+            if (g.size.w < old.size.w || g.size.h < old.size.h)
+                && old.contains_rect(f)
+                && w.meta().placed.get()
+                && !w.meta().fullscreen.get()
+                && !w.meta().pip.get()
+                && w.meta().confined.borrow().is_none()
+                && w.0.toplevel().is_some_and(groups::is_dialog)
+            {
+                let map = layer_map_for_output(&o);
+                to += wm::fit_after_resize(&map, g, None, frame).loc - at;
+            } else if !g.to_f64().contains(middle) {
+                to += xdg::kept_in(frame, g) - at;
             }
             if let Some(from) = space.element_location(&w) {
                 tiling::shift_remembered(&w, to - from);

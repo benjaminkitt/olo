@@ -433,12 +433,12 @@ fn host_do(v: &mut PanelView, what: &HostDo, cx: &mut olo_kit::Cx<PanelView>) {
         HostDo::Tab(i) => st.open(*i + 2),
         HostDo::Permissions => st.open(1),
         HostDo::Copy(text) => olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text.clone())),
-        HostDo::Server => crate::rex_server::open(&key, false),
-        HostDo::UpdateServer => crate::rex_server::open(&key, true),
+        HostDo::Server => crate::rex_server::open(Some(cx.window_id()), &key, false),
+        HostDo::UpdateServer => crate::rex_server::open(Some(cx.window_id()), &key, true),
         // (Its account and its move to another host: windows of this
         // pane's own.)
-        HostDo::Account => crate::rex_windows::open_account(&key),
-        HostDo::Move => crate::rex_windows::open_move(Some(&key)),
+        HostDo::Account => crate::rex_windows::open_account(Some(cx.window_id()), &key),
+        HostDo::Move => crate::rex_windows::open_move(Some(cx.window_id()), Some(&key)),
         // (Olo Passwords has the keys: opened from here, where the
         // person is.)
         HostDo::Tweak(olo_rex_panels::server_panel::ServerDo::OpenPasswords) => {
@@ -464,7 +464,7 @@ fn host_do(v: &mut PanelView, what: &HostDo, cx: &mut olo_kit::Cx<PanelView>) {
                 BackupAct::OpenIntegrations => {
                     crate::prefs().handle_args(&["integrations".to_owned()]);
                 }
-                BackupAct::OpenRestore => crate::rex_windows::open_backup_restore(&key),
+                BackupAct::OpenRestore => crate::rex_windows::open_backup_restore(Some(cx.window_id()), &key),
                 BackupAct::ShowTarget => {
                     if let Of::Said(page) = rex_live::host(&key)
                         && let Some(olo_protocol::diskbackup::Target::GoogleDrive { folder, .. }) = page.backup_page.as_ref().and_then(|bp| bp.view.as_ref()).map(|v| &v.settings.target)

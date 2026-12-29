@@ -218,11 +218,15 @@ impl Tabs {
         cx.work(move || permit.load().is_ok(), move |ok| result(turn, Outcome::Loaded(ok)));
     }
 
-    pub(crate) fn monitor(&mut self, cx: &mut Cx<Window>) {
+    pub(crate) fn forget_cancelled_close(&mut self, cx: &mut Cx<Window>) {
         if self.closing.is_some() && !cx.close_deferred() {
             self.closing = None;
             cx.invalidate();
         }
+    }
+
+    pub(crate) fn monitor(&mut self, cx: &mut Cx<Window>) {
+        self.forget_cancelled_close(cx);
         let permit = self.backup.permit.as_ref().filter(|p| p.current());
         let mut schedule = false;
         for tab in &mut self.pages {

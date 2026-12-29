@@ -22,7 +22,7 @@ use olo_kit::{
     Cx, Element, InteractiveElement as _, LayerKeyboard, LocalWindow, MouseDownEvent, Pixels, Point, Proxy, Styled as _, View, WindowHandle, canvas, commands,
     menu::{self, Menu, MenuPopup},
     point, px, tracker,
-    window_actions::Authoring,
+    window_actions::{Activation, Authoring},
 };
 use olo_protocol::{Client, KeyboardProfile, Pin, Reply, Request, TabBlock, TabChoice, TabMenu, TabOrder, TabPut, Tile, WindowInfo, app_keys, shortcuts};
 use olo_xdg::experimental::otalk_enabled;
@@ -892,13 +892,14 @@ fn authoring_target<'a>(window: u64, app: &'a Owner, windows: &[WindowInfo]) -> 
 
 // A surface ID can be reused after a window closes. Check the compositor's
 // window ID on the original connection before asking that surface again.
-fn choose_authoring(mut c: Client, window: u64, app: Owner, command: String) {
+fn choose_authoring(mut c: Client, window: u64, app: Owner, command: String, activation: Option<Activation>) {
     let _ = std::thread::Builder::new().name("window-menu-do".into()).spawn(move || {
+        let activation = activation.and_then(Activation::wait);
         if let Ok(Reply::Windows { windows }) = c.request(&Request::ListWindows)
             && otalk_enabled()
             && let Some(actions) = authoring_target(window, &app, &windows)
         {
-            actions.invoke(&command);
+            actions.invoke_with_activation(&command, activation);
         }
     });
 }
@@ -945,12 +946,13 @@ impl View for Layer {
                     cx,
                     menu,
                     self.at,
-                    move |cmd, _| match (&path, olo_protocol::airplay::menu_command(cmd)) {
+                    move |cmd, cx| match (&path, olo_protocol::airplay::menu_command(cmd)) {
                         _ if cmd.starts_with("authoring:") => {
                             if otalk_enabled()
                                 && let Some(c) = connection.take()
                             {
-                                choose_authoring(c, target, app.clone(), cmd.to_owned());
+                                let activation = app.authoring.as_ref().and_then(|a| a.activation(cmd, cx));
+                                choose_authoring(c, target, app.clone(), cmd.to_owned(), activation);
                             }
                         }
                         _ if cmd == "rename-window" => {

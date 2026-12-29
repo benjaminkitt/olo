@@ -4,7 +4,7 @@
 
 use super::{DocumentModels, DocumentSurface, Foundation, Node, Platform, Presentation, Session, View, Window, services};
 use crate::controls::Props as _;
-use olo_kit::{Cx, Element, Menu, ParentElement as _, Styled as _, WindowCx};
+use olo_kit::{Cx, Element, InteractiveElement as _, Menu, ParentElement as _, Styled as _, WindowCx};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -168,16 +168,30 @@ impl Mixed {
             let Some(page) = self.documents.get(&node.key).filter(|p| p.visible && p.surface.matches(node)) else {
                 return Some(olo_kit::widgets::inline_error("Save the open documents before replacing this editor.".to_owned()));
             };
-            return Some(olo_kit::div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(page.surface.element()));
+            let frame = olo_kit::div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(page.surface.element());
+            return Some(Self::track_editor(frame, cx));
         }
         let id = services::provider(&node.kind)?;
         let platform = self.services.get(id)?;
         Some(platform.element(node, cx))
     }
 
-    // A click on a script toolbar moves keyboard focus out of the
-    // document. Save must keep the document the person was editing.
-    fn target(&self, cx: &WindowCx) -> Option<Target<'_>> {
+    // The person can move from one editor to another and then to the
+    // toolbar without opening a menu. Remember where focus entered.
+    pub(super) fn track_editor(frame: Element, cx: &Cx<Window>) -> Element {
+        frame.on_focus_changed(cx.listener(|w: &mut Window, entered: &bool, cx| {
+            if *entered {
+                let platform = &w.controls.platform;
+                if platform.tabs().is_some_and(|tabs| tabs.active().is_focused(cx)) {
+                    *platform.mixed.last.borrow_mut() = None;
+                } else {
+                    platform.mixed.focused_target(cx);
+                }
+            }
+        }))
+    }
+
+    fn focused_target(&self, cx: &WindowCx) -> Option<Target<'_>> {
         let mut last = self.last.borrow_mut();
         if let Some((id, service)) = self.service(cx) {
             if !matches!(last.as_ref(),Some(Owner::Service(name)) if name==id) {
@@ -191,6 +205,14 @@ impl Mixed {
             }
             return Some(Target::Document(&page.surface));
         }
+        None
+    }
+
+    fn target(&self, cx: &WindowCx) -> Option<Target<'_>> {
+        if let Some(focused) = self.focused_target(cx) {
+            return Some(focused);
+        }
+        let last = self.last.borrow();
         let selected = match last.as_ref() {
             Some(Owner::Document(key)) => self.documents.get(key).filter(|p| p.visible).map(|p| Target::Document(&p.surface)),
             Some(Owner::Service(id)) => self.services.get(id).map(|p| Target::Service(p.as_ref())),
@@ -328,7 +350,24 @@ impl Mixed {
         state["models"] = Value::Object(models);
     }
 
-    pub(super) fn focused(&self, cx: &WindowCx) -> bool {
+    pub(super) fn owns_commands(&self, primary: Option<&super::tabs::Tabs>, cx: &WindowCx) -> bool {
+        let mut last = self.last.borrow_mut();
+        // Distraction-Free Mode shows only the selected tab. The
+        // sibling editors keep their documents but lose their commands.
+        if primary.is_some_and(|tabs| tabs.focused()) {
+            *last = None;
+            return false;
+        }
+        if let Some(tabs) = primary
+            && last.is_some()
+        {
+            // Moving to an OTalk control leaves the last editor in charge.
+            // Focus in the tab group gives ownership back to the primary.
+            if !tabs.active().is_focused(cx) {
+                return true;
+            }
+            *last = None;
+        }
         self.documents.values().any(|p| p.visible && p.surface.is_focused(cx)) || self.service(cx).is_some()
     }
 

@@ -41696,7 +41696,7 @@ The server took too long. Try refreshing.
 Le serveur a mis trop de temps à répondre. Essayez d’actualiser l’affichage.
 
 This connection ended. Open Host Tools again to check the current server.
-Cette connexion a pris fin. Rouvrez « Host Tools » pour vérifier le serveur actuel.
+Cette connexion a pris fin. Rouvrez « Outils de l’hôte » pour vérifier le serveur actuel.
 
 {} to {}
 {} à {}
@@ -47111,7 +47111,7 @@ Open a SQLite database to run queries and review changes.
 Ouvrez une base de données SQLite pour exécuter des requêtes et examiner les modifications.
 
 All windows now use version {}. To restore version {}, choose App Versions in Change App.
-Toutes les fenêtres utilisent maintenant la version {}. Pour restaurer la version {}, choisissez « Versions de l’app » dans « Change App ».
+Toutes les fenêtres utilisent maintenant la version {}. Pour restaurer la version {}, choisissez « Versions de l’app » dans « Modifier l’app ».
 
 App Update
 Mise à jour de l’app
@@ -47180,10 +47180,10 @@ Olo found local source edits. Review how they combine with the update.
 Olo a détecté des modifications locales du code source. Vérifiez leur intégration à la mise à jour.
 
 Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo a restauré la version {} et ses calques. Pour relancer la mise à jour, choisissez « Examiner la mise à jour » dans « Change App ».
+Olo a restauré la version {} et ses calques. Pour relancer la mise à jour, choisissez « Examiner la mise à jour » dans « Modifier l’app ».
 
 Open Edit Source to see the whole file.
-Ouvrez « Edit Source » pour voir tout le fichier.
+Choisissez « Modifier le code source » pour voir tout le fichier.
 
 Personal layer
 Calque personnel
@@ -47249,7 +47249,7 @@ The update no longer asks for {}.
 La mise à jour ne demande plus {}.
 
 This app already has the version included with Olo. You can review earlier edits in Edit Source.
-Cette app est déjà à la version fournie avec Olo. Consultez les modifications précédentes dans « Edit Source ».
+Cette app est déjà à la version fournie avec Olo. Consultez les modifications précédentes dans « Modifier le code source ».
 
 This app changed. Refresh the review before continuing.
 L’app a changé. Actualisez la liste des changements avant de continuer.
@@ -47276,7 +47276,7 @@ Update App?
 Mettre à jour l’app ?
 
 Update all open windows from version {} to {}? You can restore the previous version from Change App.
-Mettre à jour toutes les fenêtres ouvertes de la version {} à la version {} ? Vous pourrez rétablir la version précédente dans « Change App ».
+Mettre à jour toutes les fenêtres ouvertes de la version {} à la version {} ? Vous pourrez rétablir la version précédente dans « Modifier l’app ».
 
 Update to version {}
 Mettre à jour vers la version {}
@@ -47336,7 +47336,7 @@ Agent’s proposal
 Proposition de l’agent
 
 Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-Répondez aux questions de l’agent dans le terminal. Vous pouvez fermer cette fenêtre et reprendre l’examen depuis « Change App ».
+Répondez aux questions de l’agent dans le terminal. Vous pouvez fermer cette fenêtre et reprendre l’examen depuis « Modifier l’app ».
 
 Ask an Agent…
 Demander à un agent…
@@ -47472,9 +47472,6 @@ Always Allow lets this app take screenshots in any of its windows, including whe
 
 Always Allow applies to all current and future windows of this app.
 « Toujours autoriser » s’applique à toutes les fenêtres actuelles et futures de cette app.
-
-Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
-« Toujours autoriser » n’a pas de limite de durée. Pour révoquer l’accès de l’app appelante, relancez la même commande review en indiquant « revoke » comme durée.
 
 Always Allow has no time limit. You can revoke this permission in Review Access.
 « Toujours autoriser » n’a pas de limite de durée. Vous pouvez révoquer cette autorisation dans « Vérifier l’accès ».
@@ -47680,3 +47677,618 @@ Olo arrêtera le suivi en direct et fermera les inspecteurs de processus.
 
 Olo will cancel any countdown. Existing screenshot previews stay open.
 Olo annulera tout compte à rebours en cours. Les aperçus des captures d’écran resteront ouverts.
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+Une modification du schéma en attente concerne cette table. Dans « Vérifier les modifications », copiez les données à conserver. Annulez les opérations suivantes, puis validez la modification du schéma.
+
+Commit this operation? You can’t undo it after it’s saved.
+Valider cette opération ? Une fois enregistrée, elle sera irréversible.
+
+Discard this pending operation?
+Abandonner cette opération en attente ?
+
+Exported 1 row.
+1 ligne exportée.
+
+Import 1 row
+Importer 1 ligne
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+La fusion de ces calques modifierait l’image. « Aplatir l’image » conserve l’image visible et supprime les calques masqués.
+
+This text is too long for one layer. Split it into shorter sections.
+Ce texte est trop long pour un seul calque. Divisez-le en sections plus courtes.
+
+This would split the pivot table. Insert or move rows or columns outside it.
+Cette opération diviserait le tableau croisé dynamique. Insérez ou déplacez les lignes ou les colonnes en dehors du tableau.
+
+The font file changed. Reopen it to update this preview.
+Le fichier de police a changé. Rouvrez-le pour actualiser l’aperçu.
+
+Checks passed.
+Vérifications réussies.
+
+Review record access again after accepting this change.
+Après avoir accepté cette modification, vérifiez de nouveau l’accès aux enregistrements.
+
+The app requests new access.
+L’app demande des droits d’accès supplémentaires.
+
+Data changes
+Modifications des données
+
+Your request
+Votre demande
+
+Added items
+Éléments ajoutés
+
+Removed items
+Éléments retirés
+
+Reordered
+Ordre modifié
+
+Not shown
+Non affiché
+
+The example shows the same text.
+L’exemple affiche le même texte.
+
+Proposed
+Proposé
+
+No new permissions requested.
+Aucune nouvelle autorisation demandée.
+
+Enabled
+Activé
+
+Requires {}
+Nécessite {}
+
+Used by {}
+Utilisé par {}
+
+Requested access
+Accès demandé
+
+No personal layers are installed.
+Aucun calque personnel n’est installé.
+
+Enable “{}”
+Activer « {} »
+
+Disable “{}”
+Désactiver « {} »
+
+Back to Layers
+Retour aux calques
+
+Choose Check to test this change.
+Choisissez « Vérifier » pour tester cette modification.
+
+Review the results.
+Examinez les résultats.
+
+Resolve the conflicts first.
+Résolvez d’abord les conflits.
+
+Installed source
+Code source installé
+
+Revision history
+Historique des révisions
+
+Safe start
+Démarrage sécurisé
+
+Manage Layers…
+Gérer les calques…
+
+New access
+Nouveaux droits d’accès
+
+Rules
+Règles
+
+Results
+Résultats
+
+New Layer
+Nouveau calque
+
+Export Layer…
+Exporter le calque…
+
+Discard Draft…
+Abandonner le brouillon…
+
+Enable Layer
+Activer le calque
+
+Disable Layer
+Désactiver le calque
+
+Move Earlier
+Monter
+
+Move Later
+Descendre
+
+Duplicate Layer…
+Dupliquer le calque…
+
+Remove Layer…
+Supprimer le calque…
+
+Copy Safe Start Command
+Copier la commande de démarrage sécurisé
+
+Check first.
+D’abord « Vérifier ».
+
+OTalk skipped checks for disabled layers.
+OTalk n’a pas vérifié les calques désactivés.
+
+Active checks passed.
+Tests actifs réussis.
+
+Sort the pivot table and the rows around it separately.
+Triez séparément le tableau croisé dynamique et les lignes qui l’entourent.
+
+Change Request
+Demande de modification
+
+Inconclusive
+Sans conclusion
+
+OTalk tried the same steps in both versions with sample data.
+OTalk a effectué les mêmes étapes dans les deux versions avec des données d’exemple.
+
+Base app
+Application de base
+
+Current app
+Application actuelle
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+Les fichiers ont changé sur le disque. Choisissez « Rétablir » puis « Enregistrer sous… » avant « Comparer à nouveau ».
+
+What should change in {}?
+Que faut-il changer dans {} ?
+
+Request for {}
+Demande pour {}
+
+Requested change
+Modification demandée
+
+Describe what should change and how to check it.
+Décrivez la modification souhaitée et comment la vérifier.
+
+Ask with Rex
+Demander avec Rex
+
+Save here for later
+Garder ici pour plus tard
+
+Your records and notes stay out of the prompt.
+Vos enregistrements et vos notes ne figurent pas dans l’invite.
+
+No reply yet. Your request is saved here.
+Pas encore de réponse. Votre demande est enregistrée ici.
+
+Request saved here.
+Demande enregistrée ici.
+
+Write a request of up to 16 KiB.
+Saisissez une demande de 16 Kio maximum.
+
+Checking for a reply…
+Recherche d’une réponse…
+
+Saving the request…
+Enregistrement de la demande…
+
+The app changed since you asked. Review your request before asking again.
+L’app a changé depuis votre demande. Relisez-la avant de la renvoyer.
+
+Opening the agent picker…
+Ouverture du sélecteur d’agents…
+
+Choose an agent in Rex.
+Choisissez un agent dans Rex.
+
+Choose an agent in Rex. Your request is saved here.
+Choisissez un agent dans Rex. Votre demande est enregistrée ici.
+
+Rex couldn’t open. Your request is saved here.
+Impossible d’ouvrir Rex. Votre demande est enregistrée ici.
+
+Request not saved. {}
+Demande non enregistrée. {}
+
+Check cancelled.
+Vérification annulée.
+
+The review is still open.
+L’examen est toujours en cours.
+
+Review the reply before accepting it.
+Examinez la réponse avant de l’accepter.
+
+The reply failed its checks. The app is unchanged.
+La réponse n’a pas passé les vérifications. L’app reste inchangée.
+
+The reply changed. Refresh the review.
+La réponse a changé. Actualisez l’examen.
+
+Refresh Review
+Actualiser l’examen
+
+Applying the reply…
+Application de la réponse…
+
+The reply is no longer available.
+La réponse n’est plus disponible.
+
+Apply cancelled.
+Application des modifications annulée.
+
+Stop Preview
+Fermer l’aperçu
+
+Opening the preview windows…
+Ouverture des fenêtres d’aperçu…
+
+Closing the preview…
+Fermeture de l’aperçu…
+
+Preview open
+Aperçu ouvert
+
+Preview closed.
+Aperçu fermé.
+
+Preview cancelled.
+Aperçu annulé.
+
+Couldn’t open the preview windows. {}
+Impossible d’ouvrir les fenêtres d’aperçu. {}
+
+No source files changed.
+Aucun fichier source n’a été modifié.
+
+Changed files
+Fichiers modifiés
+
+Preview screen “{}”
+Écran d’aperçu « {} »
+
+The two windows use sample records.
+Les deux fenêtres utilisent des enregistrements d’exemple.
+
+Change App
+Modifier l’app
+
+Change Game
+Modifier le jeu
+
+Game
+Jeu
+
+Ask for a Change…
+Demander une modification…
+
+Edit Source…
+Modifier le code source…
+
+Show Rules…
+Afficher les règles…
+
+Rule for Control
+Règle de la commande
+
+Can’t divide by zero
+Division par zéro
+
+Expression is nested too deeply
+Trop de niveaux imbriqués
+
+Expression is too long
+Expression trop longue
+
+Missing )
+Il manque « ) »
+
+Unexpected “{}”
+Symbole « {} » inattendu
+
+Personal server
+Personnel
+
+Shared server mode
+Partagé
+
+Login server mode
+Connexion
+
+Your own Rex server there, as your account. No root needed.
+Votre serveur Rex y fonctionne avec votre compte. Les droits root ne sont pas nécessaires.
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+Les membres du groupe rex partagent un serveur Rex exécuté sous le compte rex. Sa configuration exige les droits root.
+
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+Le serveur de connexion fournit à chaque personne un serveur Rex exécuté sous son propre compte. Sa configuration exige les droits root.
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Seuls les hôtes accessibles par SSH (ssh://you@host) peuvent être configurés ici.
+
+That isn’t an SSH address: ssh://you@host
+Adresse SSH incorrecte. Utilisez le format ssh://you@host
+
+Name the account to connect as: ssh://you@host
+Indiquez le compte à utiliser, par exemple ssh://you@host
+
+Connect as your own account, not as root.
+Connectez-vous avec votre propre compte plutôt qu’avec root.
+
+Stop Server and Set Up
+Arrêter le serveur et configurer
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords n’a aucune clé SSH à proposer
+
+Every session open on the shared server ends.
+Toutes les sessions ouvertes sur le serveur partagé prendront fin.
+
+Allow {}’s programs to keep running
+Laisser les programmes de {} s’exécuter
+
+Even after {} logs out, which {} couldn’t allow alone here.
+Ils continueront après la déconnexion de {}. Le compte {} n’avait pas les droits pour l’autoriser.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+Ils continueront après la déconnexion de {}. Sans polkit sur cet ordinateur, {} ne peut pas l’autoriser sans aide.
+
+Have {}’s Rex server start by itself
+Démarrer automatiquement le serveur Rex de {}
+
+It starts with the machine, or when Rex first connects.
+Il démarre au démarrage de l’ordinateur ou à la première connexion de Rex.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+Il démarre avec l’ordinateur ou à la première connexion de Rex et continue de fonctionner après la déconnexion de {}.
+
+Install Rex for your account
+Installer Rex pour votre compte
+
+Rex’s own installer puts it in ~/.local/bin.
+Le programme d’installation de Rex le place dans ~/.local/bin.
+
+Install Rex’s package
+Installer le paquet Rex
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Le programme d’installation de Rex ajoute son dépôt au gestionnaire de paquets du système et installe le paquet rex. Rex sera ainsi mis à jour avec le système.
+
+Remove the other copy of Rex
+Supprimer l’autre copie de Rex
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Supprime la copie dans /usr/local/bin pour que seul le Rex du paquet s’exécute.
+
+Allow {} to sign in
+Autoriser {} à se connecter
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+Le serveur de connexion accepte uniquement les comptes répertoriés dans son fichier. Entrées ajoutées à /etc/rex/accounts.jsonc :
+
+Stop the shared server
+Arrêter le serveur partagé
+
+The login server takes its place.
+Le serveur de connexion le remplace.
+
+Start the login server
+Démarrer le serveur de connexion
+
+Now, and whenever the machine starts.
+Maintenant et à chaque démarrage de l’ordinateur.
+
+Reload the login server
+Recharger le serveur de connexion
+
+It reads its accounts again.
+Il relit sa liste de comptes.
+
+Give the rex account a shell
+Attribuer un shell au compte rex
+
+Terminals on the shared server run as rex, which the package makes without one.
+Les terminaux du serveur partagé s’exécutent sous le compte rex, créé sans shell par le paquet.
+
+Stop the login server
+Arrêter le serveur de connexion
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Le contenu laissé par le serveur de connexion dans /run/rex est effacé. Le serveur partagé le remplace. Les serveurs personnels restent actifs.
+
+Start the shared server
+Démarrer le serveur partagé
+
+Add {} to the rex group
+Ajouter {} au groupe rex
+
+Members of the rex group may use the shared server.
+Les membres du groupe rex peuvent utiliser le serveur partagé.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Cette configuration de Rex est prévue pour Linux. Cet ordinateur utilise {}. Consultez la documentation de Rex pour ce système.
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Cette configuration de Rex est prévue pour Linux. Cet ordinateur utilise un autre système. Consultez la documentation de Rex.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Cet ordinateur utilise {}. Rex se configure automatiquement sur Ubuntu et Fedora. Pour les autres systèmes, la documentation de Rex explique la configuration manuelle.
+
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Connectez-vous avec votre propre compte. Les droits root ne sont demandés que pour configurer le serveur.
+
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+Cet ordinateur ne dispose ni de curl ni de wget pour télécharger le programme d’installation de Rex. Installez d’abord l’un des deux.
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Le serveur partagé nécessite systemd, qui ne fonctionne pas sur cet ordinateur. La documentation de Rex explique comment le configurer avec OpenRC.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Cet ordinateur utilise une distribution Linux inconnue de Rex. Rex se configure automatiquement sur Ubuntu et Fedora. Pour les autres systèmes, la documentation de Rex explique la configuration manuelle.
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Le serveur de connexion nécessite systemd, qui ne fonctionne pas sur cet ordinateur. La documentation de Rex explique comment le configurer avec OpenRC.
+
+Login server
+Serveur de connexion
+
+Shared server
+Serveur partagé
+
+Members
+Membres
+
+Person:
+Personne :
+
+Allow…
+Autoriser…
+
+Start…
+Démarrer…
+
+Stop…
+Arrêter…
+
+Not in use
+Inactif
+
+What went wrong:
+Détails du problème :
+
+Reading {}’s settings…
+Lecture des réglages de {}…
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+La modification des réglages de {} exige les droits root. Sur cet hôte, {} ne peut pas utiliser sudo sans mot de passe. Déverrouillez Olo Passwords ou ajoutez-y une clé acceptée par root sur {}.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+La modification des réglages de {} exige les droits root. Sur cet hôte, {} ne peut pas utiliser sudo sans mot de passe. Choisissez une clé acceptée par root sur {}. Si aucune ne convient, ajoutez votre clé publique à /root/.ssh/authorized_keys sur cet ordinateur, puis réessayez.
+
+Set Up Account Items {}
+Configurer {}
+
+{n} remembered
+one: {n} choix mémorisé
+other: {n} choix mémorisés
+
+{n} conflicts
+one: {n} conflit
+other: {n} conflits
+
+Restart the login server
+Redémarrer le serveur de connexion
+
+Take {} out of the rex group
+Retirer {} du groupe rex
+
+Starting the login server
+Démarrage du serveur de connexion
+
+Stopping the login server
+Arrêt du serveur de connexion
+
+Restarting the login server
+Redémarrage du serveur de connexion
+
+Allowing {} to sign in
+Autorisation de connexion pour {}
+
+Removing {}
+Retrait de {}
+
+Adding {} to the rex group
+Ajout de {} au groupe rex
+
+Taking {} out of the rex group
+Retrait de {} du groupe rex
+
+It starts now, and whenever the machine starts.
+Il démarre maintenant et à chaque démarrage de l’ordinateur.
+
+It stays stopped, even when the machine restarts, until you start it here.
+Il restera arrêté, même si l’ordinateur redémarre, jusqu’à ce que vous le démarriez ici.
+
+Open sessions keep running.
+Les sessions ouvertes resteront actives.
+
+Their sessions will run as {}, with that account’s own files and rights.
+Les sessions s’exécuteront sous le compte {}, avec les fichiers et les droits de ce compte.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+Dès sa prochaine connexion, {} pourra utiliser le serveur partagé. Tous les terminaux de ce serveur s’exécutent sous le compte rex.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+À sa prochaine connexion, {} ne pourra plus utiliser le serveur partagé. Ses sessions ouvertes continueront jusqu’à leur fermeture.
+
+Restart the shared server
+Redémarrer le serveur partagé
+
+Starting the shared server
+Démarrage du serveur partagé
+
+Stopping the shared server
+Arrêt du serveur partagé
+
+Restarting the shared server
+Redémarrage du serveur partagé
+
+This ends every session on the shared server, and every program running in them.
+Toutes les sessions du serveur partagé et tous les programmes qui y sont exécutés prendront fin.
+
+Nobody can sign in through it until it is started again. Open sessions keep running.
+Personne ne pourra se connecter par ce serveur tant qu’il sera arrêté. Les sessions ouvertes resteront actives.
+
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} ne pourra plus passer par le serveur de connexion. Ses sessions ouvertes continueront jusqu’à leur fermeture.
+
+"{}" is taken out of "accounts" and "defaults"
+« {} » sera retiré de « accounts » et de « defaults »
+
+{n} child tabs
+one: {n} sous-onglet
+other: {n} sous-onglets
+
+Child tabs of {} ({})
+Sous-onglets de {} ({})
+
+Close {}
+Fermer {}
+
+Rex Sidebar
+Barre latérale de Rex
+
+Olo’s bridge
+Pont d’Olo
+
+Tab Width
+Largeur des onglets
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+Le calque « {} » a été conçu pour la version {}. Demandez à l’agent de le vérifier avec la version {}.
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+Le calque « {} » a été conçu pour les versions {} à {}. Demandez à l’agent de le vérifier avec la version {}.
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+L’agent peut adapter vos modifications, conserver les parties que vous souhaitez ou les laisser de côté. C’est vous qui approuvez le résultat.

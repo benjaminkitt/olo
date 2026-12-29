@@ -558,7 +558,7 @@ mod tests {
             ("/home/zoe/src/website", "~/src/website"),
             ("/home/zoe", "~"),
             ("/home/zoe2/src/website", "/home/zoe2/src/website"),
-            // (Shown with nothing after it in the tree of the window.)
+            // The space is part of the folder name in both the field and the launch request.
             ("/home/zoe/src/trip ", "~/src/trip "),
         ] {
             let project = TreeSummary { root_cwd: path.into(), ..project("website", "Website", 0) };
@@ -569,7 +569,7 @@ mod tests {
                 let folder = nodes.iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("Working Directory"));
                 let launch = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Launch Lead Agent")) && n.enabled);
                 if let (Some(folder), Some(launch)) = (folder, launch) {
-                    assert_eq!(folder.value.as_deref(), Some(shown.trim_end()));
+                    assert_eq!(folder.value.as_deref(), Some(shown));
                     break olo_kit::point(px(launch.x + launch.width / 2.0), px(launch.y + launch.height / 2.0));
                 }
                 assert!(Instant::now() < until, "Launch Lead did not draw its working directory and launch button");

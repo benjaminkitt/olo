@@ -169,7 +169,7 @@ pub(super) struct Flow<'a> {
 
 impl Flow<'_> {
     pub(super) fn shallow(&self) -> bool {
-        self.viewport.1 < 245.
+        self.viewport.1 < Controls::SHALLOW_HEIGHT
     }
 
     pub(super) fn short(&self) -> bool {
@@ -699,6 +699,8 @@ fn distance(previous: &str, next: &Node, gap: f32, short: bool) -> f32 {
 }
 
 impl Controls {
+    pub(crate) const SHALLOW_HEIGHT: f32 = 245.;
+
     // These controls centre plain text on the same baseline. Measure the
     // toolbar after wrapping. A second line stays at the top of its column.
     fn row_center(&self, n: &Node) -> Option<f32> {

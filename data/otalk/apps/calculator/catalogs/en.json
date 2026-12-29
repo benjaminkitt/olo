@@ -1,4 +1,6 @@
 {
+  "spec.calculator.errors": "If a calculation fails, DeskCalc explains the error in your language. The expression stays on the display for editing.",
+  "spec.calculator.modes": "Right-click or press Shift+F10 to choose a keypad or open Change App. DeskCalc remembers your keypad.",
   "degrees.label": "Degrees",
   "display.name": "Display",
   "entry.name": "Expression",

@@ -83,7 +83,7 @@ impl Tab {
 // the edit it covered. A cancelled question forgets every answer.
 enum Closing {
     Tab { return_to: Option<u64> },
-    Window(Vec<(u64, Option<u64>)>),
+    Window { pending: usize, approved: Vec<(u64, Option<u64>)> },
 }
 
 pub(crate) struct Tabs {
@@ -301,18 +301,22 @@ impl Tabs {
         let return_to = (index != self.selected).then(|| self.pages[self.selected].id);
         self.select(index, cx);
         self.closing = Some(Closing::Tab { return_to });
-        self.close_requested(cx);
+        self.close_requested(true, cx);
     }
 
     pub(super) fn closing_tab(&self) -> bool {
         matches!(self.closing, Some(Closing::Tab { .. }))
     }
 
-    pub(super) fn close_requested(&mut self, cx: &mut Cx<Window>) -> bool {
+    pub(super) fn close_requested(&mut self, visible: bool, cx: &mut Cx<Window>) -> bool {
         self.remember_layout(cx);
-        let mut closing = self.closing.take().unwrap_or_else(|| Closing::Window(Vec::new()));
+        let mut closing = self.closing.take().unwrap_or_else(|| Closing::Window { pending: self.selected, approved: Vec::new() });
         loop {
-            if !self.active().close_requested(cx) {
+            let index = match &closing {
+                Closing::Tab { .. } => self.selected,
+                Closing::Window { pending, .. } => *pending,
+            };
+            if !self.pages[index].editor.close_requested(cx) {
                 if cx.close_deferred() {
                     self.closing = Some(closing);
                 }
@@ -327,11 +331,17 @@ impl Tabs {
                     self.show(cx);
                     return false;
                 }
-                Closing::Window(approved) => {
-                    let tab = &self.pages[self.selected];
+                Closing::Window { pending, approved } => {
+                    let tab = &self.pages[index];
                     approved.push((tab.id, tab.editor.recovery_revision(cx)));
                     let Some(next) = self.pages.iter().position(|p| !approved.contains(&(p.id, p.editor.recovery_revision(cx)))) else { return true };
-                    self.select(next, cx);
+                    // A hidden editor can answer its own save question.
+                    // Keep the visible tab and toolbar together until
+                    // the person grants access again.
+                    *pending = next;
+                    if visible {
+                        self.select(next, cx);
+                    }
                 }
             }
         }
@@ -400,25 +410,29 @@ impl Tabs {
             }
             file.items.splice(insert..insert, items.items);
             self.backup.file_menu(file);
-            if self.pages.len() > 1
-                && let Some(index) = file.items.iter().position(|i| matches!(i,MenuItem::Action(a) if a.command=="close"))
-            {
-                let close = Menu::new("").item("Close Tab", "close").key("w").item("Close Window", "close-window").shift_key("w");
-                file.items.splice(index..=index, close.items);
-            }
         }
+        self.add_tab_commands(&mut menus, true);
+        menus
+    }
+
+    // Close and tab navigation act on the window even when another
+    // editor owns Save and Undo. Its own File items stay in place.
+    pub(super) fn add_tab_commands(&self, menus: &mut Vec<Menu>, primary: bool) {
         let several = self.pages.len() > 1;
-        let mut window = Menu::new("Window")
-            .item("Previous Tab", "previous-tab")
-            .shift_key("tab")
-            .enabled(several)
-            .item("Next Tab", "next-tab")
-            .key("tab")
-            .enabled(several)
-            .separator()
-            .item("Distraction-Free Mode", "distraction-free")
-            .keyed_as("distraction-free")
-            .checked(self.focus_mode);
+        if !primary && !several {
+            return;
+        }
+        if several
+            && let Some(file) = menus.iter_mut().find(|menu| menu.find_action("close").is_some())
+            && let Some(index) = file.items.iter().position(|i| matches!(i,MenuItem::Action(a) if a.command=="close"))
+        {
+            let close = Menu::new("").item("Close Tab", "close").key("w").item("Close Window", "close-window").shift_key("w");
+            file.items.splice(index..=index, close.items);
+        }
+        let mut window = Menu::new("Window").item("Previous Tab", "previous-tab").shift_key("tab").enabled(several).item("Next Tab", "next-tab").key("tab").enabled(several);
+        if primary {
+            window = window.separator().item("Distraction-Free Mode", "distraction-free").keyed_as("distraction-free").checked(self.focus_mode);
+        }
         if several {
             window = window.separator();
             for (i, tab) in self.pages.iter().enumerate() {
@@ -426,7 +440,6 @@ impl Tabs {
             }
         }
         menus.push(window);
-        menus
     }
 
     pub(crate) fn command(&mut self, command: &str, cx: &mut Cx<Window>) -> Option<bool> {

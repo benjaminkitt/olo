@@ -74,7 +74,7 @@ fn title() -> String {
 
 /// The window, on the Rex server of the host `key` (`update`: straight
 /// to the question of updating it, once it has been looked at).
-pub fn open(key: &str, update: bool) {
+pub fn open(parent: Option<olo_kit::WindowId>, key: &str, update: bool) {
     let key = key.to_owned();
     let mut window = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(open) = window.as_ref().filter(|w| w.is_open()) {
@@ -85,7 +85,7 @@ pub fn open(key: &str, update: bool) {
         olo_kit::raise(Some(open));
         return;
     }
-    *window = Some(olo_kit::open_window(options(), move |cx| ServerWindow::new(&key, update, cx)));
+    *window = Some(crate::rex_windows::open_over(parent, options(), move |cx| ServerWindow::new(&key, update, cx)));
 }
 
 /// The window's own: as tall as what it shows, which is one height at

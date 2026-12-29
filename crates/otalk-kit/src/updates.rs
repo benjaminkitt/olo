@@ -204,7 +204,7 @@ impl Updater {
         for (index, item) in review.changes.iter().enumerate() {
             self.pages.push((Page::File(index), item.title.clone().into()));
         }
-        let unresolved = review.layers.iter().position(|l| !l.disabled && !l.paused && l.range[1] < review.to && !self.choices.contains_key(&format!("test/{}", l.id)));
+        let unresolved = review.layers.iter().position(|l| l.needs_check);
         self.selected = if review.problem.is_some() {
             0
         } else if !review.conflicts.is_empty() {
@@ -223,6 +223,8 @@ impl Updater {
             tr!("Both you and Olo changed this item. Choose which version to keep.").to_owned()
         } else if unresolved.is_some() {
             tr!("Choose how to handle the older layer.").to_owned()
+        } else if review.draft.is_some() && !review.access.is_empty() {
+            tr!("Checks passed.").to_owned()
         } else if review.draft.is_some() {
             tr!("{} checks passed. No permissions changed.", review.checks)
         } else {
@@ -279,30 +281,7 @@ impl Updater {
     fn present(&mut self, cx: &mut Cx<Self>) {
         let Some(review) = self.review.as_ref() else { return };
         if !self.code {
-            let mut text = if self.completed { review.description.clone() } else { review.overview() };
-            if !self.completed
-                && !review.undo
-                && !review.pending()
-                && let Some(item) = review.changes.iter().find(|i| i.title == "spec.md")
-            {
-                let current: std::collections::HashSet<_> = item.before.lines().collect();
-                let mut first = true;
-                for line in item.after.lines().filter(|l| l.starts_with("- ") && !current.contains(l)) {
-                    let entry = line.rsplit_once(" {").map_or(line, |(s, _)| s);
-                    if entry.contains('`') || entry.contains('{') || entry.len() > 512 {
-                        continue;
-                    }
-                    if first {
-                        text.push_str(&format!("\n\n{}", tr!("What changed")));
-                        first = false;
-                    }
-                    text.push_str("\n\n• ");
-                    text.push_str(&entry[2..]);
-                    if text.len() >= 12 * 1024 {
-                        break;
-                    }
-                }
-            }
+            let text = review.overview();
             self.left.update(cx, |view, cx| view.set_text(text, None, cx));
             self.right.update(cx, |view, cx| view.set_text("", None, cx));
             return;
@@ -431,7 +410,8 @@ impl Updater {
         self.status = tr!("Preparing both versions…").to_owned();
         self.working = true;
         let cancel = self.cancel.clone();
-        cx.work(move || release.compare(host.as_ref(), &draft, &cancel).map_err(|e| e.to_string()), Msg::Compared);
+        let answer = self.review.as_ref().and_then(Review::answer);
+        cx.work(move || release.compare(host.as_ref(), &draft, answer, &cancel).map_err(|e| e.to_string()), Msg::Compared);
     }
 }
 
@@ -476,7 +456,6 @@ impl View for Updater {
                                 tr!("All windows now use version {}. To restore version {}, choose App Versions in Change App.", version, review.from)
                             };
                         }
-                        self.present(cx);
                         self.status = tr!("Your documents stayed open.").to_owned();
                         self.hub.send(crate::HubEvent::UpdateNotice);
                     }
@@ -545,7 +524,7 @@ impl View for Updater {
                     self.status = if r.undo { tr!("Restoring the previous version…").to_owned() } else { tr!("Updating the open windows…").to_owned() };
                     let release = self.releases.clone();
                     let undo = r.undo;
-                    let answer = r.question.as_ref().map(|q| q.id.clone()).zip(r.proposal.clone());
+                    let answer = r.answer();
                     cx.work(move || release.apply_reviewed(&draft, undo, answer).map_err(|e| e.to_string()), Msg::Published);
                 }
             }
@@ -663,7 +642,8 @@ impl View for Updater {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         if let Some(pair) = &self.comparison {
-            return pair.body(cx);
+            let example = self.review.as_ref().and_then(|r| r.proposal.as_ref()?.example.as_ref());
+            return pair.body(example, cx);
         }
         let ready = !self.working && self.confirmation.is_none();
         let can_edit = ready;
@@ -689,6 +669,11 @@ impl View for Updater {
         } else {
             tr!("Update to version {}", review.to)
         };
+        if self.completed || review.undo && review.from == review.to && !self.error && !self.working {
+            let result = olo_kit::widgets::EmptyState::new(heading).icon("software-update").detail(review.description.clone());
+            let status = div().flex_1().min_w_0().child(StringView::new(self.status.clone()).dim(true).wrap(true));
+            return root.child(div().flex_1().min_h_0().child(result)).child(row().child(status).child(close.default(true)));
+        }
         if !self.code {
             return self.overview_body(review, heading, cx);
         }
@@ -717,8 +702,6 @@ impl View for Updater {
             "Your app"
         } else if matches!(self.page(), Page::Layer(_)) {
             "Personal layer"
-        } else if self.completed {
-            "Previous version"
         } else {
             "Current version"
         };
@@ -726,8 +709,6 @@ impl View for Updater {
             "What changed"
         } else if conflict {
             "Included with Olo"
-        } else if self.completed {
-            "Current version"
         } else {
             "Proposed version"
         };
@@ -760,7 +741,7 @@ impl View for Updater {
         root = root.child(area);
         if let Page::Layer(i) = self.page() {
             let l = &review.layers[i];
-            if !l.disabled && !review.undo && !self.completed {
+            if !l.disabled && !review.undo {
                 root = root.child(
                     bar()
                         .child(Button::new("Turn Off").enabled(can_edit && !l.paused).on_click(cx.msg_with(|_| Msg::Decide(Choice::Skip))))
@@ -793,7 +774,7 @@ impl View for Updater {
             close = close.min_width(Button::new("Keep Mine").natural_width());
             apply = apply.min_width(Button::new("Use Update").natural_width());
         }
-        let offer = review.from != review.to && !self.completed;
+        let offer = review.from != review.to;
         let mut used = close.natural_width() + if offer { apply.natural_width() + gap } else { 0. };
         if !self.choices.is_empty() {
             let reset = Button::new("Start Over").enabled(can_edit && !self.editing).on_click(cx.msg_with(|_| Msg::Reset));

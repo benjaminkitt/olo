@@ -1,6 +1,7 @@
 //! A review request can open an alert. Only the child the owner starts can
 //! return a decision, over the private socket inherited at startup.
 
+use std::collections::BTreeSet;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
@@ -53,7 +54,18 @@ pub struct Review {
     caller_revision: Option<String>,
     index: usize,
     scope: Scope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limited: Option<BTreeSet<String>>,
     duration: String,
+}
+
+// Keep the original three-part keys for the app and its layers. The
+// longer key binds a caller to the revision and fields in the picker.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Selection {
+    Direct(String, usize, String),
+    Caller(String, usize, String, String, Option<BTreeSet<String>>),
 }
 
 fn duration(text: &str) -> Result<(Option<Long>, &'static str)> {
@@ -100,8 +112,16 @@ impl Review {
     }
 
     pub fn for_window(profile: &Profile, id: &str, operation: &str) -> Result<Self> {
-        let (revision, number, layer): (String, usize, String) = serde_json::from_str(operation)?;
-        let review = Self::new(profile, id, &number.to_string(), "15m", &[&layer])?;
+        let (revision, review) = match serde_json::from_str(operation)? {
+            Selection::Direct(revision, number, layer) => (revision, Self::new(profile, id, &number.to_string(), "15m", &[&layer])?),
+            Selection::Caller(revision, number, layer, key, limited) => {
+                let (caller, expected) = key.split_once('@').context("Unknown calling app.")?;
+                let mut review = Self::new(profile, id, &number.to_string(), "15m", &[&layer, caller])?;
+                ensure!(review.caller_revision.as_deref() == Some(expected), "The calling app changed. Review the request again.");
+                review.limited = limited;
+                (revision, review)
+            }
+        };
         ensure!(review.revision == revision, "The app changed. Review its new permissions.");
         Ok(review)
     }
@@ -119,7 +139,15 @@ impl Review {
         let index = index.parse::<usize>()?.checked_sub(1).context("The first permission is number 1.")?;
         let revision = profile.registry().status(id)?.revision;
         let caller_revision = if scope.caller.is_empty() { None } else { Some(profile.registry().status(&scope.caller)?.revision) };
-        Ok(Self { app: id.into(), revision, caller_revision, index, scope, duration: period.into() })
+        Ok(Self { app: id.into(), revision, caller_revision, index, scope, duration: period.into(), limited: None })
+    }
+
+    fn stored_scope(&self) -> Scope {
+        let mut scope = self.scope.clone();
+        if let Some(revision) = &self.caller_revision {
+            scope.caller = broker::caller_key(&scope.caller, revision);
+        }
+        scope
     }
 
     fn describe(&self, profile: &Profile, store: &Store) -> Result<(std::sync::Arc<otalk_store::Ready>, String)> {
@@ -128,11 +156,14 @@ impl Review {
         if !self.scope.layer.is_empty() {
             ensure!(draft.effective()?.order.contains(&self.scope.layer), "Enable this layer before reviewing its permissions.");
         }
-        if !self.scope.caller.is_empty() {
+        let caller = if !self.scope.caller.is_empty() {
             let caller = broker::load(profile, &self.scope.caller, false)?;
             ensure!(caller.expected == self.caller_revision, "The calling app changed. Review the request again.");
             ensure!(caller.base.manifest.dependencies.contains_key(&self.app), "The caller does not use this app.");
-        }
+            Some(caller_name(&caller.base.manifest.name, &self.scope.caller))
+        } else {
+            None
+        };
         let app = store.apps()?.into_iter().find(|a| a.origin == self.app).map(|a| a.id).unwrap_or(0);
         let mut imports = Vec::new();
         for id in draft.base.manifest.dependencies.keys() {
@@ -148,14 +179,32 @@ impl Review {
         if source != need.access {
             operation.push_str(&format!(" ({source})"));
         }
-        let mut lines = vec![tr!("{} ({}) requests “{}”", draft.base.manifest.name, self.app, operation)];
+        let mut lines = vec![if self.duration == "revoke" {
+            tr!("Revoke “{}” for “{}”?", operation, caller_name(&draft.base.manifest.name, &self.app))
+        } else {
+            tr!("{} ({}) requests “{}”", draft.base.manifest.name, self.app, operation)
+        }];
         if !self.scope.layer.is_empty() {
             lines.push(tr!("Layer “{}”", self.scope.layer));
         }
-        if !self.scope.caller.is_empty() {
-            lines.push(tr!("On behalf of “{}”", self.scope.caller));
+        if let Some(caller) = caller {
+            lines.push(tr!("On behalf of “{}”", caller));
         }
-        let fields = ready.required_fields(&need.access)?;
+        let mut fields = ready.required_fields(&need.access)?;
+        if let Some(allowed) = &self.limited {
+            ensure!(self.caller_revision.is_some() && matches!(need.access, otalk_lang::access::Access::Read(_)) && allowed.is_subset(&fields), "Review the current fields again.");
+            fields.clone_from(allowed);
+        } else if self.duration == "revoke" && app != 0 && matches!(need.access, otalk_lang::access::Access::Read(_)) {
+            let bound = store.bound(&self.app)?;
+            let scope = self.stored_scope();
+            let key = need.access.to_string();
+            if bound.version.parts.extra.get("otalk_revision").and_then(Value::as_str) == Some(&self.revision)
+                && let Some(saved) = store.access_choices(&bound, now())?.into_iter().find(|c| c.scope == scope && c.operation == key)
+                && let Some(limited) = saved.limited
+            {
+                fields = limited;
+            }
+        }
         if !fields.is_empty() {
             lines.push(tr!("Fields “{}”", fields.into_iter().collect::<Vec<_>>().join(", ")));
         }
@@ -180,11 +229,7 @@ impl Review {
         let temporary = if self.duration == "always" { "15m" } else { self.duration.as_str() };
         let (period, label) = duration(temporary)?;
         let (ready, message) = self.describe(profile, store)?;
-        let question = if period.is_some() {
-            Question::Grant { message, temporary: label.to_owned(), caller: !self.scope.caller.is_empty(), parent }
-        } else {
-            Question::Confirmation(message, label.to_owned(), parent)
-        };
+        let question = if period.is_some() { Question::Grant { message, temporary: label.to_owned(), parent } } else { Question::Confirmation(message, label.to_owned(), parent) };
         let (long, selected) = match ask(question, caller)? {
             Answer::Cancel => return Ok(json!({"changed":false})),
             Answer::Confirm => (period, temporary),
@@ -195,19 +240,27 @@ impl Review {
         let expected = &ready.program.needs[self.index].access;
         let fields = ready.required_fields(expected)?;
         let source = ready.real(expected);
-        let mut scope = self.scope.clone();
         if let Some(revision) = &self.caller_revision {
-            ensure!(broker::load(profile, &scope.caller, false)?.expected.as_ref() == Some(revision), "The calling app changed before you answered.");
-            scope.caller = broker::caller_key(&scope.caller, revision);
+            ensure!(broker::load(profile, &self.scope.caller, false)?.expected.as_ref() == Some(revision), "The calling app changed before you answered.");
         }
+        let scope = self.stored_scope();
         let ready = broker::bind(profile, store, &self.app, false, &self.revision)?;
         ensure!(ready.required_fields(expected)? == fields && ready.real(expected) == source, "The underlying fields changed while the alert was open.");
         if let Some(caller) = caller {
             wire::reviewing(caller, None)?;
         }
-        store.decide(&ready, expected, &scope, long, now())?;
+        if let (Some(fields), otalk_lang::access::Access::Read(kind)) = (&self.limited, expected) {
+            store.decide_read(&ready, kind, &scope, long, now(), fields)?;
+        } else {
+            store.decide(&ready, expected, &scope, long, now())?;
+        }
         Ok(json!({"changed":true,"operation":self.index+1,"decision":selected}))
     }
+}
+
+/// The app ID distinguishes callers that use the same display name.
+pub(crate) fn caller_name(name: &str, id: &str) -> String {
+    if name.eq_ignore_ascii_case(id) { name.into() } else { format!("{name} ({id})") }
 }
 
 pub(crate) fn confirm(message: String, button: &str) -> Result<bool> {
@@ -286,7 +339,7 @@ pub fn mapping(profile: &Profile, id: &str, draft: &str) -> Result<Value> {
 #[serde(untagged)]
 enum Question {
     Confirmation(String, String, #[serde(default, skip_serializing_if = "Option::is_none")] Option<String>),
-    Grant { message: String, temporary: String, caller: bool, parent: Option<String> },
+    Grant { message: String, temporary: String, parent: Option<String> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,12 +366,8 @@ impl Question {
     fn message(&self) -> String {
         match self {
             Self::Confirmation(message, _, _) => message.clone(),
-            Self::Grant { message, caller, .. } => {
-                let detail = if *caller {
-                    tr!("Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.")
-                } else {
-                    tr!("Always Allow has no time limit. You can revoke this permission in Review Access.")
-                };
+            Self::Grant { message, .. } => {
+                let detail = tr!("Always Allow has no time limit. You can revoke this permission in Review Access.");
                 format!("{message}\n\n{detail}")
             }
         }
@@ -396,7 +445,7 @@ mod tests {
             question.reply(&child, Some(1))?;
             assert!(!wire::receive::<bool>(&owner)?);
         }
-        let request = Question::Grant { message: "Read entries?".into(), temporary: "Allow Once".into(), caller: false, parent: None };
+        let request = Question::Grant { message: "Read entries?".into(), temporary: "Allow Once".into(), parent: None };
         wire::send(&child, &true)?;
         assert!(request.receive(&owner).is_err(), "A legacy answer has no selected duration.");
         request.reply(&child, None)?;
@@ -460,6 +509,105 @@ mod tests {
         assert_eq!(review(&store, window()?.revoke(), "Revoke Access")?["decision"], "revoke");
         assert_eq!(door.may_now(read, now())?, May::No);
         assert_eq!(missing_read(&profile, &store, "hours")?["operation"], operation);
+        Ok(())
+    }
+
+    #[test]
+    fn revoking_and_renewing_access_for_billing_keeps_the_entry_note_private() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("hours-and-billing");
+        broker::initialize(&path, "blank")?;
+        let profile = Profile::new(Some(&path))?;
+        let store = Store::open(&profile.records()?)?;
+        let hours = store.bound("hours")?;
+        let revision = profile.registry().status("hours")?.revision;
+        let origin = broker::caller_key("billing", &profile.registry().status("billing")?.revision);
+        let mut door = Door::new(&store, hours.clone());
+        door.scope.caller = origin.clone();
+        let entry = otalk_lang::access::Access::Read("Entry".into());
+        let index = hours.program.needs.iter().position(|n| n.access == entry).unwrap() + 1;
+        let selection = |active| -> Result<String> {
+            let saved = store.access_choices(&hours, now())?.into_iter().find(|c| c.scope.caller == origin && c.operation == entry.to_string()).unwrap();
+            assert_eq!((saved.active, saved.always), (active, active));
+            Ok(serde_json::to_string(&Selection::Caller(revision.clone(), index, saved.scope.layer, origin.clone(), saved.limited))?)
+        };
+        for (answer, active) in [(Answer::Cancel, true), (Answer::Confirm, false), (Answer::Always, true)] {
+            let request = Review::for_window(&profile, "hours", &selection(answer != Answer::Always)?)?;
+            let request = if answer == Answer::Always { request } else { request.revoke() };
+            request.ask_via(&profile, &store, None, |question, _| {
+                let message = question.message();
+                assert!(message.contains("Billing") && message.contains("deleted, start"), "{message}");
+                Ok(answer)
+            })?;
+            assert_eq!(door.may_now(&entry, now())?, if active { May::Yes } else { May::No });
+            assert_eq!(Door::new(&store, hours.clone()).may_now(&entry, now())?, May::Yes);
+        }
+        door.check_fields("Entry", ["deleted", "start"])?;
+        assert!(door.check_fields("Entry", ["note"]).is_err());
+        let previous = selection(true)?;
+        let request = Review::new(&profile, "hours", &index.to_string(), "revoke", &["-", "billing"])?;
+        request.ask_via(&profile, &store, None, |question, _| {
+            assert!(question.message().contains("deleted, start"));
+            Ok(Answer::Confirm)
+        })?;
+        let renew = Review::for_window(&profile, "hours", &selection(false)?)?;
+        renew.ask_via(&profile, &store, None, |_, _| Ok(Answer::Always))?;
+        assert!(door.check_fields("Entry", ["note"]).is_err());
+
+        let registry = profile.registry();
+        let mut billing = registry.edit("billing")?;
+        billing.base.files.get_mut("app.otalk").unwrap().extend_from_slice(b"\n");
+        let updated = otalk_tools::activate(&registry, &billing, "test")?;
+        assert!(Review::for_window(&profile, "hours", &previous).is_err());
+        door.scope.caller = broker::caller_key("billing", &updated.revision);
+        assert_eq!(door.may_now(&entry, now())?, May::Ask);
+        Ok(())
+    }
+
+    #[test]
+    fn a_source_change_offers_the_previous_caller_fields_without_granting_them() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("records");
+        broker::initialize(&path, "blank")?;
+        let profile = Profile::new(Some(&path))?;
+        let registry = profile.registry();
+        let store = Store::open(&profile.records()?)?;
+        let origin = broker::caller_key("billing", &registry.status("billing")?.revision);
+        let entry = otalk_lang::access::Access::Read("Entry".into());
+        for edit in 0..2 {
+            let mut change = registry.edit("hours")?;
+            if edit == 0 {
+                change.base.files.get_mut("app.otalk").unwrap().extend_from_slice(b"\n");
+            } else {
+                let (_, source) = otalk_examples::layers().into_iter().find(|(name, _)| *name == "weekly-totals").unwrap();
+                change.put(otalk_package::Layer::parse(source)?)?;
+            }
+            let updated = otalk_tools::activate(&registry, &change, "test")?;
+            let ready = broker::bind(&profile, &store, "hours", false, &updated.revision)?;
+            let mut caller = Door::new(&store, ready.clone());
+            caller.scope.caller = origin.clone();
+            let previous = store.activation_inputs("hours", now())?;
+            let choice = store.access_choices(&ready, now())?.into_iter().find(|c| c.scope.caller == origin && c.operation == entry.to_string()).context("Hours lost the Billing request")?;
+            assert!(!choice.active && !choice.always);
+            let index = ready.program.needs.iter().position(|n| n.access == entry).unwrap() + 1;
+            let selection = serde_json::to_string(&Selection::Caller(updated.revision, index, choice.scope.layer, origin.clone(), choice.limited))?;
+            let ask = |answer| {
+                Review::for_window(&profile, "hours", &selection)?.ask_via(&profile, &store, None, |question, _| {
+                    assert!(question.message().contains("deleted, start"));
+                    Ok(answer)
+                })
+            };
+            assert_eq!(ask(Answer::Cancel)?["changed"], false);
+            assert_eq!(store.activation_inputs("hours", now())?, previous);
+            assert_eq!(caller.may_now(&entry, now())?, May::Ask);
+            if edit == 1 {
+                ask(Answer::Always)?;
+                assert_eq!(caller.may_now(&entry, now())?, May::Yes);
+                caller.check_fields("Entry", ["deleted", "start"])?;
+                assert!(caller.check_fields("Entry", ["note"]).is_err());
+                assert_eq!(Door::new(&store, ready).may_now(&entry, now())?, May::Ask);
+            }
+        }
         Ok(())
     }
 

@@ -3,12 +3,12 @@
 
 use super::{Author, Kind, items};
 use olo_kit::{
-    Child, Cx, Element, IntoElement as _, Menu,
-    widgets::{TextControl, TextField, TextFieldEvent, text_field},
+    Child, Cx, Element, IntoElement as _, Menu, ParentElement as _, Styled as _, div, metrics as m, px, tr,
+    widgets::{Button, MenuField, TextControl, TextField, TextFieldEvent, button_width, text_field},
 };
 use otalk_tools::{Edit, Operation};
 use serde_json::Value;
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 // The normal window holds the app lease. Give the person the command
 // for this profile to run after closing it, including paths with spaces.
@@ -28,6 +28,9 @@ pub(super) struct Manager {
     naming: Option<Naming>,
     pub(super) proposal: Option<Edit>,
     pub(super) blocked: bool,
+    pub(super) details: bool,
+    pub(super) overview: Option<String>,
+    names: BTreeMap<String, String>,
 }
 
 impl Manager {
@@ -38,13 +41,34 @@ impl Manager {
                 a.layer_operation("review-name", cx);
             }
         });
-        Self { field, naming: None, proposal: None, blocked: false }
+        Self { field, naming: None, proposal: None, blocked: false, details: false, overview: None, names: BTreeMap::new() }
     }
 
     pub(super) fn reset(&mut self) {
         self.naming = None;
         self.proposal = None;
         self.blocked = false;
+        self.overview = None;
+        self.details = false;
+    }
+
+    pub(super) fn load(&mut self, layers: &Value) {
+        let mut counts = BTreeMap::new();
+        for name in items(layers).filter_map(|item| item["name"].as_str()) {
+            *counts.entry(name).or_insert(0) += 1;
+        }
+        self.names = items(layers)
+            .filter_map(|item| {
+                let id = item["id"].as_str()?;
+                let name = item["name"].as_str()?;
+                let label = if counts[name] > 1 { format!("{name} ({id})") } else { name.to_owned() };
+                Some((id.to_owned(), label))
+            })
+            .collect();
+    }
+
+    pub(super) fn label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.names.get(id).map_or(id, String::as_str)
     }
 
     pub(super) fn naming(&self) -> bool {
@@ -87,20 +111,72 @@ impl Manager {
 }
 
 impl Author {
+    pub(super) fn details_action(&self, room: f32, cx: &Cx<Self>) -> Button {
+        let mut labels = ["Show Details", "Hide Details"];
+        if labels.iter().any(|label| button_width(label, false) > room) {
+            labels = ["Details", "Hide"];
+        }
+        let width = button_width(labels[0], false).max(button_width(labels[1], false));
+        Button::new(labels[usize::from(self.manager.details)]).id("layer-details").min_width(width).enabled(self.request.is_none()).on_click(cx.msg_with(|_| super::Msg::LayerDetails))
+    }
+
+    // Keep the layer name readable before offering extra commands in
+    // this row. The Layer menu always has the complete set of actions.
+    pub(super) fn layer_picker(&self, menu: MenuField, mut room: f32, cx: &Cx<Self>) -> Element {
+        let selected = self.layers.get(self.choose[2]);
+        let mut actions = Vec::new();
+        if let Some(id) = selected {
+            let label = if self.disabled(id) { "Enable" } else { "Disable" };
+            let toggle = Button::new(label).enabled(self.can_change_layer()).on_click(cx.msg_with(|_| super::Msg::Command("toggle")));
+            room -= toggle.natural_width() + m::TIGHT;
+            actions.push(toggle);
+        }
+        let choice = menu.natural_width();
+        let details = self.details_action(room - choice - m::TIGHT, cx);
+        if choice + details.natural_width() + m::TIGHT <= room {
+            room -= details.natural_width() + m::TIGHT;
+            actions.push(details);
+        }
+        if selected.is_some() {
+            let show = Button::new("Show Source").enabled(self.can_show_layer()).on_click(cx.msg_with(|_| super::Msg::Command("show-source")));
+            if room >= choice + show.natural_width() + m::TIGHT {
+                room -= show.natural_width() + m::TIGHT;
+                actions.push(show);
+            }
+            let movement = button_width("Earlier", false) + button_width("Later", false) + 2. * m::TIGHT;
+            if self.layers.len() > 1 && room >= choice + movement {
+                room -= movement;
+                actions.push(Button::new("Earlier").enabled(self.can_change_layer() && self.choose[2] > 0).on_click(cx.msg_with(|_| super::Msg::Command("earlier"))));
+                actions.push(Button::new("Later").enabled(self.can_change_layer() && self.choose[2] + 1 < self.layers.len()).on_click(cx.msg_with(|_| super::Msg::Command("later"))));
+            }
+        }
+        div().flex().items_center().gap(px(m::TIGHT)).child(menu.width(room)).children(actions).into_element()
+    }
+
     pub(super) fn can_change_layer(&self) -> bool {
-        !self.dirty() && self.request.is_none() && !self.manager.pending() && self.choose[2] < self.layers.len()
+        !self.dirty() && self.can_show_layer()
+    }
+
+    fn can_show_layer(&self) -> bool {
+        self.request.is_none() && !self.manager.pending() && !self.changes.active() && self.choose[2] < self.layers.len()
     }
 
     pub(super) fn layer_menu(&self) -> Menu {
         let i = self.choose[2];
         let ready = self.can_change_layer() && self.tab == 2;
         let toggle = if self.layers.get(i).is_some_and(|id| self.disabled(id)) { "Enable Layer" } else { "Disable Layer" };
-        let menu =
-            Menu::new("Layer").item("Copy Safe Start Command", "copy-safe-start").enabled(self.safe_start.is_some() && self.request.is_none() && !self.manager.pending() && !self.changes.active());
+        let idle = self.request.is_none() && !self.manager.pending() && !self.changes.active();
+        let menu = Menu::new("Layer")
+            .item(if self.manager.details { "Hide Details" } else { "Show Details" }, "layer-details")
+            .enabled(idle && self.tab == 2)
+            .item("Copy Safe Start Command", "copy-safe-start")
+            .enabled(self.safe_start.is_some() && idle);
         if self.layers.is_empty() {
             return menu;
         }
         menu.separator()
+            .item("Show Source", "show-source")
+            .enabled(self.tab == 2 && self.can_show_layer())
             .item(toggle, "toggle")
             .enabled(ready)
             .item("Move Earlier", "earlier")
@@ -191,6 +267,24 @@ impl Author {
         true
     }
 
+    pub(super) fn toggle_overview(&self, edit: &Edit, plan: &Value) -> Option<String> {
+        let Edit::Toggle { layer, enabled } = edit else { return None };
+        if ["added_access", "removed_access", "conflicts"].iter().any(|&key| items(&plan[key]).next().is_some()) {
+            return None;
+        }
+        let name = self.manager.label(layer);
+        let action = if *enabled { tr!("Enable “{}”", name) } else { tr!("Disable “{}”", name) };
+        let active = |key: &str| {
+            let labels = items(&plan[key]).filter_map(Value::as_str).map(|id| self.manager.label(id)).collect::<Vec<_>>();
+            if labels.is_empty() { tr!("None").to_owned() } else { labels.join(", ") }
+        };
+        let mut lines = vec![action, String::new(), format!("{}    {}", tr!("Current"), active("before")), format!("{}    {}", tr!("Proposed"), active("after"))];
+        for line in items(&self.info["layer_descriptions"][layer]).filter_map(Value::as_str) {
+            lines.push(format!("\n{line}"));
+        }
+        Some(lines.join("\n"))
+    }
+
     pub(super) fn planned(&mut self, plan: &Value) {
         let Some(edit) = &self.manager.proposal else { return };
         let summary = match edit {
@@ -203,7 +297,9 @@ impl Author {
             _ => return,
         };
         self.manager.blocked = items(&plan["conflicts"]).next().is_some();
-        self.status = if self.manager.blocked { "Resolve the conflicts first." } else { "Choose Check to test this change." }.into();
+        self.manager.overview = self.toggle_overview(edit, plan);
+        self.manager.details = false;
+        self.status = if self.manager.blocked { tr!("Resolve the conflicts first.") } else { tr!("Choose Check to test this change.") }.into();
         self.results = format!("{summary}\n\n{}", describe(plan));
         self.tab = 3;
     }

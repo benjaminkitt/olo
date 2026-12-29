@@ -96,6 +96,10 @@ fn a_conflicting_update_returns_a_checked_answer_without_changing_the_live_app()
     assert_eq!(stale["error"]["code"], "conflict");
     let hidden = send("window", json!({"op":"update_info","request":question,"path":"window-drafts/window-1.json"}))?;
     assert_eq!(hidden["ok"], false);
+    let overview = send("summary", json!({"op":"update_info","request":question}))?;
+    let notes = overview["result"]["upstream_notes"].as_array().context("Missing bundled changes")?;
+    assert!(!notes.is_empty() && notes.iter().all(|note| note.as_str().is_some_and(|text| !text.contains("{databases."))));
+    assert!(overview["result"].get("current").is_none());
     let info = send("sources", json!({"op":"update_info","request":question,"path":"app.otalk"}))?;
     assert_eq!(info["ok"], true, "{info}");
     let sources = &info["result"];
@@ -144,7 +148,7 @@ fn a_conflicting_update_returns_a_checked_answer_without_changing_the_live_app()
     let activation = send("activate", json!({"op":"apply","draft":receipt["draft"]}))?;
     assert_eq!(activation["ok"], false);
     let (draft, explanation) = requests::update_answer(&registry, APP, &question, base)?.context("Missing answer for review")?;
-    assert_eq!(explanation, summary);
+    assert_eq!(explanation.summary.as_deref(), Some(summary));
     assert_eq!(receipt["draft"], draft.id);
     incoming.files.insert("app.otalk".into(), upstream.replacen(width, "width 944", 1).into_bytes());
     assert!(draft.base == incoming, "The reviewed version must keep the local width and all the new package files.");

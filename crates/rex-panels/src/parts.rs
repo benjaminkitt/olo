@@ -41,6 +41,12 @@ pub fn list_rows(rows: usize, least: usize) -> usize {
     rows.clamp(least, 8)
 }
 
+/// Some languages put a counter after the number of pending items.
+/// “Set Up {}” elsewhere can also take a host name.
+pub(crate) fn set_up_count(count: usize) -> String {
+    olo_kit::words::fill(olo_kit::words::tr_keyed("Set Up Account Items {}", "Set Up {}"), &[&count])
+}
+
 /// Where the Status column begins in the lists of the app's windows
 /// (the repositories', what is carried: the lights in one line with what
 /// is over them), and how wide it is: a state is a word or two.

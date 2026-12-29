@@ -76,6 +76,13 @@ fn press(window: &WindowHandle<Window>, command: &'static str) {
     assert!(on(window, move |w, cx| w.command(command, cx)));
 }
 
+fn dismiss_alert(window: &WindowHandle<Window>) {
+    let at = center(window, "Dismiss");
+    for down in [true, false] {
+        click_at(window, at, olo_kit::MouseButton::Left, down);
+    }
+}
+
 fn read(window: &WindowHandle<Window>, name: &str) -> String {
     // A command such as Undo can finish while the tree still shows the previous frame.
     let nodes = lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes);
@@ -91,6 +98,92 @@ fn change(hub: &mut Hub, receive: &mpsc::Receiver<HubEvent>) {
     for w in hub.windows.values() {
         wait(w);
     }
+}
+
+#[test]
+fn one_activity_grant_answers_both_windows_waiting_for_a_snapshot() -> anyhow::Result<()> {
+    use std::{fs, os::unix::fs::PermissionsExt as _, time::Instant};
+
+    let _lint = Lint::new();
+    let root = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in("/var/tmp")?;
+    let access = olo_kit::app_access::RememberedAccess::open(root.path(), "test", "counter", "local");
+    let desktop = Desktop::new("olo.otalk-test", "Counter", || counter(1)).remembered_access(access.clone());
+    let (send, receive) = mpsc::channel();
+    let mut hub = Hub::new(
+        Arc::new(desktop.options),
+        Proxy::new(move |msg| {
+            let _ = send.send(*msg.downcast::<HubEvent>().unwrap());
+        }),
+    );
+    let (done, readings) = mpsc::channel();
+    for id in 1..=2 {
+        hub.open(None);
+        let window = &hub.windows[&id];
+        wait(window);
+        let mut files = on(window, |w, _| {
+            let mut files = crate::files::Choices::new(w.stop.clone()).for_app("Counter");
+            files.remembered = w.options.remembered.clone();
+            files
+        });
+        let dir = root.path().join(id.to_string());
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("stat"), "cpu 20 0 0 80 0 0 0 0")?;
+        fs::write(dir.join("meminfo"), "MemTotal: 4096 kB\nMemAvailable: 1024 kB\n")?;
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let result = crate::files::snapshot_at(&mut files, &dir, |_| fs::write(dir.join("stat"), "cpu 60 0 0 140 0 0 0 0").unwrap());
+            let _ = done.send(result);
+        });
+    }
+    let buttons = || {
+        olo_kit::ask_windows(lint::HANG_GUARD, |cx| {
+            let nodes = cx.agent_nodes();
+            let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::tr!("Always Allow")))?;
+            assert!(olo_kit::agent::tree(cx).nodes.is_empty());
+            Some((cx.window_id(), button.bounds.center()))
+        })
+    };
+    let deadline = Instant::now() + lint::HANG_GUARD;
+    let (id, at) = loop {
+        let open = buttons();
+        if open.len() == 2 {
+            break open[0];
+        }
+        assert!(Instant::now() < deadline, "Both windows should ask for activity readings");
+    };
+    let dispatch = |hub: &mut Hub| -> anyhow::Result<()> {
+        let deadline = Instant::now() + lint::HANG_GUARD;
+        loop {
+            let event = receive.recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
+            let changed = matches!(event, HubEvent::AccessChanged);
+            hub.event(event);
+            if changed {
+                return Ok(());
+            }
+        }
+    };
+    access.remember("activity:live", "Live process monitoring").map_err(anyhow::Error::msg)?;
+    dispatch(&mut hub)?;
+    for window in hub.windows.values() {
+        wait(window);
+    }
+    assert_eq!(buttons().len(), 2);
+    let clicks = olo_kit::ask_windows(lint::HANG_GUARD, move |cx| (cx.window_id() == id).then(|| cx.click_at(at)));
+    assert_eq!(clicks.len(), 1);
+    dispatch(&mut hub)?;
+    let first = readings.recv_timeout(lint::HANG_GUARD);
+    let second = readings.recv_timeout(lint::HANG_GUARD);
+    for window in hub.windows.values() {
+        window.close();
+    }
+    for result in [first?, second?] {
+        let snapshot: Value = serde_json::from_str(&result.map_err(anyhow::Error::msg)?)?;
+        assert_eq!(snapshot["cpu"], 40);
+        assert_eq!(snapshot["memory"], 3);
+        assert_eq!(snapshot["cancelled"], false);
+    }
+    assert!(buttons().is_empty());
+    Ok(())
 }
 
 #[test]
@@ -589,6 +682,9 @@ fn a_draft_loss_warning_outlasts_an_edit_error_and_a_successful_refresh() {
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].value.as_deref(), Some("The edit failed."));
     on(window, |w, cx| w.enqueue(Task::Refresh, None, cx));
+    lint::until_drawn(window, "the refreshed note", |w, _| w.running.is_none() && w.queue.is_empty());
+    assert_eq!(alerts()[0].value.as_deref(), Some("The edit failed."));
+    dismiss_alert(window);
     wait(window);
     let warning = alerts();
     assert_eq!(warning.len(), 1);
@@ -615,10 +711,7 @@ fn a_draft_loss_warning_outlasts_an_edit_error_and_a_successful_refresh() {
         }
         assert_eq!(alerts()[0].name.as_deref(), Some("Some unsaved text was lost"));
     }
-    let at = center(window, "Dismiss");
-    for down in [true, false] {
-        click_at(window, at, olo_kit::MouseButton::Left, down);
-    }
+    dismiss_alert(window);
     assert!(alerts().is_empty());
     assert!(on(window, |w, cx| w.controls.inputs.editing(cx)));
     window.close();
@@ -1407,6 +1500,87 @@ fn command_palette_reads_and_rechecks_the_active_window() {
 fn type_key(window: &WindowHandle<Window>, key: &'static str) {
     on(window, move |_, cx| cx.headless_key(key)).recv_timeout(Duration::from_secs(5)).unwrap();
     wait(window);
+}
+
+const ENTER_FORM: &str = r#"app Draft {
+    state keys = 0
+    state saves = 0
+    on key(k) { if k.name == "Enter" { keys += 1 } }
+    view { Column {
+        if keys == 0 {
+            Confirmation("Discard the note?", "Discard", id: "discard",
+                accept: () => saves += 100, cancel: () => saves += 10)
+        } else {
+            Button(if keys == 1 { "Save" } else { "Replace" }, id: "save", kind: .main, press: () => saves += 1)
+        }
+        Text("{keys}/{saves}", name: "Events", id: "events")
+    } }
+}"#;
+
+#[test]
+fn enter_skips_a_retired_confirmation_and_does_not_press_a_replacement() {
+    let _lint = Lint::new();
+    let hub = sample(ENTER_FORM);
+    let w = &hub.windows[&1];
+    for expected in ["1/0", "2/0", "3/1"] {
+        type_key(w, "enter");
+        assert_eq!(read(w, "Events"), expected);
+    }
+    on(w, |_, cx| cx.headless_key_event(KeyDownEvent { keystroke: olo_kit::Keystroke::parse("enter").unwrap(), is_held: true })).recv_timeout(lint::DRAWN_GUARD).unwrap();
+    wait(w);
+    assert_eq!(read(w, "Events"), "4/1");
+    w.close();
+}
+
+#[test]
+fn enter_does_not_save_after_a_failed_key_handler() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Sheet {
+            state minutes = 0
+            state saves = 0
+            state releases = 0
+            on key(k) { if k.name == "Enter" { minutes = 60 / minutes } }
+            on key_up(k) { if k.name == "Enter" { releases += 1 } }
+            view { Column {
+                Button("Set duration", id: "set", press: () => minutes = 15)
+                Button("Save", kind: .main, press: () => saves += 1)
+                Text("{saves}", name: "Saves")
+                Text("{releases}", name: "Releases")
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    on(w, |_, cx| cx.headless_key("enter")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+    lint::until_drawn(w, "a failed Enter press", |w, _| w.running.is_none() && w.queue.is_empty());
+    assert_eq!(read(w, "Saves"), "0");
+    assert_eq!(read(w, "Releases"), "1");
+    assert!(lint::nodes(w).iter().any(|node| node.role == "Alert"));
+    press(w, "otalk:set");
+    wait(w);
+    type_key(w, "enter");
+    assert_eq!(read(w, "Saves"), "1");
+    assert_eq!(read(w, "Releases"), "2");
+    w.close();
+}
+
+#[test]
+fn enter_rechecks_the_default_after_the_window_handler_in_checks_and_previews() {
+    use otalk_check::Step;
+    let checks = r#"check note "Only the button still shown can save" {
+        press("Enter")
+        expect screen.text("events") == "1/0"
+        press("Enter")
+        expect screen.text("events") == "2/0"
+        press("Enter")
+        expect screen.text("events") == "3/1"
+    }"#;
+    let program = Arc::new(compile(Inputs { app: ENTER_FORM, checks, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show())));
+    let steps = ["1/0", "2/0", "3/1"].into_iter().flat_map(|value| [Step::Press { key: "Enter".into() }, Step::Expect { key: "events".into(), text: value.into() }]).collect::<Vec<_>>();
+    let preview = otalk_check::preview(program.clone(), &Default::default(), &steps);
+    let check = otalk_runtime::Runtime::new(program).unwrap().run_check(0);
+    check.unwrap();
+    preview.unwrap();
 }
 
 #[test]
@@ -2417,9 +2591,7 @@ fn dismissing_a_failed_wake_resumes_the_other_timers() {
     let w = &hub.windows[&1];
     lint::until_drawn(w, "the task failure", |w, _| w.error.is_some() && w.running.is_none());
     assert_eq!(read(w, "Ticks"), "0");
-    let dismiss = center(w, "Dismiss");
-    click_at(w, dismiss, olo_kit::MouseButton::Left, true);
-    click_at(w, dismiss, olo_kit::MouseButton::Left, false);
+    dismiss_alert(w);
     assert!(on(w, |w, _| w.wake.is_some() || w.running.is_some() || w.picture.as_ref().is_some_and(|p| p.state["ticks"] != 0)));
     lint::until_drawn(w, "the next timer without further input", |w, _| w.picture.as_ref().is_some_and(|p| p.state["ticks"] != 0));
     assert_ne!(read(w, "Ticks"), "0");
@@ -2461,9 +2633,7 @@ fn a_failed_action_does_not_disarm_a_waiting_task() {
     press(w, "otalk:fail");
     lint::until_drawn(w, "the failed action", |w, _| w.error.is_some());
     assert!(on(w, |w, _| w.wake.is_some()));
-    let dismiss = center(w, "Dismiss");
-    click_at(w, dismiss, olo_kit::MouseButton::Left, true);
-    click_at(w, dismiss, olo_kit::MouseButton::Left, false);
+    dismiss_alert(w);
     lint::until_drawn(w, "the task completing without a second action", |w, _| w.picture.as_ref().is_some_and(|p| p.state["finished"] == 1));
     assert_eq!(read(w, "Finished"), "1");
     w.close();

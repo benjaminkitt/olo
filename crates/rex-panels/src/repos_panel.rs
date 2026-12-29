@@ -241,7 +241,7 @@ pub fn render_panel<V: Holds>(
             0 => button(olo_kit::words::tr("Clone").into(), "repos-clone", None),
             // (Named for the work: where every one left is cloned
             // already and only its set-up is to run, Set Up.)
-            n if set_up_only => button(olo_kit::tr!("Set Up {}", n).into(), "repos-clone", Some(ReposDo::Clone)).default(true),
+            n if set_up_only => button(parts::set_up_count(n), "repos-clone", Some(ReposDo::Clone)).default(true),
             n => button(olo_kit::tr!("Clone {}", n).into(), "repos-clone", Some(ReposDo::Clone)).default(true),
         });
     }

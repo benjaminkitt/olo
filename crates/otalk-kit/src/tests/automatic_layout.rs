@@ -282,6 +282,121 @@ fn the_whole_form_reflows_together_at_every_display_scale() {
 }
 
 #[test]
+fn an_alert_above_fixed_rows_scrolls_only_when_the_actions_would_be_cut_off() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Travel {
+            state minutes = 0
+            state saves = 0
+            on key(k) { if k.name == "Enter" { minutes = 60 / minutes } }
+            view { Panel {
+                Text("Saves  {saves}", name: "Saves")
+                Text("Minutes  {minutes}", name: "Minutes")
+                ActionBar {
+                    Button("Set Duration", press: () => minutes = 15)
+                    Button("Clear", press: () => minutes = 0)
+                    Button("Save", kind: .main, press: () => saves += 1)
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for height in [334, 220] {
+        room(w, 400, height, 1.);
+        on(w, |_, cx| cx.headless_key("enter")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::until_drawn(w, "the failed time calculation", |w, _| w.error.is_some() && w.running.is_none() && w.queue.is_empty());
+        let tree = || lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
+        let top = tree();
+        inspect(&top, &["Dismiss", "Retry"], 400, height);
+        assert_eq!(top.iter().any(|n| n.role == "ScrollBar" && !n.offscreen), height == 220, "{top:#?}");
+        if height == 220 {
+            let at = olo_kit::point(px(8.), px(80.));
+            on(w, move |_, cx| cx.headless_wheel(at, olo_kit::point(px(0.), px(400.)))).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        }
+        inspect(&tree(), &["Saves", "Minutes", "Set Duration", "Clear", "Save"], 400, height);
+        click_button(w, "Clear");
+    }
+    w.close();
+}
+
+#[test]
+fn a_failed_action_in_a_short_window_keeps_the_draft_and_its_controls_separate() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Entries {
+            state project = ""
+            state start = "09:00"
+            state end = "10:00"
+            state note = "Meeting"
+            state units = 0
+            state saves = 0
+            view { Panel { Form {
+                Labeled("Project") { Field(project, id:"project", name:"Project field", focus:true, change:t=>project=t) }
+                FieldRow {
+                    Labeled("Start") { Field(start, name:"Start field", change:t=>start=t) }
+                    Labeled("End") { Field(end, name:"End field", change:t=>end=t) }
+                }
+                Editor(note, name:"Note", change:t=>note=t)
+                ActionBar {
+                    Button("Check", id:"validate", press:()=>units=60/units)
+                    Button("Save Entry", kind:.main, press:()=>saves+=1)
+                }
+            } } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    room(w, 360, 240, 1.);
+    on(w, |_, cx| cx.headless_text_input(TextInputEvent::Insert("Garden".into())));
+    wait(w);
+    press(w, "select-all");
+    let selection = input_state(w, "project");
+    assert_eq!(selection["focused"], true);
+    let fields = ["Project field", "Start field", "End field", "Note", "Check", "Save Entry"];
+    for (height, action) in [(240, "Dismiss"), (240, "Retry"), (560, "Dismiss")] {
+        room(w, 360, height, 1.);
+        press(w, "otalk:validate");
+        lint::until_drawn(w, "the failed check", |w, _| w.error.is_some());
+        let tree = || lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
+        inspect(&tree(), &["Dismiss", "Retry", "Project field", "Start field"], 360, height);
+        let scroll = |dy| {
+            let at = olo_kit::point(px(8.), px(80.));
+            on(w, move |_, cx| cx.headless_wheel(at, olo_kit::point(px(0.), px(dy)))).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        };
+        if height == 240 {
+            scroll(500.);
+        }
+        inspect(&tree(), &fields, 360, height);
+        if action == "Retry" {
+            // Correcting the entry hides the scroller. A second failure
+            // must start at the message, even after editing at the bottom.
+            on(w, |_, cx| cx.headless_text_input(TextInputEvent::Insert("Compost".into())));
+            wait(w);
+            assert_eq!(read(w, "Project field"), "Compost");
+            press(w, "otalk:validate");
+            lint::until_drawn(w, "the next failed check", |w, _| w.error.is_some());
+        } else if height == 240 {
+            // Trying the same action again must reveal even an identical error.
+            press(w, "otalk:validate");
+            lint::until_drawn(w, "the repeated check", |w, _| w.running.is_none() && w.queue.is_empty());
+        }
+        inspect(&tree(), &["Dismiss", "Retry"], 360, height);
+        click_button(w, action);
+        inspect(&tree(), &fields, 360, height);
+        if action == "Retry" {
+            assert_eq!(read(w, "Project field"), "Compost");
+            press(w, "select-all");
+            on(w, |_, cx| cx.headless_text_input(TextInputEvent::Insert("Garden".into())));
+            wait(w);
+            press(w, "select-all");
+        }
+        assert_eq!(input_state(w, "project"), selection);
+        assert_eq!(read(w, "Project field"), "Garden");
+        assert_eq!(on(w, |w, _| w.picture.as_ref().unwrap().state["saves"].clone()), 0);
+    }
+    w.close();
+}
+
+#[test]
 fn form_reflow_keeps_selection_composition_and_undo_and_removes_hidden_pairs() {
     let _lint = Lint::new();
     let hub = sample(FORM);
@@ -2293,7 +2408,7 @@ const ARCADE: &str = r#"app Arcade {
     view for line arcade.play {
         Commands("Game") { Button("Reset", press: () => score = "0") }
         Panel {
-            Readout(previous: "High score", problem: "") {
+            Readout(previous: "High score", problem: "", localize_problem: true) {
                 Field(score, change: s => score = s, name: "Points")
             }
             Playfield(world_width: 100, world_height: 80, camera: 5, landscape: false, framed: false, name: "World") {

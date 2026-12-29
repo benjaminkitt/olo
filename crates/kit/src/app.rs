@@ -448,6 +448,8 @@ pub enum FrameMessage {
     BarOpened,
     /// What it shows needs this height (`set_content_height`).
     ContentHeight(Option<f32>),
+    /// A new message at the top of the content needs attention.
+    ContentTop,
     /// A control here is lit for a moment (`spotlight::show`).
     Light(Bounds<Pixels>),
     /// The lit control's moment is over.
@@ -862,8 +864,17 @@ impl View for Frame {
             FrameMessage::ContentHeight(height) => {
                 if self.content_height != height {
                     self.content_height = height;
+                    if height.is_none() {
+                        // A future scroller must start with its own content.
+                        self.scroll.set_offset(cx, Default::default());
+                    }
                     cx.invalidate();
                 }
+            }
+            FrameMessage::ContentTop => {
+                let mut offset = self.scroll.offset();
+                offset.y = px(0.);
+                self.scroll.set_offset(cx, offset);
             }
             FrameMessage::Light(bounds) => {
                 self.lit = Some((bounds, Instant::now()));
@@ -1090,6 +1101,12 @@ impl Frame {
 /// (`WindowOptions::content_height`, changed as what it shows changes).
 pub fn set_content_height(cx: &mut WindowCx, height: Option<f32>) {
     cx.send_root::<Frame>(FrameMessage::ContentHeight(height));
+}
+
+/// Reveal a message above the form without moving focus or scrolling
+/// the individual editors and lists inside the window.
+pub fn reveal_content_top(cx: &mut WindowCx) {
+    cx.send_root::<Frame>(FrameMessage::ContentTop);
 }
 
 /// Moves the window with the pointer, as if dragged by its tab, while the

@@ -125,6 +125,26 @@ fn enabled<'a>(view: &'a View, key: &str) -> Result<&'a Node> {
     Ok(node)
 }
 
+/// A failure in one replay step, including the view it produced.
+/// Setup, input limits and cancellation between steps have no position.
+#[derive(Debug)]
+pub struct PreviewStepError {
+    pub index: usize,
+    pub cause: anyhow::Error,
+}
+
+impl std::fmt::Display for PreviewStepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Step {} failed. {}", self.index + 1, self.cause)
+    }
+}
+
+impl std::error::Error for PreviewStepError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.cause.as_ref())
+    }
+}
+
 pub fn preview(program: Arc<Program>, fixture: &Fixture, steps: &[Step]) -> Result<Preview> {
     preview_with(program, fixture, steps, &[], StopFlag::default())
 }
@@ -153,6 +173,7 @@ fn perform(app: &mut Runtime, fixture: &Fixture, view: &View, mut action: InputA
     }
     if let Some((event, value)) = &action.event {
         app.event(event, std::slice::from_ref(value))?;
+        action.after_key(|| app.render(fixture.width, fixture.height))?;
     }
     if let Some((id, args)) = &action.callback {
         app.invoke(*id, args)?;
@@ -164,19 +185,44 @@ fn perform(app: &mut Runtime, fixture: &Fixture, view: &View, mut action: InputA
 }
 
 pub fn preview_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag) -> Result<Preview> {
+    replay_with(program, fixture, steps, others, cancel, Replay::Inspect).map(|(_, preview)| preview)
+}
+
+/// A saved example must never send a value to a secret field. A callback
+/// could otherwise include the input in a later diagnostic or effect.
+pub fn preview_example_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag) -> Result<Preview> {
+    replay_with(program, fixture, steps, others, cancel, Replay::Example).map(|(_, preview)| preview)
+}
+
+/// Open a fresh comparison at a saved example. The app stays in its
+/// simulated store and file panel after the last step.
+pub fn interactive_example(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag) -> Result<Runtime> {
+    replay_with(program, fixture, steps, others, cancel, Replay::Interactive).map(|(app, _)| app)
+}
+
+enum Replay {
+    Inspect,
+    Example,
+    Interactive,
+}
+
+fn replay_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag, mode: Replay) -> Result<(Runtime, Preview)> {
     validate(fixture, steps)?;
     ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
     let deadline = Instant::now() + Duration::from_secs(10);
-    let (mut app, recording) = isolated(program.clone(), fixture, others, cancel.clone(), deadline)?;
+    // Keep the step deadline and the VM's per-callback limits. A person
+    // can leave an interactive comparison open beyond the step deadline.
+    let (mut app, recording) = if matches!(mode, Replay::Interactive) {
+        crate::host::build(program.clone(), fixture, others, cancel.clone(), None, None)?
+    } else {
+        isolated(program.clone(), fixture, others, cancel.clone(), deadline)?
+    };
     app.open()?;
     let mut view = app.render(fixture.width, fixture.height)?;
     prepare_controls(&mut view.nodes, false);
     let mut focus = InputFocus::default();
     focus.replay(&mut view);
-    let mut inputs = steps.to_vec();
-    for (step, recorded) in steps.iter().zip(&mut inputs) {
-        ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
-        ensure!(Instant::now() < deadline, "The preview timed out.");
+    let mut replay = |step: &Step, recorded: &mut Step| -> Result<()> {
         match step {
             Step::Click { key } => {
                 if view.toggle_checked(key).is_none() {
@@ -188,6 +234,7 @@ pub fn preview_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], ot
                 if enabled(&view, key)?.props.get("secret") == Some(&Value::Bool(true))
                     && let Step::Fill { text, .. } = recorded
                 {
+                    ensure!(matches!(mode, Replay::Inspect), "Leave secret fields out of saved examples.");
                     text.clear();
                 }
                 perform(&mut app, fixture, &view, view.fill_key(key, text, &mut focus)?, &mut focus)?;
@@ -207,6 +254,7 @@ pub fn preview_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], ot
                 if node.props.get("secret") == Some(&Value::Bool(true))
                     && let Step::Command { args, .. } = recorded
                 {
+                    ensure!(matches!(mode, Replay::Inspect), "Leave secret fields out of saved examples.");
                     args.clear();
                 }
                 if action == "press"
@@ -232,10 +280,14 @@ pub fn preview_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], ot
                 let actual = match view.toggle_checked(key) {
                     Some(true) => "true",
                     Some(false) => "false",
-                    None => control(&view, key)?.text(),
+                    None => {
+                        let node = control(&view, key)?;
+                        ensure!(text.is_empty() || node.props.get("secret") != Some(&Value::Bool(true)), "The preview can’t show the value of a secret field.");
+                        node.text()
+                    }
                 };
                 ensure!(actual == text, "“{key}” showed “{actual}”. The check expected “{text}”.");
-                continue;
+                return Ok(());
             }
         }
         loop {
@@ -245,9 +297,18 @@ pub fn preview_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], ot
         }
         prepare_controls(&mut view.nodes, false);
         focus.replay(&mut view);
+        Ok(())
+    };
+    let mut inputs = steps.to_vec();
+    for (index, (step, recorded)) in steps.iter().zip(&mut inputs).enumerate() {
+        ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
+        ensure!(Instant::now() < deadline, "The preview timed out.");
+        replay(step, recorded).map_err(|cause| PreviewStepError { index, cause })?;
     }
+    ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
+    ensure!(Instant::now() < deadline, "The preview timed out.");
     prepare_controls(&mut view.nodes, true);
-    Ok(Preview { view, effects: recording.take(), steps: inputs, width: fixture.width, height: fixture.height })
+    Ok((app, Preview { view, effects: recording.take(), steps: inputs, width: fixture.width, height: fixture.height }))
 }
 
 /// Evaluate setting ranges and effect text in the same clean environment as a check.

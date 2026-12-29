@@ -37,8 +37,8 @@ pub fn embedded() -> Result<Vec<Package>> {
 }
 
 macro_rules! workspace {
-    ($folder:expr) => {
-        package!(@from $folder, "app.otalk", "checks.otalk", "spec.md",
+    ($folder:expr $(, $module:literal)*) => {
+        package!(@from $folder, "app.otalk", "checks.otalk", "spec.md" $(, $module)*,
             "catalogs/es.json", "catalogs/fr.json", "catalogs/hi.json", "catalogs/it.json",
             "catalogs/ja.json", "catalogs/ko.json", "catalogs/nl.json", "catalogs/pt-BR.json",
             "catalogs/ru.json", "catalogs/zh-Hans.json", "catalogs/zh-Hant.json")
@@ -46,14 +46,19 @@ macro_rules! workspace {
 }
 
 macro_rules! standalone {
-    ($($id:literal $(=> [$($extra:literal),+ $(,)?])?),+ $(,)? ; workspaces: $($editor:literal),+ $(,)?) => {
-        pub const DEMOS: &[&str] = &[$($id),+, $($editor),+];
+    (@app translated $id:literal $(, $module:literal)*) => {
+        workspace!(concat!("../../../data/otalk/apps/", $id) $(, $module)*)
+    };
+    (@app $id:literal $(, $module:literal)*) => {
+        package!($id, "app.otalk", "checks.otalk", "spec.md" $(, $module)*)
+    };
+    ($($id:literal $(: $catalog:ident)? $(=> [$($extra:literal),+ $(,)?])?),+ $(,)?) => {
+        pub const DEMOS: &[&str] = &[$($id),+];
 
         /// Each demo runs in its own empty profile without grants.
         pub fn demo(id: &str) -> Result<Package> {
             let package = match id {
-                $($id => package!($id, "app.otalk", "checks.otalk", "spec.md" $(, $($extra),+)?),)+
-                $($editor => workspace!(concat!("../../../data/otalk/apps/", $editor)),)+
+                $($id => standalone!(@app $($catalog)? $id $(, $($extra),+)?),)+
                 _ => anyhow::bail!("Choose a demo from {}.", DEMOS.join(", ")),
             };
             checked_demo(id, package)
@@ -63,8 +68,8 @@ macro_rules! standalone {
 
 standalone!(
     "mixer", "departures", "quiz", "convert",
-    "rex" => ["menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk", "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk", "session.otalk"],
-    "calculator",
+    "rex": translated => ["menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk", "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk", "session.otalk"],
+    "calculator": translated,
     "pantry" => ["recipes.otalk"],
     "fieldbook" => ["survey.otalk"],
     "clatter",
@@ -73,8 +78,10 @@ standalone!(
         "about.otalk", "animals.otalk", "beach.otalk", "encounters.otalk", "finish.otalk",
         "lab.otalk", "lab-poses.otalk", "treats.otalk", "levels.otalk", "motion.otalk", "sound.otalk", "trail.otalk",
         "treasures.otalk", "assets/sir-samwise.png",
-    ];
-    workspaces: "activity","screenshot", "tracker", "diskusage", "rdp", "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint",
+    ],
+    "activity": translated, "screenshot": translated, "tracker": translated, "diskusage": translated, "rdp": translated,
+    "draw": translated, "recorder": translated, "tables": translated, "compare": translated,
+    "databases": translated, "fontbook": translated, "paint": translated,
 );
 
 fn checked_demo(id: &str, package: Package) -> Result<Package> {
@@ -98,6 +105,7 @@ pub fn matches_demo_base(id: &str, base: &Package) -> Result<bool> {
         ("rdp", 1) => package!(@from "../history/rdp-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("activity", 1) => package!(@from "../history/activity-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("calculator", 1) => package!(@from "../history/calculator-v1", "app.otalk", "checks.otalk", "spec.md"),
+        ("calculator", 2) => package!(@from "../history/calculator-v2", "app.otalk", "checks.otalk", "spec.md"),
         ("diskusage", 1) => package!(@from "../history/diskusage-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("compare", 1) => workspace!("../history/compare-v1"),
         ("databases", 1) => workspace!("../history/databases-v1"),
@@ -112,6 +120,9 @@ pub fn matches_demo_base(id: &str, base: &Package) -> Result<bool> {
         ("rex", 2) => package!(@from "../history/rex-v2", "app.otalk", "checks.otalk", "spec.md",
             "menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk",
             "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk"),
+        ("rex", 3) => package!(@from "../history/rex-v3", "app.otalk", "checks.otalk", "spec.md",
+            "menus.otalk", "navigation.otalk", "panes.otalk", "status.otalk", "preferences.otalk", "commands.otalk",
+            "keys.otalk", "hosts.otalk", "themes.otalk", "quick-terminal.otalk", "diagnostics.otalk", "session.otalk"),
         ("screenshot", 1) => package!(@from "../history/screenshot-v1", "app.otalk", "checks.otalk", "spec.md"),
         ("tracker", 1) => package!(@from "../history/tracker-v1", "app.otalk", "checks.otalk", "spec.md"),
         _ => return Ok(*base == demo(id)?),

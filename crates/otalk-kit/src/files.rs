@@ -5,6 +5,9 @@ mod activity;
 mod capture;
 mod folders;
 
+#[cfg(test)]
+pub(crate) use activity::snapshot_at;
+
 use std::{
     collections::HashMap,
     io::{self, Read},
@@ -29,13 +32,18 @@ use otalk_runtime::{DesktopRequest, Files};
 const MAX_TEXT: u64 = 16 * 1024 * 1024;
 const MAX_FILES: usize = 128;
 
+struct PendingPermission {
+    handle: WindowHandle<olo_kit::widgets::Alert>,
+    activity_epoch: Option<u64>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Cancellation {
     parent: Option<olo_kit::WindowId>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) stop_desktop: Arc<AtomicBool>,
     panel: Arc<Mutex<Option<WindowHandle<PanelView>>>>,
-    permission: Arc<Mutex<Option<WindowHandle<olo_kit::widgets::Alert>>>>,
+    permission: Arc<Mutex<Option<PendingPermission>>>,
     pub(crate) surface: Arc<AtomicU32>,
     server: Arc<Mutex<Option<std::os::unix::net::UnixStream>>>,
 }
@@ -61,9 +69,9 @@ impl Cancellation {
             let _ = server.shutdown(std::net::Shutdown::Both);
         }
         if let Ok(mut permission) = self.permission.lock()
-            && let Some(handle) = permission.take()
+            && let Some(question) = permission.take()
         {
-            handle.close();
+            question.handle.close();
         }
         if let Ok(mut panel) = self.panel.lock()
             && let Some(handle) = panel.take()

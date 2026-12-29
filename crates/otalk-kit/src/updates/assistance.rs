@@ -66,7 +66,7 @@ impl Updater {
         }
         let base = review.revision.clone();
         let previous = review.question.clone();
-        let prior = review.proposal.clone();
+        let prior = review.proposal.as_ref().and_then(|reply| reply.summary.clone());
         let directions = self.instructions.read(cx).text().trim().to_owned();
         if self.help.revising && directions.is_empty() {
             self.instructions.focus(cx);
@@ -234,16 +234,14 @@ impl Updater {
         }
         let pending = review.pending();
         let answered = review.proposal.is_some();
-        let can_ask = !self.completed && !review.undo && !(pending && review.problem.is_some()) && (review.personal || review.needs_help() || pending || answered);
-        let can_update = !self.completed && review.draft.is_some() && !pending;
+        let can_ask = !review.undo && !(pending && review.problem.is_some()) && (review.personal || review.needs_help() || pending || answered);
+        let can_update = review.draft.is_some() && !pending;
         let mut header = row().child(space().child(StringView::new(heading).bold(true).wrap(true)));
-        if !self.completed && self.help.terminal.is_none() && self.pages.len() > 1 {
+        if self.help.terminal.is_none() && self.pages.len() > 1 {
             header = header.child(button("Show Code").on_click(cx.msg_with(|_| Msg::Help(Action::Details))));
         }
         panel = panel.child(header);
-        let label = if self.completed {
-            "Your app"
-        } else if pending {
+        let label = if pending {
             if review.problem.is_some() { "Review with an agent" } else { "Waiting for your agent" }
         } else if answered {
             "Agent’s proposal"
@@ -255,8 +253,8 @@ impl Updater {
             "Changes to this app"
         };
         panel = panel.child(StringView::new(label).bold(true).wrap(true)).child(div().flex_1().min_h_0().min_w_0().flex().flex_col().child(&self.left));
-        let status = if self.working || self.completed || self.error {
-            if self.error && review.problem.is_some() && !self.completed {
+        let status = if self.working || self.error {
+            if self.error && review.problem.is_some() {
                 if answered { tr!("The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.") } else { tr!("The update needs your input.") }
             } else {
                 &self.status
@@ -305,7 +303,7 @@ impl Updater {
         if can_update {
             footer = footer.child(button("Compare").on_click(cx.msg_with(|_| Msg::Compare)));
         }
-        let close = if !self.completed && self.releases.available() { "Later" } else { "Done" };
+        let close = if self.releases.available() { "Later" } else { "Done" };
         let close = if embedded { button(close).height(m::CONTROL_HEIGHT + 4.) } else { button(close) };
         footer = footer.child(space()).child(close.on_click(cx.msg_with(|_| Msg::Defer)));
         if can_update {

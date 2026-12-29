@@ -1,0 +1,13 @@
+{
+  "spec.calculator.errors": "Als een berekening mislukt, legt DeskCalc de fout uit in je eigen taal. De uitdrukking blijft op het scherm staan zodat je die kunt bewerken.",
+  "spec.calculator.modes": "Klik met de rechtermuisknop of druk op Shift+F10 om een toetsenblok te kiezen of ‘App wijzigen’ te openen. DeskCalc onthoudt je keuze voor het toetsenblok.",
+  "degrees.label": "Graden",
+  "display.name": "Scherm",
+  "entry.name": "Uitdrukking",
+  "keypad-basic.label": "Basistoetsenblok",
+  "keypad-compact.label": "Geen toetsenblok",
+  "keypad-scientific.label": "Wetenschappelijk toetsenblok",
+  "keys.name": "Toetsenblok",
+  "options.label": "DeskCalc",
+  "radians.label": "Radialen"
+}

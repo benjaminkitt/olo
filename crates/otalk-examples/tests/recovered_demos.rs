@@ -43,7 +43,7 @@ fn key(vm: &mut Runtime, name: &str) -> Result<View> {
 
 #[test]
 fn a_failed_calculation_reopens_for_correction_without_replacing_the_expression() -> Result<()> {
-    for version in [1, 2] {
+    for version in 1..=demo("calculator")?.manifest.version {
         let mut old = app("calculator", version)?;
         old.open()?;
         type_text(&mut old, "entry", "3*4")?;

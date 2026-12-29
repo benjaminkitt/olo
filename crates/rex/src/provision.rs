@@ -77,9 +77,18 @@ impl ServerMode {
     /// What it is, in a sentence, for under the choice.
     pub fn says(self) -> &'static str {
         match self {
-            ServerMode::Personal => "Your own Rex server there, as your account. No root needed.",
-            ServerMode::Shared => "One Rex server run as the rex account, for the people in its group. Setting it up needs root.",
-            ServerMode::Login => "A login server gives each person a Rex server of their own account. Setting it up needs root.",
+            ServerMode::Personal => {
+                /* words */
+                "Your own Rex server there, as your account. No root needed."
+            }
+            ServerMode::Shared => {
+                /* words */
+                "One Rex server run as the rex account, for the people in its group. Setting it up needs root."
+            }
+            ServerMode::Login => {
+                /* words */
+                "A login server gives each person a Rex server of their own account. Setting it up needs root."
+            }
         }
     }
 }
@@ -394,7 +403,7 @@ impl Step {
 
     /// What to be afraid of in it, said apart from what it is for.
     pub fn warning(&self) -> Option<&'static str> {
-        self.ends_sessions().then_some("Every session open on the shared server ends.")
+        self.ends_sessions().then_some(/* words */ "Every session open on the shared server ends.")
     }
 
     /// The service it starts or has read its files again, whose own
@@ -444,7 +453,7 @@ pub const SYSTEMS: [(&str, &str); 2] = [("ubuntu", "Ubuntu"), ("fedora", "Fedora
 /// server takes its place, and the other way about ([`ends_sessions`]).
 pub fn plan(mode: ServerMode, facts: &Facts) -> Result<Vec<Step>, String> {
     if facts.os != "Linux" {
-        return Err(format!("This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.", if facts.os.is_empty() { "something else" } else { &facts.os }));
+        return Err(format!(/* words */ "This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.", if facts.os.is_empty() { "something else" } else { &facts.os }));
     }
     if !SYSTEMS.iter().any(|(id, _)| *id == facts.distro) {
         let runs = [&facts.distro_name, &facts.distro].into_iter().find(|n| !n.is_empty()).map_or("a Linux Rex doesn’t know", |n| n.as_str());
@@ -452,7 +461,7 @@ pub fn plan(mode: ServerMode, facts: &Facts) -> Result<Vec<Step>, String> {
         return Err(format!("It runs {runs}. Rex sets itself up on {systems}; on other systems, Rex’s documentation says how to set it up by hand."));
     }
     if facts.uid == 0 {
-        return Err("Connect as an account of your own, not as root: root is asked for only to set the server up.".into());
+        return Err(/* words */ "Connect as an account of your own, not as root: root is asked for only to set the server up.".into());
     }
     let mut steps = Vec::new();
     let needs_fetch = |what: &str| facts.fetch.ok_or_else(|| format!("That machine has neither curl nor wget to fetch {what} with. Install one of them there first."));
@@ -478,26 +487,27 @@ pub fn plan(mode: ServerMode, facts: &Facts) -> Result<Vec<Step>, String> {
                 // two as one.)
                 let user = &facts.user;
                 let why = if facts.polkit {
-                    format!("Even after {user} logs out, which {user} couldn’t allow alone here.")
+                    format!(/* words */ "Even after {user} logs out, which {user} couldn’t allow alone here.")
                 } else {
-                    format!("Even after {user} logs out. This machine has no polkit, so {user} can’t allow it alone.")
+                    format!(/* words */ "Even after {user} logs out. This machine has no polkit, so {user} can’t allow it alone.")
                 };
-                steps.insert(at, root(&format!("Allow {user}’s programs to keep running"), &why, format!("loginctl enable-linger {}", shell_word(user))));
+                steps.insert(at, root(&format!(/* words */ "Allow {user}’s programs to keep running"), &why, format!("loginctl enable-linger {}", shell_word(user))));
             }
             if !facts.own.enabled {
                 let roots = !facts.linger && (!facts.polkit || facts.own.enabled);
                 let what = if roots {
+                    /* words */
                     "It starts with the machine, or when Rex first connects.".to_owned()
                 } else {
-                    format!("It starts with the machine, or when Rex first connects, and keeps running after {} logs out.", facts.user)
+                    format!(/* words */ "It starts with the machine, or when Rex first connects, and keeps running after {} logs out.", facts.user)
                 };
-                steps.push(user(&format!("Have {}’s Rex server start by itself", facts.user), &what, format!("{rex_then} server install")));
+                steps.push(user(&format!(/* words */ "Have {}’s Rex server start by itself", facts.user), &what, format!("{rex_then} server install")));
             }
         }
     };
     if mode == ServerMode::Personal {
         if facts.rex.is_none() {
-            steps.push(user("Install Rex for your account", "Rex’s own installer puts it in ~/.local/bin.", installer(needs_fetch("Rex’s installer")?, "--user")));
+            steps.push(user(/* words */ "Install Rex for your account", /* words */ "Rex’s own installer puts it in ~/.local/bin.", installer(needs_fetch("Rex’s installer")?, "--user")));
         }
         own_server(&mut steps);
         return Ok(steps);
@@ -511,13 +521,13 @@ pub fn plan(mode: ServerMode, facts: &Facts) -> Result<Vec<Step>, String> {
         // none, and the installer would take its default.)
         let options = facts.channel().map(|c| format!("--channel {c}")).unwrap_or_default();
         steps.push(root(
-            "Install Rex’s package",
-            "Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.",
+            /* words */ "Install Rex’s package",
+            /* words */ "Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.",
             installer(needs_fetch("Rex’s installer")?, &options),
         ));
     }
     if facts.bare {
-        steps.push(root("Remove the other copy of Rex", "Removes the copy in /usr/local/bin, so only the package’s Rex runs.", "rm -f /usr/local/bin/rex"));
+        steps.push(root(/* words */ "Remove the other copy of Rex", /* words */ "Removes the copy in /usr/local/bin, so only the package’s Rex runs.", "rm -f /usr/local/bin/rex"));
     }
     match mode {
         ServerMode::Login => {
@@ -525,18 +535,18 @@ pub fn plan(mode: ServerMode, facts: &Facts) -> Result<Vec<Step>, String> {
             if !listed {
                 steps.push(Step {
                     root: true,
-                    title: format!("Allow {} to sign in", facts.user),
+                    title: format!(/* words */ "Allow {} to sign in", facts.user),
                     what: format!("The login server lets in only the accounts its file lists. Adds these entries to {ACCOUNTS_FILE}:"),
                     does: Does::List { account: facts.user.clone(), principal: facts.principal() },
                 });
             }
             if facts.shared.used() || facts.shared_socket.used() {
-                steps.push(root("Stop the shared server", "The login server takes its place.", "systemctl disable --now rex.socket rex.service"));
+                steps.push(root(/* words */ "Stop the shared server", /* words */ "The login server takes its place.", "systemctl disable --now rex.socket rex.service"));
             }
             if !(facts.login.used() || facts.login_socket.used()) || !(facts.login.active || facts.login_socket.active) {
-                steps.push(root("Start the login server", "Now, and whenever the machine starts.", "systemctl enable --now rex-login-server.service"));
+                steps.push(root(/* words */ "Start the login server", /* words */ "Now, and whenever the machine starts.", "systemctl enable --now rex-login-server.service"));
             } else if !listed && facts.login.active {
-                steps.push(root("Reload the login server", "It reads its accounts again.", "systemctl reload rex-login-server.service"));
+                steps.push(root(/* words */ "Reload the login server", /* words */ "It reads its accounts again.", "systemctl reload rex-login-server.service"));
             }
             own_server(&mut steps);
         }
@@ -544,22 +554,26 @@ pub fn plan(mode: ServerMode, facts: &Facts) -> Result<Vec<Step>, String> {
             // (The package makes the account with no shell, and every
             // terminal on the shared server would end as it began.)
             if !facts.packaged || facts.rex_shell.as_deref().is_none_or(|s| s.ends_with("nologin") || s.ends_with("false")) {
-                steps.push(root("Give the rex account a shell", "Terminals on the shared server run as rex, which the package makes without one.", "usermod --shell /bin/bash rex"));
+                steps.push(root(
+                    /* words */ "Give the rex account a shell",
+                    /* words */ "Terminals on the shared server run as rex, which the package makes without one.",
+                    "usermod --shell /bin/bash rex",
+                ));
             }
             if facts.login.used() || facts.login_socket.used() {
                 steps.push(root(
-                    "Stop the login server",
-                    "The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.",
+                    /* words */ "Stop the login server",
+                    /* words */ "The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.",
                     "systemctl disable --now rex-login-server.socket rex-login-server.service && rm -rf /run/rex",
                 ));
             }
             if !(facts.shared.used() || facts.shared_socket.used()) || !(facts.shared.active || facts.shared_socket.active) {
-                steps.push(root("Start the shared server", "Now, and whenever the machine starts.", "systemctl enable --now rex.service"));
+                steps.push(root(/* words */ "Start the shared server", "Now, and whenever the machine starts.", "systemctl enable --now rex.service"));
             }
             if !facts.groups.iter().any(|g| g == "rex") {
                 steps.push(root(
-                    &format!("Add {} to the rex group", facts.user),
-                    "Members of the rex group may use the shared server.",
+                    &format!(/* words */ "Add {} to the rex group", facts.user),
+                    /* words */ "Members of the rex group may use the shared server.",
                     format!("usermod --append --groups rex {}", shell_word(&facts.user)),
                 ));
             }

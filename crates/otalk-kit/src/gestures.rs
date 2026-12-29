@@ -155,6 +155,7 @@ pub(crate) enum Guard {
     Picker(Arc<Picker>),
     Theme(Arc<crate::controls::platform::ThemeTarget>),
     Button(Box<PopupButton>),
+    DefaultButton(Box<Node>),
 }
 
 impl Guard {
@@ -172,6 +173,7 @@ impl Guard {
             Self::Picker(picker) => args.first().and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()).is_some_and(|i| picker.matches(target, i)),
             Self::Theme(theme) => theme.matches(target),
             Self::Button(item) => target.kind == "Button" && view.walk().any(|parent| item.matches(parent, &target.key)),
+            Self::DefaultButton(pressed) => view.same_default(pressed).is_some_and(|node| std::ptr::eq(node, target)),
         }
     }
 }

@@ -5,6 +5,7 @@
 use anyhow::{Result, ensure};
 use olo_kit::tr;
 use otalk_package::{Choice, Conflict, Draft, Package, Proposal, Registry};
+use otalk_tools::requests::CheckedReply;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -29,11 +30,12 @@ pub(crate) struct Review {
     pub revision: String,
     pub personal: bool,
     pub question: Option<crate::ChangeRequest>,
-    pub proposal: Option<String>,
+    pub proposal: Option<CheckedReply>,
     pub access: Vec<String>,
     pub from: u32,
     pub to: u32,
     pub description: String,
+    pub highlights: Vec<String>,
     pub changes: Vec<Item>,
     pub layers: Vec<Personal>,
     pub conflicts: Vec<Conflict>,
@@ -44,6 +46,10 @@ pub(crate) struct Review {
 }
 
 impl Review {
+    pub(super) fn answer(&self) -> Option<(String, CheckedReply)> {
+        Some((self.question.as_ref()?.id.clone(), self.proposal.clone()?))
+    }
+
     pub fn pending(&self) -> bool {
         self.question.is_some() && self.proposal.is_none()
     }
@@ -63,8 +69,10 @@ impl Review {
             lines.push(tr!("This proposal is out of date. Refresh the review before continuing.").to_owned());
         } else if self.pending() {
             lines.push(tr!("Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.").to_owned());
-        } else if let Some(summary) = &self.proposal {
+        } else if let Some(summary) = self.proposal.as_ref().and_then(|reply| reply.summary.as_ref()) {
             lines.push(summary.clone());
+        } else if self.needs_help() && self.layers.iter().any(|layer| layer.needs_check) {
+            lines.push(tr!("The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.").to_owned());
         } else if self.needs_help() {
             lines.push(tr!("Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.").to_owned());
             lines.push(tr!("The agent will ask about conflicts and propose an update. You decide whether to use it.").to_owned());
@@ -76,6 +84,10 @@ impl Review {
             lines.push(self.layer_states());
         }
         lines.extend(self.access.iter().cloned());
+        if !self.pending() && !self.highlights.is_empty() {
+            lines.push(tr!("What changed").to_owned());
+            lines.extend(self.highlights.iter().map(|text| format!("• {text}")));
+        }
         lines.join("\n\n")
     }
 
@@ -83,6 +95,14 @@ impl Review {
         self.layers
             .iter()
             .map(|layer| {
+                if layer.needs_check && self.needs_help() {
+                    let [first, last] = layer.range;
+                    return if first == last {
+                        tr!("“{}” was written for version {}. Ask the agent to check it with version {}.", layer.name, last, self.to)
+                    } else {
+                        tr!("“{}” was written for versions {} through {}. Ask the agent to check it with version {}.", layer.name, first, last, self.to)
+                    };
+                }
                 let state = if layer.paused || layer.disabled { tr!("Off") } else { tr!("On") };
                 format!("{} · {}", layer.name, state)
             })
@@ -104,6 +124,7 @@ pub(crate) struct Personal {
     pub range: [u32; 2],
     pub disabled: bool,
     pub paused: bool,
+    pub needs_check: bool,
     pub source: String,
 }
 
@@ -180,6 +201,7 @@ impl Releases {
             proposal: None,
             access: Vec::new(),
             description: String::new(),
+            highlights: Vec::new(),
             changes: Vec::new(),
             layers: Vec::new(),
             conflicts: Vec::new(),
@@ -193,9 +215,9 @@ impl Releases {
         let mut answered = None;
         if !rollback && let Some((id, text)) = otalk_tools::requests::current_update(registry, app, &review.revision, self.newest.manifest.version)? {
             match otalk_tools::requests::update_answer(registry, app, &id, &review.revision) {
-                Ok(Some((draft, summary))) => {
+                Ok(Some((draft, reply))) => {
                     ensure!(draft.base.manifest.id == *app && draft.base.manifest.version == self.newest.manifest.version && draft.base.manifest.publisher == self.newest.manifest.publisher, stale());
-                    review.proposal = Some(summary);
+                    review.proposal = Some(reply);
                     answered = Some(draft);
                 }
                 Ok(None) => {}
@@ -217,6 +239,7 @@ impl Releases {
                     range: info.base,
                     disabled: installed.disabled.contains(&info.id),
                     paused: draft.disabled.contains(&info.id),
+                    needs_check: false,
                     source: excerpt(layer.source()),
                 });
             }
@@ -229,6 +252,11 @@ impl Releases {
             review.to = previous.base.manifest.version;
             review.changes = changed_files(&installed.base, &previous.base, stop);
             notes.push(tr!("Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.").to_owned());
+            for layer in &previous.layers {
+                let info = layer.info();
+                let state = if previous.disabled.contains(&info.id) { tr!("Off") } else { tr!("On") };
+                notes.push(format!("{} · {}", info.name, state));
+            }
             Some(Box::new(previous))
         } else {
             let new = &self.newest;
@@ -271,16 +299,12 @@ impl Releases {
             }
             for layer in &installed.layers {
                 let info = layer.info();
-                review.layers.push(Personal {
-                    id: info.id.clone(),
-                    name: info.name.clone(),
-                    range: info.base,
-                    disabled: installed.disabled.contains(&info.id),
-                    paused: comparison.layers.disabled.contains(&info.id),
-                    source: excerpt(layer.source()),
-                });
+                let disabled = installed.disabled.contains(&info.id);
+                let paused = comparison.layers.disabled.contains(&info.id);
+                let needs_check = !disabled && !paused && info.base[1] < review.to && !matches!(choices.get(&format!("test/{}", info.id)), Some(Choice::Take));
+                review.layers.push(Personal { id: info.id.clone(), name: info.name.clone(), range: info.base, disabled, paused, needs_check, source: excerpt(layer.source()) });
             }
-            let unresolved = review.layers.iter().any(|l| !l.disabled && !l.paused && l.range[1] < review.to && !matches!(choices.get(&format!("test/{}", l.id)), Some(Choice::Take)));
+            let unresolved = review.layers.iter().any(|l| l.needs_check);
             if unresolved {
                 notes.push(tr!("Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.").to_owned());
             }
@@ -296,6 +320,10 @@ impl Releases {
                 }
             }
         };
+        if !rollback && !review.pending() {
+            let next = draft.as_ref().map_or(&self.newest, |draft| &draft.base);
+            review.highlights = next.release_notes(&installed.base, olo_kit::words::current().code);
+        }
         if !rollback && draft.is_none() {
             review.changes = changed_files(&installed.base, &self.newest, stop);
         }
@@ -350,19 +378,37 @@ impl Releases {
         Ok(review)
     }
 
-    pub(super) fn compare(&self, host: &dyn crate::TrustedHost, draft: &Draft, stop: &AtomicBool) -> Result<Box<[crate::Desktop; 2]>> {
+    pub(super) fn compare(&self, host: &dyn crate::TrustedHost, draft: &Draft, answer: Option<(String, CheckedReply)>, stop: &AtomicBool) -> Result<Box<[crate::Desktop; 2]>> {
         let app = &self.newest.manifest.id;
         let active = self.registry.edit(app)?;
         ensure!(active.expected == draft.expected, stale());
-        let sample = host.review_example()?;
+        let example = if let Some((id, reply)) = answer {
+            let base = draft.expected.as_deref().ok_or_else(|| anyhow::anyhow!(stale()))?;
+            let Some((current, saved)) = otalk_tools::requests::update_answer(&self.registry, app, &id, base)? else { anyhow::bail!(stale()) };
+            ensure!(current == *draft && current.saved_stamp() == draft.saved_stamp() && saved == reply, stale());
+            reply.example
+        } else {
+            None
+        };
+        let sample = if let Some(example) = &example { example.fixture()? } else { host.review_example()? };
         let build = |side: &Draft| -> Result<crate::Desktop> {
             ensure!(!stop.load(Ordering::Acquire), tr!("Review cancelled."));
             let mut fixture = sample.clone();
             let (program, imports) = otalk_tools::prepare_preview(&self.registry, side, &mut fixture)?;
             let assets = side.effective()?.assets;
-            let clock = fixture.clock;
+            let steps = example.as_ref().map(|e| e.steps.clone());
+            let clock = if let Some(example) = &example {
+                // update_plan checks a synthetic store without any personal settings.
+                fixture.settings.clear();
+                example.clock_after(fixture.clock)
+            } else {
+                fixture.clock
+            };
             let label = &side.base.manifest.name;
             Ok(crate::Desktop::cancellable("olo.otalk.update.preview", label, move |stop| {
+                if let Some(steps) = &steps {
+                    return otalk_check::interactive_example(program.clone(), &fixture, steps, &imports, stop);
+                }
                 let (mut runtime, _) = otalk_check::interactive(program.clone(), &fixture, &imports)?;
                 runtime.set_cancel(stop);
                 Ok(runtime)
@@ -376,12 +422,12 @@ impl Releases {
         Ok(desktops)
     }
 
-    pub(super) fn apply_reviewed(&self, draft: &Draft, rollback: bool, answer: Option<(String, String)>) -> Result<u32> {
-        if let Some((id, summary)) = answer {
+    pub(super) fn apply_reviewed(&self, draft: &Draft, rollback: bool, answer: Option<(String, CheckedReply)>) -> Result<u32> {
+        if let Some((id, reply)) = answer {
             let app = &self.newest.manifest.id;
             let base = draft.expected.as_deref().ok_or_else(|| anyhow::anyhow!(stale()))?;
-            return otalk_tools::requests::with_update_answer(&self.registry, app, &id, base, |current, words| {
-                ensure!(!rollback && current == draft && current.saved_stamp() == draft.saved_stamp() && words == summary, tr!("This proposal is out of date. Refresh the review before continuing."));
+            return otalk_tools::requests::with_update_answer(&self.registry, app, &id, base, |current, saved| {
+                ensure!(!rollback && current == draft && current.saved_stamp() == draft.saved_stamp() && saved == &reply, tr!("This proposal is out of date. Refresh the review before continuing."));
                 self.apply(current, false)
             });
         }

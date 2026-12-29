@@ -558,7 +558,7 @@ impl RexWindow {
                 let words: Vec<String> = [what, help_words(&tab_help)].into_iter().flatten().collect();
                 strip_tabs.push(StripTab {
                     label: label.into(),
-                    faded: marks.get(&shown).map(|reason| (*reason).into()),
+                    faded: marks.get(&shown).map(|reason| olo_kit::words::tr(reason).into()),
                     icon: icon_fn,
                     status: (!words.is_empty()).then(|| words.join("; ").into()),
                     unread: tab_unread,

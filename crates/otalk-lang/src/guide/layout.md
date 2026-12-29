@@ -61,6 +61,11 @@ shows. The list toolbar follows the list. The Back button appears when
 the list gives up its place. Keep the return action in the app so it
 can decide whether to preserve a draft or ask before discarding it.
 
+If a total or command must stay visible during editing, put it in
+a `Toolbar()` directly under `Workspace` and omit `scope`. Try a
+330 × 207 preview with the form open as well as a wide preview.
+Check that the total and any disabled controls still appear.
+
 For a document and Find results, pair `Pane(.document)` with
 `Pane(.inspector)`. Use `TabBar(scope: .document)` for the open files.
 For a chooser like Billing’s projects, pair a `.navigator` with a
@@ -138,6 +143,12 @@ that specify `selected`. `ActionBar` puts actions at the end. Use one
 `.main` button for the usual action. Put `Space()` between groups if
 you need a separate action on the left. Buttons can wrap to another row.
 
+When a control lets Enter reach the window, OTalk runs `on key` first.
+If it succeeds and the same default button is still enabled with the
+same label, Enter presses it. Put Save in the button's `press` handler
+so one press saves once. If Enter closes a confirmation, it cannot
+also press the Save button that appears in its place.
+
 Give a long button a `short` caption if one is clear. A toolbar of
 buttons measures the translated labels, then tries short captions and
 smaller text at the same button height. A short window can move trailing
@@ -153,6 +164,12 @@ Give a control an ID and keep it when the layout changes. For the
 `Choices` with ID `preset` in Mixer, put `"preset.options.0": "Speech"`
 in `catalogs/en.json` and `"preset.options.0": "Sprache"` in
 `catalogs/de.json`. Translate each option at its original index.
+
+App Update lists new and revised rules from `spec.md`. For a rule
+ending in `{calculator.modes}`, use `spec.calculator.modes` in the
+catalogs. Give the English entry the exact prose without the bullet,
+the rule ID or the markup around editable values. If someone rewrites
+the rule, Olo shows the new text until the English entry matches again.
 
 For a button with a changing label, use a case for each possible caption.
 For example, give `Button(if done { "Done" } else { "Next" }, id: "advance")`
@@ -247,6 +264,13 @@ rows with the same height.
 | A consequence to review | Show `Confirmation` while the decision is pending. Supply both handlers. Cancel is the default. |
 | Work that can take time | Run a task. Bind `Progress` to the number done and the total, with a callback to cancel the task. |
 | A few figures at a glance | Put `Metric` readings in a `Dashboard`. The available width determines the number of columns. |
+
+For a `Confirmation` with `id: "discard"`, preview the buttons with
+`{"op":"click","key":"discard/cancel"}` and
+`{"op":"click","key":"discard/accept"}`. Test them in separate
+previews. Cancel stays the default when its label says Keep Editing.
+To include the question in a reply, stop the shared steps when
+the confirmation appears. Try its buttons in `draft_steps`.
 
 ## Browse and edit
 
@@ -483,11 +507,17 @@ into a menu when the labels need more room.
 
 Put a single editable `Field` inside a `Readout` for a calculation.
 Supply the previous expression and any error as `previous` and
-`problem`. A `Keypad` preserves button order and the requested column
+`problem`. For a message from `expression_error`, set
+`localize_problem: true`. Olo translates the message and a matching
+`value`. Your checks see the original message. Leave this option off
+for text someone entered or a message from your own app.
+A `Keypad` preserves button order and the requested column
 count as the window changes size. For DeskCalc the five columns hold
 four rows of basic keys or eight rows of scientific keys. Use a
 top-level `Commands` group with buttons and separators to offer choices
-in the context menu and Command Palette.
+in the context menu and Command Palette. Right-click or press Shift+F10
+to open the popup. In a regular installed window, **Change App** at
+the bottom opens the editing and review commands.
 
 For a settings window put a `Preview` and a `Form` in a `Split`. The
 form scrolls independently when space is short. Put a unit, such as

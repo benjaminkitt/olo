@@ -547,6 +547,115 @@ fn workspace_remembers_a_provider_across_editors_and_revocation_keeps_the_unsave
 }
 
 #[test]
+fn workspace_toolbar_preserves_undo_target_after_a_second_editor_is_added() -> anyhow::Result<()> {
+    let _lint = Lint::new();
+    let root = tempfile::tempdir()?;
+    let template = r#"app Budget {
+        state labels = false
+        view for line countUp {
+            Panel {
+                Toolbar {
+                    Button("Toggle labels", id:"ledger", press:()=>labels = !labels)
+                    Text(if labels {"Other"} else {"Values"}, name:"Label")
+                }
+                BODY
+            }
+        }
+    }"#;
+    let sheet = r#"DocumentModel(provider:"tables",mode:"values",id:"sheet",grow:1,change:next=>{}) { SheetGrid(grow:1) }"#;
+    let mut options = personal(root.path(), &template.replace("BODY", sheet))?;
+    let access = model_permissions(root.path())?;
+    access.remember("model:tables", "Tables").map_err(anyhow::Error::msg)?;
+    Arc::get_mut(&mut options).unwrap().remembered = access;
+    let (tx, rx) = mpsc::channel();
+    let mut hub = Hub::new(
+        options,
+        Proxy::new(move |msg| {
+            let _ = tx.send(*msg.downcast::<HubEvent>().unwrap());
+        }),
+    );
+    hub.open(None);
+    let w = &hub.windows[&1].clone();
+    ready(w, "new-tab");
+    press(w, "new-tab");
+    ready(w, "next-tab");
+    let click = |caption: &'static str, index: usize| {
+        let nodes = lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
+        let item = nodes.iter().filter(|n| n.name.as_deref() == Some(caption) && n.clickable).nth(index).unwrap();
+        let at = olo_kit::point(px(item.x + item.width * 0.5), px(item.y + item.height * 0.5));
+        for down in [true, false] {
+            click_at(w, at, olo_kit::MouseButton::Left, down);
+        }
+    };
+    let enter = |index, amount: &'static str| {
+        click("A1", index);
+        on(w, move |_, cx| cx.headless_text_input(TextInputEvent::Insert(amount.into())));
+        type_key(w, "enter");
+        ready(w, "undo");
+    };
+    let values = || lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.name.as_deref() == Some("A1")).map(|n| n.value.unwrap_or_default()).collect::<Vec<_>>());
+    enter(0, "7441");
+    let registry = Registry::new(root.path());
+    let mut package = registry.base("budget")?.base;
+    package.manifest.version += 1;
+    let row = format!("Row(grow:1) {{ {sheet}\n{} }}", sheet.replace("sheet", "other"));
+    package.files.insert("app.otalk".into(), template.replace("BODY", &row).into_bytes());
+    registry.activate(&registry.propose(package)?, "person", |effective| Ok(Proof::new(&effective.compile(&[])?)))?;
+    change(&mut hub, &rx);
+    enter(1, "8861");
+    on(w, |w, cx| {
+        let entries: Vec<_> = w.menus(cx).iter().flat_map(|menu| menu.entries("test").entries).collect();
+        let label = |command: &str| entries.iter().find(|item| item.command == command && item.enabled).map(|item| item.label.as_str());
+        assert_eq!(label("close"), Some(olo_kit::tr!("Close Tab")));
+        assert_eq!(label("close-window"), Some(olo_kit::tr!("Close Window")));
+        assert!(label("previous-tab").is_some() && label("next-tab").is_some());
+        assert!(!entries.iter().any(|item| item.command == "document-clear-recent"));
+    });
+    assert_eq!(values(), ["7441", "8861"]);
+    click("Toggle labels", 0);
+    wait(w);
+    press(w, "undo");
+    assert_eq!(values(), ["7441", ""]);
+    press(w, "redo");
+    assert_eq!(values(), ["7441", "8861"]);
+    // A person can click either sheet and then the toolbar without
+    // opening a menu between the clicks.
+    for (index, expected) in [(0, ["", "8861"]), (1, ["7441", ""])] {
+        click("A1", index);
+        click("Toggle labels", 0);
+        wait(w);
+        press(w, "undo");
+        assert_eq!(values(), expected);
+        press(w, "redo");
+        assert_eq!(values(), ["7441", "8861"]);
+    }
+    // The tab's context menu can hide the sheet that owned Undo.
+    // Only the visible sheet can change while the other is hidden.
+    click("A1", 1);
+    click("Toggle labels", 0);
+    wait(w);
+    press(w, "distraction-free");
+    wait(w);
+    assert_eq!(values(), ["7441"]);
+    press(w, "undo");
+    assert_eq!(values(), [""]);
+    assert!(on(w, |w, cx| w.menus(cx).iter().any(|m| m.find_action("distraction-free").is_some_and(|action| action.enabled))));
+    press(w, "distraction-free");
+    wait(w);
+    assert_eq!(values(), ["", "8861"]);
+    press(w, "redo");
+    assert_eq!(values(), ["7441", "8861"]);
+    press(w, "next-tab");
+    wait(w);
+    assert_eq!(values(), ["", "8861"]);
+    press(w, "previous-tab");
+    wait(w);
+    assert_eq!(values(), ["7441", "8861"]);
+    w.close();
+    Ok(())
+}
+
+#[test]
 fn workspace_revoking_the_main_editor_does_not_replace_a_second_unsaved_document() -> anyhow::Result<()> {
     let _lint = Lint::new();
     let root = tempfile::tempdir()?;
@@ -728,6 +837,128 @@ fn workspace_hidden_edits_survive_repeated_upgrades_without_crossing_providers_o
     answer(true);
     ready(w, "save");
     assert_eq!(read(w, "A1"), "4527");
+    w.close();
+    Ok(())
+}
+
+#[test]
+fn workspace_cancel_after_a_database_discard_keeps_both_queries_and_asks_again() -> anyhow::Result<()> {
+    let _lint = Lint::new();
+    let root = tempfile::tempdir()?;
+    let mut options = personal(
+        root.path(),
+        r#"app Budget {
+            view for line countUp {
+                DocumentModel(provider:"databases", mode:"query", id:"ledger", change:next=>{}) {
+                    SqlEditor(lines:4)
+                    DataGrid("results")
+                }
+            }
+        }"#,
+    )?;
+    let access = model_permissions(root.path())?;
+    access.remember("model:databases", "Databases").map_err(anyhow::Error::msg)?;
+    Arc::get_mut(&mut options).unwrap().remembered = access.clone();
+    let mut hub = Hub::new(options, Proxy::new(|_| {}));
+    hub.open(None);
+    let w = &hub.windows[&1];
+    let enter = |query: &'static str| {
+        ready(w, "new-query");
+        press(w, "new-query");
+        lint::drawn(w, |cx| {
+            let at = cx.agent_nodes().iter().find(|n| n.role == "TextInput" && n.name.as_ref().is_some_and(|s| s.as_ref() == "SQL query")).unwrap().bounds.center();
+            cx.click_at(at);
+        });
+        on(w, move |_, cx| cx.headless_text_input(TextInputEvent::Insert(query.into())));
+        ready(w, "save");
+        assert_eq!(read(w, "SQL query"), query);
+    };
+    enter("SELECT 101");
+    press(w, "new-tab");
+    ready(w, "previous-tab");
+    enter("SELECT 202");
+
+    access.revoke("model:databases").map_err(anyhow::Error::msg)?;
+    w.messenger().send(Message::Refresh);
+    lint::until_drawn(w, "the access gate", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::tr!("Review Access…"))));
+    let cancel = || {
+        choose(olo_kit::tr!("Discard"), false, false);
+        lint::until_drawn(w, "the cancelled close", |w, cx| !w.closing && !cx.close_deferred());
+    };
+    on(w, |_, cx| cx.request_close());
+    choose(olo_kit::tr!("Discard"), true, false);
+    cancel();
+    press_gate(w);
+    answer(true);
+    ready(w, "previous-tab");
+    assert_eq!(read(w, "SQL query"), "SELECT 202");
+    press(w, "previous-tab");
+    assert_eq!(read(w, "SQL query"), "SELECT 101");
+    press(w, "next-tab");
+    assert_eq!(read(w, "SQL query"), "SELECT 202");
+
+    // A stale Discard would skip this tab and switch to the other one.
+    press(w, "close-window");
+    cancel();
+    assert_eq!(read(w, "SQL query"), "SELECT 202");
+    w.close();
+    Ok(())
+}
+
+#[test]
+fn workspace_cancel_after_revocation_forgets_every_tab_discard() -> anyhow::Result<()> {
+    let _lint = Lint::new();
+    let root = tempfile::tempdir()?;
+    let mut options = personal(root.path(), BUDGET)?;
+    let access = model_permissions(root.path())?;
+    access.remember("model:tables", "Tables").map_err(anyhow::Error::msg)?;
+    Arc::get_mut(&mut options).unwrap().remembered = access.clone();
+    let mut hub = Hub::new(options, Proxy::new(|_| {}));
+    hub.open(None);
+    let w = &hub.windows[&1];
+    for amount in ["211", "322"] {
+        if amount == "322" {
+            press(w, "new-tab");
+        }
+        ready(w, "save");
+        let at = center(w, "A1");
+        for down in [true, false] {
+            click_at(w, at, olo_kit::MouseButton::Left, down);
+        }
+        on(w, move |_, cx| cx.headless_text_input(TextInputEvent::Insert(amount.into())));
+        type_key(w, "enter");
+        assert_eq!(read(w, "A1"), amount);
+    }
+
+    press(w, "show-formulas");
+    wait(w);
+    assert_eq!(read(w, "Display mode"), "formulas");
+    access.revoke("model:tables").map_err(anyhow::Error::msg)?;
+    w.messenger().send(Message::Refresh);
+    lint::until_drawn(w, "the tabs to lose access", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::tr!("Review Access…"))));
+    // Both the save question and the file panel can cancel a close.
+    // A hidden tab must not become the active sheet during either vote.
+    for save_as in [false, true, false] {
+        on(w, |_, cx| cx.request_close());
+        choose(olo_kit::tr!("Don’t Save"), true, false);
+        if save_as {
+            choose(olo_kit::tr!("Save"), true, false);
+            assert_eq!(choose(olo_kit::tr!("Save"), false, false), olo_kit::tr!("Save As"));
+        } else {
+            choose(olo_kit::tr!("Don’t Save"), false, false);
+        }
+        lint::until_drawn(w, "a cancelled close with both edits pending", |w, cx| !w.closing && !cx.close_deferred() && w.session_blocked(cx));
+    }
+
+    press_gate(w);
+    answer(true);
+    ready(w, "previous-tab");
+    assert_eq!(read(w, "A1"), "322");
+    assert_eq!(read(w, "Display mode"), "formulas");
+    press(w, "previous-tab");
+    wait(w);
+    assert_eq!(read(w, "A1"), "211");
+    assert_eq!(read(w, "Display mode"), "values");
     w.close();
     Ok(())
 }

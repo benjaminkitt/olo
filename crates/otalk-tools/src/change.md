@@ -23,18 +23,50 @@ the whole block and its shipped version, `rule` for a related check
 or `read` with a path for an editable file. Use `read_effective` with
 the base for a module with layers applied.
 
+An inline callback lives in a view or menu. Search `outline` with
+the label or control key and use `result.matches[].definition` to
+read the enclosing code. For example, in Hours a search for
+`discard-entry` points to `entryForm`, even before an edit starts.
+Look up layer operations in `targets`. A text match can lead to
+code that has no layer marker.
+
+## Keep existing behavior
+
+Read each target's `operations` list. The older `operation` field only
+identifies the original marker. An empty list means a new layer has
+no available directive there.
+
+* At an `@anchor`, insert code with `// @before ID` or `// @after ID`.
+  Keep the anchor and the existing controls.
+* At a named `@id`, prefer `// @extend ID` when offered. Keep the
+  signature and make the call shown by `extend_requires`. Replace the
+  dots in `base(...)` with the arguments. Use `base()` for a function
+  with no arguments. This required call uses the previous implementation,
+  including changes from earlier layers.
+* `current_layer` names the layer that supplied the current definition.
+  If your change depends on it, put its ID in the new layer header,
+  for example `"requires":["half"]`. To revise that layer itself,
+  read and edit its existing source. Preserve its other changes.
+* Use `@replace` only for an intentional replacement. Two enabled
+  layers cannot both replace the same block. Use `@setting` for a
+  setting declaration when listed. A setting has no base call.
+
+If the previous body reaches another source's private state, even
+through a helper, a new layer cannot call it. Pass plain values to
+the extension or make a focused edit in the source that owns the state.
+
 ## Write a personal layer
 
-This example gives the installed version 3 of Rex a named preset.
+This example adds a named color preset to Rex versions 3 and 4.
 Choose the header's app and version from the outline. A layer's
 `version` is its own version. Its `base` lists the earliest and latest
 app versions you tested. The request's `base` is a revision string.
 The client protocol stays at version 1.
 
-    // @layer {"id":"lagoon","name":"Lagoon","app":"rex","version":1,"origin":"local","host":[1,1],"base":[3,3]}
-    // @replace session-swatches
+    // @layer {"id":"lagoon","name":"Lagoon","app":"rex","version":1,"origin":"local","host":[1,1],"base":[3,4]}
+    // @extend session-swatches
     fn sessionSwatches() -> List<SessionSwatch> for lines rex.accent, rex.lagoon {
-        [SessionSwatch(name: "Lagoon", hex: "#136d76")]
+        base().with(SessionSwatch(name: "Lagoon", hex: "#136d76"))
     }
     // @spec
     - Choose Lagoon for the active session in Session Color. {rex.lagoon}
@@ -48,10 +80,18 @@ The client protocol stays at version 1.
         expect screen.text("session-hex") == "#136d76"
     }
 
-For `@after`, name an existing `@anchor` at the insertion point.
-Use `@replace` for an `@id` block. Keep the function signature and
-existing rules. Pass plain values to a layer. Read or write its own
-state there. Leave callbacks with the owner of the state they use.
+The preset follows the existing swatches. Rex shows the first three
+when there is room. Check the existing list before adding another.
+The preview below assumes Lagoon is first. Use the key of the new
+swatch if a previous layer supplied other colors.
+
+Keep the existing rule IDs.
+Each spec bullet can have up to 160 characters of visible text.
+Count the displayed value of a setting. Exclude the bullet marker,
+the trailing rule ID and the setting markup. Split longer rules and
+give each its own ID.
+
+Leave callbacks with the owner of the state they use.
 When the request needs a new command to set several of the app's own
 private fields, use a focused `replace` edit inside the existing view
 or action. Keep the anchors and the surrounding commands. A layer
@@ -69,6 +109,10 @@ Begin every new check with an assertion that fails on the old app.
 When two checks use a new button, assert its presence in both before
 clicking it. A missing click target makes the result inconclusive.
 Copy the rule, check name and exact assertion without the word `expect`.
+Rule IDs use names like `hours.this_week`. A hyphen is fine in a
+control key like `this-week`. Keep it out of the rule ID.
+To check a disabled button, assert its presence and then use
+`expect !screen.enabled("button-id")`. Missing controls return false too.
 
     {"version":1,"id":"make","op":"batch","app":"rex","base":"$base","edits":[{"edit":"write","path":"layers/lagoon.otalk","text":"$source"}],"expect":[{"rule":"rex.lagoon","name":"Use Lagoon in one session.","assertion":"screen.has(\"Lagoon\")"}]}
 
@@ -79,12 +123,28 @@ evidence. Use the returned draft ID and write the corrected layer.
 
 ## Check the change in isolation
 
-Use the latest valid `result.draft`. Check `result.summary.new_access`.
+Use the latest valid `result.draft`. Check `result.summary.new_access`
+for added permissions. If `result.summary.recheck_access` is true,
+tell the person to review record access after acceptance. This can
+happen even when the change asks for no additional fields.
 Compare `result.before.evidence` with `result.report.evidence` and
 inspect the two preview trees. Set the starting size in `fixture`.
 The `resize` call belongs in a saved check. Put shared steps in `steps` and
 actions available only on the draft in `draft_steps`. Use control keys
 in preview steps. A saved check can also use the visible label.
+
+In a draft preview, `result.before.view.nodes` and
+`result.after.view.nodes` contain the top-level controls. Follow
+`children` recursively. Each control has a `key`, `kind` and `props`.
+Compare `result.before.effects` and `result.after.effects` to check
+which actions would save, discard or change data.
+
+Repeat the preview in a short tile with a form open. Try
+`"fixture":{"width":330,"height":207}`. A toolbar scoped to the list
+can disappear when the detail pane replaces it. To keep a control
+visible in both panes, put it in a workspace toolbar without a scope.
+If a step fails, read `error.preview.side`, `list` and `index`.
+Use the index to find the step in that list, counting from zero.
 
     {"version":1,"id":"see","op":"preview","app":"rex","base":"$base","draft":"$draft","fixture":{"width":1180,"height":760},"steps":[{"op":"command","key":"workspace","action":"change","args":["session:1234567890abcdef1234567890abcdef"]},{"op":"click","key":"session-color"}],"draft_steps":[{"op":"click","key":"session-swatch-0"},{"op":"expect","key":"session-hex","text":"#136d76"}]}
 
@@ -97,14 +157,36 @@ resolution and the second scale without connecting to a computer.
     {"op":"command","key":"resolution","action":"change","args":[2]}
     {"op":"command","key":"scale","action":"change","args":[1]}
 
-For DeskCalc, a saved check uses `type("3-8")`, then `press("Enter")`.
+For DeskCalc, see `guide calculator` for a complete result command.
+A saved check can use `type("3-8")`, then `press("Enter")`.
 Its preview uses `{"op":"fill","key":"entry","text":"3-8"}`, then
 `{"op":"press","key":"Enter"}`. A press sends a key event. Use
 `type` or `fill` to insert characters.
 
-Send a single checked answer. Verify that `applied` is false.
+Send a single checked answer. Include a short `summary` telling the
+person how to try the change. Answer their questions in the same
+language. Use a single plain line of at most 1,000 UTF-8 bytes.
+Verify that `result.applied` is false.
+The question leaves the pending `requests` list after a reply.
 
-    {"version":1,"id":"answer","op":"reply","app":"$app","base":"$base","request":"$request","draft":"$draft"}
+If a shared action reveals the change, copy the successful preview’s
+`steps` into `example`. OTalk runs them on both versions for the
+review. For a new Discard confirmation in Hours, a reply could be
+
+    {"version":1,"id":"explain","op":"reply","app":"hours","base":"$base","request":"$request","draft":"$draft","summary":"Start an entry, write a note and choose Discard. Keep Editing returns to the note.","example":{"width":330,"height":207,"steps":[{"op":"click","key":"new-entry"},{"op":"fill","key":"note-new","text":"Sample note"},{"op":"click","key":"discard-entry"}]}}
+
+Use a summary and 1 to 32 shared steps. The example can include
+`width` and `height` in points. It must fit in 8 KiB and starts with
+empty records. Keep personal data, secret fields and `draft_steps` out
+of the reply. Omit `example` to show the app’s usual opening sample.
+
+To explain how to turn off a personal layer, name the layer and give
+the menu path. Right-click the title tab, choose **Change App ▸
+Manage Layers…** and select the layer. Choose **Disable**, review
+the other features, then choose **Check** and **Apply**. A game has
+**Change Game**. Use **Enable** to turn the feature back on.
+
+    {"version":1,"id":"answer","op":"reply","app":"$app","base":"$base","request":"$request","draft":"$draft","summary":"Choose Lagoon from Session Color to change the current session’s accent."}
 
 Leave acceptance, permissions and any comparison with personal
 records to the person who asked. Never approve your own access.

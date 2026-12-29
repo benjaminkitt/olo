@@ -38,7 +38,10 @@ Text("Steps",id:"caption")
     fourth.manifest.version = 4;
     assert_eq!(offer(&registry, fourth)?.announcement(), Some(4));
     let stop = AtomicBool::new(false);
-    assert!(reopened.review(&Choices::new(), None, &stop)?.draft.is_none());
+    let pending = reopened.review(&Choices::new(), None, &stop)?;
+    assert!(pending.draft.is_none());
+    let overview = pending.overview();
+    assert!(overview.contains("Extra reading") && !overview.contains("@layer") && !overview.contains("caption"));
     let off = Choices::from([("disable/counter".into(), Choice::Take)]);
     let disabled = reopened.review(&off, Some(&live.revision), &stop)?;
     assert!(disabled.draft.unwrap().disabled.contains("counter"));

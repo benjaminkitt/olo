@@ -29,6 +29,7 @@ WORKSPACES = {
 DEMOS = ("mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
          "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex", "rdp", *WORKSPACES)
 GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot", "rex", "rdp", *WORKSPACES)
+ALL_LANGUAGES = ("calculator", "rex", *WORKSPACES)
 APPS = ("hours", "billing", "notebook", "planner", "availability", "starter", "roster", *DEMOS)
 THEMES = ("light", "dark", "night")
 SCALES = (1, 1.25, 1.5, 1.75, 2)
@@ -176,7 +177,7 @@ def options():
     parser.add_argument("--scale", type=float, choices=SCALES, default=1)
     parser.add_argument("--matrix", action="store_true", help="use all three themes at all five scales")
     parser.add_argument("--language", choices=("en", "de", "es", "fr", "hi", "it", "ja", "ko", "nl", "pt-BR", "ru", "zh-Hans", "zh-Hant"), default="en",
-                        help="German checks cover " + ", ".join(GERMAN) + ". Other translations cover " + ", ".join(WORKSPACES))
+                        help="German checks cover " + ", ".join(GERMAN) + ". Other translations cover " + ", ".join(ALL_LANGUAGES))
     parser.add_argument("--size", type=dimensions, default="840x560", help="content size in points for the picture")
     parser.add_argument("--screen", type=dimensions, default="2560x1600", help="desktop size in pixels")
     parser.add_argument("--tiles", action="store_true", help="also review the six ui-lint tiling layouts")
@@ -184,7 +185,7 @@ def options():
                         help="also review 330x207 and 408x204 points, or 360x220 and 408x220 for apps with a larger minimum")
     parser.add_argument("--all-sizes", action="store_true", help="save a picture at every size, including tiles")
     args = parser.parse_args()
-    available = {"en": APPS, "de": GERMAN}.get(args.language, tuple(WORKSPACES))
+    available = {"en": APPS, "de": GERMAN}.get(args.language, ALL_LANGUAGES)
     args.apps = list(dict.fromkeys(args.apps)) or available
     if set(args.apps) - set(available):
         parser.error("Choose from " + ", ".join(available) + f" for --language {args.language}.")
@@ -221,7 +222,7 @@ def captions(app, language):
         "pantry": ("Decrease {}", "Increase {}"),
         "fieldbook": ("Decrease {}", "Increase {}", "Calendar for {}"),
         "upkeep": ("Decrease {}", "Increase {}", "Calendar for {}", *SHORT_MONTHS, "{0} {1} {2}"),
-        "calculator": ("Undo", "Redo", "Copy", "Paste"),
+        "calculator": ("Undo", "Redo", "Copy", "Paste", "Change App", "Can’t divide by zero"),
         "rdp": (*RDP_FIELDS, "Password", "Connect"),
         "screenshot": ("Take a screenshot?", "Record…", "New Screenshot", "Save", "Copy to Clipboard", "Cancelled",
                        "Copied to the clipboard", "Saved and copied to the clipboard"),
@@ -638,7 +639,7 @@ def calculator_display_errors(nodes, content, text, state, opening):
         return
     expected, lines = {
         "calculator": ("42", ["6×7 ="]),
-        "calculator-error": ("7/0", ["7/0", "Can’t divide by zero"]),
+        "calculator-error": ("7/0", ["7/0", text("Can’t divide by zero")]),
         "calculator-recovered": ("7", ["7/1 ="]),
         "calculator-scientific": ("0.5", ["sin(30) ="]),
         "calculator-compact": ("512", ["2^3^2 ="]),
@@ -2128,7 +2129,7 @@ class Layouts(otalk["Session"]):
                 while time.monotonic() < until:
                     for tree in self.menu(tree=True):
                         items = [i for i in tree["nodes"] if i["role"] == "MenuItem"]
-                        if tree["title"] == "DeskCalc" and any(
+                        if tree["title"] == self.text("DeskCalc") and any(
                                 i.get("name") == label and i["enabled"] and (not selected or i.get("selected"))
                                 for i in items) and self.menu(window_picture=tree["surface"]).get("ready"):
                             return tree, items
@@ -2137,7 +2138,7 @@ class Layouts(otalk["Session"]):
 
             tree, items = popup()
             names = ["Undo", "Redo", "Copy", "Paste", "Basic Keypad", "Scientific Keypad",
-                     "No Keypad", "Radians", "Degrees"]
+                     "No Keypad", "Radians", "Degrees", "Change App"]
             if ([i["name"] for i in items] != list(map(self.text, names)) or
                     [i["name"] for i in items if i.get("checked")] != [self.text(keypad), self.text(angle)]
                     or not items[0]["enabled"] or not items[2]["enabled"]):
@@ -2185,7 +2186,7 @@ class Layouts(otalk["Session"]):
         read("7/0")
         self.kit("key", 28)
         self.wait_for("division by zero", lambda w, n: any(
-            i.get("name") == "Can’t divide by zero" and visible(i, w["content"]) for i in n))
+            i.get("name") == self.text("Can’t divide by zero") and visible(i, w["content"]) for i in n))
         record("calculator-error")
         self.kit("key", 107)  # End dismisses the error without clearing the line.
         self.wait_for("the expression", lambda w, n: not any(i["role"] == "Label" for i in n))

@@ -12,7 +12,7 @@ Work in local and remote terminals. Each window keeps its own view of the worksp
 - Sessions lists hosts and tabs. Activity shows [program icons](activityPaneMap) beside pane names. On the map, a line under a pane means it’s minimized. {rex.navigator}
 - The cursor has [square](cursorRounded) corners and [moves immediately](cursorGlide). A bar or underline is [2](cursorThickness) pixels thick. {rex.panes}
 - The status line shows where the terminal is running, its folder and size, and the host services that are available. {rex.status}
-- Host Tools follows the selected host. Account opens setup for a remote host. Permissions separates host settings from local sound and notifications. {rex.hosts}
+- Host Tools follows the selected host. Add Host explains the setup steps in your language and warns before ending any sessions. {rex.hosts}
 
 - Menus follow the current selection. Changing tabs updates the live tab list. {rex.menus}
 - The app supplies defaults. Your keyboard profile, Rex bindings and saved shortcuts can override them. {rex.keys}

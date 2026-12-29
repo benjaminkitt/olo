@@ -41692,7 +41692,7 @@ The server took too long. Try refreshing.
 De server reageerde te traag. Probeer te vernieuwen.
 
 This connection ended. Open Host Tools again to check the current server.
-Deze verbinding is beëindigd. Open ‘Host Tools’ opnieuw om de huidige server te controleren.
+Deze verbinding is beëindigd. Open ‘Hosthulpmiddelen’ opnieuw om de huidige server te controleren.
 
 {} to {}
 {} tot {}
@@ -47107,7 +47107,7 @@ Open a SQLite database to run queries and review changes.
 Open een SQLite-database om query’s uit te voeren en wijzigingen te bekijken.
 
 All windows now use version {}. To restore version {}, choose App Versions in Change App.
-Alle vensters gebruiken nu versie {}. Wil je versie {} herstellen? Kies dan ‘Appversies’ in ‘Change App’.
+Alle vensters gebruiken nu versie {}. Wil je versie {} herstellen? Kies dan ‘Appversies’ in ‘App wijzigen’.
 
 App Update
 App-update
@@ -47176,10 +47176,10 @@ Olo found local source edits. Review how they combine with the update.
 Olo heeft lokale wijzigingen in de broncode gevonden. Controleer hoe ze met de update worden samengevoegd.
 
 Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo heeft versie {} en de bijbehorende lagen hersteld. Kies ‘Update controleren’ in ‘Change App’ om opnieuw bij te werken.
+Olo heeft versie {} en de bijbehorende lagen hersteld. Kies ‘Update controleren’ in ‘App wijzigen’ om opnieuw bij te werken.
 
 Open Edit Source to see the whole file.
-Open ‘Edit Source’ om het hele bestand te bekijken.
+Kies ‘Broncode bewerken’ om het hele bestand te bekijken.
 
 Personal layer
 Persoonlijke laag
@@ -47245,7 +47245,7 @@ The update no longer asks for {}.
 De update vraagt niet meer om {}.
 
 This app already has the version included with Olo. You can review earlier edits in Edit Source.
-Deze app heeft al de versie die bij Olo hoort. Bekijk eerdere wijzigingen via ‘Edit Source’.
+Deze app heeft al de versie die bij Olo hoort. Bekijk eerdere wijzigingen via ‘Broncode bewerken’.
 
 This app changed. Refresh the review before continuing.
 De app is gewijzigd. Ververs het overzicht voordat je verdergaat.
@@ -47272,7 +47272,7 @@ Update App?
 App bijwerken?
 
 Update all open windows from version {} to {}? You can restore the previous version from Change App.
-Alle open vensters bijwerken van versie {} naar {}? Je kunt de vorige versie herstellen via ‘Change App’.
+Alle open vensters bijwerken van versie {} naar {}? Je kunt de vorige versie herstellen via ‘App wijzigen’.
 
 Update to version {}
 Bijwerken naar versie {}
@@ -47332,7 +47332,7 @@ Agent’s proposal
 Voorstel van de agent
 
 Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-Beantwoord de vragen van de agent in de terminal. Je kunt dit venster sluiten en de beoordeling later hervatten via ‘Change App’.
+Beantwoord de vragen van de agent in de terminal. Je kunt dit venster sluiten en de beoordeling later hervatten via ‘App wijzigen’.
 
 Ask an Agent…
 Een agent raadplegen…
@@ -47468,9 +47468,6 @@ Met ‘Altijd toestaan’ mag deze app in elk van zijn vensters schermafdrukken 
 
 Always Allow applies to all current and future windows of this app.
 ‘Altijd toestaan’ geldt voor alle huidige en toekomstige vensters van deze app.
-
-Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
-‘Altijd toestaan’ heeft geen tijdslimiet. Voer dezelfde review-opdracht uit met ‘revoke’ als duur om de toestemming voor de aanroepende app in te trekken.
 
 Always Allow has no time limit. You can revoke this permission in Review Access.
 ‘Altijd toestaan’ heeft geen tijdslimiet. Je kunt deze toestemming intrekken via ‘Toegang controleren’.
@@ -47676,3 +47673,618 @@ Olo stopt het live volgen van processen en sluit de procesinspecteurs.
 
 Olo will cancel any countdown. Existing screenshot previews stay open.
 Olo stopt het aftellen. Geopende voorbeelden van schermafdrukken blijven open.
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+Een openstaande schemawijziging heeft gevolgen voor deze tabel. Kopieer in ‘Wijzigingen nakijken’ de bewerkingen die u wilt bewaren. Maak latere bewerkingen ongedaan en leg daarna de schemawijziging vast.
+
+Commit this operation? You can’t undo it after it’s saved.
+Deze bewerking vastleggen? Na het opslaan kunt u deze niet meer ongedaan maken.
+
+Discard this pending operation?
+Deze openstaande bewerking verwerpen?
+
+Exported 1 row.
+1 rij geëxporteerd.
+
+Import 1 row
+1 rij importeren
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+Als u deze lagen samenvoegt, verandert de afbeelding. Met ‘Afbeelding samenvoegen’ behoudt u het zichtbare beeld en verwijdert u verborgen lagen.
+
+This text is too long for one layer. Split it into shorter sections.
+Deze tekst is te lang voor één laag. Verdeel de tekst in kortere stukken.
+
+This would split the pivot table. Insert or move rows or columns outside it.
+Hierdoor zou de draaitabel worden gesplitst. Voeg rijen of kolommen buiten de draaitabel in of verplaats ze daarheen.
+
+The font file changed. Reopen it to update this preview.
+Het lettertypebestand is gewijzigd. Open het opnieuw om dit voorbeeld bij te werken.
+
+Checks passed.
+Controles geslaagd.
+
+Review record access again after accepting this change.
+Controleer de toegang tot records opnieuw nadat je deze wijziging hebt geaccepteerd.
+
+The app requests new access.
+De app vraagt om extra toegang.
+
+Data changes
+Gegevenswijzigingen
+
+Your request
+Jouw verzoek
+
+Added items
+Toegevoegde items
+
+Removed items
+Verwijderde items
+
+Reordered
+Volgorde gewijzigd
+
+Not shown
+Niet getoond
+
+The example shows the same text.
+Het voorbeeld toont dezelfde tekst.
+
+Proposed
+Voorgesteld
+
+No new permissions requested.
+Geen nieuwe rechten aangevraagd.
+
+Enabled
+Ingeschakeld
+
+Requires {}
+Vereist {}
+
+Used by {}
+Gebruikt door {}
+
+Requested access
+Gevraagde toegang
+
+No personal layers are installed.
+Er zijn geen persoonlijke lagen geïnstalleerd.
+
+Enable “{}”
+‘{}’ inschakelen
+
+Disable “{}”
+‘{}’ uitschakelen
+
+Back to Layers
+Terug naar Lagen
+
+Choose Check to test this change.
+Kies ‘Controleren’ om deze wijziging te testen.
+
+Review the results.
+Bekijk de resultaten.
+
+Resolve the conflicts first.
+Los eerst de conflicten op.
+
+Installed source
+Geïnstalleerde broncode
+
+Revision history
+Revisiegeschiedenis
+
+Safe start
+Veilig opstarten
+
+Manage Layers…
+Lagen beheren…
+
+New access
+Nieuwe toegangsrechten
+
+Rules
+Regels
+
+Results
+Resultaten
+
+New Layer
+Nieuwe laag
+
+Export Layer…
+Laag exporteren…
+
+Discard Draft…
+Concept verwerpen…
+
+Enable Layer
+Laag inschakelen
+
+Disable Layer
+Laag uitschakelen
+
+Move Earlier
+Omhoog
+
+Move Later
+Omlaag
+
+Duplicate Layer…
+Laag dupliceren…
+
+Remove Layer…
+Laag verwijderen…
+
+Copy Safe Start Command
+Opdracht voor veilig opstarten kopiëren
+
+Check first.
+Kies eerst ‘Controleren’.
+
+OTalk skipped checks for disabled layers.
+OTalk heeft de controles voor uitgeschakelde lagen overgeslagen.
+
+Active checks passed.
+Actieve controles geslaagd.
+
+Sort the pivot table and the rows around it separately.
+Sorteer de draaitabel en de omliggende rijen afzonderlijk.
+
+Change Request
+Wijzigingsverzoek
+
+Inconclusive
+Geen uitsluitsel
+
+OTalk tried the same steps in both versions with sample data.
+OTalk heeft dezelfde stappen in beide versies met voorbeeldgegevens uitgevoerd.
+
+Base app
+Basisapp
+
+Current app
+Huidige app
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+De bestanden op de schijf zijn gewijzigd. Kies ‘Opnieuw uitvoeren’ en ‘Opslaan als…’ vóór ‘Opnieuw vergelijken’.
+
+What should change in {}?
+Wat moet er veranderen in {}?
+
+Request for {}
+Verzoek voor {}
+
+Requested change
+Gevraagde wijziging
+
+Describe what should change and how to check it.
+Beschrijf wat er moet veranderen en hoe u dat kunt controleren.
+
+Ask with Rex
+Via Rex vragen
+
+Save here for later
+Hier bewaren voor later
+
+Your records and notes stay out of the prompt.
+Uw records en notities komen niet in de prompt.
+
+No reply yet. Your request is saved here.
+Nog geen antwoord. Uw verzoek is hier opgeslagen.
+
+Request saved here.
+Verzoek hier opgeslagen.
+
+Write a request of up to 16 KiB.
+Schrijf een verzoek van maximaal 16 KiB.
+
+Checking for a reply…
+Zoeken naar antwoord…
+
+Saving the request…
+Verzoek opslaan…
+
+The app changed since you asked. Review your request before asking again.
+De app is gewijzigd sinds uw verzoek. Controleer het voordat u het opnieuw verstuurt.
+
+Opening the agent picker…
+Agentkiezer openen…
+
+Choose an agent in Rex.
+Kies een agent in Rex.
+
+Choose an agent in Rex. Your request is saved here.
+Kies een agent in Rex. Uw verzoek is hier opgeslagen.
+
+Rex couldn’t open. Your request is saved here.
+Rex kon niet worden geopend. Uw verzoek is hier opgeslagen.
+
+Request not saved. {}
+Verzoek niet opgeslagen. {}
+
+Check cancelled.
+Controle geannuleerd.
+
+The review is still open.
+Het beoordelingsvenster is nog open.
+
+Review the reply before accepting it.
+Controleer het antwoord voordat u het accepteert.
+
+The reply failed its checks. The app is unchanged.
+Het antwoord is niet door de controles gekomen. De app is ongewijzigd.
+
+The reply changed. Refresh the review.
+Het antwoord is gewijzigd. Vernieuw de beoordeling.
+
+Refresh Review
+Beoordeling vernieuwen
+
+Applying the reply…
+Antwoord toepassen…
+
+The reply is no longer available.
+Het antwoord is niet meer beschikbaar.
+
+Apply cancelled.
+Toepassen geannuleerd.
+
+Stop Preview
+Voorbeeld sluiten
+
+Opening the preview windows…
+Voorbeeldvensters openen…
+
+Closing the preview…
+Voorbeeld sluiten…
+
+Preview open
+Voorbeeld geopend
+
+Preview closed.
+Voorbeeld gesloten.
+
+Preview cancelled.
+Voorbeeld geannuleerd.
+
+Couldn’t open the preview windows. {}
+De voorbeeldvensters konden niet worden geopend. {}
+
+No source files changed.
+Geen bronbestanden gewijzigd.
+
+Changed files
+Gewijzigde bestanden
+
+Preview screen “{}”
+Voorbeeldscherm ‘{}’
+
+The two windows use sample records.
+Beide vensters gebruiken voorbeeldrecords.
+
+Change App
+App wijzigen
+
+Change Game
+Spel wijzigen
+
+Game
+Spel
+
+Ask for a Change…
+Om een wijziging vragen…
+
+Edit Source…
+Broncode bewerken…
+
+Show Rules…
+Regels tonen…
+
+Rule for Control
+Regel voor bedieningselement
+
+Can’t divide by zero
+Delen door nul
+
+Expression is nested too deeply
+Te diep genest
+
+Expression is too long
+Uitdrukking te lang
+
+Missing )
+‘)’ ontbreekt
+
+Unexpected “{}”
+Onverwacht teken ‘{}’
+
+Personal server
+Persoonlijk
+
+Shared server mode
+Gedeeld
+
+Login server mode
+Aanmelding
+
+Your own Rex server there, as your account. No root needed.
+Uw eigen Rex-server draait daar onder uw account. U hebt geen rootrechten nodig.
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+De leden van de groep rex delen één Rex-server die onder het account rex draait. Voor de installatie zijn rootrechten nodig.
+
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+De aanmeldserver geeft elke gebruiker een Rex-server die onder het eigen account draait. Voor de installatie zijn rootrechten nodig.
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Hier kunt u alleen hosts instellen die via SSH bereikbaar zijn (ssh://you@host).
+
+That isn’t an SSH address: ssh://you@host
+Ongeldig SSH-adres. Gebruik de vorm ssh://you@host
+
+Name the account to connect as: ssh://you@host
+Geef het account voor de verbinding op, zoals in ssh://you@host
+
+Connect as your own account, not as root.
+Maak verbinding met uw eigen account in plaats van root.
+
+Stop Server and Set Up
+Server stoppen en instellen
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords heeft geen SSH-sleutels beschikbaar
+
+Every session open on the shared server ends.
+Alle open sessies op de gedeelde server worden beëindigd.
+
+Allow {}’s programs to keep running
+Programma’s van {} laten doordraaien
+
+Even after {} logs out, which {} couldn’t allow alone here.
+Ook nadat {} zich afmeldt. Het account {} had geen rechten om dit zelf toe te staan.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+Ook nadat {} zich afmeldt. Zonder polkit op deze computer kan {} dit niet zelf toestaan.
+
+Have {}’s Rex server start by itself
+Rex-server van {} automatisch starten
+
+It starts with the machine, or when Rex first connects.
+De server start bij het opstarten van de computer of bij de eerste verbinding van Rex.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+De server start bij het opstarten van de computer of bij de eerste verbinding van Rex en blijft draaien nadat {} zich afmeldt.
+
+Install Rex for your account
+Rex voor uw account installeren
+
+Rex’s own installer puts it in ~/.local/bin.
+Het installatieprogramma van Rex plaatst het in ~/.local/bin.
+
+Install Rex’s package
+Het Rex-pakket installeren
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Het installatieprogramma van Rex voegt de pakketbron toe aan het pakketbeheer van het systeem en installeert het pakket rex. Zo wordt Rex tegelijk met het systeem bijgewerkt.
+
+Remove the other copy of Rex
+De andere kopie van Rex verwijderen
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Verwijdert de kopie in /usr/local/bin zodat alleen Rex uit het pakket wordt uitgevoerd.
+
+Allow {} to sign in
+{} toestaan zich aan te melden
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+De aanmeldserver laat alleen accounts toe die in het bestand staan. Deze regels worden toegevoegd aan /etc/rex/accounts.jsonc:
+
+Stop the shared server
+De gedeelde server stoppen
+
+The login server takes its place.
+De aanmeldserver neemt zijn plaats in.
+
+Start the login server
+De aanmeldserver starten
+
+Now, and whenever the machine starts.
+Nu en telkens wanneer de computer opstart.
+
+Reload the login server
+De aanmeldserver opnieuw laden
+
+It reads its accounts again.
+De server leest de lijst met accounts opnieuw.
+
+Give the rex account a shell
+Het account rex een shell geven
+
+Terminals on the shared server run as rex, which the package makes without one.
+Terminals op de gedeelde server draaien onder het account rex. Het pakket maakt dit aan zonder shell.
+
+Stop the login server
+De aanmeldserver stoppen
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+De bestanden van de aanmeldserver worden uit /run/rex verwijderd. De gedeelde server neemt het over. De eigen servers van de accounts blijven draaien.
+
+Start the shared server
+De gedeelde server starten
+
+Add {} to the rex group
+{} toevoegen aan de groep rex
+
+Members of the rex group may use the shared server.
+Leden van de groep rex mogen de gedeelde server gebruiken.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Deze installatie van Rex is voor Linux. De computer draait op {}. Raadpleeg de documentatie van Rex voor dat systeem.
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Deze installatie van Rex is voor Linux. De computer draait op een ander systeem. Raadpleeg de documentatie van Rex.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+De computer draait op {}. Rex stelt zichzelf in op Ubuntu en Fedora. Voor andere systemen beschrijft de documentatie van Rex de handmatige installatie.
+
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Maak verbinding met uw eigen account. Alleen bij het instellen van de server wordt om rootrechten gevraagd.
+
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+De computer heeft geen curl of wget om het installatieprogramma van Rex te downloaden. Installeer daar eerst een van beide.
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+De gedeelde server heeft systemd nodig. Dat draait niet op de computer. De documentatie van Rex beschrijft hoe u de server met OpenRC instelt.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+De computer draait op een onbekende Linux-distributie. Rex stelt zichzelf in op Ubuntu en Fedora. Voor andere systemen beschrijft de documentatie van Rex de handmatige installatie.
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+De aanmeldserver heeft systemd nodig. Dat draait niet op de computer. De documentatie van Rex beschrijft hoe u de server met OpenRC instelt.
+
+Login server
+Aanmeldserver
+
+Shared server
+Gedeelde server
+
+Members
+Leden
+
+Person:
+Persoon:
+
+Allow…
+Toestaan…
+
+Start…
+Starten…
+
+Stop…
+Stoppen…
+
+Not in use
+Niet in gebruik
+
+What went wrong:
+Wat er misging:
+
+Reading {}’s settings…
+Instellingen van {} lezen…
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Voor het wijzigen van de instellingen van {} zijn rootrechten nodig. {} kan daar sudo niet zonder wachtwoord gebruiken. Ontgrendel Olo Passwords of voeg een sleutel toe die root op {} accepteert.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Voor het wijzigen van de instellingen van {} zijn rootrechten nodig. {} kan daar sudo niet zonder wachtwoord gebruiken. Kies een sleutel die root op {} accepteert. Werkt geen enkele sleutel, voeg dan uw openbare sleutel op die computer toe aan /root/.ssh/authorized_keys en probeer het opnieuw.
+
+Set Up Account Items {}
+{} instellen
+
+{n} remembered
+one: {n} keuze onthouden
+other: {n} keuzes onthouden
+
+{n} conflicts
+one: {n} conflict
+other: {n} conflicten
+
+Restart the login server
+De aanmeldserver opnieuw starten
+
+Take {} out of the rex group
+{} uit de groep rex verwijderen
+
+Starting the login server
+De aanmeldserver starten
+
+Stopping the login server
+De aanmeldserver stoppen
+
+Restarting the login server
+De aanmeldserver opnieuw starten
+
+Allowing {} to sign in
+{} toestemming geven om zich aan te melden
+
+Removing {}
+{} verwijderen
+
+Adding {} to the rex group
+{} aan de groep rex toevoegen
+
+Taking {} out of the rex group
+{} uit de groep rex verwijderen
+
+It starts now, and whenever the machine starts.
+De server start nu en telkens wanneer de computer opstart.
+
+It stays stopped, even when the machine restarts, until you start it here.
+Ook na een herstart van de computer blijft de server uit totdat u deze hier weer start.
+
+Open sessions keep running.
+Open sessies blijven actief.
+
+Their sessions will run as {}, with that account’s own files and rights.
+De sessies draaien onder {} met de bestanden en rechten van dat account.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+Bij de volgende aanmelding kan {} de gedeelde server gebruiken. Alle terminals daarop draaien onder het account rex.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+Bij de volgende aanmelding kan {} de gedeelde server niet meer gebruiken. Open sessies blijven actief totdat ze eindigen.
+
+Restart the shared server
+De gedeelde server opnieuw starten
+
+Starting the shared server
+De gedeelde server starten
+
+Stopping the shared server
+De gedeelde server stoppen
+
+Restarting the shared server
+De gedeelde server opnieuw starten
+
+This ends every session on the shared server, and every program running in them.
+Hiermee beëindigt u alle sessies op de gedeelde server en alle programma’s die daarin draaien.
+
+Nobody can sign in through it until it is started again. Open sessions keep running.
+Niemand kan zich via deze server aanmelden totdat hij weer draait. Open sessies blijven actief.
+
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} kan zich niet meer via de aanmeldserver aanmelden. Open sessies blijven actief totdat ze eindigen.
+
+"{}" is taken out of "accounts" and "defaults"
+‘{}’ wordt uit ‘accounts’ en ‘defaults’ verwijderd
+
+{n} child tabs
+one: {n} onderliggend tabblad
+other: {n} onderliggende tabbladen
+
+Child tabs of {} ({})
+Onderliggende tabbladen van {} ({})
+
+Close {}
+{} sluiten
+
+Rex Sidebar
+Zijbalk van Rex
+
+Olo’s bridge
+Olo’s bridge
+
+Tab Width
+Tabbladbreedte
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+‘{}’ is gemaakt voor versie {}. Vraag de agent om de laag te testen met versie {}.
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+‘{}’ is gemaakt voor versie {} tot en met {}. Vraag de agent om de laag te testen met versie {}.
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+De agent kan je wijzigingen aanpassen, de gewenste onderdelen behouden of ze weglaten. Jij beslist of je het resultaat goedkeurt.

@@ -126,10 +126,7 @@ pub(crate) fn shortcut(w: &mut Window, event: &KeyDownEvent, cx: &mut Cx<Window>
     enabled_edit(&w.controls.inputs.menu(cx), &command) && w.controls.inputs.command(&command, cx)
 }
 
-pub(crate) fn context(w: &mut Window, commands_key: &str, press: &MouseDownEvent, cx: &mut Cx<Window>) {
-    if press.button != MouseButton::Right {
-        return;
-    }
+pub(crate) fn context(w: &mut Window, commands_key: &str, at: olo_kit::Point<olo_kit::Pixels>, cx: &mut Cx<Window>) {
     let Some(view) = w.component_view() else { return };
     let Some(node) = view.command_menu().filter(|n| n.key == commands_key) else { return };
     // Right-clicking the inset blurs the field before the menu opens.
@@ -145,10 +142,16 @@ pub(crate) fn context(w: &mut Window, commands_key: &str, press: &MouseDownEvent
     }
     let parent = node.key.clone();
     let caption = gestures::caption(node).to_owned();
-    let popup = menu(node, &w.controls.inputs, cx);
+    let original = menu(node, &w.controls.inputs, cx);
+    // In DeskCalc and Screenshot this popup is the app's only menu.
+    // Keep host commands separate from the app's own button IDs.
+    let changes = w.popup_changes(cx);
+    let mut popup = original.clone();
+    if let Some(shown) = &changes {
+        popup = shown.append(popup, None);
+    }
     let field = focused(w, cx);
     let revision = w.revision_id();
-    let original = popup.clone();
     let available = items(node).filter_map(|n| Some((n.key.clone(), gestures::caption(n).to_owned(), n.flag("selected"), event(n)?))).collect::<Vec<_>>();
     let choose = cx.listener(move |w: &mut Window, command: &str, cx| {
         let Some(current) = w.component_view().and_then(View::command_menu) else { return };
@@ -162,12 +165,18 @@ pub(crate) fn context(w: &mut Window, commands_key: &str, press: &MouseDownEvent
             }
             let item = gestures::PopupButton { parent: parent.clone(), kind: "Commands", caption: caption.clone(), tab: None, label: label.clone().into(), selected: *selected, event };
             w.invoke_guarded(key, event, vec![], gestures::Guard::Button(Box::new(item)), cx);
+        } else if let Some(shown) = &changes
+            && command.starts_with("authoring:")
+            && let Some(now) = w.popup_changes(cx)
+            && let Some(command) = shown.current_command(command, &now)
+        {
+            olo_kit::View::command(w, command, cx);
         } else if field.is_some() && focused(w, cx) == field && enabled_edit(&original, command) && enabled_edit(&w.controls.inputs.menu(cx), command) {
             w.controls.inputs.command(command, cx);
         }
     });
     cx.stop_propagation();
-    menu::context_menu(cx, popup, press.position, choose);
+    menu::context_menu(cx, popup, at, choose);
 }
 
 // Keep the end of the expression in view, including its last operand.
@@ -618,7 +627,8 @@ mod tests {
         lint::drawn(window, |cx| cx.update_main_view(|w: &mut Window, cx| w.invoke("next", "press", vec![], cx)).unwrap());
         lint::until_drawn(window, "the changed caption", |w, _| w.component_node("paste").is_some_and(|n| n.label() == "Use 2"));
         assert!(lint::drawn(window, |cx| menu::choose_shown(cx, "otalk:paste")));
-        popup(window);
+        lint::drawn(window, |cx| cx.headless_key("shift-f10")).recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(lint::drawn(window, |cx| menu::shown(cx).unwrap().find_action("otalk:compact").is_some()));
         assert!(lint::drawn(window, |cx| menu::choose_shown(cx, "otalk:compact")));
         lint::until_drawn(window, "the display alone", |w, cx| !cx.resize_pending() && w.component_view().and_then(rows) == Some(0));
         assert!(lint::nodes(window).iter().any(|n| n.role == "TextInput" && n.focused && n.name.as_deref() == Some("Expression")));

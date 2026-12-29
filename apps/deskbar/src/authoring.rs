@@ -9,7 +9,7 @@ use std::{
 use olo_kit::{
     app_kit::pool,
     commands::{self, InWindow},
-    window_actions::Authoring,
+    window_actions::{Activation, Authoring},
 };
 
 use super::*;
@@ -20,7 +20,15 @@ pub(super) fn app_name(app: &str, entry: Option<&DesktopEntry>, windows: &[Windo
     if entry.is_none() && Authoring::supports(app) {
         // A private otalk window publishes only its manifest title. The
         // custom name belongs to this window alone.
-        let title = windows.iter().find(|w| w.app_id == app && !w.title.trim().is_empty()).map_or("otalk", |w| w.title.trim());
+        // Restoring the Source or Access window first must not rename
+        // the app. Use the shorter title only if a sibling publishes it.
+        let mut titles = windows.iter().filter(|w| w.app_id == app).map(|w| w.title.trim()).filter(|t| !t.is_empty());
+        let mut title = titles.next().unwrap_or("otalk");
+        for sibling in titles {
+            if title.strip_prefix(sibling).is_some_and(|tail| tail.starts_with(" · ")) {
+                title = sibling;
+            }
+        }
         return (Authoring::display_name(title), Some("application".into()));
     }
     olo_xdg::apps::app_name(app, entry)
@@ -98,7 +106,8 @@ impl Target {
         self.actions.append(menu, Some(&self.title))
     }
 
-    fn invoke(&self, command: &str, access: &OTalk) {
+    fn invoke(&self, command: &str, access: &OTalk, activation: Option<Activation>) {
+        let activation = activation.and_then(Activation::wait);
         // Listing the windows can outlast a settings change.
         if !self.window.present(&windows()) || !access.enabled() {
             return;
@@ -106,7 +115,7 @@ impl Target {
         if command == "new-window" && self.new_window {
             let _ = commands::invoke_window(self.window.pid, self.window.surface, command);
         } else {
-            self.actions.invoke(command);
+            self.actions.invoke_with_activation(command, activation);
         }
     }
 }
@@ -278,11 +287,12 @@ fn show_team(cx: &mut WindowCx, view: &ViewRef<BarView>, model: &Model, key: &st
     let menu = model.read().team_menu(team, target.as_ref().map(|(_, target)| target));
     let (model, team_key) = (model.clone(), team.key.clone());
     let drawn: Vec<u64> = team.windows.iter().map(|w| w.id).collect();
-    open_menu_for(cx, view, key, r, menu, target.as_ref().map(|(access, _)| access.clone()), move |cmd, _| {
+    open_menu_for(cx, view, key, r, menu, target.as_ref().map(|(access, _)| access.clone()), move |cmd, cx| {
         if cmd.starts_with("authoring:") || (cmd == "new-window" && target.is_some()) {
             if let Some((access, target)) = target.clone() {
+                let activation = target.actions.activation(cmd, cx);
                 let cmd = cmd.to_owned();
-                pool::run(move || target.invoke(&cmd, &access)).detach();
+                pool::run(move || target.invoke(&cmd, &access, activation)).detach();
             }
         } else {
             model.update(|d| d.team_command(&team_key, cmd, &drawn));
@@ -302,7 +312,7 @@ enum Launch {
 impl Launch {
     fn start(&self, access: &OTalk) {
         match self {
-            Self::Active(target) => target.invoke("authoring:otalk-new-app", access),
+            Self::Active(target) => target.invoke("authoring:otalk-new-app", access, None),
             Self::Pilot(path) if pilot().as_ref() == Some(path) && access.enabled() => {
                 if let Err(e) = olo_xdg::open::spawn(&[path.clone().into_os_string(), "new-app".into()]) {
                     tracing::warn!("launch otalk: {e}");
@@ -414,8 +424,10 @@ mod tests {
     fn the_app_row_prefers_its_entry_then_its_own_title() {
         let mut w = window(1, "Hours");
         w.name = Some("Personal diary".into());
-        let windows = [w];
+        let windows = [window(2, "Hours · Source"), w];
         assert_eq!(app_name(APP, None, &windows), ("Hours".into(), Some("application".into())));
+        let custom = [window(3, "Family · Trips"), window(4, "Family · Trips · Source")];
+        assert_eq!(app_name(APP, None, &custom).0, "Family · Trips");
         let installed = DesktopEntry { name: "Timesheet".into(), icon: Some("calendar".into()), ..Default::default() };
         assert_eq!(app_name(APP, Some(&installed), &windows), ("Timesheet".into(), Some("calendar".into())));
         assert_eq!(app_name("olo.otalk.new-app", None, &windows), olo_xdg::apps::app_name("olo.otalk.new-app", None));

@@ -57,8 +57,14 @@ impl Service {
 
     pub fn name(self) -> &'static str {
         match self {
-            Service::Login => "Login server",
-            Service::Shared => "Shared server",
+            Service::Login => {
+                /* words */
+                "Login server"
+            }
+            Service::Shared => {
+                /* words */
+                "Shared server"
+            }
         }
     }
 
@@ -479,7 +485,7 @@ impl Action {
             Action::Allow(p) => format!("Allow {} to sign in", p.name),
             Action::Remove(name) => format!("Remove {name}"),
             Action::Join(name) => format!("Add {name} to the rex group"),
-            Action::Leave(name) => format!("Take {name} out of the rex group"),
+            Action::Leave(name) => format!(/* words */ "Take {name} out of the rex group"),
             Action::Update => "Update Rex".to_owned(),
             Action::ChangeChannel(_) => "Change Rex channel".to_owned(),
             Action::Tune(kinds) if kinds.len() == 1 => format!("Apply “{}”", kinds[0].title()),
@@ -494,10 +500,10 @@ impl Action {
             Action::Start(s) => format!("Starting the {}", s.name().to_lowercase()),
             Action::Stop(s) => format!("Stopping the {}", s.name().to_lowercase()),
             Action::Restart(s) => format!("Restarting the {}", s.name().to_lowercase()),
-            Action::Allow(p) => format!("Allowing {} to sign in", p.name),
+            Action::Allow(p) => format!(/* words */ "Allowing {} to sign in", p.name),
             Action::Remove(name) => format!("Removing {name}"),
-            Action::Join(name) => format!("Adding {name} to the rex group"),
-            Action::Leave(name) => format!("Taking {name} out of the rex group"),
+            Action::Join(name) => format!(/* words */ "Adding {name} to the rex group"),
+            Action::Leave(name) => format!(/* words */ "Taking {name} out of the rex group"),
             Action::Update | Action::ChangeChannel(_) => "Updating Rex".to_owned(),
             Action::Tune(kinds) if kinds.len() == 1 => format!("Applying “{}”", kinds[0].title()),
             Action::Tune(_) => "Applying the suggested settings".to_owned(),
@@ -532,14 +538,23 @@ impl Action {
     pub fn what_on(&self, server: &Server, host: Option<&str>) -> String {
         let where_on = host.filter(|h| !h.is_empty()).unwrap_or("this host");
         match self {
-            Action::Start(_) => "It starts now, and whenever the machine starts.".to_owned(),
-            Action::Stop(_) => "It stays stopped, even when the machine restarts, until you start it here.".to_owned(),
-            Action::Restart(Service::Login) => "Open sessions keep running.".to_owned(),
+            Action::Start(_) => {
+                /* words */
+                "It starts now, and whenever the machine starts.".to_owned()
+            }
+            Action::Stop(_) => {
+                /* words */
+                "It stays stopped, even when the machine restarts, until you start it here.".to_owned()
+            }
+            Action::Restart(Service::Login) => {
+                /* words */
+                "Open sessions keep running.".to_owned()
+            }
             Action::Restart(Service::Shared) => String::new(),
-            Action::Allow(p) => format!("Their sessions will run as {}, with that account’s own files and rights.", p.name),
+            Action::Allow(p) => format!(/* words */ "Their sessions will run as {}, with that account’s own files and rights.", p.name),
             Action::Remove(_) => String::new(),
-            Action::Join(name) => format!("Then {name} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account."),
-            Action::Leave(name) => format!("{name} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end."),
+            Action::Join(name) => format!(/* words */ "Then {name} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account."),
+            Action::Leave(name) => format!(/* words */ "{name} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end."),
             Action::Update | Action::ChangeChannel(_) => self.update_plan(server).map_or_else(|reason| reason, |plan| plan.impact()),
             // (One kind: what applying it does besides, then how it is
             // kept. Several: said once for all of them; each kind's
@@ -655,10 +670,10 @@ impl Action {
     pub fn warning(&self, server: &Server) -> Option<String> {
         match self {
             Action::Stop(s) | Action::Restart(s) if s.holds_sessions() && server.state(*s).active => {
-                Some("This ends every session on the shared server, and every program running in them.".to_owned())
+                Some(/* words */ "This ends every session on the shared server, and every program running in them.".to_owned())
             }
-            Action::Stop(Service::Login) => Some("Nobody can sign in through it until it is started again. Open sessions keep running.".to_owned()),
-            Action::Remove(name) => Some(format!("{name} can no longer sign in through the login server. Their open sessions keep running until they end.")),
+            Action::Stop(Service::Login) => Some(/* words */ "Nobody can sign in through it until it is started again. Open sessions keep running.".to_owned()),
+            Action::Remove(name) => Some(format!(/* words */ "{name} can no longer sign in through the login server. Their open sessions keep running until they end.")),
             // (Only what it can cost: what it merely does is said
             // with the rest, in `what`.)
             Action::Tune(kinds) => kinds.iter().find_map(|k| k.cost()).map(str::to_owned),

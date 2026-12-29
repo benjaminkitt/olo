@@ -997,11 +997,13 @@ pub(super) fn model(n: &Node, _cx: &Cx<Window>) -> Option<Element> {
             return;
         }
         let bar = m::LIST_ROW.min(h);
-        let heading = slice(slice(b, false, 0., bar), true, 2., w - 4.);
+        // Match the terminal prompt inside its snapped border at each scale.
+        let left = if matches!(body, Piece::Art(Scene::Console)) { f32::from(well(g, b).left() - b.left()) } else { 2. };
+        let heading = slice(slice(b, false, 0., bar), true, left, w - left - 2.);
         let reserve = f32::from(style::text_width(example, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING;
         text(g, heading, example, style::Align::Right, false, style::secondary_text(&p));
         if w > reserve + m::LABEL_ROW {
-            text(g, slice(heading, true, 0., w - reserve - 4.), &title, style::Align::Left, true, style::c(p.panel_text));
+            text(g, slice(heading, true, 0., f32::from(heading.size.width) - reserve), &title, style::Align::Left, true, style::c(p.panel_text));
         }
         if h > bar {
             body.paint(g, slice(b, false, bar, h - bar), &p)

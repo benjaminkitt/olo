@@ -282,6 +282,7 @@ impl Platform {
     }
 
     pub(crate) fn access_changed(&self, cx: &mut WindowCx) {
+        rex_tools::access_changed(cx);
         match &self.session {
             Some(Session::Activity(child)) => child.update(cx, |app, cx| app.access_changed(cx)),
             Some(Session::RemoteDisplay(child)) => child.update(cx, |display, cx| display.access_changed(cx)),
@@ -602,13 +603,17 @@ impl Platform {
             (Some(Session::Capture(p)), "SaveScreenshot") => return p.save_button(),
             _ => return div().flex().items_center().justify_center().child(StringView::new("Open this component in its installed desktop app.").lines(3)),
         };
-        div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(body)
+        let frame = div().flex().flex_col().flex_1().min_h_0().min_w_0().overflow_hidden().child(body);
+        if self.tabs().is_some() && self.mixed.guards_keys() { mixed::Mixed::track_editor(frame, cx) } else { frame }
     }
 
     pub(crate) fn menus(&self, cx: &mut WindowCx) -> Vec<Menu> {
-        if self.mixed.focused(cx)
-            && let Some(menus) = self.mixed.menus(cx)
+        if self.mixed.owns_commands(self.tabs(), cx)
+            && let Some(mut menus) = self.mixed.menus(cx)
         {
+            if let Some(tabs) = self.tabs() {
+                tabs.add_tab_commands(&mut menus, false);
+            }
             return menus;
         }
         match &self.session {
@@ -638,7 +643,7 @@ impl Platform {
     }
 
     pub(crate) fn command(&self, cmd: &str, cx: &mut WindowCx) -> bool {
-        if self.mixed.focused(cx) {
+        if self.mixed.owns_commands(self.tabs(), cx) {
             return self.mixed.command(cmd, cx);
         }
         match &self.session {
@@ -730,19 +735,19 @@ impl Platform {
         true
     }
 
-    pub(crate) fn close_requested(&mut self, cx: &mut Cx<Window>) -> bool {
+    pub(crate) fn close_requested(&mut self, visible: bool, cx: &mut Cx<Window>) -> bool {
         // A pending Save or Discard for one tab requests close again
         // through the window. Other editors are staying open.
         if let Some(Session::Workspace(p)) = &mut self.session
             && p.closing_tab()
         {
-            return p.close_requested(cx);
+            return p.close_requested(visible, cx);
         }
         if !self.mixed.close_requested(cx) {
             return false;
         }
         match &mut self.session {
-            Some(Session::Workspace(p)) => p.close_requested(cx),
+            Some(Session::Workspace(p)) => p.close_requested(visible, cx),
             _ => true,
         }
     }

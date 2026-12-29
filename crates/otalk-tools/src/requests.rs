@@ -21,15 +21,51 @@ struct Item {
     base: String,
     rule: Option<String>,
     text: String,
-    reply: Option<Answer>,
+    // Listing questions must not decode an unrelated answer. Its
+    // examples may have come from a newer version of OTalk.
+    reply: Option<Value>,
+}
+
+impl Item {
+    fn answer(&self) -> Result<Option<Answer>> {
+        Ok(self.reply.as_ref().map(Answer::deserialize).transpose()?)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct Answer {
-    draft: String,
     source: String,
+    #[serde(flatten)]
+    proposal: CheckedReply,
+}
+
+/// The reply shown by the native window. The host reports its own
+/// check results and permissions separately from these words.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CheckedReply {
+    pub draft: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    summary: Option<String>,
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<crate::ReplyExample>,
+}
+
+impl CheckedReply {
+    pub(crate) fn check(&self) -> Result<()> {
+        if let Some(words) = &self.summary {
+            check_summary(words)?;
+        }
+        if let Some(example) = &self.example {
+            ensure!(self.summary.is_some(), "Include a summary explaining how to try the example.");
+            check_example(example)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn check_example(example: &crate::ReplyExample) -> Result<()> {
+    ensure!((1..=32).contains(&example.steps.len()) && serde_json::to_vec(example)?.len() <= 8192, "Choose 1 to 32 shared preview steps within 8 KiB.");
+    Ok(())
 }
 
 fn folder(registry: &Registry, app: &str) -> Result<PathBuf> {
@@ -54,11 +90,41 @@ pub struct Review {
     pub checked: Value,
     pub preview: Option<Value>,
     pub files: Vec<String>,
-    pub token: String,
+    pub token: ReviewToken,
 }
 
-pub(crate) fn review_token(draft: &Draft, changes: &crate::changes::Changes) -> Result<String> {
-    Ok(hex::encode(Sha256::digest(serde_json::to_vec(&(stamp(draft)?, changes))?)))
+/// A worker keeps the identity of the reviewed question alongside the
+/// saved edits. It never accepts either identity from an agent request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReviewToken {
+    pub(crate) saved: String,
+    pub(crate) question: Option<(String, String)>,
+}
+
+impl ReviewToken {
+    pub(crate) fn new(draft: &Draft, changes: &crate::changes::Changes) -> Result<Self> {
+        let saved = hex::encode(Sha256::digest(serde_json::to_vec(&(stamp(draft)?, changes))?));
+        Ok(Self { saved, question: None })
+    }
+
+    pub(crate) fn bind(&mut self, registry: &Registry, draft: &Draft, request: &str, reply: &CheckedReply) -> Result<()> {
+        let bytes = read(&path(registry, &draft.base.manifest.id, request)?)?;
+        let item = parse_question(&bytes, request, draft.expected.as_deref().context("The draft has no installed base.")?)?;
+        let answer = item.answer()?.context("The reply is no longer available.")?;
+        ensure!(answer.proposal == *reply && answer_stamp(draft, request, reply, None)? == answer.source, "The reply changed. Refresh the review.");
+        self.question = Some((request.to_owned(), hex::encode(Sha256::digest(bytes))));
+        Ok(())
+    }
+
+    // Publication holds the registry lock. Read the original snapshot
+    // directly here so we never take the questions lock in reverse order.
+    pub(crate) fn check_question(&self, registry: &Registry, app: &str) -> Result<()> {
+        if let Some((request, digest)) = &self.question {
+            let current = read(&path(registry, app, request)?).context("The reply is no longer available.")?;
+            ensure!(&hex::encode(Sha256::digest(current)) == digest, "The reply changed. Refresh the review before accepting it.");
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn changed_files(live: &Draft, proposed: &Draft) -> Vec<String> {
@@ -194,19 +260,39 @@ pub fn cancel_update(registry: &Registry, app: &str, id: &str, base: &str) -> Re
     Ok(())
 }
 
-fn answer_stamp(draft: &Draft, request: &str, summary: Option<&str>, package: Option<&otalk_package::Package>) -> Result<String> {
+fn answer_stamp(draft: &Draft, request: &str, reply: &CheckedReply, package: Option<&otalk_package::Package>) -> Result<String> {
+    ensure!(reply.draft == draft.id, "This answer belongs to another draft.");
+    reply.check()?;
     let saved = stamp(draft)?;
-    let Some(package) = package else { return Ok(saved) };
+    let summary = reply.summary.as_deref();
+    let Some(package) = package else {
+        // Keep earlier replies readable. Bind the words and any replay
+        // to this question and the exact revision and draft.
+        let Some(words) = summary else { return Ok(saved) };
+        let bytes = if let Some(example) = &reply.example {
+            serde_json::to_vec(&(saved, request, &draft.expected, &draft.id, words, example))?
+        } else {
+            serde_json::to_vec(&(saved, request, &draft.expected, &draft.id, words))?
+        };
+        return Ok(hex::encode(Sha256::digest(bytes)));
+    };
+    ensure!(summary.is_some(), "The update proposal needs a summary.");
     ensure!(draft.base.manifest.version == package.manifest.version && draft.base.manifest.publisher == package.manifest.publisher, "This answer belongs to another release.");
     // Bind the words the person will approve to these bytes, this question
     // and the exact bundled release, including files outside the live view.
     let target = package.inspect()?.sha256;
-    Ok(hex::encode(Sha256::digest(serde_json::to_vec(&(saved, request, &draft.expected, &draft.id, target, summary))?)))
+    let bytes = if let Some(example) = &reply.example {
+        serde_json::to_vec(&(saved, request, &draft.expected, &draft.id, target, summary, example))?
+    } else {
+        // Preserve the exact stamp for updates saved before shared examples.
+        serde_json::to_vec(&(saved, request, &draft.expected, &draft.id, target, summary))?
+    };
+    Ok(hex::encode(Sha256::digest(bytes)))
 }
 
 /// Read the checked proposal from the trusted App Update window. Opening a
 /// saved draft in an editor and saving it again invalidates this answer.
-pub fn update_answer(registry: &Registry, app: &str, id: &str, base: &str) -> Result<Option<(Draft, String)>> {
+pub fn update_answer(registry: &Registry, app: &str, id: &str, base: &str) -> Result<Option<(Draft, CheckedReply)>> {
     let dir = folder(registry, app)?;
     let lock = File::open(&dir)?;
     lock.lock_shared()?;
@@ -216,29 +302,28 @@ pub fn update_answer(registry: &Registry, app: &str, id: &str, base: &str) -> Re
 /// Keep a withdrawal or a revision from racing a trusted approval. The
 /// callback holds only the questions lock. It may activate the draft,
 /// but must not open, revise or cancel a question for the same app.
-pub fn with_update_answer<T>(registry: &Registry, app: &str, id: &str, base: &str, approve: impl FnOnce(&Draft, &str) -> Result<T>) -> Result<T> {
+pub fn with_update_answer<T>(registry: &Registry, app: &str, id: &str, base: &str, approve: impl FnOnce(&Draft, &CheckedReply) -> Result<T>) -> Result<T> {
     let dir = folder(registry, app)?;
     let lock = File::open(&dir)?;
     lock.lock()?;
-    let (draft, summary) = answer_under_lock(registry, app, &dir, id, base)?.context("Wait for an answer before approving this update.")?;
-    approve(&draft, &summary)
+    let (draft, reply) = answer_under_lock(registry, app, &dir, id, base)?.context("Wait for an answer before approving this update.")?;
+    approve(&draft, &reply)
 }
 
-fn answer_under_lock(registry: &Registry, app: &str, dir: &Path, id: &str, base: &str) -> Result<Option<(Draft, String)>> {
+fn answer_under_lock(registry: &Registry, app: &str, dir: &Path, id: &str, base: &str) -> Result<Option<(Draft, CheckedReply)>> {
     let path = file(dir, id)?;
     let item = question(&path, id, base)?;
     let (_, package) = bound(registry, app, &path, &item)?;
-    let Some((draft, summary)) = checked_answer(registry, app, item, &package)? else { return Ok(None) };
+    let Some((draft, reply)) = checked_answer(registry, app, item, &package)? else { return Ok(None) };
     registry.with_saved(&draft, || Ok(()))?;
-    Ok(Some((draft, summary)))
+    Ok(Some((draft, reply)))
 }
 
-fn checked_answer(registry: &Registry, app: &str, item: Item, package: &otalk_package::Package) -> Result<Option<(Draft, String)>> {
-    let Some(answer) = item.reply else { return Ok(None) };
-    let draft = crate::candidate(registry, app, &answer.draft, &item.base)?;
-    let summary = answer.summary.context("The update proposal needs a summary.")?;
-    ensure!(answer_stamp(&draft, &item.id, Some(&summary), Some(package))? == answer.source, "This update proposal changed. Ask for a new reply.");
-    Ok(Some((draft, summary)))
+fn checked_answer(registry: &Registry, app: &str, item: Item, package: &otalk_package::Package) -> Result<Option<(Draft, CheckedReply)>> {
+    let Some(answer) = item.answer()? else { return Ok(None) };
+    let draft = crate::candidate(registry, app, &answer.proposal.draft, &item.base)?;
+    ensure!(answer_stamp(&draft, &item.id, &answer.proposal, Some(package))? == answer.source, "This update proposal changed. Ask for a new reply.");
+    Ok(Some((draft, answer.proposal)))
 }
 
 /// Replace an answered update question. The old answer remains current
@@ -282,6 +367,14 @@ fn check_text(text: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn check_summary(text: &str) -> Result<()> {
+    ensure!(
+        !text.trim().is_empty() && text.len() <= 1000 && !text.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '`')),
+        "Describe the proposal in plain language on one line of up to 1,000 bytes."
+    );
+    Ok(())
+}
+
 // A cancelled or revised ID retains its binding even after the question
 // moves out of the queue. Never reuse it for a different conversation.
 fn unused_update(path: &Path) -> Result<()> {
@@ -294,6 +387,10 @@ fn unused_update(path: &Path) -> Result<()> {
 /// The native editor may post a question and later retrieve its answer.
 /// A retry must repeat the same words and the same base.
 pub fn ask(registry: &Registry, app: &str, id: &str, base: &str, rule: Option<&str>, text: &str) -> Result<Option<String>> {
+    Ok(ask_with_summary(registry, app, id, base, rule, text)?.map(|reply| reply.draft))
+}
+
+pub fn ask_with_summary(registry: &Registry, app: &str, id: &str, base: &str, rule: Option<&str>, text: &str) -> Result<Option<CheckedReply>> {
     check_text(text)?;
     ensure!(rule.is_none_or(|r| !r.is_empty() && r.len() <= 256 && !r.chars().any(char::is_control)), "Choose a rule from this app.");
     live(registry, app, base)?;
@@ -305,17 +402,10 @@ pub fn ask(registry: &Registry, app: &str, id: &str, base: &str, rule: Option<&s
         let item: Item = serde_json::from_slice(&read(&path)?)?;
         ensure!(item.id == id && item.base == base && item.rule.as_deref() == rule && item.text == text, "This request ID already belongs to another question.");
         if id.starts_with("update-") {
-            bound(registry, app, &path, &item)?;
+            return Ok(answer_under_lock(registry, app, &dir, id, base)?.map(|(_, reply)| reply));
         }
         drop(lock);
-        if let Some(answer) = item.reply {
-            if id.starts_with("update-") {
-                return Ok(update_answer(registry, app, id, base)?.map(|(draft, _)| draft.id));
-            }
-            ensure!(stamp(&crate::candidate(registry, app, &answer.draft, base)?)? == answer.source, "The proposed change has been edited. Ask for a new reply.");
-            live(registry, app, base)?;
-            return Ok(Some(answer.draft));
-        }
+        return local_answer(registry, app, &item);
     } else {
         let item = Item { id: id.into(), base: base.into(), rule: rule.map(str::to_owned), text: text.into(), reply: None };
         if id.starts_with("update-") {
@@ -329,6 +419,18 @@ pub fn ask(registry: &Registry, app: &str, id: &str, base: &str, rule: Option<&s
         save(&path, &serde_json::to_vec(&item)?)?;
     }
     Ok(None)
+}
+
+fn local_answer(registry: &Registry, app: &str, item: &Item) -> Result<Option<CheckedReply>> {
+    let Some(answer) = item.answer()? else { return Ok(None) };
+    let draft = crate::candidate(registry, app, &answer.proposal.draft, &item.base)?;
+    ensure!(answer_stamp(&draft, &item.id, &answer.proposal, None)? == answer.source, "The proposed change has been edited. Ask for a new reply.");
+    live(registry, app, &item.base)?;
+    Ok(Some(answer.proposal))
+}
+
+pub(crate) fn current_answer(registry: &Registry, app: &str, id: &str, base: &str) -> Result<Option<CheckedReply>> {
+    local_answer(registry, app, &question(&path(registry, app, id)?, id, base)?)
 }
 
 pub fn pending(registry: &Registry, app: &str) -> Result<Value> {
@@ -362,39 +464,40 @@ pub fn pending(registry: &Registry, app: &str) -> Result<Value> {
     Ok(json!({"requests":requests,"more":more}))
 }
 
-pub(crate) fn reply_checked(registry: &Registry, app: &str, base: &str, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag) -> Result<Value> {
+pub(crate) fn reply_checked(registry: &Registry, app: &str, base: &str, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, reply: CheckedReply) -> Result<Value> {
     ensure!(!request.starts_with("update-"), "Use update_plan to answer an App Update request.");
-    publish(registry, app, base, request, saved, cancel, None)
+    ensure!(saved.base.manifest.id == app && saved.expected.as_deref() == Some(base), "The answer belongs to another app or revision.");
+    publish(registry, request, saved, cancel, reply, None)
 }
 
-pub(crate) fn reply_update(registry: &Registry, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, summary: &str) -> Result<()> {
+pub(crate) fn reply_update(registry: &Registry, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, reply: CheckedReply) -> Result<()> {
     let app = &saved.base.manifest.id;
     let base = saved.expected.as_deref().context("This update has no installed base.")?;
     let (_, package) = pending_release(registry, app, request, base)?;
-    publish(registry, app, base, request, saved, cancel, Some((summary, &package)))?;
+    publish(registry, request, saved, cancel, reply, Some(&package))?;
     Ok(())
 }
 
-fn publish(registry: &Registry, app: &str, base: &str, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, update: Option<(&str, &otalk_package::Package)>) -> Result<Value> {
-    ensure!(saved.base.manifest.id == app && saved.expected.as_deref() == Some(base), "The answer belongs to another app or revision.");
+fn publish(registry: &Registry, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, proposal: CheckedReply, update: Option<&otalk_package::Package>) -> Result<Value> {
+    let app = &saved.base.manifest.id;
+    let base = saved.expected.as_deref().context("This reply has no installed base.")?;
     let draft = saved.id.as_str();
     live(registry, app, base)?;
     let dir = folder(registry, app)?;
     let path = file(&dir, request)?;
-    let summary = update.map(|(summary, _)| summary);
-    let source = answer_stamp(saved, request, summary, update.map(|(_, package)| package))?;
+    let source = answer_stamp(saved, request, &proposal, update)?;
     let lock = File::open(dir)?;
     lock.lock()?;
     let mut item = question(&path, request, base)?;
-    if let Some((_, package)) = update {
+    if let Some(package) = update {
         Binding::verify(&path, &item, package, registry.status(app)?.generation)?;
     }
     registry.with_saved(saved, || {
         ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "The reply was cancelled.");
-        if let Some(previous) = item.reply {
-            ensure!(previous.draft == draft && previous.source == source, "A different answer is already waiting for review.");
+        if let Some(previous) = item.answer()? {
+            ensure!(previous.proposal == proposal && previous.source == source, "A different answer is already waiting for review.");
         } else {
-            item.reply = Some(Answer { draft: draft.into(), source, summary: summary.map(str::to_owned) });
+            item.reply = Some(serde_json::to_value(Answer { source, proposal })?);
             save(&path, &serde_json::to_vec(&item)?)?;
         }
         Ok(json!({"request":request,"draft":draft,"base":base,"applied":false}))

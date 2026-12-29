@@ -124,7 +124,7 @@ fn countdown(cancel: &Cancellation, seconds: u64) -> ResultOf<()> {
         return Ok(());
     }
     let message = |left| if left == 1 { "Taking the screenshot in 1 second.".to_owned() } else { format!("Taking the screenshot in {left} seconds.") };
-    let prompt = Prompt::open(cancel, COUNTDOWN, "screenshot", &message(seconds), &["Take Now", "Cancel"])?;
+    let prompt = Prompt::open(cancel, COUNTDOWN, "screenshot", &message(seconds), &["Take Now", "Cancel"], None)?;
     let end = Instant::now() + Duration::from_secs(seconds);
     for left in (1..=seconds).rev() {
         running(cancel)?;

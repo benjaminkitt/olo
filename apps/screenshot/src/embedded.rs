@@ -633,7 +633,10 @@ impl CaptureSession {
     /// fresh consent, including when a countdown was already running.
     pub fn access_changed(&mut self, cx: &mut Cx<Self>) {
         let epoch = self.remembered.epoch(PREVIEW);
-        if self.epoch == epoch {
+        // Another window can approve previews while this question is open.
+        // Retire the duplicate without starting a second capture.
+        let covered = matches!(self.pending, Some(Pending::First(_))) && self.remembered.allows(PREVIEW);
+        if self.epoch == epoch && !covered {
             return;
         }
         self.epoch = epoch;
@@ -647,7 +650,7 @@ impl CaptureSession {
             if !self.remembered.enabled() {
                 self.fail("Couldn’t save this permission.");
             } else {
-                self.finish("Cancelled");
+                self.finish(if covered { "" } else { "Cancelled" });
             }
             self.changed(cx);
         }

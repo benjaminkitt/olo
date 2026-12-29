@@ -19,6 +19,55 @@ fn a_restored_empty_preview_waits_for_new_screenshot() {
 }
 
 #[test]
+fn approving_previews_closes_the_other_question_without_taking_its_picture() {
+    use olo_kit::lint::{Lint, drawn, until_drawn};
+    let _lint = Lint::new();
+    let dir = crate::test_dir::new("capture-overlap");
+    let access = RememberedAccess::open(dir.path(), "test", "capture", "example");
+    let open = || {
+        let current = access.clone();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 360., 210.), move |_| {
+            let mut session = CaptureSession::empty();
+            session.remembered = current;
+            session.app = "Test".into();
+            session.settings.delay = 60;
+            session.valid_delay = true;
+            session
+        });
+        let (question, serial) = drawn(&window, |cx| {
+            cx.update_main_view(|s: &mut CaptureSession, cx| {
+                s.request(cx);
+                (s.question.as_ref().unwrap().clone(), s.serial)
+            })
+            .unwrap()
+        });
+        (window, question, serial)
+    };
+    let (waiting, _, stale) = open();
+    let (chosen, prompt, _) = open();
+    drawn(&prompt, |cx| {
+        let nodes = cx.agent_nodes();
+        let always = nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::tr!("Always Allow"))).unwrap();
+        cx.click_at(always.bounds.center());
+    });
+    until_drawn(&chosen, "the chosen window's countdown", |s, _| matches!(s.pending, Some(Pending::Countdown(_))));
+    assert!(access.allows(PREVIEW));
+    drawn(&waiting, move |cx| {
+        cx.update_main_view(|s: &mut CaptureSession, cx| {
+            s.access_changed(cx);
+            s.message(CaptureMessage(Event::Answer(stale, true)), cx);
+            assert!(s.question.is_none() && s.allowed().capture && s.picture.is_none());
+            s.request(cx);
+            assert!(matches!(s.pending, Some(Pending::Countdown(_))));
+            s.answer(s.serial, false, cx);
+        })
+        .unwrap();
+    });
+    chosen.close();
+    waiting.close();
+}
+
+#[test]
 fn revocation_cancels_a_countdown_and_keeps_the_already_approved_picture() {
     let _lint = olo_kit::lint::Lint::new();
     let dir = crate::test_dir::new("capture-access");

@@ -551,13 +551,13 @@ pub fn render_stage(
             let title: SharedString = match (action, &server.newer) {
                 (Action::Update, Some(newer)) => olo_kit::tr!("Update Rex on {} to {}?", managed.name, newer).into(),
                 (Action::ChangeChannel(channel), _) => olo_kit::tr!("Switch Rex on {} to {}?", managed.name, channel.name()).into(),
-                _ => olo_kit::tr!("{} on {}?", olo_kit::words::of(action.title()), managed.name).into(),
+                _ => olo_kit::tr!("{} on {}?", action_title(action), managed.name).into(),
             };
             let mut said = vec![alert_title(title).into_element()];
             // (What it costs first, in the warning's colour and no other
             // words in it; then what it does.)
             if let Some(warning) = warning {
-                said.extend([gap(m::TIGHT), cost(olo_kit::words::of(warning).to_string())]);
+                said.extend([gap(m::TIGHT), cost(olo_kit::words::of_said(&warning))]);
             }
             if !what.is_empty() {
                 if let Some((prose, cmd)) = what.split_once("\nTo restart: ") {
@@ -578,9 +578,9 @@ pub fn render_stage(
                     // primary ink, how it goes in the quieter words under
                     // them, so the table reads next: five lines of primary
                     // were a wall, Opus's look of Wave 2A.)
-                    said.extend([gap(m::TIGHT), small(olo_kit::words::of(what).to_string()).into_element()]);
+                    said.extend([gap(m::TIGHT), small(olo_kit::words::of_said(&what)).into_element()]);
                 } else {
-                    said.extend([gap(m::TIGHT), body(olo_kit::words::of(what).to_string())]);
+                    said.extend([gap(m::TIGHT), body(olo_kit::words::of_said(&what))]);
                 }
             }
             // Who, where somebody is to be chosen: the alert's title,
@@ -608,6 +608,7 @@ pub fn render_stage(
                 said.extend([gap(m::SPACING), extra]);
             }
             let shown = action.shown(server);
+            let shown = if matches!(action, Action::Remove(_)) { olo_kit::words::of_said(&shown) } else { shown };
             // (A change of limits is shown as what changes, not as the
             // script that does it, which is a page long.)
             let limits = matches!(action, Action::Tune(_) | Action::Untune(_));
@@ -641,7 +642,7 @@ pub fn render_stage(
             wrap(if costly { "warning" } else { "info" }, said, button_row().child(button("Cancel", ServerDo::Back).default(safe)).child(button(action.verb(), ServerDo::Go).default(!safe)))
         }
         Stage::Working { action, said } => waiting(
-            olo_kit::tr!("{} on {}…", olo_kit::words::of(action.doing()), managed.name).into(),
+            olo_kit::tr!("{} on {}…", action_progress(action), managed.name).into(),
             match action {
                 Action::Update | Action::ChangeChannel(_) => olo_kit::tr!("Updating Rex as {}", confirm_actor(action, server, managed)),
                 Action::Start(_) | Action::Stop(_) | Action::Restart(_) => olo_kit::tr!("Running systemctl as {}", managed.root()),
@@ -671,6 +672,21 @@ pub fn render_stage(
         }
         _ => return None,
     })
+}
+
+/// The same action appears in the confirmation and in any failure.
+pub fn action_title(action: &Action) -> String {
+    match action {
+        Action::Remove(name) => olo_kit::tr!("Remove {}", name),
+        _ => olo_kit::words::of_said(&action.title()),
+    }
+}
+
+fn action_progress(action: &Action) -> String {
+    match action {
+        Action::Remove(name) => olo_kit::tr!("Removing {}", name),
+        _ => olo_kit::words::of_said(&action.doing()),
+    }
 }
 
 /// Who writes the settings on the host for `action`: the connected account

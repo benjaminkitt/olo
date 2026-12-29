@@ -1,4 +1,5 @@
 {
+  "spec.rex.hosts": "Die „Host-Werkzeuge“ beziehen sich auf den ausgewählten Host. „Host hinzufügen“ erklärt die Einrichtungsschritte in Ihrer Sprache und warnt Sie, bevor Sitzungen beendet werden.",
   "view.label": "Ansicht",
   "session-color.label": "Sitzungsfarbe…",
   "session-wait.content": "Wähle eine Sitzung, um ihre Fensterfarbe zu ändern.",

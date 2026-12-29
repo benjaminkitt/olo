@@ -187,6 +187,7 @@ pub(crate) fn observe(vm: &mut Vm, name: Step, first: &str) -> Res {
                 || matching_labels(options(n), first).next().is_some()
                 || (n.kind == "ToggleMatrix" && toggle_matrix::matches(n, first).next().is_some())
         }))),
+        Step::ScreenEnabled => Ok(Value::bool(vm.screen.click_target(Lookup::Name, first, 0, "press").is_some())),
         Step::ScreenCount => Ok(Value::int(
             visible(vm)
                 .map(|n| {
@@ -447,7 +448,9 @@ impl Runtime {
                     self.key(first, false)?;
                 }
             }
-            Step::ScreenHas | Step::ScreenCount | Step::ScreenValue | Step::ScreenText | Step::ScreenNumber | Step::ScreenNames | Step::ScreenChecked => return observe(&mut self.vm, name, first),
+            Step::ScreenHas | Step::ScreenEnabled | Step::ScreenCount | Step::ScreenValue | Step::ScreenText | Step::ScreenNumber | Step::ScreenNames | Step::ScreenChecked => {
+                return observe(&mut self.vm, name, first);
+            }
             Step::PutFile => {
                 self.vm.charge(first.len() + second.len())?;
                 self.sandbox.files.insert(first.into(), second.into());
@@ -502,6 +505,7 @@ impl Runtime {
         }
         if let Some((event, value)) = &action.event {
             self.event(event, std::slice::from_ref(value))?;
+            action.after_key(|| self.render(self.vm.size.0, self.vm.size.1))?;
         }
         if let Some((id, args)) = &action.callback {
             self.invoke(*id, args)?;
@@ -988,6 +992,7 @@ pub struct InputAction {
     /// A navigation key can request another slice of an on-demand list.
     pub rows: Option<(String, Range<usize>)>,
     follow_up: Option<Arc<ListTarget>>,
+    default_button: Option<Box<Node>>,
     commit: Commit,
 }
 
@@ -1050,6 +1055,17 @@ impl InputAction {
     /// Resolve a direct preview command against the current callback table.
     pub fn invoke(id: u64, args: Vec<J>) -> Self {
         Self { callback: Some((id, args)), ..Self::default() }
+    }
+
+    /// The window saw Enter first. It may have closed a confirmation,
+    /// disabled the action or put another button in its place.
+    pub fn after_key(&mut self, render: impl FnOnce() -> Res<View>) -> Res<()> {
+        if self.callback.is_some()
+            && let Some(button) = self.default_button.take()
+        {
+            self.callback = render()?.same_default(&button).and_then(Node::press_action).map(|id| (id, vec![]));
+        }
+        Ok(())
     }
 
     /// Return can send both actions of a list item. Only the first one
@@ -1162,21 +1178,22 @@ impl View {
         self.click(Lookup::Key, key, 1, false, focus)
     }
 
-    fn click(&self, lookup: Lookup, name: &str, at: i64, double: bool, focus: &mut InputFocus) -> Res<InputAction> {
-        if at <= 0 {
-            return stop("Click positions start at one.");
-        }
-        let press = if double { "double_press" } else { "press" };
-        let steps = &focus.steps;
-        let selected = lookup.select((at - 1) as usize, |by| {
-            visible_with(self, None, hit).flat_map(move |(n, hit)| {
+    fn click_target(&self, lookup: Lookup, name: &str, position: usize, press: &str) -> Option<(&Node, Option<Hit<'_>>, Option<usize>)> {
+        lookup.select(position, |by| {
+            // A disabled group can still contain a readable page. Its
+            // keyboard focus does not make it an enabled control.
+            let controls = visible_with(self, (None, true), |(parent, enabled), n| (hit(parent, n), enabled && n.props.get("disabled") != Some(&J::Bool(true))));
+            controls.filter_map(|(n, (hit, enabled))| enabled.then_some((n, hit))).flat_map(move |(n, hit)| {
                 let clickable = match n.kind.as_str() {
                     "ActivityBrowser" | "MonitorModel" => false,
                     "DataTable" | "Breakdown" | "Choices" | "ToggleMatrix" => n.callbacks.contains_key(press),
                     _ if n.is_input() => n.callbacks.contains_key("change") || n.multiline() && !n.unavailable(),
                     "Text" if matches!(hit, Some(Hit::Cell { .. })) => true,
                     "ListItem" if matches!(hit, Some(Hit::Item(list)) if list.kind == "Breakdown") => true,
-                    _ => !n.callbacks.is_empty() || steps.contains_key(&n.key),
+                    // A live Stepper can enable a draft step before the
+                    // next render gives the button a press callback.
+                    "Button" if matches!(hit, Some(Hit::Stepper(_))) => !n.unavailable(),
+                    _ => !n.callbacks.is_empty(),
                 };
                 // Each matching option occupies a click position before
                 // the next control. Disabled options occupy none.
@@ -1188,8 +1205,15 @@ impl View {
                 let cells = matrix.into_iter().flat_map(move |n| toggle_matrix::cells(n, name, matches!(by, Lookup::Name))).map(move |(row, column)| (n, Some(Hit::Toggle { row, column }), None));
                 choices.map(move |i| (n, hit, Some(i))).chain(control).chain(cells)
             })
-        });
-        let Some((n, hit, choice)) = selected else { return stop("The check could not find an enabled control to click.") };
+        })
+    }
+
+    fn click(&self, lookup: Lookup, name: &str, at: i64, double: bool, focus: &mut InputFocus) -> Res<InputAction> {
+        if at <= 0 {
+            return stop("Click positions start at one.");
+        }
+        let press = if double { "double_press" } else { "press" };
+        let Some((n, hit, choice)) = self.click_target(lookup, name, (at - 1) as usize, press) else { return stop("The check could not find an enabled control to click.") };
         focus.menu = None;
         if !double && let Some(action) = focus.draft_step(&n.key) {
             return Ok(action);
@@ -1641,11 +1665,23 @@ impl View {
         // An entry suppresses releases for presses the window never saw.
         let event = if down && editing && !listens() { None } else { Some((if down { "key" } else { "key_up" }, args)) };
         let commit = if shortcut { Commit::Shortcut } else { Commit::Callback };
-        (InputAction { event, callback, commit, rows, ..InputAction::default() }, target)
+        let default_button = target.filter(|_| listens()).map(|node| Box::new(node.clone()));
+        (InputAction { event, callback, commit, rows, default_button, ..InputAction::default() }, target)
     }
 
     fn default_button(&self) -> Option<&Node> {
         self.tab_stops().find(|n| n.kind == "Button" && n.props.get("kind").and_then(J::as_str) == Some("main"))
+    }
+
+    /// A replacement must wait for a fresh press, even when it reuses
+    /// the same ID. Callback numbers themselves can change on each render.
+    pub fn same_default(&self, pressed: &Node) -> Option<&Node> {
+        self.default_button().filter(|current| {
+            current.same_control(pressed)
+                && current.text() == pressed.text()
+                && current.label() == pressed.label()
+                && current.callbacks.contains_key("press") == pressed.callbacks.contains_key("press")
+        })
     }
 }
 

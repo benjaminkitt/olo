@@ -15,7 +15,7 @@ use olo_kit::{WindowHandle, widgets::Alert};
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde::Serialize;
 
-use super::{Cancellation, Choices};
+use super::{Cancellation, Choices, PendingPermission};
 
 const READ: &str = "activity:snapshot";
 const READ_LABEL: &str = "CPU, memory and process readings";
@@ -70,6 +70,19 @@ struct Process {
     memory: u64,
 }
 
+impl Cancellation {
+    // The worker is waiting for this alert and cannot handle a queued
+    // refresh. A different permission must leave the question alone.
+    pub(crate) fn activity_access_changed(&self, access: &olo_kit::app_access::RememberedAccess) {
+        if let Ok(slot) = self.permission.lock()
+            && let Some(PendingPermission { handle, activity_epoch: Some(epoch) }) = slot.as_ref()
+            && (access.epoch(READ) != *epoch || access.allows(READ))
+        {
+            handle.close();
+        }
+    }
+}
+
 // Closing the otalk window closes its permission question or countdown.
 pub(super) struct Prompt<'a> {
     cancel: &'a Cancellation,
@@ -78,7 +91,7 @@ pub(super) struct Prompt<'a> {
 }
 
 impl<'a> Prompt<'a> {
-    pub fn open(cancel: &'a Cancellation, title: &str, icon: &str, message: &str, buttons: &[&str]) -> Result<Self, &'static str> {
+    pub fn open(cancel: &'a Cancellation, title: &str, icon: &str, message: &str, buttons: &[&str], activity_epoch: Option<u64>) -> Result<Self, &'static str> {
         let pending = || cancel.permission.lock().map_err(|_| "The permission window closed.");
         if cancel.stop.load(Ordering::Acquire) || pending()?.is_some() {
             return Err("Another question is still open.");
@@ -94,7 +107,7 @@ impl<'a> Prompt<'a> {
         if cancel.stop.load(Ordering::Acquire) || slot.is_some() {
             return Err("The permission window closed.");
         }
-        *slot = Some(prompt.handle.clone());
+        *slot = Some(PendingPermission { handle: prompt.handle.clone(), activity_epoch });
         Ok(prompt)
     }
 }
@@ -103,7 +116,7 @@ impl Drop for Prompt<'_> {
     fn drop(&mut self) {
         self.handle.close();
         if let Ok(mut slot) = self.cancel.permission.lock()
-            && slot.as_ref().is_some_and(|h| h.id() == self.handle.id())
+            && slot.as_ref().is_some_and(|p| p.handle.id() == self.handle.id())
         {
             slot.take();
         }
@@ -114,7 +127,7 @@ pub(super) fn snapshot(choices: &mut Choices) -> Result<String, String> {
     snapshot_at(choices, Path::new("/proc"), std::thread::sleep)
 }
 
-fn snapshot_at(choices: &mut Choices, root: &Path, wait: impl FnOnce(Duration)) -> Result<String, String> {
+pub(crate) fn snapshot_at(choices: &mut Choices, root: &Path, wait: impl FnOnce(Duration)) -> Result<String, String> {
     let cancel = &choices.cancel;
     let access = &choices.remembered;
     let epoch = access.epoch(READ);
@@ -138,11 +151,16 @@ fn snapshot_at(choices: &mut Choices, root: &Path, wait: impl FnOnce(Duration)) 
                             &["Allow", "Cancel"],
                         )
                     };
-                    let prompt = Prompt::open(cancel, "Allow activity readings?", "activity", &message, buttons)?;
+                    let prompt = Prompt::open(cancel, "Allow activity readings?", "activity", &message, buttons, enabled.then_some(epoch))?;
+                    // Another window may have answered during registration.
+                    cancel.activity_access_changed(access);
                     let reply = prompt.reply.recv();
                     drop(prompt);
                     match reply {
                         Ok(Some(0)) => {}
+                        // Closing an obsolete alert drops its sender. An
+                        // explicit Cancel or tab close still sends a reply.
+                        Err(_) if enabled && !stopped() && access.allows(READ) => {}
                         Ok(Some(1)) if enabled && !stopped() => {
                             access.remember_at(READ, READ_LABEL, epoch).map_err(|_| "Couldn’t save this permission.")?;
                         }

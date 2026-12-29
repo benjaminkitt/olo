@@ -1,5 +1,17 @@
 # Add a choice to an installed app
 
+## How the person can turn a feature off
+
+Right-click the app’s title tab and choose **Change App ▸ Manage
+Layers…**. For a game choose **Change Game ▸ Manage Layers…**.
+Select the layer by name. Choose **Disable**, check which other
+features will keep running, then choose **Check** and **Apply**.
+To turn it back on, choose **Enable** and repeat the review. The
+person can do this without a new request. Disabling a layer keeps
+its saved code. Use `guide calculator` for a DeskCalc result command.
+
+## Choose a place for the layer
+
 Start with `requests` and `outline`. Search for a menu caption like
 `Layout`. An anchor's `inside` field shows the enclosing control. Use
 `@after` with the exact anchor name. Use `@replace` with a named
@@ -60,3 +72,18 @@ Give `batch.expect` the rule `activity.traffic`, the exact name
 `screen.has("traffic-first")`. Put the click in `draft_steps` when
 previewing. See `guide change` for the JSON and how to send the reply.
 Use `guide VectorLayers` for Draw's layer list.
+
+## Check the app with a new layer turned off
+
+To verify that the earlier features still work, send a second `batch`
+against the same installed base. Write the layer and disable it in the
+same request. Use the full text above for `$layer`. Leave out the new
+layer's expected failures since its checks are off too.
+
+    {"version":1,"id":"try-off","op":"batch","app":"activity","base":"$base","edits":[{"edit":"write","path":"layers/traffic-first.otalk","text":"$layer"},{"edit":"toggle","layer":"traffic-first","enabled":false}]}
+
+Check `result.valid` and `result.summary.layers_plan.disabled`. Preview
+this second draft using the original controls. For DeskCalc, for
+example, try the person's existing Half Result command with the new
+command disabled. Send only the original enabled draft in `reply`.
+`plan_layer` sees installed layers. Use the batch above for a new one.

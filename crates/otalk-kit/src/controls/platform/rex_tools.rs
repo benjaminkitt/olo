@@ -3,7 +3,12 @@
 //! the launcher supplies the profile, entirely outside the script.
 
 use super::*;
-use olo_kit::{app_access::RememberedAccess, tr, widgets::alert::open_protected_alert_over};
+use olo_kit::{
+    WindowHandle,
+    app_access::RememberedAccess,
+    tr,
+    widgets::{Alert, alert::open_protected_alert_over},
+};
 use std::sync::Weak;
 
 pub(crate) fn tool_name(n: &Node) -> Option<&str> {
@@ -136,6 +141,22 @@ enum Approval {
     Saved,
 }
 
+struct Question {
+    token: Arc<()>,
+    request: Request,
+    alert: WindowHandle<Alert>,
+}
+
+pub(super) fn access_changed(cx: &mut WindowCx) {
+    cx.window_state::<Vec<Question>>().retain(|q| {
+        let pending = q.request.permission_current(Approval::Once);
+        if !pending {
+            q.alert.close();
+        }
+        pending
+    });
+}
+
 impl Request {
     fn new(w: &Window, target: Target) -> Option<Self> {
         if matches!(w.controls.platform.session, Some(Session::Terminal(_))) {
@@ -172,6 +193,12 @@ impl Request {
         self.access.epoch(&self.permission) == self.epoch && self.target_visible(w)
     }
 
+    // A first grant keeps the revocation epoch. Only a fresh click or
+    // the question that saved the grant can use the remembered choice.
+    fn permission_current(&self, choice: Approval) -> bool {
+        self.access.allows(&self.permission) == matches!(choice, Approval::Saved) && self.access.epoch(&self.permission) == self.epoch
+    }
+
     fn target_visible(&self, w: &Window) -> bool {
         !matches!(w.controls.platform.session, Some(Session::Terminal(_)))
             && w.rex_tools().is_some_and(|launch| Arc::ptr_eq(launch, &self.launch))
@@ -201,21 +228,28 @@ impl Request {
         } else {
             &["Open Rex", "Cancel"]
         };
-        let request = self.clone();
+        let token = Arc::new(());
+        let issued = token.clone();
         let owner = cx.view_handle();
-        open_protected_alert_over(cx.window_id(), tr!("Open this Rex tool?"), "warning", &message, buttons, move |answer| {
-            let choice = match answer {
-                Some(0) => Approval::Once,
-                Some(1) if keep => Approval::Remember,
-                _ => return,
-            };
-            let request = request.clone();
-            owner.update(move |w, cx| request.approved(w, cx, choice));
+        let alert = open_protected_alert_over(cx.window_id(), tr!("Open this Rex tool?"), "warning", &message, buttons, move |answer| {
+            let token = issued.clone();
+            owner.update(move |w, cx| {
+                let pending = cx.window_state::<Vec<Question>>();
+                let Some(index) = pending.iter().position(|q| Arc::ptr_eq(&q.token, &token)) else { return };
+                let question = pending.swap_remove(index);
+                let choice = match answer {
+                    Some(0) => Approval::Once,
+                    Some(1) if keep => Approval::Remember,
+                    _ => return,
+                };
+                question.request.approved(w, cx, choice);
+            });
         });
+        cx.window_state::<Vec<Question>>().push(Question { token, request: self.clone(), alert });
     }
 
     fn approved(self, w: &Window, cx: &Cx<Window>, choice: Approval) {
-        if !self.current(w) {
+        if !self.permission_current(choice) || !self.target_visible(w) {
             return;
         }
         if matches!(choice, Approval::Remember) {
@@ -230,17 +264,16 @@ impl Request {
     }
 
     fn dispatch(self, w: &Window, cx: &Cx<Window>, choice: Approval, activation: Option<String>) {
-        if !self.current(w) {
+        if !self.permission_current(choice) || !self.target_visible(w) {
             return;
         }
         let owner = cx.view_handle();
         olo_kit::app_kit::pool::run(move || {
-            if !owner.is_open() || self.worker.upgrade().is_none() || self.access.epoch(&self.permission) != self.epoch {
+            if !owner.is_open() || self.worker.upgrade().is_none() || !self.permission_current(choice) {
                 return;
             }
             let result = match choice {
                 Approval::Remember => self.access.remember_at(&self.permission, self.target.tool.title, self.epoch),
-                Approval::Saved if !self.access.allows(&self.permission) || self.access.epoch(&self.permission) != self.epoch => return,
                 _ => (self.launch)(self.target.tool.action, activation),
             };
             if result.is_err() || matches!(choice, Approval::Remember) {
@@ -281,15 +314,15 @@ impl Platform {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use olo_kit::{Proxy, lint};
+    use olo_kit::{Proxy, lint, widgets::alert::AlertMessage};
+    use std::{
+        path::{Path, PathBuf},
+        sync::mpsc,
+    };
 
-    #[test]
-    fn approval_in_more_follows_neither_a_relabelled_button_nor_another_action() -> anyhow::Result<()> {
-        let _lint = lint::Lint::new();
-        let home = tempfile::Builder::new().prefix("rex-tools-").tempdir_in("/var/tmp")?;
-        let root = home.path().join("rex-tools");
-        let (send, receive) = std::sync::mpsc::channel();
-        let registry = otalk_package::Registry::new(home.path());
+    fn tools(home: &Path, send: mpsc::Sender<(PathBuf, &'static str)>) -> anyhow::Result<crate::Hub> {
+        let root = home.join("rex-tools");
+        let registry = otalk_package::Registry::new(home);
         let mut package = otalk_package::Package::create("tools", "Tools", "local")?;
         let app = r#"app Tools {
                 state actionName = "account"
@@ -298,6 +331,7 @@ mod tests {
                     Panel {
                         Toolbar(id: "tools") {
                             RexHostTool(actionName, name: label, id: "ask")
+                            RexSetupTool("setup", id: "setup")
                         }
                         Button("Relabel", id: "label", press: () => label = "Other")
                         Button("Replace", id: "replace", press: () => actionName = "permissions")
@@ -313,10 +347,73 @@ mod tests {
             send.send((path.to_owned(), action)).unwrap();
             Ok(())
         });
-        let access = RememberedAccess::open(&home.path().join("tools"), "test", "tools", "local");
+        let access = RememberedAccess::open(&home.join("tools"), "test", "tools", "local");
         assert!(access.enabled());
         let desktop = desktop.remembered_access(access.clone());
-        let mut hub = crate::Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        Ok(crate::Hub::new(Arc::new(desktop.options), Proxy::new(|_| {})))
+    }
+
+    #[test]
+    fn remembering_setup_retires_other_questions_without_opening_rex_again() -> anyhow::Result<()> {
+        let _lint = lint::Lint::new();
+        let home = tempfile::Builder::new().prefix("rex-overlap-").tempdir_in("/var/tmp")?;
+        let (send, receive) = mpsc::channel();
+        let mut hub = tools(home.path(), send)?;
+        let ask = |window: &WindowHandle<Window>| {
+            lint::drawn(window, |cx| cx.headless_active(true));
+            lint::until_drawn(window, "the active setup tool", |w, cx| cx.is_window_active() && w.component_node("setup").is_some());
+            window.update(|w, cx| Request::from_menu(w, w.component_node("tools").unwrap(), w.component_node("setup").unwrap()).unwrap().ask(w, cx));
+        };
+        let questions = |count| {
+            let deadline = Instant::now() + lint::HANG_GUARD;
+            loop {
+                let open = olo_kit::ask_windows(deadline.saturating_duration_since(Instant::now()), |cx| {
+                    if cx.window_title().as_ref() != tr!("Open this Rex tool?") {
+                        return None;
+                    }
+                    cx.update_main_view(|_: &mut Alert, cx| cx.view_handle())
+                });
+                assert!(Instant::now() < deadline, "expected {count} Rex questions, found {}", open.len());
+                if open.len() == count {
+                    return open;
+                }
+            }
+        };
+        for id in 1..=3 {
+            hub.open(None);
+            ask(&hub.windows[&id]);
+        }
+        let alerts = questions(3);
+        alerts[0].messenger().send(AlertMessage::Choose(1));
+        let expected = (home.path().join("rex-tools"), "setup");
+        assert_eq!(receive.recv_timeout(lint::HANG_GUARD)?, expected);
+        assert!(hub.options.remembered.allows("rex:open:setup"));
+
+        // The test hub delivers its notification by hand. One late
+        // click arrives first and the third question is still open.
+        alerts[1].messenger().send(AlertMessage::Choose(0));
+        questions(1);
+        hub.event(HubEvent::AccessChanged);
+        questions(0);
+        assert!(receive.try_recv().is_err());
+
+        ask(&hub.windows[&2]);
+        assert_eq!(receive.recv_timeout(lint::HANG_GUARD)?, expected);
+        questions(0);
+        for window in hub.windows.values() {
+            window.close();
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn approval_in_more_follows_neither_a_relabelled_button_nor_another_action() -> anyhow::Result<()> {
+        let _lint = lint::Lint::new();
+        let home = tempfile::Builder::new().prefix("rex-tools-").tempdir_in("/var/tmp")?;
+        let root = home.path().join("rex-tools");
+        let (send, receive) = mpsc::channel();
+        let mut hub = tools(home.path(), send)?;
+        let access = hub.options.remembered.clone();
         hub.open(None);
         let window = &hub.windows[&1];
         let menu = |name: &'static str, operation: &'static str| {

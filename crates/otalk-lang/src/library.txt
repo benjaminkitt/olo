@@ -254,6 +254,7 @@ check choose_next(paths: List<Text>) | Choose paths for the next Open or Save di
 check files.has(path: Text) -> Bool | True if `path` exists in the check's files
 check files.text(path: Text) -> Text? | UTF-8 text of `path`, or `none`
 check screen.has(name: Text) -> Bool | True if any visible element matches `name` or text (case-sensitive)
+check screen.enabled(name: Text) -> Bool | True if a visible control matching `name` or its ID is enabled
 check screen.count(name: Text) -> Int | Count of elements with exact name `name`
 check screen.value(name: Text) -> Text? | Accessible value or text of `name`, or `none`
 check screen.text(name: Text) -> Text | Accessible value or text of `name`, or empty string if missing

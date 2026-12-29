@@ -177,7 +177,7 @@ impl Access {
 
     fn confirm(&mut self, revoke: bool, cx: &mut Cx<Self>) {
         let Some(permission) = self.options.get(self.selected) else { return };
-        if !self.ready() {
+        if !self.ready() || revoke && !permission.can_revoke {
             return;
         }
         self.busy = true;
@@ -334,11 +334,14 @@ impl View for Access {
             }
             let heading = row()
                 .child(div().flex_1().min_w_0().child(StringView::new("App permissions").bold(true).wrap(true)))
-                .child(Button::new("Revoke…").enabled(self.available()).on_click(cx.msg_with(|_| Msg::Confirm(true))))
+                .child(Button::new("Revoke…").enabled(self.available() && self.options[self.selected].can_revoke).on_click(cx.msg_with(|_| Msg::Confirm(true))))
                 .child(Button::new("Review…").enabled(self.available()).on_click(cx.msg_with(|_| Msg::Confirm(false))));
             let mut section = div().flex().flex_col().gap(px(m::TIGHT)).child(heading).child(field);
             if long {
                 section = section.child(StringView::new(selected).wrap(true));
+            }
+            if let Some(detail) = &self.options[self.selected].detail {
+                section = section.child(StringView::new(detail.clone()).dim(true).wrap(true));
             }
             root = root.child(section);
         }

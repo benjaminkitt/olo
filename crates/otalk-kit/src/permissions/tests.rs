@@ -10,9 +10,9 @@ struct Host(Option<AtomicBool>);
 impl TrustedHost for Host {
     fn permissions(&self) -> Result<Vec<Permission>> {
         let Some(allowed) = &self.0 else { return Ok(Vec::new()) };
-        let articles = Permission { label: "Read articles".into(), operation: "articles".into() };
-        let mut books = Permission { label: "Read books".into(), operation: "books".into() };
-        Ok(if allowed.load(Ordering::Acquire) {
+        let articles = Permission { label: "Read articles".into(), detail: None, operation: "articles".into(), can_revoke: false };
+        let mut books = Permission { label: "Read books".into(), detail: Some("Title and author".into()), operation: "books".into(), can_revoke: allowed.load(Ordering::Acquire) };
+        Ok(if books.can_revoke {
             books.label = format!("{} · Read books · {}", "Annual reports and correspondence for the northern branch", tr!("Always allowed"));
             vec![articles, books]
         } else {
@@ -76,12 +76,14 @@ fn a_record_decision_refreshes_its_label_without_selecting_a_different_operation
     let label = nodes.iter().find(|n| n.role == "ComboBox").unwrap().value.as_deref().unwrap();
     assert!(label.contains("Read books"));
     assert!(nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(label)));
+    assert!(nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some("Title and author")));
     assert!(nodes.iter().any(|n| n.name.as_deref() == Some(tr!("Access updated."))));
     click(&window, tr!("Revoke…"));
     lint::until_drawn(&window, "the revoked record caption", |v, cx| {
         v.available() && cx.agent_nodes().iter().any(|n| n.role == "ComboBox" && n.value.as_ref().is_some_and(|s| s.as_str() == "Read books"))
     });
     assert!(lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some(tr!("Access revoked."))));
+    assert!(lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some(tr!("Revoke…")) && !n.enabled));
     window.update(|v, cx| v.window_activated(false, cx));
     host.0.as_ref().unwrap().store(true, Ordering::Release);
     window.update(|v, cx| v.window_activated(true, cx));

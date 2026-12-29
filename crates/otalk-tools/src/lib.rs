@@ -21,7 +21,7 @@ use anyhow::{Result, ensure};
 use otalk_package::{Draft, Package, Registry};
 
 pub use client::Client;
-pub use protocol::{Edit, Event, Operation, Problem, Request, Response, ReviewKind, UpdateChoice, UpdateSide, VERSION, schema};
+pub use protocol::{Edit, Event, Operation, PreviewList, PreviewPosition, PreviewSide, Problem, ReplyExample, Request, Response, ReviewKind, UpdateChoice, UpdateSide, VERSION, schema};
 pub use validation::{
     Measurements, Validation, activate, activate_measured, activate_reviewed, activate_watched, activate_watched_measured, compile, compile_with_imports, dependencies, interfaces, prepare_preview,
     prepare_trial, validate,
@@ -50,10 +50,11 @@ pub fn guide(topic: &str) -> String {
         "change" => include_str!("change.md").into(),
         "update" => include_str!("update.md").into(),
         "layers" => include_str!("layers.md").into(),
+        "calculator" | "deskcalc" => include_str!("calculator.md").into(),
         "documents" => include_str!("documents.md").into(),
         "rex" => include_str!("rex.md").into(),
         "api" => serde_json::to_string_pretty(&schema()).expect("schema"),
-        "start" | "" => include_str!("guide.md").into(),
+        "start" | "" => concat!(include_str!("guide.md"), "\n", include_str!("calculator.md")).into(),
         "language" => otalk_lang::guide::whole(),
         _ => otalk_lang::guide::topic(topic).unwrap_or_else(|| otalk_lang::guide::look_up(topic)),
     }

@@ -91,7 +91,7 @@ font or start recording.
 
 | Editor ID | Scope and examples |
 | --- | --- |
-| `draw` | Use `start` and `count` for up to 64 objects. For a single path use `"nodes":true` and `node_start`. The response includes page sizes, guides and selected object IDs. To relabel one selected object, send `{"action":"edit","op":"label","revision":123,"label":"Crossfade"}` to `document draw --window ID` with the current revision. If the person supplied it and confirmed the selection, this one call is enough. |
+| `draw` | Use `start` and `count` for up to 64 objects. For a single path use `"nodes":true` and `node_start`. The response includes page sizes, guides and selected object IDs. A path with `ink.nonzero` set to true uses nonzero winding. Other paths use even-odd fill. To relabel one selected object, send `{"action":"edit","op":"label","revision":123,"label":"Crossfade"}` to `document draw --window ID` with the current revision. If the person supplied it and confirmed the selection, this one call is enough. |
 | `recorder` | Use `track`, `offset` and `limit` for clip, marker and transcript pages. Positions are audio frames at the returned rate. Request `gain` with `db` for the selected audio. |
 | `tables` | Use `cell` or an A1 `range` of up to 512 cells. Add `"formats":true` for styles or `"details":true` for sheet information. The `input` field preserves the formula. `result` is its evaluated value when available. |
 | `compare` | Use `side`, `start` and `count`. In a text editor, offsets are UTF-8 bytes. For a reported merge conflict use `resolve`, its `conflict` index and a `choice` of `left`, `right`, `base` or `both`. |

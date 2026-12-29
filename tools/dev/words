@@ -13,8 +13,9 @@
       the lints' last lists (in /var/tmp/olo-words) instead of running them.
       A word handed to a widget through a helper of the file's own (a
       closure's or a function's first parameter: `button("Undo Move", …)`)
-      is gathered as the widget's. In protocol, armada-core, armada-proto
-      and pool, put /* words */ immediately before a string the app translates.
+      is gathered as the widget's. For messages from protocol, armada-core,
+      armada-proto, pool, otalk-runtime, rex or rex-panels, put /* words */
+      immediately before a string the receiving app translates.
 
   words self-test
       The gatherer on a tree of its own: a helper's words gathered, an
@@ -185,7 +186,7 @@ MARKER = "/* words */"
 def producer_keys():
     """English sent to an app that translates it. The wire keeps Rust's original text."""
     keys = set()
-    for crate in ("protocol", "armada-core", "armada-proto", "pool"):
+    for crate in ("protocol", "armada-core", "armada-proto", "pool", "otalk-runtime", "rex", "rex-panels"):
         for path in glob.glob(os.path.join(ROOT, "crates", crate, "src/**/*.rs"), recursive=True):
             src = open(path).read()
             if MARKER not in src:
@@ -208,7 +209,7 @@ def in_code(installer=False):
     # (The kit's, and a folder's view: Tracker's windows and the Armada
     # app's file manager say its words, from `crates/folder-view`.)
     apps = "apps/installer/src/**/*.rs" if installer else "apps/*/src/**/*.rs"
-    shown = () if installer else ("crates/kit/src/**/*.rs", "crates/folder-view/src/**/*.rs")
+    shown = () if installer else ("crates/kit/src/**/*.rs", "crates/folder-view/src/**/*.rs", "crates/rex-panels/src/**/*.rs")
     for path in sorted(glob.glob(os.path.join(ROOT, apps), recursive=True) + [p for g in shown for p in glob.glob(os.path.join(ROOT, g), recursive=True)]):
         rel = os.path.relpath(path, ROOT)
         if rel.startswith(SERVICES) or rel.endswith("lint.rs"):

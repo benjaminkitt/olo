@@ -43,6 +43,7 @@ use wayland_client::{
 use wayland_protocols::xdg::{
     decoration::zv1::client::{zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1},
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+    toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, Layer},
@@ -92,6 +93,7 @@ struct ClientState {
     shm: Option<wl_shm::WlShm>,
     wm_base: Option<xdg_wm_base::XdgWmBase>,
     deco_mgr: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    tags: Option<XdgToplevelTagManagerV1>,
     layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     output: Option<wl_output::WlOutput>,
     pending_size: Option<(i32, i32)>,
@@ -123,6 +125,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientState {
                 }
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.wm_base = Some(registry.bind(name, version.min(2), qh, ())),
+                "xdg_toplevel_tag_manager_v1" => state.tags = Some(registry.bind(name, 1, qh, ())),
                 "zxdg_decoration_manager_v1" => state.deco_mgr = Some(registry.bind(name, 1, qh, ())),
                 "zwlr_layer_shell_v1" => state.layer_shell = Some(registry.bind(name, version.min(4), qh, ())),
                 "wl_output" if state.output.is_none() => state.output = Some(registry.bind(name, version.min(4), qh, ())),
@@ -177,6 +180,7 @@ delegate_noop!(ClientState: ignore wl_shm::WlShm);
 delegate_noop!(ClientState: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(ClientState: ignore wl_buffer::WlBuffer);
 delegate_noop!(ClientState: ignore wl_output::WlOutput);
+delegate_noop!(ClientState: ignore XdgToplevelTagManagerV1);
 delegate_noop!(ClientState: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(ClientState: ignore zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1);
 delegate_noop!(ClientState: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
@@ -654,6 +658,40 @@ fn deskbar_reconnecting_before_the_first_buffer_preserves_the_window_size() {
     let frame = find_win(&server, "DeskCalc").frame.unwrap();
     assert_eq!((frame.width, frame.height), (402, 364));
     assert!(frame.x >= 176);
+}
+
+#[test]
+fn rescaling_a_dialog_without_a_parent_avoids_only_the_visible_corner() {
+    let server = TestServer::with_screens("2560x1600", &[]);
+    let scale = |factor| {
+        let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+        settings.display.scale = factor;
+        for display in settings.display.outputs.values_mut() {
+            display.scale = None;
+        }
+        server.ask(Request::SetSettings { settings });
+    };
+    scale(1.);
+    let _bar = FakeLayer::open(&server, Anchor::Top | Anchor::Right, 0, 172, 158);
+    let dialog = |title, app, w, h, x, y| {
+        let mut win = FloatWindow::open(&server, title, app, w, h);
+        win.app.tags.as_ref().unwrap().set_toplevel_tag(&win._toplevel, "floating".into());
+        win.surface.commit();
+        win.queue.roundtrip(&mut win.app).unwrap();
+        let shown = find_win(&server, title);
+        server.place(shown.id, Frame { x, y, ..shown.frame.unwrap() });
+        win
+    };
+    let _tall = dialog("Review", "olo.test.review", 480, 620, 973, 264);
+    let _short = dialog("Tools", "olo.test.tools", 190, 120, 1010, 300);
+    let below = find_win(&server, "Tools").frame.unwrap();
+    scale(2.);
+    let fitted = find_win(&server, "Review").frame.unwrap();
+    let room = server.usable_area();
+    assert_eq!((room.width, room.height), (1104, 800));
+    assert_eq!((fitted.width, fitted.height), (490, 651));
+    assert_eq!((fitted.x + fitted.width, fitted.y + fitted.height), (room.width, room.height));
+    assert_eq!(find_win(&server, "Tools").frame.unwrap(), below);
 }
 
 #[test]

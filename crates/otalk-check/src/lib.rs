@@ -19,7 +19,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub use host::{Proposal, Recorder, edit, interactive, mutation, query, query_with};
-pub use preview::{Fixture, Preview, Step, preview, preview_with, settings};
+pub use preview::{Fixture, Preview, PreviewStepError, Step, interactive_example, preview, preview_example_with, preview_with, settings};
 pub use runner::{Job, Progress, Runner, run};
 
 pub type StopFlag = Arc<AtomicBool>;

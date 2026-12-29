@@ -258,13 +258,25 @@ impl Controls {
         self.rooms.retain(|_, room| room.height.is_some());
     }
 
-    pub(crate) fn draw(&self, view: &View, gestures: &gestures::Gestures, viewport: (f32, f32), cx: &mut Cx<Window>) -> Element {
+    pub(crate) fn draw(&self, view: &View, gestures: &gestures::Gestures, viewport: (f32, f32), fitting_alert: bool, cx: &mut Cx<Window>) -> Element {
         // A status row can appear before the app during an update. Keep
         // the controls attached so a second press still hits the same
         // native button under Olo's double-click guard.
-        let mut root = div().id("otalk-content").flex().flex_col().flex_1().min_h_0().min_w_0();
+        let mut root = div().id("otalk-content").flex().flex_col().min_w_0();
         let nodes = view.nodes.iter().filter(|n| !matches!(n.kind.as_str(), "Title" | "WindowStyle" | "Commands"));
-        let flow = Flow::root(viewport, nodes.clone().nth(1).is_none());
+        // Measure fixed rows at their natural height, even inside a lone
+        // Panel. A list or editor fills its pane and needs room to shrink.
+        let measure =
+            fitting_alert && !nodes.clone().any(|n| !n.flag("away") && (layout::fill_stack(n, false) || scrolls(n) || n.number("grow").is_some_and(|v| v > 0.) || n.number("fill_height").is_some()));
+        let flow = Flow::root(viewport, !measure && nodes.clone().nth(1).is_none());
+        root = if measure { root.flex_shrink_0() } else { root.flex_1().min_h_0() };
+        if fitting_alert {
+            root = root.on_layout_bounds_changed(move |b, cx| {
+                // Use the unscrolled position so scrolling cannot change the range.
+                let bottom = if measure { b.bottom() } else { b.top() + px(Self::SHALLOW_HEIGHT) };
+                olo_kit::set_content_height(cx, Some(f32::from(bottom)));
+            });
+        }
         for node in nodes {
             let item = self.element(node, false, false, gestures, flow, cx);
             root = root.child(if layout::fill_stack(node, false) { item.flex_grow() } else { item });
@@ -570,7 +582,8 @@ impl Controls {
             Control::Button => {
                 let full = if n.string("label").is_empty() { n.label() } else { n.string("label") };
                 let label = if flow.shorten { components::short_label(n) } else { full };
-                let mut button = Button::new(label.to_owned()).id(key.clone()).enabled(presses || twice || gestures::enabled(n)).default(n.string("kind") == "main");
+                let main = n.string("kind") == "main";
+                let mut button = Button::new(label.to_owned()).id(key.clone()).enabled(presses || twice || gestures::enabled(n)).default(main);
                 if n.props.contains_key("selected") {
                     button = if flow.document { button.document_tab(n.flag("selected")) } else { button.pushed(n.flag("selected")) };
                 }
@@ -595,10 +608,20 @@ impl Controls {
                             return;
                         }
                         cx.stop_propagation();
-                        if twice && (e.click_count() == 2 || (!presses && e.is_keyboard())) {
-                            w.invoke(&target, "double_press", vec![], cx);
+                        let action = if twice && (e.click_count() == 2 || (!presses && e.is_keyboard())) {
+                            "double_press"
                         } else if presses {
-                            w.invoke(&target, "press", vec![], cx);
+                            "press"
+                        } else {
+                            return;
+                        };
+                        if main && matches!(e, ClickEvent::Keyboard(k) if k.button == olo_kit::KeyboardButton::Enter) {
+                            if let Some(button) = w.component_node(&target) {
+                                let guard = gestures::Guard::DefaultButton(Box::new(button.clone()));
+                                w.invoke_guarded(&target, action, vec![], guard, cx);
+                            }
+                        } else {
+                            w.invoke(&target, action, vec![], cx);
                         }
                     }));
                 }

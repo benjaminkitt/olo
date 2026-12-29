@@ -562,8 +562,13 @@ pub fn go(hub: &Arc<RexHub>) {
                         Action::Start(service) | Action::Restart(service) | Action::Stop(service) => Some(*service),
                         _ => None,
                     };
-                    m.stage =
-                        Stage::Failed { what: olo_kit::tr!("Couldn’t {} on {}", after_couldnt(&olo_kit::words::of(action.title())), m.name).into(), why, said: tools, icon: "stop".into(), log };
+                    m.stage = Stage::Failed {
+                        what: olo_kit::tr!("Couldn’t {} on {}", after_couldnt(&crate::server_panel::action_title(&action)), m.name).into(),
+                        why,
+                        said: tools,
+                        icon: "stop".into(),
+                        log,
+                    };
                 });
             }
         }

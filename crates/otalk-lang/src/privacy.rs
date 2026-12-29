@@ -13,6 +13,62 @@ impl Program {
         self.funcs.get(target as usize).is_some_and(|f| f.captured.is_empty() && f.inputs.iter().all(|t| self.types.can_be_kept(t)))
     }
 
+    // Report the storage declaration itself or follow its dependencies.
+    // An outline and a compiler diagnostic must see the same calls,
+    // writes and computed constants.
+    fn storage_dependencies(&self, target: Target, mut follow: impl FnMut(Target)) -> Option<Span> {
+        match target {
+            Target::Global(index) => {
+                let global = &self.globals[index as usize];
+                match global.kind {
+                    GlobalKind::Keep | GlobalKind::State => return Some(global.at),
+                    GlobalKind::Let => {
+                        if let Some(init) = global.init {
+                            follow(Target::Function(init));
+                        }
+                    }
+                    GlobalKind::Setting => {}
+                }
+            }
+            Target::Function(index) => {
+                let uses = &self.uses[index as usize];
+                for &callee in &uses.calls {
+                    follow(Target::Function(callee));
+                }
+                for &global in uses.reads.iter().chain(&uses.writes) {
+                    follow(Target::Global(global));
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Functions that reach a state or keep declaration. A new layer
+    /// owns none of those declarations, even in an earlier extension.
+    /// Follow reverse edges once for the whole outline, including cycles.
+    pub fn functions_using_private_state(&self) -> BTreeSet<u32> {
+        let mut callers = BTreeMap::<Target, Vec<Target>>::new();
+        let mut pending = Vec::new();
+        let functions = (0..self.uses.len()).map(|i| Target::Function(i as u32));
+        let globals = (0..self.globals.len()).map(|i| Target::Global(i as u16));
+        for target in functions.chain(globals) {
+            if self.storage_dependencies(target, |dependency| callers.entry(dependency).or_default().push(target)).is_some() {
+                pending.push(target);
+            }
+        }
+        let mut private = BTreeSet::new();
+        while let Some(target) = pending.pop() {
+            if let Target::Function(id) = target {
+                private.insert(id);
+            }
+            if let Some(next) = callers.remove(&target) {
+                pending.extend(next);
+            }
+        }
+        private
+    }
+
     /// Reject reads and writes across private storage boundaries, including
     /// calls through a helper, task, closure or computed constant. Check an
     /// insertion at its actual position, even inside a publisher's function.
@@ -70,25 +126,10 @@ impl Program {
                 if !seen.insert(target) {
                     continue;
                 }
-                match target {
-                    Target::Global(i) => {
-                        let g = &self.globals[i as usize];
-                        match g.kind {
-                            GlobalKind::Keep | GlobalKind::State if owner(g.at).as_ref() != Some(&layer) => {
-                                return Err(
-                                    Problem::new(at, "The layer reaches private state owned by another source.").help("Pass the permitted values to the extension or declare storage in this layer.")
-                                );
-                            }
-                            GlobalKind::Let => todo.extend(g.init.map(|f| (Target::Function(f), at))),
-                            _ => {}
-                        }
-                    }
-                    Target::Function(f) => {
-                        let uses = &self.uses[f as usize];
-                        todo.extend(uses.calls.iter().map(|&id| (Target::Function(id), at)));
-                        todo.extend(uses.reads.iter().chain(&uses.writes).map(|&id| (Target::Global(id), at)));
-                    }
-                    _ => {}
+                if let Some(declared) = self.storage_dependencies(target, |next| todo.push((next, at)))
+                    && owner(declared).as_ref() != Some(&layer)
+                {
+                    return Err(Problem::new(at, "The layer reaches private state owned by another source.").help("Pass the permitted values to the extension or declare storage in this layer."));
                 }
             }
         }

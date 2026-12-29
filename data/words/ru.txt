@@ -42437,7 +42437,7 @@ The server took too long. Try refreshing.
 Сервер не ответил вовремя. Попробуйте обновить данные.
 
 This connection ended. Open Host Tools again to check the current server.
-Соединение завершено. Чтобы проверить текущий сервер, снова откройте «Host Tools».
+Соединение завершено. Чтобы проверить текущий сервер, снова откройте «Инструменты узла».
 
 {} to {}
 от {} до {}
@@ -47858,7 +47858,7 @@ Open a SQLite database to run queries and review changes.
 Откройте базу данных SQLite, чтобы выполнять запросы и проверять изменения.
 
 All windows now use version {}. To restore version {}, choose App Versions in Change App.
-Во всех окнах теперь используется версия {}. Чтобы восстановить версию {}, выберите «Версии приложения» в меню «Change App».
+Во всех окнах теперь используется версия {}. Чтобы восстановить версию {}, выберите «Версии приложения» в меню «Изменить приложение».
 
 App Update
 Обновление приложения
@@ -47927,10 +47927,10 @@ Olo found local source edits. Review how they combine with the update.
 Olo обнаружил локальные правки исходного кода. Проверьте, как они объединятся с обновлением.
 
 Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo восстановил версию {} и её слои. Чтобы снова обновить приложение, выберите «Просмотреть обновление» в меню «Change App».
+Olo восстановил версию {} и её слои. Чтобы снова обновить приложение, выберите «Просмотреть обновление» в меню «Изменить приложение».
 
 Open Edit Source to see the whole file.
-Откройте «Edit Source», чтобы увидеть весь файл.
+Чтобы увидеть весь файл, выберите «Изменить исходный код».
 
 Personal layer
 Личный слой
@@ -47996,7 +47996,7 @@ The update no longer asks for {}.
 Обновление больше не запрашивает {}.
 
 This app already has the version included with Olo. You can review earlier edits in Edit Source.
-Уже установлена версия приложения из комплекта Olo. Предыдущие правки можно просмотреть в разделе «Edit Source».
+Уже установлена версия приложения из комплекта Olo. Предыдущие правки можно просмотреть в разделе «Изменить исходный код».
 
 This app changed. Refresh the review before continuing.
 Приложение изменилось. Обновите список изменений, прежде чем продолжить.
@@ -48023,7 +48023,7 @@ Update App?
 Обновить приложение?
 
 Update all open windows from version {} to {}? You can restore the previous version from Change App.
-Обновить все открытые окна с версии {} до {}? Предыдущую версию можно восстановить в меню «Change App».
+Обновить все открытые окна с версии {} до {}? Предыдущую версию можно восстановить в меню «Изменить приложение».
 
 Update to version {}
 Обновить до версии {}
@@ -48083,7 +48083,7 @@ Agent’s proposal
 Предложение агента
 
 Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-Ответьте на вопросы агента в терминале. Можно закрыть это окно и вернуться к проверке через меню «Change App».
+Ответьте на вопросы агента в терминале. Можно закрыть это окно и вернуться к проверке через меню «Изменить приложение».
 
 Ask an Agent…
 Спросить агента…
@@ -48219,9 +48219,6 @@ Always Allow lets this app take screenshots in any of its windows, including whe
 
 Always Allow applies to all current and future windows of this app.
 «Всегда разрешать» действует во всех открытых и будущих окнах этого приложения.
-
-Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
-У разрешения «Всегда разрешать» нет срока действия. Чтобы отозвать доступ для вызвавшего приложения, повторите ту же команду review, указав «revoke» вместо срока действия.
 
 Always Allow has no time limit. You can revoke this permission in Review Access.
 У разрешения «Всегда разрешать» нет срока действия. Отозвать разрешение можно в разделе «Проверить доступ».
@@ -48429,3 +48426,624 @@ Olo остановит наблюдение в реальном времени �
 
 Olo will cancel any countdown. Existing screenshot previews stay open.
 Olo отменит обратный отсчёт. Окна предпросмотра снимков экрана останутся открытыми.
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+Отложенное изменение схемы затрагивает эту таблицу. В окне «Проверить изменения» скопируйте нужные правки. Отмените последующие операции, затем зафиксируйте изменение схемы.
+
+Commit this operation? You can’t undo it after it’s saved.
+Зафиксировать эту операцию? После сохранения отменить её нельзя.
+
+Discard this pending operation?
+Отменить эту ожидающую операцию?
+
+Exported 1 row.
+Экспортирована 1 строка.
+
+Import 1 row
+Импортировать 1 строку
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+При объединении этих слоёв изображение изменится. Команда «Свести изображение» сохраняет видимый результат и удаляет скрытые слои.
+
+This text is too long for one layer. Split it into shorter sections.
+Текст слишком длинный для одного слоя. Разбейте его на части поменьше.
+
+This would split the pivot table. Insert or move rows or columns outside it.
+Это действие разделит сводную таблицу. Вставляйте или перемещайте строки и столбцы за пределами таблицы.
+
+The font file changed. Reopen it to update this preview.
+Файл шрифта изменился. Чтобы обновить предпросмотр, откройте файл заново.
+
+Checks passed.
+Проверки пройдены.
+
+Review record access again after accepting this change.
+После принятия этого изменения ещё раз проверьте доступ к записям.
+
+The app requests new access.
+Приложение запрашивает дополнительные права доступа.
+
+Data changes
+Изменения данных
+
+Your request
+Ваш запрос
+
+Added items
+Добавленные элементы
+
+Removed items
+Удалённые элементы
+
+Reordered
+Порядок изменён
+
+Not shown
+Не показано
+
+The example shows the same text.
+В примере отображается тот же текст.
+
+Proposed
+Предложено
+
+No new permissions requested.
+Новые разрешения не запрошены.
+
+Enabled
+Включён
+
+Requires {}
+Требуется {}
+
+Used by {}
+Используется в {}
+
+Requested access
+Запрошенный доступ
+
+No personal layers are installed.
+Личные слои не установлены.
+
+Enable “{}”
+Включить «{}»
+
+Disable “{}”
+Отключить «{}»
+
+Back to Layers
+К списку слоёв
+
+Choose Check to test this change.
+Чтобы протестировать изменение, выберите «Проверить».
+
+Review the results.
+Проверьте результаты.
+
+Resolve the conflicts first.
+Сначала разрешите конфликты.
+
+Installed source
+Установленный исходный код
+
+Revision history
+История версий
+
+Safe start
+Безопасный запуск
+
+Manage Layers…
+Управление слоями…
+
+New access
+Новые права доступа
+
+Rules
+Правила
+
+Results
+Итоги
+
+New Layer
+Новый слой
+
+Export Layer…
+Экспортировать слой…
+
+Discard Draft…
+Отбросить черновик…
+
+Enable Layer
+Включить слой
+
+Disable Layer
+Отключить слой
+
+Move Earlier
+Поднять
+
+Move Later
+Опустить
+
+Duplicate Layer…
+Создать копию слоя…
+
+Remove Layer…
+Удалить слой…
+
+Copy Safe Start Command
+Скопировать команду безопасного запуска
+
+Check first.
+Сначала «Проверить».
+
+OTalk skipped checks for disabled layers.
+OTalk пропустил проверки отключённых слоёв.
+
+Active checks passed.
+Активные проверки пройдены.
+
+Sort the pivot table and the rows around it separately.
+Сортируйте сводную таблицу и строки вокруг неё по отдельности.
+
+Change Request
+Запрос на изменение
+
+Inconclusive
+Нет однозначного результата
+
+OTalk tried the same steps in both versions with sample data.
+OTalk выполнил одинаковые действия в обеих версиях на примере тестовых данных.
+
+Base app
+Базовое приложение
+
+Current app
+Текущее приложение
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+Файлы на диске изменились. Перед «Сравнить снова» выберите «Повторить», затем «Сохранить как…».
+
+What should change in {}?
+Что нужно изменить в {}?
+
+Request for {}
+Запрос для {}
+
+Requested change
+Запрошенное изменение
+
+Describe what should change and how to check it.
+Опишите, что нужно изменить и как проверить результат.
+
+Ask with Rex
+Спросить через Rex
+
+Save here for later
+Сохранить здесь на потом
+
+Your records and notes stay out of the prompt.
+Записи и заметки не включаются в запрос к агенту.
+
+No reply yet. Your request is saved here.
+Ответа пока нет. Ваш запрос сохранён здесь.
+
+Request saved here.
+Запрос сохранён здесь.
+
+Write a request of up to 16 KiB.
+Введите запрос размером до 16 КиБ.
+
+Checking for a reply…
+Проверка ответа…
+
+Saving the request…
+Сохранение запроса…
+
+The app changed since you asked. Review your request before asking again.
+После вашего запроса приложение изменилось. Проверьте запрос перед повторной отправкой.
+
+Opening the agent picker…
+Открытие окна выбора агента…
+
+Choose an agent in Rex.
+Выберите агента в Rex.
+
+Choose an agent in Rex. Your request is saved here.
+Выберите агента в Rex. Ваш запрос сохранён здесь.
+
+Rex couldn’t open. Your request is saved here.
+Не удалось открыть Rex. Ваш запрос сохранён здесь.
+
+Request not saved. {}
+Запрос не сохранён. {}
+
+Check cancelled.
+Проверка отменена.
+
+The review is still open.
+Окно проверки по-прежнему открыто.
+
+Review the reply before accepting it.
+Проверьте ответ, прежде чем принять его.
+
+The reply failed its checks. The app is unchanged.
+Ответ не прошёл проверку. Приложение не изменилось.
+
+The reply changed. Refresh the review.
+Ответ изменился. Обновите окно проверки.
+
+Refresh Review
+Обновить проверку
+
+Applying the reply…
+Применение ответа…
+
+The reply is no longer available.
+Ответ больше недоступен.
+
+Apply cancelled.
+Применение отменено.
+
+Stop Preview
+Закрыть предпросмотр
+
+Opening the preview windows…
+Открытие окон предпросмотра…
+
+Closing the preview…
+Закрытие предпросмотра…
+
+Preview open
+Предпросмотр открыт
+
+Preview closed.
+Предпросмотр закрыт.
+
+Preview cancelled.
+Предпросмотр отменён.
+
+Couldn’t open the preview windows. {}
+Не удалось открыть окна предпросмотра. {}
+
+No source files changed.
+Исходные файлы не изменились.
+
+Changed files
+Изменённые файлы
+
+Preview screen “{}”
+Экран предпросмотра «{}»
+
+The two windows use sample records.
+В обоих окнах показаны примеры записей.
+
+Change App
+Изменить приложение
+
+Change Game
+Изменить игру
+
+Game
+Игра
+
+Ask for a Change…
+Запросить изменение…
+
+Edit Source…
+Изменить исходный код…
+
+Show Rules…
+Показать правила…
+
+Rule for Control
+Правило для элемента управления
+
+Can’t divide by zero
+Деление на ноль
+
+Expression is nested too deeply
+Слишком много уровней
+
+Expression is too long
+Слишком длинное выражение
+
+Missing )
+Не хватает «)»
+
+Unexpected “{}”
+Неожиданный знак «{}»
+
+Personal server
+Личный
+
+Shared server mode
+Общий
+
+Login server mode
+Для входа
+
+Your own Rex server there, as your account. No root needed.
+Ваш сервер Rex работает на этом узле от вашей учётной записи. Права root не нужны.
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+Участники группы rex используют один сервер Rex, запущенный от имени rex. Для настройки нужны права root.
+
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+Сервер входа предоставляет каждому пользователю отдельный сервер Rex, работающий от его учётной записи. Для настройки нужны права root.
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+Здесь можно настроить только узел, доступный по SSH (ssh://you@host).
+
+That isn’t an SSH address: ssh://you@host
+Неверный адрес SSH. Используйте формат ssh://you@host
+
+Name the account to connect as: ssh://you@host
+Укажите учётную запись для подключения, например ssh://you@host
+
+Connect as your own account, not as root.
+Подключитесь под своей учётной записью вместо root.
+
+Stop Server and Set Up
+Остановить сервер и настроить
+
+Olo Passwords has no SSH keys to offer
+В Olo Passwords нет доступных ключей SSH
+
+Every session open on the shared server ends.
+Все открытые сеансы на общем сервере завершатся.
+
+Allow {}’s programs to keep running
+Разрешить программам {} продолжать работу
+
+Even after {} logs out, which {} couldn’t allow alone here.
+Программы продолжат работу после выхода {} из системы. У {} не было прав включить эту настройку.
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+Программы продолжат работу после выхода {} из системы. На этом компьютере нет polkit, поэтому {} не может включить эту настройку самостоятельно.
+
+Have {}’s Rex server start by itself
+Включить автозапуск сервера Rex для {}
+
+It starts with the machine, or when Rex first connects.
+Сервер запускается при включении компьютера или первом подключении Rex.
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+Сервер запускается при включении компьютера или первом подключении Rex и продолжает работать после выхода {} из системы.
+
+Install Rex for your account
+Установить Rex для вашей учётной записи
+
+Rex’s own installer puts it in ~/.local/bin.
+Установщик Rex поместит его в ~/.local/bin.
+
+Install Rex’s package
+Установить пакет Rex
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Установщик Rex добавит репозиторий в системный менеджер пакетов и установит пакет rex. Rex будет обновляться вместе с системой.
+
+Remove the other copy of Rex
+Удалить другую копию Rex
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Копия из /usr/local/bin будет удалена, чтобы запускался только Rex из пакета.
+
+Allow {} to sign in
+Разрешить вход для {}
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+Сервер входа допускает только учётные записи из файла. В /etc/rex/accounts.jsonc будут добавлены следующие записи:
+
+Stop the shared server
+Остановить общий сервер
+
+The login server takes its place.
+Его заменит сервер входа.
+
+Start the login server
+Запустить сервер входа
+
+Now, and whenever the machine starts.
+Сейчас и при каждом включении компьютера.
+
+Reload the login server
+Перечитать настройки сервера входа
+
+It reads its accounts again.
+Сервер заново прочитает список учётных записей.
+
+Give the rex account a shell
+Назначить оболочку учётной записи rex
+
+Terminals on the shared server run as rex, which the package makes without one.
+Терминалы на общем сервере работают от имени rex. Пакет создаёт эту учётную запись без оболочки.
+
+Stop the login server
+Остановить сервер входа
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Файлы сервера входа в /run/rex будут удалены. Его заменит общий сервер. Личные серверы продолжат работу.
+
+Start the shared server
+Запустить общий сервер
+
+Add {} to the rex group
+Добавить {} в группу rex
+
+Members of the rex group may use the shared server.
+Участники группы rex могут использовать общий сервер.
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+Эта настройка Rex предназначена для Linux. На компьютере работает {}. См. инструкции для этой системы в документации Rex.
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+Эта настройка Rex предназначена для Linux. На компьютере другая система. См. документацию Rex.
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+На компьютере работает {}. Автоматическая настройка Rex доступна для Ubuntu и Fedora. Для других систем см. инструкции по ручной настройке в документации Rex.
+
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+Подключитесь под своей учётной записью. Права root запрашиваются только для настройки сервера.
+
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+На компьютере нет ни curl, ни wget для загрузки установщика Rex. Сначала установите одну из этих программ.
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Для общего сервера нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+На компьютере работает дистрибутив Linux, который Rex не распознал. Автоматическая настройка Rex доступна для Ubuntu и Fedora. Для других систем см. инструкции по ручной настройке в документации Rex.
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Для сервера входа нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
+
+Login server
+Сервер входа
+
+Shared server
+Общий сервер
+
+Members
+Участники
+
+Person:
+Пользователь:
+
+Allow…
+Разрешить…
+
+Start…
+Запустить…
+
+Stop…
+Остановить…
+
+Not in use
+Не используется
+
+What went wrong:
+Что пошло не так:
+
+Reading {}’s settings…
+Чтение настроек {}…
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Для изменения настроек {} нужны права root. На этом узле {} не может использовать sudo без пароля. Разблокируйте Olo Passwords или добавьте туда ключ, который принимает root на {}.
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Для изменения настроек {} нужны права root. На этом узле {} не может использовать sudo без пароля. Выберите ключ, который принимает root на {}. Если ни один не подходит, добавьте свой открытый ключ в /root/.ssh/authorized_keys на этом компьютере и повторите попытку.
+
+Set Up Account Items {}
+Настроить {}
+
+{n} remembered
+one: Сохранено решений: {n}
+few: Сохранено решений: {n}
+many: Сохранено решений: {n}
+other: Сохранено решений: {n}
+
+{n} conflicts
+one: {n} конфликт
+few: {n} конфликта
+many: {n} конфликтов
+other: {n} конфликта
+
+Restart the login server
+Перезапустить сервер входа
+
+Take {} out of the rex group
+Исключить {} из группы rex
+
+Starting the login server
+Запуск сервера входа
+
+Stopping the login server
+Остановка сервера входа
+
+Restarting the login server
+Перезапуск сервера входа
+
+Allowing {} to sign in
+Настройка входа для {}
+
+Removing {}
+Удаление {}
+
+Adding {} to the rex group
+Добавление {} в группу rex
+
+Taking {} out of the rex group
+Исключение {} из группы rex
+
+It starts now, and whenever the machine starts.
+Сервер запустится сейчас и будет запускаться при каждом включении компьютера.
+
+It stays stopped, even when the machine restarts, until you start it here.
+Даже после перезагрузки компьютера сервер не запустится, пока вы не запустите его здесь.
+
+Open sessions keep running.
+Открытые сеансы продолжат работу.
+
+Their sessions will run as {}, with that account’s own files and rights.
+Сеансы будут запущены от имени {} с файлами и правами этой учётной записи.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+При следующем входе {} получит доступ к общему серверу. Все терминалы на нём работают от имени rex.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+При следующем входе {} потеряет доступ к общему серверу. Открытые сеансы продолжат работу до завершения.
+
+Restart the shared server
+Перезапустить общий сервер
+
+Starting the shared server
+Запуск общего сервера
+
+Stopping the shared server
+Остановка общего сервера
+
+Restarting the shared server
+Перезапуск общего сервера
+
+This ends every session on the shared server, and every program running in them.
+Завершатся все сеансы на общем сервере и все запущенные в них программы.
+
+Nobody can sign in through it until it is started again. Open sessions keep running.
+Пока сервер не запущен снова, никто не сможет войти через него. Открытые сеансы продолжат работу.
+
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} больше не сможет войти через сервер входа. Открытые сеансы продолжат работу до завершения.
+
+"{}" is taken out of "accounts" and "defaults"
+«{}» будет удалено из «accounts» и «defaults»
+
+{n} child tabs
+one: {n} дочерняя вкладка
+few: {n} дочерние вкладки
+many: {n} дочерних вкладок
+other: {n} дочерней вкладки
+
+Child tabs of {} ({})
+Дочерние вкладки «{}» ({})
+
+Close {}
+Закрыть {}
+
+Rex Sidebar
+Боковая панель Rex
+
+Olo’s bridge
+Мост Olo
+
+Tab Width
+Ширина вкладок
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+Слой «{}» создан для версии {}. Попросите агента проверить его с версией {}.
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+Слой «{}» создан для версий с {} по {}. Попросите агента проверить его с версией {}.
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Агент может адаптировать ваши изменения, сохранить нужные части или исключить их. Вы решаете, одобрить ли результат.

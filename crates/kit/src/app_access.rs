@@ -32,6 +32,12 @@ fn text(s: &str) -> bool {
     !s.is_empty() && s.len() <= 256 && s.trim() == s && !s.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}'))
 }
 
+// Match the package manifest's publisher limits. The permission book
+// compares the exact publisher name and never displays it as a grant label.
+fn valid_publisher(s: &str) -> bool {
+    s.len() <= 256 && !s.trim().is_empty() && !s.contains(char::is_control)
+}
+
 fn key(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.split(':').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))
 }
@@ -120,7 +126,9 @@ impl Folder {
         let file = File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(directory)?;
         file.lock()?;
         let meta = file.metadata()?;
-        require(owned(&meta, 0o700))?;
+        // A private profile can pass its group ID on to new directories.
+        // Neither mode lets the group enter or list the app directory.
+        require(owned(&meta, 0o700) || owned(&meta, 0o2700))?;
         let id = Identity::of(&meta);
         require(id == Identity::of(&directory.symlink_metadata()?))?;
         let pinned = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
@@ -137,7 +145,7 @@ impl Folder {
         let bytes = olo_files::file::read_bounded(File::open(format!("/proc/self/fd/{}", source.as_raw_fd()))?, MAX_FILE)?;
         let saved: Saved = serde_json::from_slice(&bytes)?;
         let choices = &saved.choices;
-        require(saved.format == 1 && text(&choices.scope.profile) && text(&choices.scope.app) && text(&choices.scope.publisher))?;
+        require(saved.format == 1 && text(&choices.scope.profile) && text(&choices.scope.app) && valid_publisher(&choices.scope.publisher))?;
         // A restored installation has both a new directory and a new
         // file. A replacement file inside the original directory is
         // suspect, as is the original file moved to another directory.
@@ -219,7 +227,7 @@ pub struct RememberedAccess(Option<Arc<Store>>);
 impl RememberedAccess {
     /// Open an existing private installation from a trusted host.
     pub fn open(directory: &Path, profile: &str, app: &str, publisher: &str) -> Self {
-        if ![profile, app, publisher].into_iter().all(text) {
+        if !text(profile) || !text(app) || !valid_publisher(publisher) {
             return Self::default();
         }
         let mut notify = None;
@@ -453,6 +461,22 @@ mod tests {
     }
 
     #[test]
+    fn remembered_choices_require_the_exact_publisher_after_reopening() {
+        for (publisher, other) in [("Studio ", "Studio"), ("Studio", "Studio "), ("East\u{2028}Studio", "East Studio")] {
+            let folder = crate::test_dir::new("access-publisher");
+            let open = |app: &str, name: &str| RememberedAccess::open(folder.path(), "art", app, name);
+            for invalid in ["", "   ", "Studio\n"] {
+                assert!(!open("reports", invalid).enabled());
+            }
+            let key = "model:tables";
+            open("reports", publisher).remember(key, "Tables").unwrap();
+            assert!(!open("reports", other).enabled());
+            assert!(!open("invoices", publisher).enabled());
+            assert!(open("reports", publisher).allows(key));
+        }
+    }
+
+    #[test]
     fn concurrent_grants_merge_and_revocation_wins_a_race_with_a_waiting_prompt() {
         let folder = crate::test_dir::new("access-overlap");
         let dir = folder.path();
@@ -534,6 +558,21 @@ mod tests {
         assert!(!reopened.allows(&host(0)));
         reopened.remember(&host(0), "View the old desktop").unwrap();
         assert!(reopened.allows(&host(0)));
+    }
+
+    #[test]
+    fn a_private_app_directory_can_inherit_its_group_but_must_deny_group_access() {
+        let root = crate::test_dir::new("inherited-group");
+        let dir = root.path();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o2700)).unwrap();
+        let key = "model:tables";
+        open(dir).remember(key, "Tables").unwrap();
+        assert!(open(dir).allows(key));
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o2710)).unwrap();
+        assert!(!open(dir).enabled());
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(dir.join(NAME), fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(!open(dir).enabled());
     }
 
     #[test]

@@ -407,7 +407,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
     // and the foot's two at its two edges.)
     // (Its count's button measured as it says itself, in the person's
     // language: "Set Up 9" was measured in English, which no catalog had.)
-    let set_up = olo_kit::tr!("Set Up {}", 9).to_string();
+    let set_up = parts::set_up_count(9);
     let wide = ["All Set", "Stop", "Install", "Update", "Remove", "Try Again", "Check Again", "Connect", "Add", "Set", "Copy", "Choose…", "Review…", "Use Mine", set_up.as_str()]
         .iter()
         .map(|l| button_width(l, false))
@@ -619,7 +619,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         let word = if tally(host).is_some_and(|(done, total, _)| done == total) { "All Set" } else { "Set Up" };
         button(olo_kit::words::tr(word).into(), "account-all".into(), AccountDo::Run(Vec::new()), false)
     } else {
-        button(olo_kit::tr!("Set Up {}", all.len()).into(), "account-all".into(), AccountDo::Run(all.clone()), true).default(true)
+        button(parts::set_up_count(all.len()), "account-all".into(), AccountDo::Run(all.clone()), true).default(true)
     };
     let foot = div()
         .w_full()

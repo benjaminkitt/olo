@@ -589,6 +589,19 @@ impl Registry {
         Ok(self.read_revision(id, revision)?.parent)
     }
 
+    /// Return the prior revision only if turning off this one layer
+    /// was the whole change. Compare stored package and layer digests
+    /// so a renamed layer or a replacement asset counts as an edit.
+    pub fn before_disabling(&self, app: &str, revision: &str, layer: &str) -> Result<Option<(String, LiveInputs)>> {
+        let mut current = self.read_revision(app, revision)?;
+        let Some(parent) = current.parent else { return Ok(None) };
+        if !current.snapshot.disabled.remove(layer) {
+            return Ok(None);
+        }
+        let previous = self.read_revision(app, &parent)?;
+        Ok((current.snapshot == previous.snapshot && current.host == previous.host && current.dependencies == previous.dependencies).then_some((parent, previous.inputs)))
+    }
+
     pub fn rollback(&self, id: &str) -> Result<Draft> {
         let status = self.status(id)?;
         let previous = status.previous.as_deref().context("This app has no earlier revision.")?;

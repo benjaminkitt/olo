@@ -183,7 +183,7 @@ fn could_not_look(setup: &Setup, failed: &Failed) -> Stage {
     // Ubuntu and Fedora, no systemd for a server that needs it. Said as
     // what it is, not as a fault.)
     if failed.cant {
-        return Stage::Cant { what: olo_kit::tr!("{} can’t be set up from here", setup.host()).into(), why: olo_kit::words::of(failed.why.clone()).into() };
+        return Stage::Cant { what: olo_kit::tr!("{} can’t be set up from here", setup.host()).into(), why: olo_kit::words::of_said(&failed.why) };
     }
     Stage::Failed { what: olo_kit::tr!("Couldn’t look at {}", setup.host()).into(), why: String::new(), said: failed.why.clone(), icon: "stop" }
 }
@@ -294,10 +294,7 @@ pub fn go(hub: &Arc<RexHub>) {
                 set(
                     turn,
                     Stage::Failed {
-                        what: olo_kit::tr!("Couldn’t {}", after_couldnt(&olo_kit::words::of(steps[at].title.clone()))).into(),
-                        why: done_so_far(&setup, at),
-                        said: failed.why,
-                        icon: "stop",
+                        what: olo_kit::tr!("Couldn’t {}", after_couldnt(&olo_kit::words::of_said(&steps[at].title))).into(), why: done_so_far(&setup, at), said: failed.why, icon: "stop"
                     },
                 );
             }
@@ -308,7 +305,7 @@ pub fn go(hub: &Arc<RexHub>) {
                 turn,
                 Stage::Failed {
                     what: olo_kit::tr!("{} still isn’t set up", setup.host()).into(),
-                    why: olo_kit::tr!("Every step ran, and it still needs: {}.", left.iter().map(|s| after_couldnt(&olo_kit::words::of(s.title.clone()))).collect::<Vec<_>>().join("; ")).into(),
+                    why: olo_kit::tr!("Every step ran, and it still needs: {}.", left.iter().map(|s| after_couldnt(&olo_kit::words::of_said(&s.title))).collect::<Vec<_>>().join("; ")).into(),
                     said: String::new(),
                     icon: "warning",
                 },

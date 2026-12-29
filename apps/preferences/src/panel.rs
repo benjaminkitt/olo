@@ -1112,7 +1112,7 @@ impl State {
             Panel::AirPlay => State::AirPlay(Box::new(airplay::State::new(cx))),
             Panel::RemoteDesktop => State::RemoteDesktop(Box::new(remote_desktop::State::new())),
             Panel::Touchpad => State::Touchpad(touchpad::State::new(cx)),
-            Panel::Rex => State::Rex(rex::State::default()),
+            Panel::Rex => State::Rex(rex::State::in_window(cx.window_id())),
             Panel::Power => State::Power(power::State::new(cx)),
             Panel::ScreenSaver => State::ScreenSaver(screensaver::State::new(cx)),
             Panel::About => State::About(about::State::new(cx)),

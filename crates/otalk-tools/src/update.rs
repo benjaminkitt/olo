@@ -1,7 +1,10 @@
 //! A checked answer to a question from App Update. No installation,
 //! live records or authoring edits are available through this path.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use anyhow::{Context, Result, ensure};
 use otalk_check::Fixture;
@@ -121,9 +124,43 @@ impl<'a> Update<'a> {
     }
 }
 
+// A renamed or moved marker may be the reason a layer needs attention.
+// Locate it in the source files even when the new composition cannot compile.
+fn layer_locations(layer: &otalk_package::Layer, packages: [&Package; 3], result: &mut Value) -> Result<()> {
+    let targets = layer.targets().take(64).collect::<Vec<_>>();
+    result["total_targets"] = json!(layer.targets().count());
+    let wanted = targets.iter().map(|&(op, id)| (matches!(op, "before" | "after"), id)).collect::<BTreeSet<_>>();
+    let mut points = Value::Array(targets.iter().map(|(op, id)| json!({"operation":op,"target":id})).collect());
+    if !targets.is_empty() {
+        for (key, package) in ["original", "current", "upstream"].into_iter().zip(packages) {
+            let mut locations = BTreeMap::new();
+            for (path, bytes) in &package.files {
+                if !path.ends_with(".otalk") || otalk_lang::files::is_checks(path) {
+                    continue;
+                }
+                for (line, code) in std::str::from_utf8(bytes)?.lines().enumerate() {
+                    if let Some((op, id)) = inspect::extension_point(code)
+                        && wanted.contains(&(op == "after", id))
+                    {
+                        locations.insert((op == "after", id), json!({"path":path,"line":line+1}));
+                    }
+                }
+            }
+            for (i, &(op, id)) in targets.iter().enumerate() {
+                points[i][key] = locations.get(&(matches!(op, "before" | "after"), id)).cloned().unwrap_or(Value::Null);
+            }
+        }
+    }
+    result["targets"] = points;
+    Ok(())
+}
+
 pub(crate) fn info(trial: &Trial<'_>, live: &Draft, request: &str, path: Option<&str>) -> Result<Value> {
     let update = Update::open(trial, live, request)?;
     let mut result = update.result(request);
+    if path.is_none() {
+        result["upstream_notes"] = json!(update.incoming.release_notes(&update.original.base, "en"));
+    }
     result["conflicts"] = json!(update.conflicts.iter().map(|c| &c.key).collect::<Vec<_>>());
     result["local_edits"] = json!(requests::changed_files(&update.original, live));
     result["layers"] = Value::Array(
@@ -147,8 +184,11 @@ pub(crate) fn info(trial: &Trial<'_>, live: &Draft, request: &str, path: Option<
     if let Some(path) = path {
         let [original, current, upstream] = update.sources(live, path)?;
         result["path"] = json!(path);
-        let disabled = path.strip_prefix("layers/").and_then(|name| name.strip_suffix(".otalk")).is_some_and(|id| live.disabled.contains(id));
-        result["read_only"] = json!(path == "manifest.json" || disabled);
+        let layer = path.strip_prefix("layers/").and_then(|file| file.strip_suffix(".otalk")).and_then(|id| live.layers.iter().find(|l| l.info().id == id));
+        if let Some(layer) = layer {
+            layer_locations(layer, [&update.original.base, &live.base, &update.incoming], &mut result)?;
+        }
+        result["read_only"] = json!(path == "manifest.json" || layer.is_some_and(|l| live.disabled.contains(&l.info().id)));
         result["original"] = json!(original);
         result["current"] = json!(current);
         result["upstream"] = json!(upstream);
@@ -160,7 +200,7 @@ pub(crate) fn info(trial: &Trial<'_>, live: &Draft, request: &str, path: Option<
 
 /// Compile the two actual programs, then feed both sandboxes the same
 /// fresh example rows. No profile setting enters checks or preview output.
-fn check(trial: &Trial<'_>, live: &Draft, draft: &Draft, incoming: &Package, result: &mut Value) -> Result<()> {
+fn check(trial: &Trial<'_>, live: &Draft, draft: &Draft, incoming: &Package, example: Option<&crate::ReplyExample>, result: &mut Value) -> Result<()> {
     let before = live.effective()?;
     let old_imports = Imports::resolve(trial.registry, live)?;
     let old = Arc::new(before.compile(&old_imports.interfaces)?);
@@ -190,30 +230,49 @@ fn check(trial: &Trial<'_>, live: &Draft, draft: &Draft, incoming: &Package, res
     let report = trial.checks(program.clone(), options, "checking");
     result["checks"] = json!(report.evidence.len());
     validation::require_pass(&report)?;
-    let mut fixture = Fixture { clock: otalk_examples::CLOCK_MS, seed: otalk_examples::SEED, timezone: otalk_examples::ZONE.into(), ..Fixture::default() };
-    if matches!(draft.base.manifest.id.as_str(), "hours" | "billing") {
-        fixture.rows = otalk_examples::Profile::Atlas.rows()?;
-    }
-    // Each sandbox starts at its own declared size. preview_with also
-    // checks the dimensions before creating the isolated runtime.
-    fixture.width = old.about.width;
-    fixture.height = old.about.height;
-    let before = otalk_check::preview_with(old, &fixture, &[], &old_imports.programs, trial.cancel.clone())?;
-    fixture.width = program.about.width;
-    fixture.height = program.about.height;
-    let after = otalk_check::preview_with(program, &fixture, &[], &imports.programs, trial.cancel.clone())?;
+    let (before, after) = if let Some(example) = example {
+        let fixture = example.fixture()?;
+        let run = |side, program, dependencies: &[_]| {
+            otalk_check::preview_example_with(program, &fixture, &example.steps, dependencies, trial.cancel.clone()).map_err(|error| {
+                let Some(step) = error.downcast_ref::<otalk_check::PreviewStepError>() else { return error };
+                let position = crate::PreviewPosition { side, list: crate::PreviewList::Steps, index: step.index };
+                error.context(position)
+            })
+        };
+        (run(crate::PreviewSide::Before, old, &old_imports.programs)?, run(crate::PreviewSide::After, program, &imports.programs)?)
+    } else {
+        let mut fixture = Fixture { clock: otalk_examples::CLOCK_MS, seed: otalk_examples::SEED, timezone: otalk_examples::ZONE.into(), ..Fixture::default() };
+        if matches!(draft.base.manifest.id.as_str(), "hours" | "billing") {
+            fixture.rows = otalk_examples::Profile::Atlas.rows()?;
+        }
+        // Without shared steps each app opens at its own declared size.
+        fixture.width = old.about.width;
+        fixture.height = old.about.height;
+        let before = otalk_check::preview_with(old, &fixture, &[], &old_imports.programs, trial.cancel.clone())?;
+        fixture.width = program.about.width;
+        fixture.height = program.about.height;
+        let after = otalk_check::preview_with(program, &fixture, &[], &imports.programs, trial.cancel.clone())?;
+        (before, after)
+    };
     result["preview"] = json!({"before":before, "after":after});
     Ok(())
 }
 
-pub(crate) fn plan(trial: &Trial<'_>, live: &Draft, request: &str, choices: &BTreeMap<String, UpdateChoice>, edits: &[Edit], summary: Option<&str>, submit: bool) -> Result<Value> {
+pub(crate) fn plan(
+    trial: &Trial<'_>,
+    live: &Draft,
+    request: &str,
+    choices: &BTreeMap<String, UpdateChoice>,
+    edits: &[Edit],
+    example: Option<&crate::ReplyExample>,
+    submission: Option<&str>,
+) -> Result<Value> {
     let update = Update::open(trial, live, request)?;
-    let summary = summary.unwrap_or_default();
-    if submit {
-        ensure!(
-            !summary.trim().is_empty() && summary.len() <= 1000 && !summary.chars().any(char::is_control) && !summary.contains('`'),
-            "Describe the proposal in plain language in up to 1,000 bytes."
-        );
+    if let Some(example) = example {
+        requests::check_example(example)?;
+    }
+    if let Some(summary) = submission {
+        requests::check_summary(summary)?;
     }
     let (picked, mut missing) = update.choices(live, choices)?;
     let mut result = update.result(request);
@@ -236,22 +295,32 @@ pub(crate) fn plan(trial: &Trial<'_>, live: &Draft, request: &str, choices: &BTr
         ensure!(merged.expected == live.expected, "The installed app changed. Reopen App Update.");
         let draft = changes::repair_update(live, *merged, edits)?;
         result["changed_files"] = json!(requests::changed_files(live, &draft));
-        match check(trial, live, &draft, &update.incoming, &mut result) {
+        match check(trial, live, &draft, &update.incoming, example, &mut result) {
             Ok(()) => {
                 result["valid"] = json!(true);
-                if submit {
+                if let Some(summary) = submission {
                     trial.running()?;
                     requests::pending_update(trial.registry, update.app, request, update.base)?;
                     // An update has no authoring edit log. Ordinary apply,
                     // repair, preview and reply cannot replay this draft.
                     trial.registry.save(&draft, "agent update")?;
-                    requests::reply_update(trial.registry, request, &draft, &trial.cancel, summary)?;
+                    let answer = requests::CheckedReply { draft: draft.id.clone(), summary: Some(summary.to_owned()), example: example.cloned() };
+                    requests::reply_update(trial.registry, request, &draft, &trial.cancel, answer)?;
                     result["submitted"] = json!(true);
                     result["draft"] = json!(draft.id);
                     return Ok(result);
                 }
             }
-            Err(error) => result["diagnostics"] = json!([{"severity":"error", "message":error.to_string()}]),
+            Err(error) => {
+                let mut diagnostic = json!({"severity":"error", "message":error.to_string()});
+                if let Some(position) = error.downcast_ref::<crate::PreviewPosition>() {
+                    diagnostic["preview"] = json!(position);
+                    if let Some(step) = error.downcast_ref::<otalk_check::PreviewStepError>() {
+                        diagnostic["message"] = json!(format!("{position} {}", step.cause));
+                    }
+                }
+                result["diagnostics"] = json!([diagnostic]);
+            }
         }
     }
     trial.running()?;

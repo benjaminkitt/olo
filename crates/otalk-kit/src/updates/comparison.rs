@@ -53,8 +53,15 @@ impl Comparison {
         Ok(())
     }
 
-    pub(super) fn body(&self, cx: &mut Cx<Updater>) -> Element {
-        let single = f32::from(cx.viewport_size().width) < 740.;
+    pub(super) fn body(&self, example: Option<&otalk_tools::ReplyExample>, cx: &mut Cx<Updater>) -> Element {
+        let width = f32::from(cx.viewport_size().width);
+        let room = width - 2. * m::WINDOW_INSET;
+        // A narrow preview can hide the very controls the example shows.
+        let single = width < 740.
+            || example.is_some_and(|ex| {
+                let preferred = ex.width.map_or_else(|| otalk_check::Fixture::default().width as f32, f32::from);
+                room < 2. * preferred + m::SPACING
+            });
         let labels = ["Current version", "Proposed version"];
         let mut area = div().flex_1().min_w_0().min_h_0().flex().gap(px(m::SPACING));
         for (index, side) in self.sides.iter().enumerate() {
@@ -63,8 +70,13 @@ impl Comparison {
             }
             let mut slot = div().flex_1().min_w_0().min_h_0().flex().flex_col().gap(px(m::TIGHT));
             if single {
-                let field = MenuField::new("preview-side", labels.into_iter().map(olo_kit::words::of).collect(), self.selected).name("Version").on_change(cx.msg_with(|i: &usize| Msg::ShowSide(*i)));
-                slot = slot.child(field)
+                let side = cx.msg_with(|i: &usize| Msg::ShowSide(*i));
+                let segments = labels.map(Segment::new);
+                if olo_kit::widgets::segmented_width(&segments) <= room {
+                    slot = slot.child(SegmentedControl::new("preview-side", segments, self.selected).on_choose(side));
+                } else {
+                    slot = slot.child(MenuField::new("preview-side", labels.into_iter().map(olo_kit::words::of).collect(), self.selected).name("Version").on_change(side));
+                }
             } else {
                 slot = slot.child(StringView::new(labels[index]).bold(true).height(m::LABEL_ROW));
             }

@@ -1,0 +1,11 @@
+{
+  "degrees.label": "Grad",
+  "display.name": "Anzeige",
+  "entry.name": "Ausdruck",
+  "keypad-basic.label": "Einfacher Ziffernblock",
+  "keypad-compact.label": "Kein Ziffernblock",
+  "keypad-scientific.label": "Wissenschaftlicher Ziffernblock",
+  "keys.name": "Ziffernblock",
+  "options.label": "DeskCalc",
+  "radians.label": "Bogenmaß"
+}

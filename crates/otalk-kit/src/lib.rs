@@ -77,7 +77,11 @@ pub struct ChangeRequest {
 #[derive(Clone, Debug)]
 pub struct Permission {
     pub label: String,
+    /// Show field limits alongside the selected operation so they wrap
+    /// without making the menu wider than the screen.
+    pub detail: Option<String>,
     pub operation: String,
+    pub can_revoke: bool,
 }
 
 /// The trusted desktop owns the preview and confirmation windows.
@@ -95,6 +99,11 @@ pub trait TrustedHost: Send + Sync {
     fn review(&self, operation: &str, revoke: bool, window: ReviewWindow) -> anyhow::Result<()>;
     /// Post a new request, or get the checked draft ID for a prior one.
     fn ask(&self, request: &ChangeRequest) -> anyhow::Result<Option<String>>;
+    /// Hosts with saved explanations return the words belonging to the
+    /// exact draft. A host that only has the ID can still offer a review.
+    fn ask_with_summary(&self, request: &ChangeRequest) -> anyhow::Result<Option<otalk_tools::requests::CheckedReply>> {
+        Ok(self.ask(request)?.map(|draft| otalk_tools::requests::CheckedReply { draft, summary: None, example: None }))
+    }
     fn choose_agent(&self, _request: &ChangeRequest, _cancel: &AtomicBool) -> anyhow::Result<()> {
         anyhow::bail!("This host can only save requests here.")
     }
@@ -628,12 +637,12 @@ impl Desktop {
                         if let Ok(work) = serde_json::from_str::<author::Work>(&data)
                             && hub.options.authoring.as_ref().is_some_and(|(_, id)| id == &work.app)
                         {
-                            hub.author("otalk-source", Some(work));
+                            hub.author("otalk-source", Some(work), None);
                         } else if let Ok(panel) = serde_json::from_str::<drafts::Panel>(&data)
                             && hub.options.authoring.as_ref().is_some_and(|(_, id)| panel.for_app(id))
                         {
                             match panel {
-                                Panel::Ask(work) => hub.author("otalk-ask", Some(work)),
+                                Panel::Ask(work) => hub.author("otalk-ask", Some(work), None),
                                 dialog => dialogs.push(dialog),
                             }
                         }
@@ -742,7 +751,7 @@ enum HubEvent {
     OpenDocuments(Vec<PathBuf>),
     Compared(Vec<PathBuf>, usize, olo_kit::ExpectedWindow),
     New,
-    Author(Owner, String),
+    Author(Owner, String, Option<String>),
     RestoreDialog(Box<Panel>),
     UpdateNotice,
     AccessChanged,
@@ -998,29 +1007,38 @@ impl Hub {
         }
     }
 
-    fn review(&mut self, owner: Owner, resume: Option<updates::Resume>) {
+    // A title menu or Deskbar received the click on a different
+    // connection. Its activation belongs to the panel the person chose.
+    fn bring_forward<V: olo_kit::View>(window: &WindowHandle<V>, activation: Option<String>) {
+        window.with(move |cx| match activation {
+            Some(token) => cx.activate_window_with_token(&token),
+            None => cx.activate_window(),
+        });
+    }
+
+    fn review(&mut self, owner: Owner, resume: Option<updates::Resume>, activation: Option<String>) {
         if self.options.private || self.options.authoring.is_none() {
             return;
         }
         if let Some(window) = self.updates.as_ref().filter(|w| w.is_open()) {
-            window.with(|cx| cx.activate_window());
+            Self::bring_forward(window, activation);
         } else if let (Some(source), Some(host)) = (self.options.releases.clone(), self.options.trusted.clone()) {
             self.updates = Some(updates::open(&self.options.title, source, host, self.proxy.clone(), resume, owner, self.parent(owner)));
         }
     }
 
-    fn access(&mut self, owner: Owner) {
+    fn access(&mut self, owner: Owner, activation: Option<String>) {
         if self.options.private || self.options.authoring.is_none() {
             return;
         }
         if let Some(window) = self.access.as_ref().filter(|w| w.is_open()) {
-            window.with(|cx| cx.activate_window());
+            Self::bring_forward(window, activation);
         } else if let Some(host) = self.options.trusted.clone() {
             self.access = Some(permissions::open(&bridge::model_access::requester(&self.options), host, owner, self.parent(owner), self.options.remembered.clone()));
         }
     }
 
-    fn author(&mut self, command: &str, restore: Option<author::Work>) {
+    fn author(&mut self, command: &str, restore: Option<author::Work>, activation: Option<String>) {
         let Some((profile, app)) = &self.options.authoring else { return };
         if self.options.private {
             return;
@@ -1034,7 +1052,7 @@ impl Hub {
                 "otalk-layers" => author::Msg::Tab(2),
                 _ => author::Msg::Tab(0),
             });
-            window.with(|cx| cx.activate_window());
+            Self::bring_forward(window, activation);
         } else {
             let actions = self.options.trusted.clone().map(|host| author::Actions { host, hub: self.proxy.clone() });
             self.author = Some(author::open(profile, app, &self.options.title, command, restore, actions));
@@ -1115,14 +1133,14 @@ impl Hub {
             HubEvent::OpenFolder(state) if self.options.foundation == Foundation::Files => self.launch_window(Vec::new(), Some(WindowTarget::Folder(state))),
             HubEvent::OpenDocuments(paths) if self.options.foundation.workspace().is_some() => self.launch(paths),
             HubEvent::Compared(paths, count, _hold) if self.options.foundation == Foundation::ComparisonView => self.open_groups(&paths, count),
-            HubEvent::Author(owner, command) => match command.as_str() {
-                "otalk-update" => self.review(owner, None),
-                "otalk-access" => self.access(owner),
-                _ => self.author(&command, None),
+            HubEvent::Author(owner, command, activation) => match command.as_str() {
+                "otalk-update" => self.review(owner, None, activation),
+                "otalk-access" => self.access(owner, activation),
+                _ => self.author(&command, None, activation),
             },
             HubEvent::RestoreDialog(dialog) => match *dialog {
-                Panel::Update(owner, resume) => self.review(owner, Some(resume)),
-                Panel::Access(owner) => self.access(owner),
+                Panel::Update(owner, resume) => self.review(owner, Some(resume), None),
+                Panel::Access(owner) => self.access(owner, None),
                 Panel::Ask(_) => {}
             },
             HubEvent::AccessChanged => {

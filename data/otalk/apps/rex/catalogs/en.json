@@ -1,4 +1,5 @@
 {
+  "spec.rex.hosts": "Host Tools follows the selected host. Add Host explains the setup steps in your language and warns before ending any sessions.",
   "view.label": "View",
   "session-color.label": "Session Color…",
   "session-wait.content": "Choose a session to change its window color.",

@@ -97,6 +97,26 @@ def limits(memory=None):
         resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
 
 
+def probe_limit_mib():
+    if PROFILE == "release":
+        return 384
+    # RLIMIT_AS includes the debug host's code and read-only assets. Count
+    # the same ELF64 segments as otalk_sandbox::restrict::address_limit.
+    # Leave at most 96 MiB above a large image. The worker allows 128 MiB.
+    with PROGRAM.open("rb") as binary:
+        header = binary.read(64)
+        assert header[:6] == b"\x7fELF\x02\x01", "Expected a little-endian ELF64 host."
+        offset = struct.unpack_from("<Q", header, 32)[0]
+        size, count = struct.unpack_from("<HH", header, 54)
+        binary.seek(offset)
+        image = 0
+        for _ in range(count):
+            kind, flags, _, _, _, length = struct.unpack_from("<IIQQQQ", binary.read(size))
+            if kind == 1 and not flags & 2:  # PT_LOAD without PF_W
+                image += length
+    return max(384, (image >> 20) + 96)
+
+
 def wait_until(test, seconds=12):
     until = time.monotonic() + seconds
     while True:
@@ -319,7 +339,7 @@ class Run:
 
     def memory(self):
         before = self.stable()
-        # Constrain the child more strictly than its normal 512 MiB limit.
+        # The inherited ceiling must be stricter than the worker's own.
         limited = subprocess.run(
             [PYTHON, HERE, "--limited-probe"],
             cwd=ROOT,
@@ -330,7 +350,7 @@ class Run:
             check=False,
         )
         message = limited.stderr.decode(errors="replace").strip()
-        assert limited.returncode == 0, message[:250]
+        assert limited.returncode == 0, (limited.returncode, probe_limit_mib(), message[:250])
         assert json.loads(limited.stdout)["controls"] > 0
         assert "Pier plan" not in message and "Review the tide chart" not in message
         assert self.stable() == before
@@ -338,7 +358,7 @@ class Run:
         assert retry["controls"] > 0
         emit(
             "memory",
-            limit_mib=384,
+            limit_mib=probe_limit_mib(),
             exit=limited.returncode,
             message=message[-220:].replace(str(self.home), "$HOME"),
             subsequent_controls=retry["controls"],
@@ -978,7 +998,7 @@ def main():
     limits()
     if a.limited_probe:
         assert WORK.name.startswith("fc-")
-        limits(384)
+        limits(probe_limit_mib())
         os.execv(PROGRAM, [str(PROGRAM), "--profile", str(WORK / "p"), "probe", "hours"])
     if a.mount_test:
         assert a.scratch and a.scratch.resolve() == WORK and WORK.name.startswith("fc-")

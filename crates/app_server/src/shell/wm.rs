@@ -1087,27 +1087,29 @@ fn tab_hidden(w: &WindowElement, frame: Rectangle<i32, Logical>, bar: Rectangle<
     tab.overlaps(bar) && !super::tiling::in_reach(tab, usable)
 }
 
-/// Corner Deskbars reserve no layer edge. When a dialog grows into
-/// one, move it beside the bar. Leave room below a short bar available
-/// and keep deliberate overlaps where the tab is still in reach.
-pub(super) fn clear_after_resize(
+/// When a window grows, respect a previous overlap with Deskbar if
+/// the tab stays in reach. When the display shrinks, fit the dialog
+/// between panels first. A short Deskbar leaves room below its corner.
+pub(super) fn fit_after_resize(
     map: &smithay::desktop::LayerMap,
     display: Rectangle<i32, Logical>,
-    w: &WindowElement,
-    before: Rectangle<i32, Logical>,
-    frame: Rectangle<i32, Logical>,
-) -> Option<Rectangle<i32, Logical>> {
+    previous: Option<(&WindowElement, Rectangle<i32, Logical>)>,
+    mut frame: Rectangle<i32, Logical>,
+) -> Rectangle<i32, Logical> {
     let zone = display_zone(display, map.non_exclusive_zone());
-    let DeskbarPresence::At(spot, bar) = current_deskbar(map, display, zone) else { return None };
+    if previous.is_none() {
+        frame.loc = super::xdg::kept_in(frame, Rectangle::new(display.loc + zone.loc, zone.size));
+    }
+    let DeskbarPresence::At(spot, bar) = current_deskbar(map, display, zone) else { return frame };
     if !frame.overlaps(bar) {
-        return None;
+        return frame;
     }
     let deskbars = map.layers().filter(|l| l.namespace() == "deskbar").filter_map(|l| Some((map.layer_geometry(l)?, l.cached_state().exclusive_zone)));
     let usable = usable_area_with_deskbar(display, zone, deskbars);
-    if before.overlaps(bar) && !tab_hidden(w, frame, bar, usable) {
-        return None;
+    if previous.is_some_and(|(w, before)| before.overlaps(bar) && !tab_hidden(w, frame, bar, usable)) {
+        return frame;
     }
-    frame_clear_of_deskbar(frame, bar, usable, spot)
+    frame_clear_of_deskbar(frame, bar, usable, spot).unwrap_or(frame)
 }
 
 /// Classifies the Deskbar layer surface(s) on an output into a settled

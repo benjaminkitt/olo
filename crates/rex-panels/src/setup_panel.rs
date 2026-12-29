@@ -54,8 +54,17 @@ pub fn render_add_host_panel(
         }))
         .child(TextControl::new(cx, name_field).label("Name:").divider(divider));
     let form = if let Some(mode) = mode {
-        let modes: Vec<SharedString> = olo_rex_client::ServerMode::ALL.iter().map(|m| olo_kit::words::tr(m.name()).into()).collect();
-        let chosen = olo_rex_client::ServerMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
+        use olo_kit::words::tr_keyed;
+        use olo_rex_client::ServerMode;
+        let modes: Vec<SharedString> = ServerMode::ALL
+            .iter()
+            .map(|m| match m {
+                ServerMode::Personal => tr_keyed("Personal server", m.name()).into(),
+                ServerMode::Shared => tr_keyed("Shared server mode", m.name()).into(),
+                ServerMode::Login => tr_keyed("Login server mode", m.name()).into(),
+            })
+            .collect();
+        let chosen = ServerMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
         let says = if over_ssh { mode.says() } else { "Only a host reached over SSH (ssh://you@host) is set up from here." };
         form
             // (What the menu's choice means, close under it: its own.)
@@ -166,7 +175,7 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
             buttons().child(button("Cancel", SetupDo::Back)),
         ),
         Stage::Working { steps, at, said, stopping } => {
-            let title = steps.get(*at).map(|s| olo_kit::words::of(s.title.clone()).to_string()).unwrap_or_default();
+            let title = steps.get(*at).map(|s| olo_kit::words::of_said(&s.title)).unwrap_or_default();
             // (A sliver for the step under way: the bar is never dead.)
             let bar = StatusBar::new((*at as f32 + 0.15) / steps.len().max(1) as f32).label(title).trailing(olo_kit::tr!("{} of {}", at + 1, steps.len()));
             let under = if *stopping { StringView::new("Stopping after this step…") } else { StringView::new(if said.is_empty() { " ".to_owned() } else { said.clone() }).mono(true) };
@@ -229,9 +238,9 @@ pub fn render_setup_panel(setup: &crate::setup::Setup, phase: f32, on_do: impl F
                     None if step.root && setup.root_by == olo_rex_client::provision::RootBy::Sudo => command_lines(&olo_rex_client::provision::by_sudo(&step.shown()), room),
                     None => command_lines(&step.shown(), room),
                 };
-                let mut said = div().flex_1().min_w_0().flex().flex_col().gap(px(m::TIGHT - 2.0)).child(body(olo_kit::words::of(step.title.clone()).to_string()));
+                let mut said = div().flex_1().min_w_0().flex().flex_col().gap(px(m::TIGHT - 2.0)).child(body(olo_kit::words::of_said(&step.title)));
                 if !step.what.is_empty() {
-                    said = said.child(small(olo_kit::words::of(step.what.clone()).to_string()));
+                    said = said.child(small(olo_kit::words::of_said(&step.what)));
                 }
                 // (What to be afraid of, in the warning's colour and no
                 // other words in it, before what is run.)

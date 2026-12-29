@@ -5756,7 +5756,7 @@ impl RexWindow {
         // status bar under it, whose words went under its grip, and not
         // over side-tab rows when the sidebar is collapsed.
         if !self.side_pane.alone() && !(is_side_strip && matches!(side_layout, SidePanes::Rest)) {
-            body_row = body_row.child(side_divider_within(&self.side_pane, side_w, "Rex Sidebar", cx.msg_with(|_: &()| WinMsg::SidebarMoved)));
+            body_row = body_row.child(side_divider_within(&self.side_pane, side_w, olo_kit::words::tr("Rex Sidebar"), cx.msg_with(|_: &()| WinMsg::SidebarMoved)));
         }
 
         if let Some(model) = preferences.as_deref() {

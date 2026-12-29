@@ -226,6 +226,17 @@ fn section(name: &str) -> Option<Section> {
 }
 
 impl Browser {
+    fn ask_to_monitor(&mut self, parent: olo_kit::WindowId, reply: impl Fn(Option<usize>) + Send + Sync + 'static) {
+        let enabled = self.remembered.enabled();
+        let (message, buttons): (String, &[&str]) = if enabled {
+            let question = olo_kit::tr!("“{}” can inspect processes, open files and environment variables your account can read.", self.app);
+            (format!("{}\n\n{}", question, olo_kit::tr!("Always Allow applies to all current and future windows of this app.")), &["Allow in This Window", "Always Allow", "Cancel"])
+        } else {
+            ("Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.".into(), &["Start Monitoring", "Cancel"])
+        };
+        self.prompt = Some(open_protected_alert_over(parent, "Activity (otalk)", "activity", &message, buttons, reply));
+    }
+
     pub(super) fn order(&self, available: &mut [Section]) {
         available.sort_by_key(|s| self.order.iter().position(|item| item == s).unwrap_or(usize::MAX));
     }
@@ -252,7 +263,18 @@ impl Activity {
     /// same path as closing this view. Keep the app's chosen layout.
     pub fn access_changed(&mut self, cx: &mut Cx<Self>) {
         let Some(browser) = &mut self.browser else { return };
-        if !matches!(self.route, Route::Live(_)) || browser.epoch == browser.remembered.epoch(LIVE) {
+        if !matches!(self.route, Route::Live(_)) {
+            return;
+        }
+        if browser.epoch == browser.remembered.epoch(LIVE) {
+            // Another window can grant monitoring without changing the
+            // epoch. Once monitoring starts, the prompt is for Full Access.
+            if browser.receivers.is_some()
+                && browser.remembered.allows(LIVE)
+                && let Some(prompt) = browser.prompt.take()
+            {
+                prompt.close();
+            }
             return;
         }
         let mut next = Self::embedded_with_access(cx, browser.remembered.clone(), browser.app.clone());
@@ -337,16 +359,9 @@ impl Activity {
                     }
                     let route = a.route;
                     let reply = cx.messenger();
-                    let enabled = browser.remembered.enabled();
-                    let (message, buttons): (String, &[&str]) = if enabled {
-                        let question = olo_kit::tr!("“{}” can inspect processes, open files and environment variables your account can read.", browser.app);
-                        (format!("{}\n\n{}", question, olo_kit::tr!("Always Allow applies to all current and future windows of this app.")), &["Allow in This Window", "Always Allow", "Cancel"])
-                    } else {
-                        ("Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.".into(), &["Start Monitoring", "Cancel"])
-                    };
-                    browser.prompt = Some(open_protected_alert_over(cx.window_id(), "Activity (otalk)", "activity", &message, buttons, move |choice| {
+                    browser.ask_to_monitor(cx.window_id(), move |choice| {
                         reply.send(route.for_session(Msg::MonitoringApproved(choice)));
-                    }));
+                    });
                 }),
             );
         } else {
@@ -357,7 +372,7 @@ impl Activity {
 
     pub(super) fn monitoring_approved(&mut self, choice: Option<usize>, cx: &mut Cx<Self>) {
         let Some(browser) = self.browser.as_mut() else { return };
-        if browser.prompt.take().is_none() || browser.receivers.is_none() || cfg!(test) {
+        if browser.receivers.is_none() || browser.prompt.take().is_none() || cfg!(test) {
             return;
         }
         let enabled = browser.remembered.enabled();
@@ -635,6 +650,50 @@ mod tests {
 
     fn on_processes<T: Send + 'static>(window: &WindowHandle<Parent>, f: impl FnOnce(&mut Activity, &mut Cx<Activity>) -> T + Send + 'static) -> T {
         lint::drawn(window, move |cx| cx.update_main_view(|parent: &mut Parent, cx| parent.0.update(cx, f)).unwrap())
+    }
+
+    #[test]
+    fn always_allow_in_a_second_window_closes_the_first_question_without_starting_its_sampler() {
+        let _lint = Lint::new();
+        let dir = crate::test_dir::new("monitor-overlap");
+        let access = RememberedAccess::open(dir.path(), "test", "monitor", "example");
+        let ask = || {
+            let store = access.clone();
+            let parent = olo_kit::open_window(WindowOptions::new("Activity (otalk)", 900., 620.), move |cx| Parent(cx.new_view(move |cx| Activity::embedded_with_access(cx, store, "Test".into()))));
+            let (reply, answer) = mpsc::channel();
+            let alert = on_processes(&parent, move |app, cx| {
+                let browser = app.browser.as_mut().unwrap();
+                browser.ask_to_monitor(cx.window_id(), move |choice| {
+                    let _ = reply.send(choice);
+                });
+                browser.prompt.clone().unwrap()
+            });
+            (parent, alert, answer)
+        };
+        let (a, pending, first) = ask();
+        let (b, question, second) = ask();
+        access.remember("activity:snapshot", "CPU, memory and process readings").unwrap();
+        on_processes(&a, |app, cx| app.access_changed(cx));
+        lint::drawn(&pending, |_| ());
+
+        // Exercise the protected choice and commit it to the private
+        // store without reading any processes or starting a helper.
+        lint::drawn(&question, |cx| {
+            let nodes = cx.agent_nodes();
+            let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::tr!("Always Allow"))).unwrap();
+            cx.click_at(button.bounds.center());
+        });
+        assert_eq!(second.recv_timeout(lint::HANG_GUARD).unwrap(), Some(1));
+        access.remember(LIVE, LIVE_LABEL).unwrap();
+        let idle = on_processes(&a, |app, cx| {
+            app.access_changed(cx);
+            let browser = app.browser.as_ref().unwrap();
+            browser.prompt.is_none() && !browser.loading && app.waiting_for_start() && app.sources.is_empty()
+        });
+        assert!(idle, "the first question should close with monitoring still off");
+        assert_eq!(first.recv_timeout(lint::HANG_GUARD), Err(mpsc::RecvTimeoutError::Disconnected));
+        a.close();
+        b.close();
     }
 
     #[test]

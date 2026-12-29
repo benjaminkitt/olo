@@ -31,16 +31,29 @@ leaves access unchanged. The person can use **Revoke…** to withdraw
 permission. Agents must never approve their own requests or work
 around a refusal.
 
+If one app calls another, open **Review Access…** in the app that
+provides the operation. Look for a row naming the caller. For example,
+in an Atlas profile, Hours can read the start time and deletion flag
+when Billing asks to open an entry. Revoking that row keeps Hours'
+own permissions. Reviewing the row again keeps the same two fields.
+
+Changing a setting can keep the current decision. Changing the base
+source requires fresh consent for records. If the same Billing version
+still uses Hours and the two fields still fit, Hours offers them for
+review with access off. **Cancel** leaves them off. A new caller version
+needs its own request. Uninstalling either app clears the saved choice.
+
 When the person starts a review in the terminal with
 `review APP NUMBER PERIOD [LAYER|-] [CALLER]`, the selected
 temporary period (`once`, `15m`, `1h` or `day`) appears alongside
 **Always Allow**. The `always` argument
 offers 15 minutes as the temporary choice. The returned `decision`
-reports the choice the person made. To withdraw a caller-specific
-grant, the person runs the same review with `revoke` in place of
-`PERIOD`, keeping the app, number, layer and caller. Use `-` for no
-layer when supplying a caller. Denial and revocation never offer a
-grant.
+reports the choice the person made. A new terminal request can ask
+for more fields than an existing approval. Check the fields in the
+protected window. To withdraw access from the terminal, keep the app,
+number, layer and caller and replace `PERIOD` with `revoke`. Use `-` for
+no layer when supplying a caller. Denial and revocation never offer
+a grant.
 
 ## Offers
 

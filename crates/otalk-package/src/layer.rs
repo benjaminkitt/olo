@@ -254,6 +254,17 @@ impl Layer {
         &self.source
     }
 
+    /// Operations that need an existing declaration or insertion point.
+    /// A layer can also add new declarations, checks and rules of its own.
+    pub fn targets(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.edits.iter().filter(|edit| !edit.target.is_empty() && edit.kind != "add").map(|edit| (edit.kind.as_str(), edit.target.as_str()))
+    }
+
+    /// The layer's own rules can describe it even while it is disabled.
+    pub fn specification(&self) -> Option<&str> {
+        self.edits.iter().find(|edit| edit.kind == "spec").map(|edit| edit.body.as_str())
+    }
+
     /// Byte range of the `// @checks` body in [`Self::source`], excluding its header.
     pub fn checks_range(&self) -> Option<Range<usize>> {
         self.edits.iter().zip(&self.starts).find_map(|(edit, &start)| (edit.kind == "checks").then_some(start..start + edit.body.len()))

@@ -41693,7 +41693,7 @@ The server took too long. Try refreshing.
 सर्वर ने जवाब देने में बहुत देर की। रीफ़्रेश करके देखें।
 
 This connection ended. Open Host Tools again to check the current server.
-यह कनेक्शन खत्म हो गया है। मौजूदा सर्वर जाँचने के लिए “Host Tools” फिर से खोलें।
+यह कनेक्शन खत्म हो गया है। मौजूदा सर्वर जाँचने के लिए “होस्ट के टूल” फिर से खोलें।
 
 {} to {}
 {} से {} तक
@@ -47108,7 +47108,7 @@ Open a SQLite database to run queries and review changes.
 क्वेरी चलाने और बदलाव जाँचने के लिए SQLite डेटाबेस खोलें।
 
 All windows now use version {}. To restore version {}, choose App Versions in Change App.
-अब सभी विंडो में संस्करण {} चल रहा है। संस्करण {} बहाल करने के लिए “Change App” में “ऐप के संस्करण” चुनें।
+अब सभी विंडो में संस्करण {} चल रहा है। संस्करण {} बहाल करने के लिए “ऐप बदलें” में “ऐप के संस्करण” चुनें।
 
 App Update
 ऐप का अपडेट
@@ -47177,10 +47177,10 @@ Olo found local source edits. Review how they combine with the update.
 Olo को सोर्स कोड में स्थानीय बदलाव मिले हैं। देखें कि ये अपडेट के साथ कैसे जुड़ेंगे।
 
 Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo ने संस्करण {} और उसकी परतें बहाल कर दी हैं। फिर से अपडेट करने के लिए “Change App” में “अपडेट की समीक्षा करें” चुनें।
+Olo ने संस्करण {} और उसकी परतें बहाल कर दी हैं। फिर से अपडेट करने के लिए “ऐप बदलें” में “अपडेट की समीक्षा करें” चुनें।
 
 Open Edit Source to see the whole file.
-पूरी फ़ाइल देखने के लिए “Edit Source” खोलें।
+पूरी फ़ाइल देखने के लिए “स्रोत कोड संपादित करें” चुनें।
 
 Personal layer
 निजी परत
@@ -47246,7 +47246,7 @@ The update no longer asks for {}.
 अपडेट के लिए अब {} की ज़रूरत नहीं है।
 
 This app already has the version included with Olo. You can review earlier edits in Edit Source.
-ऐप में पहले से ही Olo के साथ मिला संस्करण है। पिछले बदलाव “Edit Source” में देखें।
+ऐप में पहले से ही Olo के साथ मिला संस्करण है। पिछले बदलाव “स्रोत कोड संपादित करें” में देखें।
 
 This app changed. Refresh the review before continuing.
 ऐप बदल गया है। आगे बढ़ने से पहले समीक्षा ताज़ा करें।
@@ -47273,7 +47273,7 @@ Update App?
 ऐप अपडेट करें?
 
 Update all open windows from version {} to {}? You can restore the previous version from Change App.
-सभी खुली विंडो को संस्करण {} से {} पर अपडेट करें? आप “Change App” से पिछला संस्करण बहाल कर सकते हैं।
+सभी खुली विंडो को संस्करण {} से {} पर अपडेट करें? आप “ऐप बदलें” से पिछला संस्करण बहाल कर सकते हैं।
 
 Update to version {}
 संस्करण {} पर अपडेट करें
@@ -47333,7 +47333,7 @@ Agent’s proposal
 एजेंट का प्रस्ताव
 
 Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-टर्मिनल में एजेंट के सवालों के जवाब दें। आप समीक्षा बंद करके बाद में “Change App” से इसे फिर खोल सकते हैं।
+टर्मिनल में एजेंट के सवालों के जवाब दें। आप समीक्षा बंद करके बाद में “ऐप बदलें” से इसे फिर खोल सकते हैं।
 
 Ask an Agent…
 एजेंट से पूछें…
@@ -47469,9 +47469,6 @@ Always Allow lets this app take screenshots in any of its windows, including whe
 
 Always Allow applies to all current and future windows of this app.
 “हमेशा अनुमति दें” इस ऐप की सभी मौजूदा और नई विंडो पर लागू होता है।
-
-Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
-“हमेशा अनुमति दें” की कोई समय सीमा नहीं है। अनुरोध करने वाले इस ऐप की पहुँच वापस लेने के लिए वही review कमांड दोबारा चलाएँ और अवधि में “revoke” दें।
 
 Always Allow has no time limit. You can revoke this permission in Review Access.
 “हमेशा अनुमति दें” की कोई समय सीमा नहीं है। “ऐक्सेस की समीक्षा करें” में आप यह अनुमति वापस ले सकते हैं।
@@ -47677,3 +47674,618 @@ Olo लाइव निगरानी रोक देगा और प्र�
 
 Olo will cancel any countdown. Existing screenshot previews stay open.
 Olo चल रही उलटी गिनती रद्द कर देगा। स्क्रीनशॉट के पूर्वावलोकन खुले रहेंगे।
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+स्कीमा में एक लंबित बदलाव इस तालिका को प्रभावित करता है। “बदलावों की समीक्षा करें” में ज़रूरी संपादन कॉपी करें। बाद की कार्रवाइयाँ पूर्ववत करें, फिर स्कीमा का बदलाव कमिट करें।
+
+Commit this operation? You can’t undo it after it’s saved.
+यह कार्रवाई कमिट करें? सहेजने के बाद इसे वापस नहीं लिया जा सकता।
+
+Discard this pending operation?
+यह लंबित कार्रवाई छोड़ें?
+
+Exported 1 row.
+1 पंक्ति निर्यात की गई।
+
+Import 1 row
+1 पंक्ति आयात करें
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+इन परतों को मिलाने से चित्र बदल जाएगा। “परतें मिलाएँ” से दिख रहा चित्र वैसा ही रहता है और छिपी परतें हट जाती हैं।
+
+This text is too long for one layer. Split it into shorter sections.
+यह पाठ एक परत के लिए बहुत लंबा है। इसे छोटे हिस्सों में बाँटें।
+
+This would split the pivot table. Insert or move rows or columns outside it.
+इससे पिवट तालिका दो हिस्सों में बँट जाएगी। पंक्तियाँ या स्तंभ तालिका के बाहर जोड़ें या खिसकाएँ।
+
+The font file changed. Reopen it to update this preview.
+फ़ॉन्ट फ़ाइल बदल गई है। पूर्वावलोकन अपडेट करने के लिए फ़ाइल फिर से खोलें।
+
+Checks passed.
+जाँचें सफल रहीं।
+
+Review record access again after accepting this change.
+यह बदलाव स्वीकार करने के बाद रिकॉर्ड तक पहुँच की फिर से समीक्षा करें।
+
+The app requests new access.
+ऐप अतिरिक्त पहुँच माँग रहा है।
+
+Data changes
+डेटा में बदलाव
+
+Your request
+आपका अनुरोध
+
+Added items
+जोड़े गए आइटम
+
+Removed items
+हटाए गए आइटम
+
+Reordered
+क्रम बदला गया
+
+Not shown
+नहीं दिखाया गया
+
+The example shows the same text.
+उदाहरण में वही टेक्स्ट दिखता है।
+
+Proposed
+प्रस्तावित
+
+No new permissions requested.
+कोई नई अनुमति नहीं माँगी गई है।
+
+Enabled
+चालू
+
+Requires {}
+{} की ज़रूरत है
+
+Used by {}
+{} में इस्तेमाल होती है
+
+Requested access
+अनुरोधित पहुँच
+
+No personal layers are installed.
+कोई निजी परत इंस्टॉल नहीं है।
+
+Enable “{}”
+“{}” चालू करें
+
+Disable “{}”
+“{}” बंद करें
+
+Back to Layers
+परतों पर वापस जाएँ
+
+Choose Check to test this change.
+यह बदलाव परखने के लिए “जाँचें” चुनें।
+
+Review the results.
+नतीजों की समीक्षा करें।
+
+Resolve the conflicts first.
+पहले टकराव सुलझाएँ।
+
+Installed source
+इंस्टॉल किया गया स्रोत कोड
+
+Revision history
+संशोधन इतिहास
+
+Safe start
+सुरक्षित शुरुआत
+
+Manage Layers…
+परतें प्रबंधित करें…
+
+New access
+नई पहुँच
+
+Rules
+नियम
+
+Results
+नतीजे
+
+New Layer
+नई परत
+
+Export Layer…
+परत निर्यात करें…
+
+Discard Draft…
+ड्राफ़्ट त्यागें…
+
+Enable Layer
+परत चालू करें
+
+Disable Layer
+परत बंद करें
+
+Move Earlier
+ऊपर ले जाएँ
+
+Move Later
+नीचे ले जाएँ
+
+Duplicate Layer…
+परत की नकल बनाएँ…
+
+Remove Layer…
+परत हटाएँ…
+
+Copy Safe Start Command
+सुरक्षित शुरुआत की कमांड कॉपी करें
+
+Check first.
+पहले “जाँचें” चुनें।
+
+OTalk skipped checks for disabled layers.
+OTalk ने बंद परतों की जाँच नहीं की।
+
+Active checks passed.
+सक्रिय जाँचें सफल रहीं।
+
+Sort the pivot table and the rows around it separately.
+पिवट टेबल और उसके आस-पास की पंक्तियाँ अलग-अलग क्रम में लगाएँ।
+
+Change Request
+बदलाव का अनुरोध
+
+Inconclusive
+अनिर्णायक
+
+OTalk tried the same steps in both versions with sample data.
+OTalk ने नमूना डेटा के साथ दोनों संस्करणों में एक जैसे चरण आज़माए।
+
+Base app
+मूल ऐप
+
+Current app
+मौजूदा ऐप
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+डिस्क पर फ़ाइलें बदल गई हैं। “फिर तुलना करें” से पहले “फिर करें” और फिर “इस नाम से सहेजें…” चुनें।
+
+What should change in {}?
+{} में क्या बदलना चाहिए?
+
+Request for {}
+{} के लिए अनुरोध
+
+Requested change
+अनुरोधित बदलाव
+
+Describe what should change and how to check it.
+बताएँ कि क्या बदलना चाहिए और उसे कैसे जाँचें।
+
+Ask with Rex
+Rex से पूछें
+
+Save here for later
+बाद के लिए यहाँ सहेजें
+
+Your records and notes stay out of the prompt.
+आपके रिकॉर्ड और नोट प्रॉम्प्ट में शामिल नहीं होते।
+
+No reply yet. Your request is saved here.
+अभी कोई जवाब नहीं आया। आपका अनुरोध यहाँ सहेजा गया है।
+
+Request saved here.
+अनुरोध यहाँ सहेजा गया।
+
+Write a request of up to 16 KiB.
+अधिकतम 16 KiB का अनुरोध लिखें।
+
+Checking for a reply…
+जवाब की जाँच हो रही है…
+
+Saving the request…
+अनुरोध सहेजा जा रहा है…
+
+The app changed since you asked. Review your request before asking again.
+आपके अनुरोध के बाद ऐप बदल गया है। दोबारा भेजने से पहले अनुरोध की समीक्षा करें।
+
+Opening the agent picker…
+एजेंट चुनने की विंडो खुल रही है…
+
+Choose an agent in Rex.
+Rex में कोई एजेंट चुनें।
+
+Choose an agent in Rex. Your request is saved here.
+Rex में कोई एजेंट चुनें। आपका अनुरोध यहाँ सहेजा गया है।
+
+Rex couldn’t open. Your request is saved here.
+Rex नहीं खुल सका। आपका अनुरोध यहाँ सहेजा गया है।
+
+Request not saved. {}
+अनुरोध नहीं सहेजा गया। {}
+
+Check cancelled.
+जाँच रद्द की गई।
+
+The review is still open.
+समीक्षा अब भी खुली है।
+
+Review the reply before accepting it.
+जवाब स्वीकार करने से पहले उसकी समीक्षा करें।
+
+The reply failed its checks. The app is unchanged.
+जवाब जाँच में विफल रहा। ऐप में कोई बदलाव नहीं हुआ।
+
+The reply changed. Refresh the review.
+जवाब बदल गया है। समीक्षा रीफ़्रेश करें।
+
+Refresh Review
+समीक्षा रीफ़्रेश करें
+
+Applying the reply…
+जवाब लागू हो रहा है…
+
+The reply is no longer available.
+जवाब अब उपलब्ध नहीं है।
+
+Apply cancelled.
+बदलाव लागू करना रद्द किया गया।
+
+Stop Preview
+पूर्वावलोकन बंद करें
+
+Opening the preview windows…
+पूर्वावलोकन विंडो खुल रही हैं…
+
+Closing the preview…
+पूर्वावलोकन बंद हो रहा है…
+
+Preview open
+पूर्वावलोकन खुला है
+
+Preview closed.
+पूर्वावलोकन बंद हो गया।
+
+Preview cancelled.
+पूर्वावलोकन रद्द किया गया।
+
+Couldn’t open the preview windows. {}
+पूर्वावलोकन विंडो नहीं खुल सकीं। {}
+
+No source files changed.
+कोई स्रोत फ़ाइल नहीं बदली।
+
+Changed files
+बदली गई फ़ाइलें
+
+Preview screen “{}”
+पूर्वावलोकन स्क्रीन “{}”
+
+The two windows use sample records.
+दोनों विंडो में नमूना रिकॉर्ड हैं।
+
+Change App
+ऐप बदलें
+
+Change Game
+गेम बदलें
+
+Game
+गेम
+
+Ask for a Change…
+बदलाव का अनुरोध करें…
+
+Edit Source…
+स्रोत कोड संपादित करें…
+
+Show Rules…
+नियम दिखाएँ…
+
+Rule for Control
+नियंत्रण का नियम
+
+Can’t divide by zero
+शून्य से भाग नहीं दे सकते
+
+Expression is nested too deeply
+व्यंजक में बहुत ज़्यादा स्तर
+
+Expression is too long
+व्यंजक बहुत लंबा है
+
+Missing )
+“)” छूट गया
+
+Unexpected “{}”
+अनपेक्षित चिह्न “{}”
+
+Personal server
+व्यक्तिगत
+
+Shared server mode
+साझा
+
+Login server mode
+लॉगिन
+
+Your own Rex server there, as your account. No root needed.
+वहाँ आपका Rex सर्वर आपके खाते से चलेगा। root की अनुमति की ज़रूरत नहीं है।
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex समूह के सदस्य एक ही Rex सर्वर इस्तेमाल करते हैं। यह rex खाते से चलता है। सेटअप के लिए root की अनुमति चाहिए।
+
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+लॉगिन सर्वर हर व्यक्ति को उसके अपने खाते से चलने वाला अलग Rex सर्वर देता है। सेटअप के लिए root की अनुमति चाहिए।
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+यहाँ केवल SSH (ssh://you@host) से जुड़े होस्ट सेट अप कर सकते हैं।
+
+That isn’t an SSH address: ssh://you@host
+SSH पता मान्य नहीं है। इस तरह लिखें: ssh://you@host
+
+Name the account to connect as: ssh://you@host
+कनेक्शन के लिए खाते का नाम दें, जैसे ssh://you@host
+
+Connect as your own account, not as root.
+root के बजाय अपने खाते से कनेक्ट करें।
+
+Stop Server and Set Up
+सर्वर रोकें और सेट अप करें
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords में कोई SSH कुंजी उपलब्ध नहीं है
+
+Every session open on the shared server ends.
+साझा सर्वर पर खुले सभी सत्र समाप्त हो जाएँगे।
+
+Allow {}’s programs to keep running
+{} के प्रोग्राम चलते रहने दें
+
+Even after {} logs out, which {} couldn’t allow alone here.
+{} के लॉग आउट करने पर भी प्रोग्राम चलते रहेंगे। {} के पास इसे चालू करने की अनुमति नहीं थी।
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} के लॉग आउट करने पर भी प्रोग्राम चलते रहेंगे। इस कंप्यूटर पर polkit नहीं है, इसलिए {} इसे खुद चालू नहीं कर सकता।
+
+Have {}’s Rex server start by itself
+{} का Rex सर्वर अपने आप शुरू करें
+
+It starts with the machine, or when Rex first connects.
+यह कंप्यूटर के चालू होने पर या Rex के पहली बार कनेक्ट होने पर शुरू होता है।
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+यह कंप्यूटर के चालू होने पर या Rex के पहली बार कनेक्ट होने पर शुरू होता है और {} के लॉग आउट के बाद भी चलता रहता है।
+
+Install Rex for your account
+अपने खाते के लिए Rex इंस्टॉल करें
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex का इंस्टॉलर इसे ~/.local/bin में रखता है।
+
+Install Rex’s package
+Rex पैकेज इंस्टॉल करें
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Rex का इंस्टॉलर सिस्टम के पैकेज मैनेजर में अपनी रिपॉज़िटरी जोड़ता है और rex पैकेज इंस्टॉल करता है। इससे Rex भी सिस्टम के साथ अपडेट होता है।
+
+Remove the other copy of Rex
+Rex की दूसरी कॉपी हटाएँ
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+/usr/local/bin की कॉपी हट जाएगी, ताकि सिर्फ़ पैकेज वाला Rex चले।
+
+Allow {} to sign in
+{} को साइन इन करने दें
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+लॉगिन सर्वर सिर्फ़ फ़ाइल में दिए गए खातों को अनुमति देता है। /etc/rex/accounts.jsonc में ये प्रविष्टियाँ जोड़ी जाएँगी:
+
+Stop the shared server
+साझा सर्वर रोकें
+
+The login server takes its place.
+इसकी जगह लॉगिन सर्वर लेगा।
+
+Start the login server
+लॉगिन सर्वर शुरू करें
+
+Now, and whenever the machine starts.
+अभी और हर बार जब कंप्यूटर चालू हो।
+
+Reload the login server
+लॉगिन सर्वर फिर से लोड करें
+
+It reads its accounts again.
+यह खातों की सूची फिर से पढ़ता है।
+
+Give the rex account a shell
+rex खाते को शेल दें
+
+Terminals on the shared server run as rex, which the package makes without one.
+साझा सर्वर के टर्मिनल rex खाते से चलते हैं। पैकेज यह खाता बिना शेल के बनाता है।
+
+Stop the login server
+लॉगिन सर्वर रोकें
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+लॉगिन सर्वर की छोड़ी हुई फ़ाइलें /run/rex से हटाई जाएँगी और साझा सर्वर उसकी जगह लेगा। हर खाते का अपना सर्वर चलता रहेगा।
+
+Start the shared server
+साझा सर्वर शुरू करें
+
+Add {} to the rex group
+{} को rex समूह में जोड़ें
+
+Members of the rex group may use the shared server.
+rex समूह के सदस्य साझा सर्वर इस्तेमाल कर सकते हैं।
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+यह सेटअप Linux के लिए है। उस कंप्यूटर पर {} चल रहा है। उसके लिए Rex के दस्तावेज़ देखें।
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+यह सेटअप Linux के लिए है। उस कंप्यूटर पर कोई और सिस्टम है। Rex के दस्तावेज़ देखें।
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+उस कंप्यूटर पर {} है। Rex का सेटअप Ubuntu और Fedora पर अपने आप होता है। दूसरे सिस्टम पर मैन्युअल सेटअप के लिए Rex के दस्तावेज़ देखें।
+
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+अपने खाते से कनेक्ट करें। root की अनुमति सिर्फ़ सर्वर सेट अप करने के लिए माँगी जाती है।
+
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+Rex इंस्टॉलर डाउनलोड करने के लिए उस कंप्यूटर पर curl या wget नहीं है। पहले इनमें से कोई एक इंस्टॉल करें।
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+साझा सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चल रहा है। OpenRC से सेटअप करने के लिए Rex के दस्तावेज़ देखें।
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+उस कंप्यूटर पर Linux का ऐसा संस्करण है जिसे Rex नहीं पहचानता। Rex का सेटअप Ubuntu और Fedora पर अपने आप होता है। दूसरे सिस्टम पर मैन्युअल सेटअप के लिए Rex के दस्तावेज़ देखें।
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+लॉगिन सर्वर के लिए systemd चाहिए, जो उस कंप्यूटर पर नहीं चल रहा है। OpenRC से सेटअप करने के लिए Rex के दस्तावेज़ देखें।
+
+Login server
+लॉगिन सर्वर
+
+Shared server
+साझा सर्वर
+
+Members
+सदस्य
+
+Person:
+व्यक्ति:
+
+Allow…
+अनुमति दें…
+
+Start…
+शुरू करें…
+
+Stop…
+रोकें…
+
+Not in use
+इस्तेमाल में नहीं
+
+What went wrong:
+समस्या का विवरण:
+
+Reading {}’s settings…
+{} की सेटिंग पढ़ी जा रही हैं…
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+{} की सेटिंग बदलने के लिए root की अनुमति चाहिए। वहाँ {} बिना पासवर्ड के sudo नहीं चला सकता। Olo Passwords अनलॉक करें या उसमें ऐसी कुंजी जोड़ें जिसे {} पर root स्वीकार करता हो।
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+{} की सेटिंग बदलने के लिए root की अनुमति चाहिए। वहाँ {} बिना पासवर्ड के sudo नहीं चला सकता। ऐसी कुंजी चुनें जिसे {} पर root स्वीकार करता हो। कोई भी कुंजी स्वीकार न हो तो उस कंप्यूटर पर /root/.ssh/authorized_keys में अपनी सार्वजनिक कुंजी जोड़ें और फिर कोशिश करें।
+
+Set Up Account Items {}
+{} सेट अप करें
+
+{n} remembered
+one: {n} विकल्प याद रखा
+other: {n} विकल्प याद रखे
+
+{n} conflicts
+one: {n} टकराव
+other: {n} टकराव
+
+Restart the login server
+लॉगिन सर्वर रीस्टार्ट करें
+
+Take {} out of the rex group
+{} को rex समूह से हटाएँ
+
+Starting the login server
+लॉगिन सर्वर शुरू हो रहा है
+
+Stopping the login server
+लॉगिन सर्वर रुक रहा है
+
+Restarting the login server
+लॉगिन सर्वर रीस्टार्ट हो रहा है
+
+Allowing {} to sign in
+{} को साइन इन की अनुमति दी जा रही है
+
+Removing {}
+{} को हटाया जा रहा है
+
+Adding {} to the rex group
+{} को rex समूह में जोड़ा जा रहा है
+
+Taking {} out of the rex group
+{} को rex समूह से हटाया जा रहा है
+
+It starts now, and whenever the machine starts.
+यह अभी और हर बार कंप्यूटर के चालू होने पर शुरू होगा।
+
+It stays stopped, even when the machine restarts, until you start it here.
+जब तक आप इसे यहाँ से शुरू नहीं करते, कंप्यूटर रीस्टार्ट होने पर भी यह बंद रहेगा।
+
+Open sessions keep running.
+खुले सत्र चलते रहेंगे।
+
+Their sessions will run as {}, with that account’s own files and rights.
+सत्र {} खाते से चलेंगे और उसी खाते की फ़ाइलों और अनुमतियों का इस्तेमाल करेंगे।
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल कर सकेगा। उस पर सभी टर्मिनल rex खाते से चलते हैं।
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल नहीं कर सकेगा। पहले से खुले सत्र समाप्त होने तक चलते रहेंगे।
+
+Restart the shared server
+साझा सर्वर रीस्टार्ट करें
+
+Starting the shared server
+साझा सर्वर शुरू हो रहा है
+
+Stopping the shared server
+साझा सर्वर रुक रहा है
+
+Restarting the shared server
+साझा सर्वर रीस्टार्ट हो रहा है
+
+This ends every session on the shared server, and every program running in them.
+इससे साझा सर्वर के सभी सत्र और उनमें चल रहे सभी प्रोग्राम समाप्त हो जाएँगे।
+
+Nobody can sign in through it until it is started again. Open sessions keep running.
+इसे फिर से शुरू करने तक कोई भी इसके ज़रिए साइन इन नहीं कर सकेगा। खुले सत्र चलते रहेंगे।
+
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} अब लॉगिन सर्वर के ज़रिए साइन इन नहीं कर सकेगा। पहले से खुले सत्र समाप्त होने तक चलते रहेंगे।
+
+"{}" is taken out of "accounts" and "defaults"
+“{}” को “accounts” और “defaults” से हटाया जाएगा
+
+{n} child tabs
+one: {n} उप-टैब
+other: {n} उप-टैब
+
+Child tabs of {} ({})
+{} के उप-टैब ({})
+
+Close {}
+{} बंद करें
+
+Rex Sidebar
+Rex का साइडबार
+
+Olo’s bridge
+Olo का ब्रिज
+
+Tab Width
+टैब की चौड़ाई
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+“{}” परत संस्करण {} के लिए बनाई गई थी। एजेंट से इसे संस्करण {} के साथ जाँचने को कहें।
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+“{}” परत संस्करण {} से {} तक के लिए बनाई गई थी। एजेंट से इसे संस्करण {} के साथ जाँचने को कहें।
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+एजेंट आपके बदलावों को ढाल सकता है, आपकी पसंद के हिस्से रख सकता है या उन्हें छोड़ सकता है। नतीजे को मंज़ूरी आप देते हैं।

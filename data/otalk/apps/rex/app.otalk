@@ -370,13 +370,13 @@ view setupExamples() for line rex.setup {
             if let ink = setupInk {
                 Row(gap: 20, align: .center, wrap: true) {
                     Row(gap: 6, align: .center) {
-                        Text("Light", id: "setup-light")
+                        Text("Light", height: 26, id: "setup-light")
                         Text("$ pwd", mono: true, width: 96, height: 26, align: .center,
                             id: "setup-light-sample", name: "Light terminal sample",
                             color: read_color(ink.lightInk) ?? theme.text, fill: read_color(ink.lightPaper) ?? theme.sunken)
                     }
                     Row(gap: 6, align: .center) {
-                        Text("Dark", id: "setup-dark")
+                        Text("Dark", height: 26, id: "setup-dark")
                         Text("$ pwd", mono: true, width: 96, height: 26, align: .center,
                             id: "setup-dark-sample", name: "Dark terminal sample",
                             color: read_color(ink.darkInk) ?? theme.text, fill: read_color(ink.darkPaper) ?? theme.sunken)

@@ -1437,7 +1437,7 @@ fn main() {
                         }
                     }
                     if let Some(key) = account {
-                        rex_windows::open_account(&key);
+                        rex_windows::open_account(p.window_of(Panel::Rex).map(|w| w.id()), &key);
                     }
                 }
                 None => p.handle_args(&launch),

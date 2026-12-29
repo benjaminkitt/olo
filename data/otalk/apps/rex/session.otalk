@@ -72,7 +72,7 @@ view accentEditor() for line rex.accent {
     let key = sessionKey
     let color = sessionAccent() ?? theme.accent
     Panel(density: .compact) {
-        Row(gap: 10, align: .center) {
+        Row(gap: 6, align: .center) {
             ColorPicker(color, plane: true, id: "session-wheel", name: "Session hue and saturation",
                 change: c => setAccent(key, c.hex))
             if window.roomy && !window.short {

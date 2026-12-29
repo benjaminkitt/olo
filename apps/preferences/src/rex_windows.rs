@@ -41,6 +41,16 @@ use olo_rex_panels::{
 use olo_sync::Mutex;
 
 use crate::rex_live::{self, Of};
+use olo_kit::WindowId;
+
+/// A restored account can outlive its Preferences window. In that case
+/// leave it independent even if another panel has the keyboard.
+pub(super) fn open_over<V: View>(parent: Option<WindowId>, options: WindowOptions, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
+    match parent {
+        Some(id) => olo_kit::open_window_over(id, options, build),
+        None => olo_kit::open_window(options.no_parent(), build),
+    }
+}
 
 /// One window of its kind: the one open, if one is.
 struct Slot<V: View>(Mutex<Option<WindowHandle<V>>>);
@@ -55,14 +65,17 @@ where
 
     /// The window raised and told `again` where it is open; opened where
     /// it isn't.
-    fn open(&self, options: impl FnOnce() -> WindowOptions, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static, again: impl FnOnce() -> V::Message) {
+    fn open(&self, parent: Option<WindowId>, options: impl FnOnce() -> WindowOptions, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static, again: impl FnOnce() -> V::Message) -> WindowId {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(open) = slot.as_ref().filter(|w| w.is_open()) {
             open.messenger().send(again());
             olo_kit::raise(Some(open));
-            return;
+            return open.id();
         }
-        *slot = Some(olo_kit::open_window(options(), build));
+        let window = open_over(parent, options(), build);
+        let id = window.id();
+        *slot = Some(window);
+        id
     }
 
     fn tell(&self, message: impl FnOnce() -> V::Message) {
@@ -152,10 +165,10 @@ pub(crate) fn account_options() -> WindowOptions {
 }
 
 /// The account of the far host `key`, made ready for agents.
-pub fn open_account(key: &str) {
+pub fn open_account(parent: Option<WindowId>, key: &str) {
     rex_live::window_open_once(Page::Account, || ACCOUNT.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.is_open()));
     rex_live::show_account(key);
-    ACCOUNT.open(account_options, |cx| AccountWindow::new(cx), || AccountMsg::Changed);
+    ACCOUNT.open(parent, account_options, |cx| AccountWindow::new(cx), || AccountMsg::Changed);
 }
 
 impl AccountWindow {
@@ -188,10 +201,12 @@ impl View for AccountWindow {
         match message {
             AccountMsg::Changed => cx.set_window_title(account_title()),
             // (Windows of this pane's own: opened here.)
-            AccountMsg::Do(AccountDo::Repos) => open_repos(),
+            AccountMsg::Do(AccountDo::Repos) => {
+                open_repos(Some(cx.window_id()));
+            }
             AccountMsg::Do(AccountDo::Carry) => {
                 if let Of::Said(page) = rex_live::account() {
-                    open_carry(&page.shown.key);
+                    open_carry(Some(cx.window_id()), &page.shown.key);
                 }
             }
             AccountMsg::Do(AccountDo::Host) => {
@@ -295,10 +310,10 @@ pub(crate) fn carry_options() -> WindowOptions {
 }
 
 /// This computer's agent settings against the far host `key`'s.
-pub fn open_carry(key: &str) {
+pub fn open_carry(parent: Option<WindowId>, key: &str) {
     rex_live::window_open_once(Page::Carry, || CARRY.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.is_open()));
     rex_live::show_carry(key);
-    CARRY.open(carry_options, |cx| CarryWindow::new(cx), || CarryMsg::Changed);
+    CARRY.open(parent, carry_options, |cx| CarryWindow::new(cx), || CarryMsg::Changed);
 }
 
 impl olo_rex_panels::Holds for CarryWindow {
@@ -468,22 +483,21 @@ pub(crate) fn repos_options() -> WindowOptions {
 
 /// The person's repositories. How each stands is said of the host whose
 /// account is open, where one is.
-pub fn open_repos() {
+pub fn open_repos(parent: Option<WindowId>) -> WindowId {
     let open = || REPOS.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.is_open());
     if !open() {
         // (It reads a host's account too, while one is shown.)
         rex_live::window_open(Page::Repos);
         rex_live::window_open(Page::Account);
     }
-    REPOS.open(repos_options, |cx| ReposWindow::new(cx), || ReposMsg::Changed);
+    REPOS.open(parent, repos_options, |cx| ReposWindow::new(cx), || ReposMsg::Changed)
 }
 
 /// The form for a new repository (`which`: none) or for the one at that
 /// place in the list, over the repositories' window.
-pub fn open_repo_form(which: Option<usize>) {
-    open_repos();
+pub fn open_repo_form(parent: WindowId, which: Option<usize>) {
     repos_panel::edit(which);
-    REPO_FORM.open(repo_form_options, |cx| RepoForm::new(cx), || RepoFormMsg::Again);
+    REPO_FORM.open(Some(parent), repo_form_options, |cx| RepoForm::new(cx), || RepoFormMsg::Again);
 }
 
 impl olo_rex_panels::Holds for ReposWindow {
@@ -518,8 +532,8 @@ impl View for ReposWindow {
     fn message(&mut self, message: ReposMsg, cx: &mut Cx<Self>) {
         match message {
             ReposMsg::Changed | ReposMsg::Chosen => {}
-            ReposMsg::Do(ReposDo::Add) => open_repo_form(None),
-            ReposMsg::Do(ReposDo::Edit(i)) => open_repo_form(Some(i)),
+            ReposMsg::Do(ReposDo::Add) => open_repo_form(cx.window_id(), None),
+            ReposMsg::Do(ReposDo::Edit(i)) => open_repo_form(cx.window_id(), Some(i)),
             ReposMsg::Do(ReposDo::Remove(i)) => {
                 if let Of::Said(page) = rex_live::repos() {
                     let mut repos = page.repos;
@@ -732,9 +746,10 @@ pub(crate) fn add_host_options() -> WindowOptions {
 
 /// Add Host: a host's address and the name it goes by, and its setting
 /// up to run Rex where it is reached over SSH.
-pub fn open_add_host() {
+pub fn open_add_host(parent: Option<WindowId>) {
     rex_live::window_open_once(Page::Setup, || ADD_HOST.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.is_open()));
     ADD_HOST.open(
+        parent,
         add_host_options,
         |cx| {
             let mut window = AddHostWindow::new(cx);
@@ -752,11 +767,11 @@ pub fn open_add_host() {
 
 /// OTalk has its own connection manager. Saving a host here needs
 /// only the desktop settings, even if the native client is also open.
-pub(crate) fn open_saved_host() {
+pub(crate) fn open_saved_host(parent: Option<WindowId>) {
     if rex_live::otalk() {
-        return open_add_host();
+        return open_add_host(parent);
     }
-    SAVE_HOST.open(add_host_options, |cx| AddHostWindow { saved_only: true, set_up: false, ..AddHostWindow::new(cx) }, || AddHostMsg::Changed);
+    SAVE_HOST.open(parent, add_host_options, |cx| AddHostWindow { saved_only: true, set_up: false, ..AddHostWindow::new(cx) }, || AddHostMsg::Changed);
 }
 
 impl AddHostWindow {
@@ -976,10 +991,10 @@ pub(crate) fn move_options() -> WindowOptions {
 
 /// The move of the account on the far host `key` to another host, begun
 /// where none is under way; no host: the move under way.
-pub fn open_move(key: Option<&str>) {
+pub fn open_move(parent: Option<WindowId>, key: Option<&str>) {
     rex_live::window_open_once(Page::Move, || MOVE.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.is_open()));
     rex_live::show_move(key);
-    MOVE.open(move_options, |cx| MoveWindow::new(cx), || MoveMsg::Changed);
+    MOVE.open(parent, move_options, |cx| MoveWindow::new(cx), || MoveMsg::Changed);
 }
 
 impl MoveWindow {
@@ -1041,7 +1056,8 @@ impl View for MoveWindow {
             // (No other host to move to: Add Host, this move given up.)
             MoveMsg::Do(MoveDo::AddHost) => {
                 rex_live::move_do(&MoveDo::Close);
-                open_add_host();
+                let owner = crate::prefs().window_of(crate::Panel::Rex).map(|w| w.id());
+                open_add_host(owner);
             }
             MoveMsg::Do(what) => rex_live::move_do(&what),
         }
@@ -1104,10 +1120,10 @@ pub(crate) fn backup_restore_options() -> WindowOptions {
 }
 
 /// Open (or raise) the Host Restore window for far host `key`.
-pub fn open_backup_restore(key: &str) {
+pub fn open_backup_restore(parent: Option<WindowId>, key: &str) {
     rex_live::window_open_once(Page::BackupRestore, || BACKUP_RESTORE.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|w| w.is_open()));
     rex_live::show_backup_restore(key);
-    BACKUP_RESTORE.open(backup_restore_options, |cx| BackupRestoreWindow::new(cx), || BackupRestoreMsg::Changed);
+    BACKUP_RESTORE.open(parent, backup_restore_options, |cx| BackupRestoreWindow::new(cx), || BackupRestoreMsg::Changed);
 }
 
 impl BackupRestoreWindow {

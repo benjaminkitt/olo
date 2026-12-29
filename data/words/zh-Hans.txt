@@ -41321,7 +41321,7 @@ The server took too long. Try refreshing.
 服务器响应超时。请尝试刷新。
 
 This connection ended. Open Host Tools again to check the current server.
-此连接已结束。请重新打开“Host Tools”检查当前服务器。
+此连接已结束。请重新打开“主机工具”检查当前服务器。
 
 {} to {}
 {} 到 {}
@@ -46733,7 +46733,7 @@ Open a SQLite database to run queries and review changes.
 打开 SQLite 数据库以运行查询并检查更改。
 
 All windows now use version {}. To restore version {}, choose App Versions in Change App.
-所有窗口现在都使用版本 {}。要恢复版本 {}，请在“Change App”中选择“应用版本”。
+所有窗口现在都使用版本 {}。要恢复版本 {}，请在“更改应用”中选择“应用版本”。
 
 App Update
 应用更新
@@ -46802,10 +46802,10 @@ Olo found local source edits. Review how they combine with the update.
 Olo 检测到本地源代码有改动。请查看这些改动与更新合并后的结果。
 
 Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo 已恢复版本 {} 及其图层。要再次更新，请在“Change App”中选择“查看更新”。
+Olo 已恢复版本 {} 及其图层。要再次更新，请在“更改应用”中选择“查看更新”。
 
 Open Edit Source to see the whole file.
-打开“Edit Source”即可查看完整文件。
+选择“编辑源代码”即可查看完整文件。
 
 Personal layer
 个人图层
@@ -46871,7 +46871,7 @@ The update no longer asks for {}.
 此更新不再请求{}。
 
 This app already has the version included with Olo. You can review earlier edits in Edit Source.
-此应用已是 Olo 自带的版本。你可以在“Edit Source”中查看以往的修改。
+此应用已是 Olo 自带的版本。你可以在“编辑源代码”中查看以往的修改。
 
 This app changed. Refresh the review before continuing.
 此 App 已更改。请刷新检查页面后再继续。
@@ -46898,7 +46898,7 @@ Update App?
 更新应用？
 
 Update all open windows from version {} to {}? You can restore the previous version from Change App.
-将所有打开的窗口从版本 {} 更新到 {}？你可以在“Change App”中恢复上一版本。
+将所有打开的窗口从版本 {} 更新到 {}？你可以在“更改应用”中恢复上一版本。
 
 Update to version {}
 更新到版本 {}
@@ -46958,7 +46958,7 @@ Agent’s proposal
 智能体的方案
 
 Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-请在终端中回答智能体的问题。你可以关闭此窗口，稍后从“Change App”继续查看。
+请在终端中回答智能体的问题。你可以关闭此窗口，稍后从“更改应用”继续查看。
 
 Ask an Agent…
 询问智能体…
@@ -47094,9 +47094,6 @@ Always Allow lets this app take screenshots in any of its windows, including whe
 
 Always Allow applies to all current and future windows of this app.
 “始终允许”适用于此应用当前和今后打开的所有窗口。
-
-Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
-“始终允许”没有时间限制。若要撤销此调用方的权限，请再次运行相同的 review 命令，并将时长设为“revoke”。
 
 Always Allow has no time limit. You can revoke this permission in Review Access.
 “始终允许”没有时间限制。你可以在“检查访问权限”中撤销此权限。
@@ -47301,3 +47298,615 @@ Olo 会停止实时监控并关闭进程检查器。
 
 Olo will cancel any countdown. Existing screenshot previews stay open.
 Olo 会取消正在进行的倒计时。已打开的截图预览不会关闭。
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+一项待处理的架构更改会影响此表。请在“查看更改”中复制要保留的编辑内容。撤销后续操作，然后提交架构更改。
+
+Commit this operation? You can’t undo it after it’s saved.
+提交这项操作吗？保存后无法撤销。
+
+Discard this pending operation?
+放弃这项待处理操作吗？
+
+Exported 1 row.
+已导出 1 行。
+
+Import 1 row
+导入 1 行
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+合并这些图层会改变画面。“拼合图像”会保留当前可见的画面并移除隐藏的图层。
+
+This text is too long for one layer. Split it into shorter sections.
+文字太长，无法放在一个图层中。请将文字分成较短的段落。
+
+This would split the pivot table. Insert or move rows or columns outside it.
+此操作会拆分数据透视表。请在表外插入或移动行或列。
+
+The font file changed. Reopen it to update this preview.
+字体文件已更改。请重新打开文件以更新预览。
+
+Checks passed.
+检查已通过。
+
+Review record access again after accepting this change.
+接受此更改后，请重新检查记录的访问权限。
+
+The app requests new access.
+应用请求新的访问权限。
+
+Data changes
+数据更改
+
+Your request
+你的请求
+
+Added items
+新增项目
+
+Removed items
+移除的项目
+
+Reordered
+已重新排序
+
+Not shown
+未显示
+
+The example shows the same text.
+示例显示的文本相同。
+
+Proposed
+建议版本
+
+No new permissions requested.
+未请求新权限。
+
+Enabled
+已启用
+
+Requires {}
+需要 {}
+
+Used by {}
+{} 使用此图层
+
+Requested access
+请求的访问权限
+
+No personal layers are installed.
+未安装个人图层。
+
+Enable “{}”
+启用“{}”
+
+Disable “{}”
+禁用“{}”
+
+Back to Layers
+返回图层
+
+Choose Check to test this change.
+选择“检查”以测试此更改。
+
+Review the results.
+请查看结果。
+
+Resolve the conflicts first.
+请先解决冲突。
+
+Installed source
+已安装的源代码
+
+Revision history
+修订历史记录
+
+Safe start
+安全启动
+
+Manage Layers…
+管理图层…
+
+New access
+新增访问权限
+
+Rules
+规则
+
+Results
+结果
+
+New Layer
+新建图层
+
+Export Layer…
+导出图层…
+
+Discard Draft…
+丢弃草稿…
+
+Enable Layer
+启用图层
+
+Disable Layer
+禁用图层
+
+Move Earlier
+上移
+
+Move Later
+下移
+
+Duplicate Layer…
+复制图层…
+
+Remove Layer…
+删除图层…
+
+Copy Safe Start Command
+复制安全启动命令
+
+Check first.
+请先选择“检查”。
+
+OTalk skipped checks for disabled layers.
+OTalk 跳过了已禁用图层的检查。
+
+Active checks passed.
+启用的检查已通过。
+
+Sort the pivot table and the rows around it separately.
+请分别对数据透视表和周围的行进行排序。
+
+Change Request
+更改请求
+
+Inconclusive
+无法确定
+
+OTalk tried the same steps in both versions with sample data.
+OTalk 已使用示例数据在两个版本中尝试了相同的操作。
+
+Base app
+基础应用
+
+Current app
+当前应用
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+磁盘上的文件已更改。请在“重新比较”前依次选择“重做”和“另存为…”。
+
+What should change in {}?
+{} 需要改什么？
+
+Request for {}
+针对 {} 的请求
+
+Requested change
+请求的更改
+
+Describe what should change and how to check it.
+请说明要改什么，以及如何验证。
+
+Ask with Rex
+通过 Rex 提问
+
+Save here for later
+保存在这里，稍后再用
+
+Your records and notes stay out of the prompt.
+提示词中不包含你的记录和备注。
+
+No reply yet. Your request is saved here.
+还没有回复。你的请求已保存在这里。
+
+Request saved here.
+请求已保存在这里。
+
+Write a request of up to 16 KiB.
+请输入不超过 16 KiB 的请求。
+
+Checking for a reply…
+正在查看是否有回复…
+
+Saving the request…
+正在保存请求…
+
+The app changed since you asked. Review your request before asking again.
+提交请求后，应用发生了变化。再次提交前请检查请求内容。
+
+Opening the agent picker…
+正在打开智能体选择窗口…
+
+Choose an agent in Rex.
+请在 Rex 中选择智能体。
+
+Choose an agent in Rex. Your request is saved here.
+请在 Rex 中选择智能体。你的请求已保存在这里。
+
+Rex couldn’t open. Your request is saved here.
+无法打开 Rex。你的请求已保存在这里。
+
+Request not saved. {}
+请求未保存。{}
+
+Check cancelled.
+已取消检查。
+
+The review is still open.
+审阅窗口仍然打开。
+
+Review the reply before accepting it.
+请先审阅回复，再决定是否接受。
+
+The reply failed its checks. The app is unchanged.
+回复未通过检查。应用没有更改。
+
+The reply changed. Refresh the review.
+回复已更改。请刷新审阅内容。
+
+Refresh Review
+刷新审阅
+
+Applying the reply…
+正在应用回复…
+
+The reply is no longer available.
+该回复已不可用。
+
+Apply cancelled.
+已取消应用更改。
+
+Stop Preview
+结束预览
+
+Opening the preview windows…
+正在打开预览窗口…
+
+Closing the preview…
+正在关闭预览…
+
+Preview open
+预览已打开
+
+Preview closed.
+预览已关闭。
+
+Preview cancelled.
+已取消预览。
+
+Couldn’t open the preview windows. {}
+无法打开预览窗口。{}
+
+No source files changed.
+没有更改源文件。
+
+Changed files
+已更改的文件
+
+Preview screen “{}”
+预览屏幕“{}”
+
+The two windows use sample records.
+两个窗口均使用示例记录。
+
+Change App
+更改应用
+
+Change Game
+更改游戏
+
+Game
+游戏
+
+Ask for a Change…
+请求更改…
+
+Edit Source…
+编辑源代码…
+
+Show Rules…
+显示规则…
+
+Rule for Control
+控件规则
+
+Can’t divide by zero
+不能除以零
+
+Expression is nested too deeply
+表达式嵌套过深
+
+Expression is too long
+表达式过长
+
+Missing )
+缺少“)”
+
+Unexpected “{}”
+意外的符号“{}”
+
+Personal server
+个人
+
+Shared server mode
+共享
+
+Login server mode
+登录
+
+Your own Rex server there, as your account. No root needed.
+您的专属 Rex 服务器在该主机上以您的账户运行，无需 root 权限。
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex 组的成员共用一台以 rex 账户运行的 Rex 服务器。设置时需要 root 权限。
+
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+登录服务器为每位用户提供独立的 Rex 服务器，以各自的账户运行。设置时需要 root 权限。
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+这里仅能设置通过 SSH 连接的主机（ssh://you@host）。
+
+That isn’t an SSH address: ssh://you@host
+SSH 地址无效。请使用 ssh://you@host 格式
+
+Name the account to connect as: ssh://you@host
+请在地址中指定连接所用的账户，例如 ssh://you@host
+
+Connect as your own account, not as root.
+请使用自己的账户连接，不要使用 root。
+
+Stop Server and Set Up
+停止服务器并设置
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords 没有可用的 SSH 密钥
+
+Every session open on the shared server ends.
+共享服务器上所有已打开的会话都将结束。
+
+Allow {}’s programs to keep running
+允许 {} 的程序继续运行
+
+Even after {} logs out, which {} couldn’t allow alone here.
+{} 注销后程序仍会运行。{} 没有权限自行启用此设置。
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} 注销后程序仍会运行。这台计算机没有 polkit，因此 {} 无法自行启用此设置。
+
+Have {}’s Rex server start by itself
+自动启动 {} 的 Rex 服务器
+
+It starts with the machine, or when Rex first connects.
+服务器会在开机时或 Rex 首次连接时启动。
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+服务器会在开机时或 Rex 首次连接时启动，{} 注销后仍会运行。
+
+Install Rex for your account
+为您的账户安装 Rex
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex 安装程序会将它安装到 ~/.local/bin。
+
+Install Rex’s package
+安装 Rex 软件包
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Rex 安装程序会将 Rex 软件源添加到系统的软件包管理器，并安装 rex 软件包。之后，Rex 会随系统一起更新。
+
+Remove the other copy of Rex
+移除另一份 Rex
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+移除 /usr/local/bin 中的副本，只运行软件包中的 Rex。
+
+Allow {} to sign in
+允许 {} 登录
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+登录服务器只允许文件中列出的账户登录。以下条目将添加到 /etc/rex/accounts.jsonc：
+
+Stop the shared server
+停止共享服务器
+
+The login server takes its place.
+登录服务器将取代它。
+
+Start the login server
+启动登录服务器
+
+Now, and whenever the machine starts.
+立即启动，并在每次开机时自动启动。
+
+Reload the login server
+重新加载登录服务器
+
+It reads its accounts again.
+服务器会重新读取账户列表。
+
+Give the rex account a shell
+为 rex 账户指定 Shell
+
+Terminals on the shared server run as rex, which the package makes without one.
+共享服务器上的终端以 rex 账户运行。软件包创建此账户时没有为它指定 Shell。
+
+Stop the login server
+停止登录服务器
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+清除登录服务器在 /run/rex 中留下的文件，改用共享服务器。各账户的专属服务器会继续运行。
+
+Start the shared server
+启动共享服务器
+
+Add {} to the rex group
+将 {} 添加到 rex 组
+
+Members of the rex group may use the shared server.
+rex 组的成员可以使用共享服务器。
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+此设置方式仅适用于 Linux。该计算机运行的是 {}，请参阅 Rex 文档中的相应说明。
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+此设置方式仅适用于 Linux。该计算机运行的是其他系统，请参阅 Rex 文档。
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+该计算机运行的是 {}。Rex 支持在 Ubuntu 和 Fedora 上自动设置。如需在其他系统上手动设置，请参阅 Rex 文档。
+
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+请使用自己的账户连接。仅在设置服务器时才会请求 root 权限。
+
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+该计算机上没有可用于下载 Rex 安装程序的 curl 或 wget。请先安装其中一个。
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+共享服务器需要 systemd，但该计算机没有运行 systemd。请参阅 Rex 文档，了解如何使用 OpenRC 设置服务器。
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+该计算机运行的是 Rex 无法识别的 Linux 发行版。Rex 支持在 Ubuntu 和 Fedora 上自动设置。如需在其他系统上手动设置，请参阅 Rex 文档。
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+登录服务器需要 systemd，但该计算机没有运行 systemd。请参阅 Rex 文档，了解如何使用 OpenRC 设置服务器。
+
+Login server
+登录服务器
+
+Shared server
+共享服务器
+
+Members
+成员
+
+Person:
+用户：
+
+Allow…
+允许…
+
+Start…
+启动…
+
+Stop…
+停止…
+
+Not in use
+未使用
+
+What went wrong:
+错误详情：
+
+Reading {}’s settings…
+正在读取 {} 的设置…
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+更改 {} 的设置需要 root 权限。{} 无法在该主机上免密使用 sudo。请解锁 Olo Passwords，或在其中添加 {} 上的 root 账户接受的密钥。
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+更改 {} 的设置需要 root 权限。{} 无法在该主机上免密使用 sudo。请选择 {} 上的 root 账户接受的密钥。如果都不接受，请在该主机的 /root/.ssh/authorized_keys 中添加您的公钥，然后重试。
+
+Set Up Account Items {}
+设置 {} 项
+
+{n} remembered
+other: 已记住 {n} 项选择
+
+{n} conflicts
+other: {n} 处冲突
+
+Restart the login server
+重启登录服务器
+
+Take {} out of the rex group
+将 {} 移出 rex 组
+
+Starting the login server
+正在启动登录服务器
+
+Stopping the login server
+正在停止登录服务器
+
+Restarting the login server
+正在重启登录服务器
+
+Allowing {} to sign in
+正在允许 {} 登录
+
+Removing {}
+正在移除 {}
+
+Adding {} to the rex group
+正在将 {} 添加到 rex 组
+
+Taking {} out of the rex group
+正在将 {} 移出 rex 组
+
+It starts now, and whenever the machine starts.
+服务器会立即启动，并在每次开机时自动启动。
+
+It stays stopped, even when the machine restarts, until you start it here.
+除非您在此启动服务器，否则即使重启计算机，服务器也会保持停止状态。
+
+Open sessions keep running.
+已打开的会话会继续运行。
+
+Their sessions will run as {}, with that account’s own files and rights.
+会话将以 {} 账户运行，使用该账户的文件和权限。
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+{} 下次登录时即可使用共享服务器。该服务器上的所有终端都以 rex 账户运行。
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+{} 下次登录时将无法再使用共享服务器。已打开的会话会一直运行到结束。
+
+Restart the shared server
+重启共享服务器
+
+Starting the shared server
+正在启动共享服务器
+
+Stopping the shared server
+正在停止共享服务器
+
+Restarting the shared server
+正在重启共享服务器
+
+This ends every session on the shared server, and every program running in them.
+这会结束共享服务器上的所有会话，并终止其中运行的所有程序。
+
+Nobody can sign in through it until it is started again. Open sessions keep running.
+重新启动此服务器之前，任何人都无法通过它登录。已打开的会话会继续运行。
+
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} 将无法再通过登录服务器登录。已打开的会话会一直运行到结束。
+
+"{}" is taken out of "accounts" and "defaults"
+从“accounts”和“defaults”中移除“{}”
+
+{n} child tabs
+other: {n} 个子标签页
+
+Child tabs of {} ({})
+{} 的子标签页（{}）
+
+Close {}
+关闭{}
+
+Rex Sidebar
+Rex 侧边栏
+
+Olo’s bridge
+Olo 桥接
+
+Tab Width
+标签页宽度
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+图层“{}”是为版本 {} 编写的。请让智能体在版本 {} 中检查它。
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+图层“{}”是为版本 {} 至 {} 编写的。请让智能体在版本 {} 中检查它。
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+智能体可以调整你的更改，保留你想要的部分，或将这些更改排除在更新之外。由你决定是否批准结果。

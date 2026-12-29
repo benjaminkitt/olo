@@ -24,6 +24,8 @@ need versions that support this preference.
 Deskbar shows your registered apps and adds **New App…** at the bottom
 of the **O** menu when it finds the host. Right-click an app’s title
 tab or its Deskbar button for **Change App** or **Change Game**.
+In DeskCalc and Screenshot you can also right-click inside the window
+or press Shift+F10. Choose **Change App** at the bottom of the menu.
 
 To turn OTalk off, close its windows and clear the checkbox. You can
 turn it back on without reinstalling your apps. The desktop keeps
@@ -176,8 +178,9 @@ reopens the calculator. If you already have a demo profile, skip
   keys and Space to change another one. Enter starts playback and
   Escape stops it.
 * **Calculator** opens DeskCalc with its basic keypad. Color separates
-  the operators, Clear and Equals from the digits. Right-click the keypad to switch to the scientific layout, hide the keys or change
-  angle units. Use the arrow keys to revisit calculations.
+  the operators, Clear and Equals from the digits. Right-click the keypad
+  to switch to the scientific layout, hide the keys or change angle
+  units. Use the arrow keys to revisit calculations.
 * **DiskUsage** measures Home, a volume or a folder. The map fills the
   circle even when the folder has few levels. On writable volumes the
   meter turns amber at 85% used and red at 95%. Click a ring or
@@ -270,6 +273,11 @@ reach the drawing’s memory limit sooner. **Export SVG…** and **Export
 PNG…** write the current page. PNG is limited to 24 million pixels.
 **Export PDF…** includes every page. Hidden layers stay out of exports.
 
+Draw keeps the original fill rule of a path imported from SVG. Earlier
+versions of Draw can't open an `.olodraw` file that uses nonzero winding.
+To share that page with someone using an older version, export a PDF
+or PNG.
+
 **Edit ▸ Paste** turns a Font Book specimen into an editable label. Choose
 **Paste as Image** to keep the exact appearance of an uninstalled font,
 custom variation axes or OpenType alternates.
@@ -332,6 +340,12 @@ in **Filter**, then click **Apply**. Reopen **Charts** to see Ferry
 and Bay. The SUM in D5 still includes Hill. **Data ▸ Clear Filter**
 brings it back.
 
+Fill Down, Fill Right and the fill handle skip hidden cells. Sorting
+keeps hidden rows in place. Include the whole record in the sort range
+so a customer ID in a hidden column moves with the other fields.
+Move a pivot table as a unit. Tables stops a move or insertion that
+would split the pivot and overwrite nearby notes on the next refresh.
+
 Save as `.olotables` to keep sheets, charts, rules, pivot settings
 and print layout. Open XLSX and ODS files with **File ▸ Open…**.
 Use **File ▸ Export** for a copy and check any compatibility warning.
@@ -365,12 +379,14 @@ to adjust the threshold and inspect pixel values.
 
 **Folders.** Choose **Synchronize ▸ Preview Left to Right…** to review
 each copy. Compare skips links and never deletes destination-only files.
-Stopping leaves completed copies in place.
+Stopping leaves completed copies in place. If an input changes while
+you're reviewing the preview, compare the folders again before copying.
 
 Confirm writes with **Apply…** and **Apply Changes**. Compare keeps a
 backup beside each file it replaces. **File ▸ Save Comparison…** saves
 paths and settings in an `.olocompare` file. Reopen it with
-**Open Comparison…**.
+**Open Comparison…**. If a file changes while you have edits or Redo
+steps, save a copy before refreshing to keep your version.
 
 The `compare-focus` layer replaces `comparison-layout` to move navigation
 above the comparison.
@@ -379,7 +395,8 @@ above the comparison.
 
 Open a SQLite file and choose **Query**. For a table named `orders`,
 try `SELECT count(*) FROM orders`. **SQL ▸ Run Query** runs the
-selection or the whole editor. Use one statement up to 32 KiB.
+selection or the whole editor. A query file can contain up to 32,768
+characters. Run one statement of at most 32 KiB at a time.
 **SQL ▸ Show Query Plan** shows SQLite scans and index lookups.
 
 Choose **Transaction ▸ Begin Transaction** before editing several
@@ -447,6 +464,11 @@ outside the circle on this layer. Choose **Brush** again.
 With **Edit Mask** checked, paint black over one side to make a crescent.
 Paint white to reveal the yellow. Clear **Edit Mask** to paint on
 the layer.
+
+**Merge Down** keeps the visible result of the two layers over the
+layers below. If the blend can't be represented in one layer, Paint
+keeps both layers. **Flatten Image** combines all visible layers and
+removes hidden ones. Save the layered version first if you need it.
 
 **Image ▸ Pixel Art** zooms to 1600%, shows the grid, selects the
 one-pixel pencil and sets nearest-neighbor resizing.
@@ -607,6 +629,10 @@ one, open the app and choose **Review Update…**. **Later** dismisses
 the offer for this version. To return to it, right-click the title
 tab or the app in Deskbar and choose **Change App ▸ Review Update…**.
 
+The review shows your installed version, the version included with
+Olo and the changes described in the app's rules. If a customization
+was written for an earlier version, the review names it.
+
 If your changes fit the new version, choose **Compare** to see both
 versions with example data. Choose **Update…** and confirm to change
 all open windows. **Cancel** leaves them as they are.
@@ -621,7 +647,10 @@ documents or updating the app.
 
 The review shows the agent’s summary when the checks pass. Choose
 **Compare** to try the result with example data, **Ask for a Revision…**
-to request another change or **Update…** to accept. You can choose
+to request another change or **Update…** to accept. An agent can
+open both examples at the feature you asked about, such as the session
+color picker in Rex. If the two examples won't fit side by side, choose
+**Current version** or **Proposed version** at the top. You can choose
 **Later** and reopen the review to find the same request or proposal.
 **Cancel Request** stops a pending request from accepting a reply.
 If Olo reloads while you write a revision request, the review returns
@@ -697,8 +726,13 @@ A new base package needs a new [access review](#access-and-privacy).
 Run `access hours` and `access billing` with this profile and check the
 fields before granting anything. In a new Atlas profile, **Open in Hours**
 can read only the entry’s start and deletion flag on Billing’s behalf.
-A manual review of that caller can request more fields, including the
-note. Leave it unapproved if you want to keep the narrower scope.
+In Hours, **Change App ▸ Review Access…** lists Billing separately.
+Choose that row to revoke or renew the two fields. When you update
+Hours, it can offer the same fields for review with access off. Check
+the caller and fields, then choose **Review…** to allow access again.
+If you also update Billing, the new caller needs its own request.
+A new request from the terminal can include the note. Check the fields before
+allowing it.
 
 ## Play Sam and change the course
 
@@ -801,14 +835,30 @@ rule and use its Change menu. Write what should change and how you will
 check it. For example, “Group this week’s entries by project. Keep the
 weekly total.”
 
-The title tab targets that window. Deskbar uses the most recently active
+The title tab targets that window. A request opened from the app has
+**Change Request** in its title. If you start from the source editor,
+the request stays in that editor. Deskbar uses the most recently active
 public window of that app. Both menus include **Edit Source…**,
 **Manage Layers…** and **Review Access…**. **Rule for Control** lists
 the rules for controls in that window. A private window offers no edits.
 
+In **Manage Layers…**, choose a feature by name to see what it does
+and which other features use it. **Show Details** reveals its version,
+the safe start command and revision history. Choose **Disable** or
+**Enable**, review the list of features that will run, then choose
+**Check**. **Apply** puts the checked change into effect. If you turn
+the same feature straight back on, OTalk can recognize its earlier
+checks and verify them again. Editing a disabled layer can require a
+new review. You can still save your edits while the layer is off.
+The Results tab lists changed layers it skipped. To check one, enable
+it in Manage Layers and choose **Check**. You can discard the draft
+after checking if you want the layer to stay off.
+
 These two menus need the matching Olo Palette and Deskbar. If either
 menu is missing, focus Hours, open Olo’s **Command Palette**, type “Ask
 for a Change” and choose the command for Hours. You can keep Rex running.
+If you minimized a request, choosing it again brings that window to
+the front with your text intact.
 
 Choose **Ask with Rex** and **Choose Agent…**. This saves your request.
 Starting with r7, the terminal opens inside the source window. You can
@@ -849,8 +899,18 @@ Choose **Save here for later** and **Ask** to work without Rex. An agent
 on this computer can retrieve the saved question with `requests` and
 attach a checked draft with `reply`. The embedded window watches for the
 reply. If needed, use **Check for Reply**. Read **Installed**, **Proposed**
-and the checks. **Compare** opens two sample windows. Choose **Accept**
-to apply the reviewed change. If the draft changes, review it again.
+and the access notice. If the agent sent an explanation, you can read
+it under **Agent’s proposal** when you reopen the request, even without
+the terminal. When the agent includes steps, OTalk tries them in
+both versions with sample data. For example, you can see a new
+confirmation after choosing Discard without touching a saved entry.
+**Show Details** lists changed files and checks. **Compare** opens
+both sample windows at the start so you can try the change yourself.
+**Accept** applies the reviewed
+change and closes a separate review window. If you started in **Edit
+Source…**, the editor stays open. If the draft changes, review it again.
+**Defer** saves the reply for later and closes a separate review window.
+Reopen **Ask for a Change…** to return to the reply.
 **Edit** starts a new question and keeps the old request ID separate.
 
 To use the r6 external picker instead, set `OLO_OTALK_EXTERNAL_REX=1`
@@ -941,6 +1001,9 @@ including windows you open later. For example, allowing Tables
 controls in Listening Log covers every sheet in Listening Log.
 A second app needs its own permission. An agent reading a document
 also needs [separate permission](#work-with-an-open-document).
+If two Screenshot windows ask at once, choosing **Always Allow** in
+one closes the other question. Only the window you chose takes a
+picture. Each later launch can take a new one.
 
 To change your mind, right-click the window's title tab and choose
 **Change App ▸ Review Access…**. In a game, start with **Change Game**.
@@ -950,6 +1013,8 @@ can hide unsaved work until you allow its controls again. To review
 a record request, use **App permissions** in the same window. The
 picker marks each record operation you always allow. Choose
 **Revoke…** beside that heading to change one of those decisions.
+When another app uses an operation, choose the row that names that
+app. The other permissions stay as they were.
 
 Activity asks separately about live monitoring and readings for a
 script. If you always allow screenshot previews, opening the app can
@@ -963,7 +1028,9 @@ you to confirm. Return, Escape and Cancel keep the current decision.
 Other periods are `once`, `15m`, `day` and `always`. The last has no
 time limit. Compatible edits to settings or layers can retain access.
 Changing the published base, the affected layer or the caller can
-require another review. Use `deny` or `revoke` to block the operation.
+require another review. Removing the app clears its decisions,
+including its requests to other apps. Use `deny` or `revoke` to block
+the operation.
 For a layer, append its ID. To review access on behalf of another app,
 append the layer ID or `-`, then the caller’s app ID. Repeat both scope
 arguments to revoke that decision. A new lens has its own protected
@@ -1039,6 +1106,10 @@ records or reverses an outside operation.
 
 If a change prevents startup, close the app and use `open hours --safe`
 to start its published base without personal layers or startup writes.
+The safe window cannot use a layer’s permissions. Close it and open
+the same revision normally to use those layers again. OTalk remembers
+the lasting record choices for unchanged layers and callers. It keeps
+the field limits and respects withdrawals made during recovery.
 `diagnose hours`
 checks compilation and reports revision IDs without printing private
 window text. Inspect `history hours` and use `rollback hours REVISION`

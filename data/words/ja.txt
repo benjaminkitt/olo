@@ -41321,7 +41321,7 @@ The server took too long. Try refreshing.
 サーバーの応答がタイムアウトしました。更新してみてください。
 
 This connection ended. Open Host Tools again to check the current server.
-この接続は終了しました。現在のサーバーを確認するには「Host Tools」を開き直してください。
+この接続は終了しました。現在のサーバーを確認するには「ホストツール」を開き直してください。
 
 {} to {}
 {} から {} まで
@@ -46733,7 +46733,7 @@ Open a SQLite database to run queries and review changes.
 SQLite データベースを開いてクエリを実行し、変更内容を確認します。
 
 All windows now use version {}. To restore version {}, choose App Versions in Change App.
-すべてのウインドウでバージョン {} を使用しています。バージョン {} に戻すには、「Change App」で「アプリのバージョン」を選んでください。
+すべてのウインドウでバージョン {} を使用しています。バージョン {} に戻すには、「アプリを変更」で「アプリのバージョン」を選んでください。
 
 App Update
 アプリのアップデート
@@ -46802,10 +46802,10 @@ Olo found local source edits. Review how they combine with the update.
 Olo がローカルのソース変更を検出しました。更新内容との統合結果を確認してください。
 
 Olo restored version {} and its layers. Choose Review Update in Change App to update again.
-Olo がバージョン {} とそのレイヤーを復元しました。再度更新するには「Change App」で「更新内容を確認」を選んでください。
+Olo がバージョン {} とそのレイヤーを復元しました。再度更新するには「アプリを変更」で「更新内容を確認」を選んでください。
 
 Open Edit Source to see the whole file.
-ファイル全体を表示するには「Edit Source」を開いてください。
+ファイル全体を表示するには「ソースを編集」を選んでください。
 
 Personal layer
 個人用レイヤー
@@ -46871,7 +46871,7 @@ The update no longer asks for {}.
 アップデートで {} は要求されなくなりました。
 
 This app already has the version included with Olo. You can review earlier edits in Edit Source.
-このアプリはすでに Olo に付属のバージョンです。「Edit Source」で以前の変更を確認できます。
+このアプリはすでに Olo に付属のバージョンです。「ソースを編集」で以前の変更を確認できます。
 
 This app changed. Refresh the review before continuing.
 アプリが変更されました。続ける前に確認画面を更新してください。
@@ -46898,7 +46898,7 @@ Update App?
 アプリを更新しますか？
 
 Update all open windows from version {} to {}? You can restore the previous version from Change App.
-開いているすべてのウインドウをバージョン {} から {} に更新しますか？「Change App」から前のバージョンに戻せます。
+開いているすべてのウインドウをバージョン {} から {} に更新しますか？「アプリを変更」から前のバージョンに戻せます。
 
 Update to version {}
 バージョン {} に更新
@@ -46958,7 +46958,7 @@ Agent’s proposal
 エージェントの提案
 
 Answer the agent’s questions in the terminal. You can close this review and return to it from Change App.
-ターミナルでエージェントの質問に答えてください。この画面を閉じても、「Change App」から確認を再開できます。
+ターミナルでエージェントの質問に答えてください。この画面を閉じても、「アプリを変更」から確認を再開できます。
 
 Ask an Agent…
 エージェントに相談…
@@ -47094,9 +47094,6 @@ Always Allow lets this app take screenshots in any of its windows, including whe
 
 Always Allow applies to all current and future windows of this app.
 「常に許可」は、このアプリで今開いているウィンドウと今後開くすべてのウィンドウに適用されます。
-
-Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
-「常に許可」に有効期限はありません。この呼び出し元の許可を取り消すには、期間に「revoke」を指定して同じ review コマンドを実行してください。
 
 Always Allow has no time limit. You can revoke this permission in Review Access.
 「常に許可」に有効期限はありません。「アクセスを確認」でこの権限を取り消せます。
@@ -47301,3 +47298,615 @@ Olo はリアルタイム監視を停止し、プロセスのインスペクタ�
 
 Olo will cancel any countdown. Existing screenshot previews stay open.
 Olo は進行中のカウントダウンをキャンセルします。スクリーンショットのプレビューは開いたままです。
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+保留中のスキーマ変更がこのテーブルに影響します。「変更を確認」で必要な編集内容をコピーしてください。スキーマ変更より後の操作を元に戻してから、スキーマ変更をコミットしてください。
+
+Commit this operation? You can’t undo it after it’s saved.
+この操作をコミットしますか？保存すると取り消せません。
+
+Discard this pending operation?
+保留中のこの操作を破棄しますか？
+
+Exported 1 row.
+1 行を書き出しました。
+
+Import 1 row
+1 行を読み込む
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+これらのレイヤーを結合すると画像が変わります。「画像を統合」を使うと見た目を保ったまま、非表示のレイヤーを削除できます。
+
+This text is too long for one layer. Split it into shorter sections.
+テキストが長すぎて 1 つのレイヤーに収まりません。短く分けてください。
+
+This would split the pivot table. Insert or move rows or columns outside it.
+この操作を行うとピボットテーブルが分割されます。行や列の挿入や移動はテーブルの外で行ってください。
+
+The font file changed. Reopen it to update this preview.
+フォントファイルが変更されました。プレビューを更新するにはファイルを開き直してください。
+
+Checks passed.
+チェックに合格しました。
+
+Review record access again after accepting this change.
+この変更を承認したら、レコードへのアクセス権をもう一度確認してください。
+
+The app requests new access.
+このアプリは新たなアクセス権を要求しています。
+
+Data changes
+データの変更
+
+Your request
+依頼内容
+
+Added items
+追加した項目
+
+Removed items
+削除した項目
+
+Reordered
+順序変更
+
+Not shown
+非表示
+
+The example shows the same text.
+例には同じテキストが表示されます。
+
+Proposed
+提案
+
+No new permissions requested.
+新しい権限の要求はありません。
+
+Enabled
+有効
+
+Requires {}
+{} が必要
+
+Used by {}
+{} が使用
+
+Requested access
+要求されたアクセス権
+
+No personal layers are installed.
+個人用レイヤーはインストールされていません。
+
+Enable “{}”
+「{}」を有効にする
+
+Disable “{}”
+「{}」を無効にする
+
+Back to Layers
+レイヤーに戻る
+
+Choose Check to test this change.
+この変更をテストするには「確認」を選択してください。
+
+Review the results.
+結果を確認してください。
+
+Resolve the conflicts first.
+先に競合を解決してください。
+
+Installed source
+インストール済みのソース
+
+Revision history
+リビジョン履歴
+
+Safe start
+セーフモードで起動
+
+Manage Layers…
+レイヤーを管理…
+
+New access
+新しいアクセス権
+
+Rules
+ルール
+
+Results
+結果
+
+New Layer
+新規レイヤー
+
+Export Layer…
+レイヤーをエクスポート…
+
+Discard Draft…
+下書きを破棄…
+
+Enable Layer
+レイヤーを有効にする
+
+Disable Layer
+レイヤーを無効にする
+
+Move Earlier
+上へ
+
+Move Later
+下へ
+
+Duplicate Layer…
+レイヤーを複製…
+
+Remove Layer…
+レイヤーを削除…
+
+Copy Safe Start Command
+セーフモードで起動するコマンドをコピー
+
+Check first.
+まず「確認」を選択。
+
+OTalk skipped checks for disabled layers.
+OTalk は無効なレイヤーのチェックをスキップしました。
+
+Active checks passed.
+有効なチェックに合格しました。
+
+Sort the pivot table and the rows around it separately.
+ピボットテーブルとその前後の行は別々に並べ替えてください。
+
+Change Request
+変更リクエスト
+
+Inconclusive
+判定不能
+
+OTalk tried the same steps in both versions with sample data.
+OTalk はサンプルデータを使って両方のバージョンで同じ操作を試しました。
+
+Base app
+元のアプリ
+
+Current app
+現在のアプリ
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+ディスク上のファイルが変更されました。「再比較」の前に「やり直す」、「名前を付けて保存…」の順に選んでください。
+
+What should change in {}?
+{}のどこを変更しますか？
+
+Request for {}
+{}への依頼
+
+Requested change
+変更の依頼内容
+
+Describe what should change and how to check it.
+変更したい内容と確認方法を入力してください。
+
+Ask with Rex
+Rex で依頼
+
+Save here for later
+後で使えるようにここに保存
+
+Your records and notes stay out of the prompt.
+レコードとメモはプロンプトに含まれません。
+
+No reply yet. Your request is saved here.
+まだ返信はありません。依頼はここに保存されています。
+
+Request saved here.
+依頼をここに保存しました。
+
+Write a request of up to 16 KiB.
+依頼は 16 KiB 以内で入力してください。
+
+Checking for a reply…
+返信を確認中…
+
+Saving the request…
+依頼を保存中…
+
+The app changed since you asked. Review your request before asking again.
+依頼後にアプリが変更されました。もう一度依頼する前に内容を確認してください。
+
+Opening the agent picker…
+エージェントの選択画面を開いています…
+
+Choose an agent in Rex.
+Rex でエージェントを選択してください。
+
+Choose an agent in Rex. Your request is saved here.
+Rex でエージェントを選択してください。依頼はここに保存されています。
+
+Rex couldn’t open. Your request is saved here.
+Rex を開けませんでした。依頼はここに保存されています。
+
+Request not saved. {}
+依頼を保存できませんでした。{}
+
+Check cancelled.
+確認をキャンセルしました。
+
+The review is still open.
+確認画面は開いたままです。
+
+Review the reply before accepting it.
+承認する前に返信を確認してください。
+
+The reply failed its checks. The app is unchanged.
+返信はチェックに合格しませんでした。アプリは変更されていません。
+
+The reply changed. Refresh the review.
+返信が変更されました。確認画面を更新してください。
+
+Refresh Review
+確認画面を更新
+
+Applying the reply…
+返信を適用中…
+
+The reply is no longer available.
+この返信はもう利用できません。
+
+Apply cancelled.
+適用をキャンセルしました。
+
+Stop Preview
+プレビューを終了
+
+Opening the preview windows…
+プレビューウインドウを開いています…
+
+Closing the preview…
+プレビューを閉じています…
+
+Preview open
+プレビューを表示中
+
+Preview closed.
+プレビューを閉じました。
+
+Preview cancelled.
+プレビューをキャンセルしました。
+
+Couldn’t open the preview windows. {}
+プレビューウインドウを開けませんでした。{}
+
+No source files changed.
+変更されたソースファイルはありません。
+
+Changed files
+変更されたファイル
+
+Preview screen “{}”
+プレビュー画面「{}」
+
+The two windows use sample records.
+どちらのウインドウもサンプルレコードを使用しています。
+
+Change App
+アプリを変更
+
+Change Game
+ゲームを変更
+
+Game
+ゲーム
+
+Ask for a Change…
+変更を依頼…
+
+Edit Source…
+ソースを編集…
+
+Show Rules…
+ルールを表示…
+
+Rule for Control
+コントロールのルール
+
+Can’t divide by zero
+0では割れません
+
+Expression is nested too deeply
+式の入れ子が深すぎます
+
+Expression is too long
+式が長すぎます
+
+Missing )
+「)」がありません
+
+Unexpected “{}”
+予期しない「{}」です
+
+Personal server
+個人用
+
+Shared server mode
+共有
+
+Login server mode
+ログイン
+
+Your own Rex server there, as your account. No root needed.
+接続先で自分のアカウントを使って専用の Rex サーバーを実行します。root 権限は不要です。
+
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+rex グループの全員で、rex アカウントで動く 1 台の Rex サーバーを共有します。設定には root 権限が必要です。
+
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+ログインサーバーが各ユーザーに、その人のアカウントで動く専用の Rex サーバーを用意します。設定には root 権限が必要です。
+
+Only a host reached over SSH (ssh://you@host) is set up from here.
+ここで設定できるのは SSH で接続するホストだけです（ssh://you@host）。
+
+That isn’t an SSH address: ssh://you@host
+SSH アドレスの形式が正しくありません。例：ssh://you@host
+
+Name the account to connect as: ssh://you@host
+接続に使うアカウントを指定してください。例：ssh://you@host
+
+Connect as your own account, not as root.
+root ではなく、自分のアカウントで接続してください。
+
+Stop Server and Set Up
+サーバーを停止して設定
+
+Olo Passwords has no SSH keys to offer
+Olo Passwords に使用できる SSH 鍵がありません
+
+Every session open on the shared server ends.
+共有サーバーで開いているすべてのセッションが終了します。
+
+Allow {}’s programs to keep running
+{} のプログラムの実行を継続
+
+Even after {} logs out, which {} couldn’t allow alone here.
+{} のログアウト後も実行を続けます。{} にはこの設定を有効にする権限がありませんでした。
+
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+{} のログアウト後も実行を続けます。このマシンには polkit がないため、{} だけでは許可できません。
+
+Have {}’s Rex server start by itself
+{} の Rex サーバーを自動起動
+
+It starts with the machine, or when Rex first connects.
+マシンの起動時か、Rex の初回接続時に起動します。
+
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+マシンの起動時か、Rex の初回接続時に起動し、{} のログアウト後も動作します。
+
+Install Rex for your account
+自分のアカウントに Rex をインストール
+
+Rex’s own installer puts it in ~/.local/bin.
+Rex のインストーラーが ~/.local/bin に配置します。
+
+Install Rex’s package
+Rex パッケージをインストール
+
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Rex のインストーラーがシステムのパッケージマネージャーに Rex のリポジトリを追加し、rex パッケージをインストールします。以後はシステムと一緒に Rex も更新されます。
+
+Remove the other copy of Rex
+もう一方の Rex を削除
+
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+/usr/local/bin のコピーを削除し、パッケージ版の Rex だけを実行します。
+
+Allow {} to sign in
+{} のログインを許可
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+ログインサーバーでは、ファイルに記載されたアカウントだけがログインできます。次の項目を /etc/rex/accounts.jsonc に追加します。
+
+Stop the shared server
+共有サーバーを停止
+
+The login server takes its place.
+代わりにログインサーバーを使います。
+
+Start the login server
+ログインサーバーを起動
+
+Now, and whenever the machine starts.
+今すぐ起動し、次回からはマシンの起動時に毎回起動します。
+
+Reload the login server
+ログインサーバーを再読み込み
+
+It reads its accounts again.
+アカウント一覧を読み直します。
+
+Give the rex account a shell
+rex アカウントにシェルを設定
+
+Terminals on the shared server run as rex, which the package makes without one.
+共有サーバーの端末は rex アカウントで動作しますが、パッケージはこのアカウントをシェルなしで作成します。
+
+Stop the login server
+ログインサーバーを停止
+
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+ログインサーバーが /run/rex に残したファイルを削除し、共有サーバーに切り替えます。各アカウントのサーバーは動作を続けます。
+
+Start the shared server
+共有サーバーを起動
+
+Add {} to the rex group
+{} を rex グループに追加
+
+Members of the rex group may use the shared server.
+rex グループのメンバーは共有サーバーを利用できます。
+
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+この設定は Linux 用です。接続先では {} が動作しています。設定方法は Rex のドキュメントをご覧ください。
+
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+この設定は Linux 用です。接続先のシステムでの設定方法は Rex のドキュメントをご覧ください。
+
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+接続先では {} が動作しています。Rex は Ubuntu と Fedora で自動設定できます。それ以外のシステムでは Rex のドキュメントを参照し、手動で設定してください。
+
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+自分のアカウントで接続してください。root 権限を求めるのはサーバーの設定時だけです。
+
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+Rex のインストーラーをダウンロードするための curl も wget もありません。接続先にどちらかを先にインストールしてください。
+
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+共有サーバーには systemd が必要ですが、接続先で動作していません。OpenRC での設定方法は Rex のドキュメントをご覧ください。
+
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+接続先では Rex が認識できない Linux が動作しています。Rex は Ubuntu と Fedora で自動設定できます。それ以外のシステムでは Rex のドキュメントを参照し、手動で設定してください。
+
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+ログインサーバーには systemd が必要ですが、接続先で動作していません。OpenRC での設定方法は Rex のドキュメントをご覧ください。
+
+Login server
+ログインサーバー
+
+Shared server
+共有サーバー
+
+Members
+メンバー
+
+Person:
+ユーザー:
+
+Allow…
+許可…
+
+Start…
+起動…
+
+Stop…
+停止…
+
+Not in use
+未使用
+
+What went wrong:
+問題の詳細:
+
+Reading {}’s settings…
+{} の設定を読み込み中…
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+{} の設定変更には root 権限が必要です。{} はパスワードなしで sudo を使えません。Olo Passwords のロックを解除するか、{} の root が受け入れる鍵を追加してください。
+
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+{} の設定変更には root 権限が必要です。{} はパスワードなしで sudo を使えません。{} の root が受け入れる鍵を選択してください。どの鍵も使えない場合は、接続先の /root/.ssh/authorized_keys に自分の公開鍵を追加してから、もう一度お試しください。
+
+Set Up Account Items {}
+{}件を設定
+
+{n} remembered
+other: {n}件の選択を保存済み
+
+{n} conflicts
+other: {n}件の競合
+
+Restart the login server
+ログインサーバーを再起動
+
+Take {} out of the rex group
+{} を rex グループから削除
+
+Starting the login server
+ログインサーバーを起動中
+
+Stopping the login server
+ログインサーバーを停止中
+
+Restarting the login server
+ログインサーバーを再起動中
+
+Allowing {} to sign in
+{} のログインを許可中
+
+Removing {}
+{} を削除中
+
+Adding {} to the rex group
+{} を rex グループに追加中
+
+Taking {} out of the rex group
+{} を rex グループから削除中
+
+It starts now, and whenever the machine starts.
+今すぐ起動し、次回からはマシンの起動時に毎回起動します。
+
+It stays stopped, even when the machine restarts, until you start it here.
+ここで起動するまで、マシンを再起動してもサーバーは停止したままです。
+
+Open sessions keep running.
+開いているセッションはそのまま続きます。
+
+Their sessions will run as {}, with that account’s own files and rights.
+セッションは {} として実行され、このアカウントのファイルと権限を使います。
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+{} は次回のログインから共有サーバーを利用できます。共有サーバーの端末はすべて rex アカウントで動作します。
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+{} は次回のログインから共有サーバーを利用できなくなります。開いているセッションは終了するまで続きます。
+
+Restart the shared server
+共有サーバーを再起動
+
+Starting the shared server
+共有サーバーを起動中
+
+Stopping the shared server
+共有サーバーを停止中
+
+Restarting the shared server
+共有サーバーを再起動中
+
+This ends every session on the shared server, and every program running in them.
+共有サーバーの全セッションと、そこで実行中のすべてのプログラムが終了します。
+
+Nobody can sign in through it until it is started again. Open sessions keep running.
+再び起動するまで、このサーバー経由では誰もログインできません。開いているセッションはそのまま続きます。
+
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} はログインサーバー経由でログインできなくなります。開いているセッションは終了するまで続きます。
+
+"{}" is taken out of "accounts" and "defaults"
+「{}」を「accounts」と「defaults」から削除します
+
+{n} child tabs
+other: {n} 個の子タブ
+
+Child tabs of {} ({})
+{}の子タブ（{}）
+
+Close {}
+{}を閉じる
+
+Rex Sidebar
+Rexのサイドバー
+
+Olo’s bridge
+Oloブリッジ
+
+Tab Width
+タブの幅
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+「{}」はバージョン {} 用に作成されました。バージョン {} での動作確認をエージェントに依頼してください。
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+「{}」はバージョン {} から {} までを対象に作成されました。バージョン {} での動作確認をエージェントに依頼してください。
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+エージェントは変更内容を調整したり、必要な部分を残したり、更新から除いたりできます。結果を承認するかどうかはあなたが決めます。

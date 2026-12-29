@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 KEY = "host:server-update"
 OTHER = "host:other"
-PANEL = "Meridian · Olo Rex Client"
+PANEL = "Meridian · Olo Rex Client (otalk)"
 ERROR = "Couldn’t open the Rex link"
 CHANGED = "The host or its connection changed. Choose the host again."
 ROOT = Path("/work/remote")
@@ -374,7 +374,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                     page()
                 record("permissions page", device_access=True, sound="Devices", notifications="Applications", sharing_guidance=True, settings_unchanged=True)
             session.click("Host Permissions…", title)
-        caption = name + " · Olo Rex Client"
+        caption = name + " · Olo Rex Client (otalk)"
         panel = wait_for(caption, lambda: window(caption, None), 10)
         check(panel["pid"] != owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
               "Permissions must open in desktop Preferences.")
@@ -601,7 +601,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
             session.find("Name", PANEL, role="TextInput", focused=True)
             session.kit("key", 29, 30)
             session.ipc("insert_text", text="Harbor")
-            changed = "Harbor · Olo Rex Client"
+            changed = "Harbor · Olo Rex Client (otalk)"
             renamed, _ = session.find("Name", changed, role="TextInput", value="Harbor")
             check(same(renamed, dict(panel, title=changed)), "Renaming the host replaced the editor.")
             edited = [dict(records[0], label="Harbor"), records[1]]
@@ -662,20 +662,39 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                       and Path(f"/proc/{form['pid']}/exe").samefile("/target/debug/olo-preferences"),
                       "The host form is not from the private Preferences build.")
                 session.pid = form["pid"]
+                parent = "Olo Rex Client (otalk) Preferences"
+                pane = wait_for("the Hosts list behind Add Host", lambda: next((
+                    w for w in session.screen() if w["pid"] == form["pid"] and w["title"] == parent
+                    and w.get("content") and not w.get("settling")), None))
+                check(pane["id"] not in prior, "Add Host reused an earlier Preferences window.")
+                outer, inner = pane["frame"], form["frame"]
+                check(abs((2 * outer["x"] + outer["width"]) - (2 * inner["x"] + inner["width"])) <= 2
+                      and outer["y"] < inner["y"] < outer["y"] + outer["height"],
+                      f"Add Host opened at {inner} away from Preferences at {outer}.")
+                setup = "Set Rex up there if it needs it"
                 # The kit omits the value of an empty field.
                 for label in ("Address", "Name"):
                     current, field = session.find(label, caption, role="TextInput", enabled=True)
                     check(same(form, current) and not field.get("value"), f"Expected an empty {label} field in Add Host.")
                 session.find("Add", caption, role="Button", enabled=False)
-                check(not session.locate("Set Rex up there if it needs it", caption),
-                      "A settings-only host form offered server provisioning.")
+                check(not session.locate(setup, caption), "An empty address offered server setup.")
                 session.fill("Address", caption, "unix:///work/rex.sock")
                 session.find("Choose a network address for a saved host.", caption, role="Label")
                 session.find("Add", caption, role="Button", enabled=False)
                 session.fill("Address", caption, destination)
                 session.find("Add", caption, role="Button", enabled=True)
-                check(not session.locate("Set Rex up there if it needs it", caption),
-                      "Saving a destination should not offer server setup.")
+                if destination.startswith("ssh://"):
+                    _, toggle = session.find(setup, caption, role="CheckBox", enabled=True)
+                    check(not toggle.get("checked"), "An SSH destination opted into setup on its own.")
+                    session.click(setup, caption, "CheckBox")
+                    session.find("Add…", caption, role="Button", enabled=True)
+                    session.find(lambda n: n.get("name") == setup and n.get("checked"), caption, role="CheckBox")
+                    session.click(setup, caption, "CheckBox")
+                    session.find("Add", caption, role="Button", enabled=True)
+                    session.find("Address", caption, role="TextInput", value=destination)
+                    check(settings()["rex"] == initial, "Reviewing server setup saved the host.")
+                else:
+                    check(not session.locate(setup, caption), "A non-SSH address offered server setup.")
                 session.fill("Name", caption, "Cove")
                 button = "Add" if save else "Cancel"
                 ready, _ = session.find(button, caption, role="Button", enabled=True)
@@ -685,9 +704,8 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                 session.click(button, caption)
                 session.gone(caption)
                 # Close only the host pane that this launch opened.
-                parent = "Olo Rex Client Preferences"
-                pane = wait_for("the Hosts list", lambda: window(parent, form["pid"]), 8)
-                check(pane["id"] not in prior, "Add Host reused an earlier Preferences window.")
+                returned = wait_for("the Hosts list", lambda: window(parent, form["pid"]), 8)
+                check(same(returned, pane), "Closing Add Host switched panels.")
                 session.ipc("close", id=pane["id"])
                 session.gone(parent)
                 workspace()

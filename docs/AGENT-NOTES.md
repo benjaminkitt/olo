@@ -5553,6 +5553,11 @@ Learned on the second pass (2026-11-20):
   dropped 20,000 times) failed at once, and passes with `LOCK_UN`
   before the close. Whoever comes after a holder that died asks more
   than once, for the same reason.
+  Tracker used to skip Trash recovery while a child held the folder
+  open. Use `olo_files::kept::Locked` to release the lock on drop.
+  In tests, keep a `File::try_clone` open across that drop. Check that
+  a live owner blocks recovery and the copy alone does not.
+  This exercises the real startup path without racing a child process.
 - **An edit script over several files: assert everything, then write
   everything.** A Python edit that writes file A, then fails an
   assertion on file B, leaves half a change (three times in one

@@ -15696,7 +15696,6 @@ Allow “{}” to use {}?
 Allow “{}” to view “{}” with this certificate each time you sign in?
 Always Allow lets this app take screenshots in any of its windows, including when you open the app.
 Always Allow applies to all current and future windows of this app.
-Always Allow has no time limit. To revoke it for this caller, run the same review command with “revoke” as the duration.
 Always Allow has no time limit. You can revoke this permission in Review Access.
 Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
 Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
@@ -15765,3 +15764,207 @@ projects
 “{}” will show a screenshot of the screen under the pointer.
 Olo will stop live monitoring and close the process inspectors.
 Olo will cancel any countdown. Existing screenshot previews stay open.
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+Commit this operation? You can’t undo it after it’s saved.
+Discard this pending operation?
+Exported 1 row.
+Import 1 row
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+This text is too long for one layer. Split it into shorter sections.
+This would split the pivot table. Insert or move rows or columns outside it.
+The font file changed. Reopen it to update this preview.
+Checks passed.
+Review record access again after accepting this change.
+The app requests new access.
+Data changes
+Your request
+Added items
+Removed items
+Reordered
+Not shown
+The example shows the same text.
+Proposed
+No new permissions requested.
+Enabled
+Requires {}
+Used by {}
+Requested access
+No personal layers are installed.
+Enable “{}”
+Disable “{}”
+Back to Layers
+Choose Check to test this change.
+Review the results.
+Resolve the conflicts first.
+Installed source
+Revision history
+Safe start
+Manage Layers…
+New access
+Rules
+Results
+New Layer
+Export Layer…
+Discard Draft…
+Enable Layer
+Disable Layer
+Move Earlier
+Move Later
+Duplicate Layer…
+Remove Layer…
+Copy Safe Start Command
+Check first.
+OTalk skipped checks for disabled layers.
+Active checks passed.
+Sort the pivot table and the rows around it separately.
+Change Request
+Inconclusive
+OTalk tried the same steps in both versions with sample data.
+Base app
+Current app
+The files changed on disk. Use Redo, then Save As before Compare Again.
+What should change in {}?
+Request for {}
+Requested change
+Describe what should change and how to check it.
+Ask with Rex
+Save here for later
+Your records and notes stay out of the prompt.
+No reply yet. Your request is saved here.
+Request saved here.
+Write a request of up to 16 KiB.
+Checking for a reply…
+Saving the request…
+The app changed since you asked. Review your request before asking again.
+Opening the agent picker…
+Choose an agent in Rex.
+Choose an agent in Rex. Your request is saved here.
+Rex couldn’t open. Your request is saved here.
+Request not saved. {}
+Check cancelled.
+The review is still open.
+Review the reply before accepting it.
+The reply failed its checks. The app is unchanged.
+The reply changed. Refresh the review.
+Refresh Review
+Applying the reply…
+The reply is no longer available.
+Apply cancelled.
+Stop Preview
+Opening the preview windows…
+Closing the preview…
+Preview open
+Preview closed.
+Preview cancelled.
+Couldn’t open the preview windows. {}
+No source files changed.
+Changed files
+Preview screen “{}”
+The two windows use sample records.
+Change App
+Change Game
+Game
+Ask for a Change…
+Edit Source…
+Show Rules…
+Rule for Control
+Can’t divide by zero
+Expression is nested too deeply
+Expression is too long
+Missing )
+Unexpected “{}”
+Personal server
+Shared server mode
+Login server mode
+Your own Rex server there, as your account. No root needed.
+One Rex server run as the rex account, for the people in its group. Setting it up needs root.
+A login server gives each person a Rex server of their own account. Setting it up needs root.
+Only a host reached over SSH (ssh://you@host) is set up from here.
+That isn’t an SSH address: ssh://you@host
+Name the account to connect as: ssh://you@host
+Connect as your own account, not as root.
+Stop Server and Set Up
+Olo Passwords has no SSH keys to offer
+Every session open on the shared server ends.
+Allow {}’s programs to keep running
+Even after {} logs out, which {} couldn’t allow alone here.
+Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
+Have {}’s Rex server start by itself
+It starts with the machine, or when Rex first connects.
+It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
+Install Rex for your account
+Rex’s own installer puts it in ~/.local/bin.
+Install Rex’s package
+Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
+Remove the other copy of Rex
+Removes the copy in /usr/local/bin, so only the package’s Rex runs.
+Allow {} to sign in
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+Stop the shared server
+The login server takes its place.
+Start the login server
+Now, and whenever the machine starts.
+Reload the login server
+It reads its accounts again.
+Give the rex account a shell
+Terminals on the shared server run as rex, which the package makes without one.
+Stop the login server
+The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
+Start the shared server
+Add {} to the rex group
+Members of the rex group may use the shared server.
+This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
+This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
+It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+Connect as an account of your own, not as root: root is asked for only to set the server up.
+That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
+The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
+The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
+Login server
+Shared server
+Members
+Person:
+Allow…
+Start…
+Stop…
+Not in use
+What went wrong:
+Reading {}’s settings…
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
+Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
+Set Up Account Items {}
+{n} remembered
+{n} conflicts
+Restart the login server
+Take {} out of the rex group
+Starting the login server
+Stopping the login server
+Restarting the login server
+Allowing {} to sign in
+Removing {}
+Adding {} to the rex group
+Taking {} out of the rex group
+It starts now, and whenever the machine starts.
+It stays stopped, even when the machine restarts, until you start it here.
+Open sessions keep running.
+Their sessions will run as {}, with that account’s own files and rights.
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+Restart the shared server
+Starting the shared server
+Stopping the shared server
+Restarting the shared server
+This ends every session on the shared server, and every program running in them.
+Nobody can sign in through it until it is started again. Open sessions keep running.
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+"{}" is taken out of "accounts" and "defaults"
+{n} child tabs
+Child tabs of {} ({})
+Close {}
+Rex Sidebar
+Olo’s bridge
+Tab Width
+“{}” was written for version {}. Ask the agent to check it with version {}.
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.

@@ -117,7 +117,7 @@ struct Queued {
     serial: u64,
     task: Task,
     reply: Option<mpsc::Sender<bool>>,
-    after_edits: Box<[u64]>,
+    requires: Box<[u64]>,
 }
 
 // A shortcut and its release depend on the same field edits. A failed
@@ -133,6 +133,7 @@ struct Running {
     reply: Option<mpsc::Sender<bool>>,
     progress: TimerId,
     checking: bool,
+    passive: bool,
     cleanup: bool,
 }
 
@@ -208,6 +209,7 @@ pub(crate) struct Window {
     pub(super) session_notice: Option<olo_kit::SessionEnd>,
     keyboard: olo_kit::FocusHandle,
     sent_keys: HashMap<String, KeyPress>,
+    default_after_key: Option<u64>,
     game: bool,
     player: crate::tones::Player,
     silent_through: u64,
@@ -230,6 +232,7 @@ pub(crate) struct Window {
     theme: Arc<olo_kit::palette::Palette>,
     language: &'static str,
     error: Option<String>,
+    fitting_alert: bool,
     draft_loss: bool,
     progress: bool,
     wake: Option<TimerId>,
@@ -288,6 +291,7 @@ impl Window {
             session_notice: None,
             keyboard: Default::default(),
             sent_keys: HashMap::new(),
+            default_after_key: None,
             game: false,
             player: Default::default(),
             silent_through: 0,
@@ -310,6 +314,7 @@ impl Window {
             theme: theme::palette(),
             language: olo_kit::words::current().code,
             error: None,
+            fitting_alert: false,
             draft_loss: false,
             progress: false,
             wake: None,
@@ -399,7 +404,7 @@ impl Window {
         }
         let result = *self.sample.take()?;
         Some(result.map(|picture| {
-            self.show(picture, None, self.serial, None, cx);
+            self.show(picture, None, self.serial, None, false, cx);
             self.next(cx);
         }))
     }
@@ -545,7 +550,7 @@ impl Window {
         self.enqueue_after(task, reply, Box::default(), cx);
     }
 
-    fn enqueue_after(&mut self, task: Task, reply: Option<mpsc::Sender<bool>>, after_edits: Box<[u64]>, cx: &mut Cx<Self>) {
+    fn enqueue_after(&mut self, task: Task, reply: Option<mpsc::Sender<bool>>, requires: Box<[u64]>, cx: &mut Cx<Self>) {
         // A close can still be waiting for the protected view's last
         // check. A notice invalidates that check even during close.
         if self.closing && !matches!(task, Task::Event("close", _)) && !(self.cleaning() && matches!(task, Task::CheckAccess | Task::Disconnected)) {
@@ -592,7 +597,7 @@ impl Window {
         if self.options.embedded && !matches!(task, Task::Refresh | Task::Visible { .. } | Task::Open) {
             self.sample_input = self.serial;
         }
-        self.queue.push_back(Queued { serial: self.serial, task, reply, after_edits });
+        self.queue.push_back(Queued { serial: self.serial, task, reply, requires });
         self.next(cx);
     }
 
@@ -606,7 +611,7 @@ impl Window {
             // Reserve this serial before pausing. A later local edit must
             // stay visible until its own callback has run on the new VM.
             let Some(candidate) = r.candidate.take() else { return };
-            self.queue.push_front(Queued { serial, task: Task::Stage(r.turn, candidate), reply: None, after_edits: Box::default() });
+            self.queue.push_front(Queued { serial, task: Task::Stage(r.turn, candidate), reply: None, requires: Box::default() });
         } else if self.queue.is_empty() {
             if self.closing {
                 self.close(cx);
@@ -630,7 +635,10 @@ impl Window {
         self.stop.stop.store(false, Ordering::Relaxed);
         let turn = task.turn();
         let progress = Self::progress_timer(serial, cx);
-        self.running = Some(Running { serial, turn, reply, progress, checking: matches!(task, Task::CheckAccess | Task::Disconnected | Task::Edit { deferred: true, .. }), cleanup: false });
+        // A key release, focus change or repaint can finish immediately
+        // after a failed action. Leave its error for the user to read.
+        let passive = !self.options.embedded && matches!(task, Task::Event("key_up" | "focus" | "blur", _) | Task::ReleaseKeys | Task::Refresh | Task::Visible { .. } | Task::CheckAccess);
+        self.running = Some(Running { serial, turn, reply, progress, checking: matches!(task, Task::CheckAccess | Task::Disconnected | Task::Edit { deferred: true, .. }), passive, cleanup: false });
         let probe = self.jobs.as_mut().map(|jobs| jobs.dispatch(serial, task.kind()));
         let work = Request {
             worker: self.worker.take(),
@@ -697,7 +705,7 @@ impl Window {
             cx.invalidate();
             return;
         }
-        self.queue.push_back(Queued { serial: self.serial, task: Task::Stage(revision.turn, revision.candidate.take().unwrap()), reply: None, after_edits: Box::default() });
+        self.queue.push_back(Queued { serial: self.serial, task: Task::Stage(revision.turn, revision.candidate.take().unwrap()), reply: None, requires: Box::default() });
     }
 
     fn prepare(&mut self, turn: u64, cx: &mut Cx<Self>) {
@@ -790,7 +798,7 @@ impl Window {
                         // A restricted VM may have to wait for a child process.
                         olo_kit::app_kit::pool::run(move || drop(old)).detach();
                     }
-                    self.show(picture, initial, serial, revision.timing, cx);
+                    self.show(picture, initial, serial, revision.timing, false, cx);
                     if revision.restore {
                         self.subscribe(cx);
                     }
@@ -906,7 +914,7 @@ impl Window {
             }
             None => match done.result {
                 Ok(picture) => {
-                    self.show(picture, done.initial, running.serial, None, cx);
+                    self.show(picture, done.initial, running.serial, None, running.passive, cx);
                     // Rejected frames, staged edits and sample runs never
                     // reach a speaker. Each live turn can play only once.
                     if self.allows_sound(running.serial) && cx.is_window_active() {
@@ -918,6 +926,10 @@ impl Window {
                     }
                 }
                 Err(e) => {
+                    if self.fitting_alert && !running.passive {
+                        // The user may have scrolled down to try again.
+                        olo_kit::reveal_content_top(cx);
+                    }
                     self.controls.inputs.failed(running.serial);
                     for press in self.sent_keys.values_mut() {
                         if matches!(press, KeyPress::Sent(edits) if edits.contains(&running.serial)) {
@@ -930,7 +942,7 @@ impl Window {
                     self.queue.retain_mut(|queued| {
                         let follows = matches!(&queued.task, Task::Action { guard: gestures::Guard::Item(item), .. }
                             if item.after_press.is_some_and(|serial| rejected.contains(&serial)));
-                        if !follows && !queued.after_edits.contains(&running.serial) {
+                        if !follows && !queued.requires.iter().any(|serial| rejected.contains(serial)) {
                             return true;
                         }
                         rejected.push(queued.serial);
@@ -1013,7 +1025,7 @@ impl Window {
         self.access.clear();
         self.gestures = gestures::Gestures::default();
         cx.set_window_title(self.options.title.clone());
-        self.running = Some(Running { serial, turn: None, reply: None, progress: Self::progress_timer(serial, cx), checking: true, cleanup: true });
+        self.running = Some(Running { serial, turn: None, reply: None, progress: Self::progress_timer(serial, cx), checking: true, passive: false, cleanup: true });
         cx.invalidate();
     }
 
@@ -1033,12 +1045,15 @@ impl Window {
         );
     }
 
-    fn show(&mut self, picture: Picture, saved: Option<Arc<Snapshot>>, serial: u64, timing: Option<Staging>, cx: &mut Cx<Self>) {
+    fn show(&mut self, picture: Picture, saved: Option<Arc<Snapshot>>, serial: u64, timing: Option<Staging>, passive: bool, cx: &mut Cx<Self>) {
         // An access panel can precede the first successful open. Only
         // an app picture consumes startup recovery and reports success.
         self.first_open = false;
         self.pending = None;
         let changed = self.picture.as_ref().is_none_or(|old| old.revision != picture.revision);
+        if (changed || !passive) && !matches!(self.error.as_deref(), Some(RETRY_COMMAND | SKIPPED_FOCUS)) {
+            self.error = None;
+        }
         if self.picture.as_ref().is_some_and(|old| !Arc::ptr_eq(&old.owner, &picture.owner)) {
             self.controls.inputs.close_months(cx);
         }
@@ -1200,9 +1215,6 @@ impl Window {
             self.rendered(picture.revision.clone(), true, cx);
         }
         self.picture = Some(picture);
-        if !matches!(self.error.as_deref(), Some(RETRY_COMMAND | SKIPPED_FOCUS)) {
-            self.error = None;
-        }
         cx.invalidate();
     }
 
@@ -1270,7 +1282,7 @@ impl Window {
             self.edits.deferred += 1;
         }
         let task = Task::Edit { key: key.to_owned(), kind, origin, secret, deferred: text.is_none(), text };
-        self.queue.push_back(Queued { serial, task, reply, after_edits: Box::default() });
+        self.queue.push_back(Queued { serial, task, reply, requires: Box::default() });
         self.next(cx);
     }
 
@@ -1292,7 +1304,11 @@ impl Window {
                     if !w.closing {
                         tabs.monitor(cx);
                     }
-                } else if w.suspended.is_none() {
+                } else if let Some(tabs) = w.suspended.as_deref_mut().and_then(Platform::tabs_mut) {
+                    // Suspended tabs still vote on close. Forget their
+                    // answers on cancellation without resuming autosave.
+                    tabs.forget_cancelled_close(cx);
+                } else {
                     w.observing_documents = false;
                 }
                 w.observing_documents
@@ -1475,8 +1491,15 @@ impl Window {
                     }
                 }
             };
+            let requires = if matches!(task, Task::Action { guard: gestures::Guard::DefaultButton(_), .. })
+                && let Some(serial) = self.default_after_key.take()
+            {
+                [after_edits.as_ref(), &[serial]].concat().into_boxed_slice()
+            } else {
+                after_edits
+            };
             let before = self.serial;
-            self.enqueue_after(task, reply, after_edits, cx);
+            self.enqueue_after(task, reply, requires, cx);
             return (self.serial != before).then_some(self.serial);
         }
         None
@@ -1497,6 +1520,22 @@ impl Window {
         if key.composing {
             return;
         }
+        // Give barless apps the same path from the keyboard as a
+        // right-click. A focused control gets the first chance.
+        if !key.modifiers.control
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+            && (key.key == "menu" || key.key == "f10" && key.modifiers.shift)
+            && self.options.foundation != Foundation::Rex
+            && let Some(commands) = self.component_view().and_then(otalk_runtime::View::command_menu)
+        {
+            let menu = commands.key.clone();
+            if !event.is_held {
+                keypad::context(self, &menu, cx.listener_bounds().center(), cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if key.key == "escape" && self.gestures.clear(cx) {
             cx.stop_propagation();
             return;
@@ -1510,7 +1549,18 @@ impl Window {
         if self.handles("key_up") && !self.keyboard.contains_focused(cx) && !self.controls.inputs.editing(cx) {
             self.keyboard.focus(cx);
         }
+        let before = self.serial;
         self.send_key("key", key, event.is_held, cx);
+        self.default_after_key = None;
+        if key.key == "enter" && !key.modifiers.modified() && cx.has_default_button() {
+            // The kit clicks the default immediately after the window
+            // listener. A failed handler must cancel that click too.
+            self.default_after_key = (self.serial != before).then_some(self.serial);
+            // Holding Enter must not accept a new question.
+            if event.is_held {
+                cx.stop_propagation();
+            }
+        }
     }
 
     fn send_key(&mut self, event: &'static str, key: &olo_kit::Keystroke, again: bool, cx: &mut Cx<Self>) {
@@ -1683,6 +1733,12 @@ impl Window {
             }
         }
         menus
+    }
+
+    pub(crate) fn popup_changes(&self, cx: &olo_kit::WindowCx) -> Option<olo_kit::window_actions::Authoring> {
+        let surface = cx.surface_id()?;
+        let entries = self.authoring_menus().into_iter().flat_map(|menu| menu.entries("").entries).collect::<Vec<_>>();
+        olo_kit::window_actions::Authoring::from_entries(std::process::id(), surface, &self.options.app_id, &entries)
     }
 
     fn authoring_menus(&self) -> Vec<Menu> {
@@ -1920,7 +1976,12 @@ impl View for Window {
             cx.window_state::<olo_kit::review::LayoutPending>().0 = (self.running.is_some() || !self.queue.is_empty()) && self.picture.as_ref().is_some_and(|p| p.viewport != room);
         }
         let root = div().relative().size_full().flex().flex_col();
-        if self.closing && (self.options.foundation.workspace().is_some() || self.options.models_ready()) {
+        let closing = self.closing && (self.options.foundation.workspace().is_some() || self.options.models_ready());
+        let alert = !self.options.embedded && !closing && !self.access.shown() && (self.error.is_some() || self.draft_loss && self.picture.is_some());
+        if std::mem::replace(&mut self.fitting_alert, alert) && !alert {
+            olo_kit::set_content_height(cx, None);
+        }
+        if closing {
             // The close vote has finished. Keep further edits out while the
             // worker writes the toolbar draft. A failed write brings it back.
             return root.child(div().p(px(m::WINDOW_INSET)).child(StringView::new("Closing…")));
@@ -1950,7 +2011,7 @@ impl View for Window {
                 && let Some(commands) = self.component_view().and_then(otalk_runtime::View::command_menu)
             {
                 let key = commands.key.clone();
-                root = root.on_mouse_down(olo_kit::MouseButton::Right, cx.listener(move |w: &mut Window, e: &olo_kit::MouseDownEvent, cx| keypad::context(w, &key, e, cx))).capture_key_down(
+                root = root.on_mouse_down(olo_kit::MouseButton::Right, cx.listener(move |w: &mut Window, e: &olo_kit::MouseDownEvent, cx| keypad::context(w, &key, e.position, cx))).capture_key_down(
                     cx.listener(|w: &mut Window, e: &KeyDownEvent, cx| {
                         if keypad::shortcut(w, e, cx) {
                             cx.stop_propagation()
@@ -1997,7 +2058,7 @@ impl View for Window {
             let room = width - 2. * inset;
             let text = olo_kit::tr!("Version {} is available from Olo.", version);
             let later = source.clone();
-            let review = Button::new("Review Update…").on_click(cx.listener(|w: &mut Window, _, _| w.hub.send(HubEvent::Author(crate::drafts::Owner::Document(w.id), "otalk-update".into()))));
+            let review = Button::new("Review Update…").on_click(cx.listener(|w: &mut Window, _, _| w.hub.send(HubEvent::Author(crate::drafts::Owner::Document(w.id), "otalk-update".into(), None))));
             let defer = Button::new("Later").on_click(cx.listener(move |_: &mut Window, _, cx| {
                 if agent::invoking() {
                     return;
@@ -2036,7 +2097,7 @@ impl View for Window {
                 w.enqueue(Task::Files { paths: files.paths().to_vec(), dropped: true }, None, cx);
             }));
         }
-        if let Some(error) = &self.error {
+        let card = if let Some(error) = &self.error {
             let title = if matches!(error.as_str(), PROTECTED_STOPPED | PROTECTED_FILES) {
                 "This window can’t resume"
             } else if self.picture.is_none() {
@@ -2068,7 +2129,7 @@ impl View for Window {
                 let retry = Button::new("Retry").on_click(cx.listener(|w: &mut Window, _, cx| w.retry(cx)));
                 buttons = buttons.child(retry.into_element().keeps_focus());
             }
-            root = root.child(div().p(px(m::SPACING)).child(alert_card(Tone::Failure, title, error.clone(), buttons)));
+            Some(alert_card(Tone::Failure, title, error.clone(), buttons))
         } else if self.draft_loss && self.picture.is_some() {
             // Retry can clear a turn error. Only a separate press should
             // dismiss the draft warning that follows it.
@@ -2081,12 +2142,24 @@ impl View for Window {
             let buttons = div().flex().justify_end().child(dismiss.into_element().keeps_focus());
             let title = olo_kit::tr!("Some unsaved text was lost");
             let detail = olo_kit::tr!("OTalk couldn’t keep every draft while the app was changing.");
-            root = root.child(div().p(px(m::SPACING)).child(alert_card(Tone::Failure, title, detail, buttons)));
+            Some(alert_card(Tone::Failure, title, detail, buttons))
+        } else {
+            None
+        };
+        let tabs = self.controls.platform.tabs().filter(|t| t.focused());
+        if let Some(card) = card {
+            let mut row = div().p(px(m::SPACING)).flex_shrink_0().child(card);
+            if self.fitting_alert && (tabs.is_some() || self.picture.is_none()) {
+                // Ordinary pictures measure their own content below the alert.
+                let draft = if tabs.is_some() { Controls::SHALLOW_HEIGHT } else { 0. };
+                row = row.on_layout_bounds_changed(move |b, cx| olo_kit::set_content_height(cx, Some(f32::from(b.bottom()) + draft)));
+            }
+            root = root.child(row);
         }
-        if let Some(tabs) = self.controls.platform.tabs().filter(|t| t.focused()) {
+        if let Some(tabs) = tabs {
             root = root.child(div().flex().flex_col().flex_1().min_h_0().min_w_0().p(px(m::WINDOW_INSET)).overflow_hidden().child(tabs.element()));
         } else if let Some(picture) = &self.picture {
-            root = root.child(self.controls.draw(&picture.view, &self.gestures, self.viewport, cx));
+            root = root.child(self.controls.draw(&picture.view, &self.gestures, self.viewport, self.fitting_alert, cx));
         } else if self.error.is_none() && !self.progress {
             root = root.child(div().p(px(m::WINDOW_INSET)).child(StringView::new("Opening…")));
         }
@@ -2127,6 +2200,10 @@ impl View for Window {
             }
             Message::UpdateNotice => cx.invalidate(),
             Message::AccessChanged => {
+                self.stop.activity_access_changed(&self.options.remembered);
+                if let Some(revision) = &self.revision {
+                    revision.stop.activity_access_changed(&self.options.remembered);
+                }
                 // Stop retired services immediately, including any hidden
                 // alongside a document with unsaved work. Refresh the VM's
                 // layout so all instances use the same access decision.
@@ -2353,7 +2430,7 @@ impl View for Window {
             "otalk-source" | "otalk-rules" | "otalk-layers" | "otalk-access" | "otalk-update" | "otalk-ask"
                 if !self.options.private && !self.sensitive && !self.options.preview && self.options.authoring.is_some() =>
             {
-                self.hub.send(HubEvent::Author(crate::drafts::Owner::Document(self.id), command.into()));
+                self.hub.send(HubEvent::Author(crate::drafts::Owner::Document(self.id), command.into(), agent::take_invocation_activation(cx)));
             }
             _ if self.access.shown() || self.cleaning() => return false,
             "undo" | "redo" | "cut" | "copy" | "paste" | "select-all" if self.options.models_ready() && self.controls.inputs.editing(cx) => {
@@ -2366,7 +2443,7 @@ impl View for Window {
                     if !self.authoring_menus().iter().any(|menu| menu.entries("").entries.iter().any(|e| e.command == command && e.enabled)) {
                         return false;
                     }
-                    self.hub.send(HubEvent::Author(crate::drafts::Owner::Document(self.id), command.into()));
+                    self.hub.send(HubEvent::Author(crate::drafts::Owner::Document(self.id), command.into(), agent::take_invocation_activation(cx)));
                 } else if let Some(key) = command.strip_prefix("otalk:") {
                     let Some(button) = self.picture.as_ref().and_then(|p| p.view.walk().find(|n| n.kind == "Button" && n.key == key && !n.flag("away") && !n.flag("hidden"))) else {
                         return false;
@@ -2462,7 +2539,7 @@ impl View for Window {
         if !self.closing && !self.dismiss_waiting(cx) {
             return false;
         }
-        if !self.closing && (!self.controls.platform.close_requested(cx) || self.suspended.as_deref_mut().is_some_and(|held| !held.close_requested(cx))) {
+        if !self.closing && (!self.controls.platform.close_requested(true, cx) || self.suspended.as_deref_mut().is_some_and(|held| !held.close_requested(false, cx))) {
             return false;
         }
         if !self.closing && self.worker.is_none() && self.running.is_none() && self.picture.is_none() {

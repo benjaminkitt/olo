@@ -16,7 +16,8 @@ use crate::{
     changes::predecessor,
     inspect::{Inspection, map, migrations},
     mapping::Catalog,
-    validation::{Imports, new_access, options},
+    reviews::Reviews,
+    validation::{Imports, access_digest, new_access, options},
 };
 
 thread_local! {
@@ -113,10 +114,20 @@ impl Trial<'_> {
         let mut prior: BTreeMap<_, _> = previous.index.definitions.iter().map(|d| (&d.id, &d.fingerprint)).collect();
         let modified: Vec<_> = index.definitions.iter().filter(|d| prior.remove(&d.id) != Some(&d.fingerprint)).map(|d| &d.id).collect();
         let removed: Vec<_> = previous.index.definitions.iter().filter(|d| prior.contains_key(&d.id)).map(|d| &d.id).collect();
-        let summary = json!({"build":reuse,"affected":changes,"affected_apps":affected_apps,"offer_changes":breaking,
-            "new_access":access,"requires_approval":!access.is_empty(),"migrations":migrations(old,&program),
+        // Report the scope of the edit without inspecting anyone's grants.
+        // A source edit can leave the list of requested fields unchanged
+        // while still requiring a fresh review of those fields.
+        let recheck = !program.needs.is_empty()
+            && (previous.effective.base_sha256 != effective.base_sha256
+                || (previous.effective.grant_sha256 != effective.grant_sha256
+                    && effective.layer_uses(&program).iter().any(|(layer, _)| previous.effective.grant_sha256.get(*layer) != effective.grant_sha256.get(*layer))));
+        // A disabled layer remains editable. Its changes are saved with
+        // the draft, but its source and checks are outside the program.
+        let unchecked_layers: Vec<_> = draft.layers.iter().filter(|layer| draft.disabled.contains(&layer.info().id) && !live.layers.contains(layer)).map(|layer| &layer.info().id).collect();
+        let mut summary = json!({"build":reuse,"affected":changes,"affected_apps":affected_apps,"offer_changes":breaking,
+            "new_access":access,"requires_approval":!access.is_empty(),"recheck_access":recheck,"migrations":migrations(old,&program),
             "modified":modified,"removed":removed,"layers":effective.order,"settings":effective.settings,
-            "layers_plan":live.resolved_layer_summary(draft,&previous.effective,effective)});
+            "unchecked_layers":unchecked_layers,"layers_plan":live.resolved_layer_summary(draft,&previous.effective,effective)});
         let after = self.checks(program.clone(), new_opts, "draft");
         self.running()?;
         // A bad view can stop every check at the same control. Map
@@ -150,11 +161,65 @@ impl Trial<'_> {
         };
         let before = self.checks(baseline, old_opts, "base");
         let mut comparison = compare_reports(before, after, expect);
+        // Manage Layers can supply the expected differences when putting
+        // back an unchanged, checked layer. The ordinary batch still has
+        // to name each assertion and prove that the draft reached it.
+        if expect.is_empty()
+            && access.is_empty()
+            && issues.is_empty()
+            && let Some(layer) = self.restored_layer(live, draft, effective, &program, observed, &comparison)
+        {
+            summary["restore_layer"] = json!(layer);
+        }
         comparison.issues.extend(issues);
         let valid = comparison.passed();
         let result = json!({"valid":valid,"diagnostics":diagnostics,"summary":summary,"report":comparison.after,
             "before":comparison.before,"issues":comparison.issues});
         Ok(ResultSet { result, verified: valid.then_some((program, comparison.after.inputs)), access })
+    }
+
+    fn restored_layer<'a>(&self, live: &'a Draft, draft: &'a Draft, effective: &Effective, program: &Program, observed: Option<&LiveInputs>, comparison: &otalk_check::Comparison) -> Option<&'a str> {
+        let (before, after) = (&comparison.before, &comparison.after);
+        let mut changed = live.disabled.symmetric_difference(&draft.disabled);
+        let layer = changed.next()?;
+        if changed.next().is_some() || !live.disabled.contains(layer) || live.base != draft.base || live.layers != draft.layers || live.settings != draft.settings {
+            return None;
+        }
+        if !after.passed() || before.issue.is_some() || before.evidence.len() != after.evidence.len() {
+            return None;
+        }
+        let mut failed = false;
+        for (old, new) in before.evidence.iter().zip(&after.evidence) {
+            if old.status == Status::Passed {
+                continue;
+            }
+            if old.status != Status::Failed || old.assertion.is_none() || old.span.is_none() || effective.layer_at(new.starts_at as usize) != Some(layer) {
+                return None;
+            }
+            failed = true;
+        }
+        if !failed {
+            return None;
+        }
+        let app = &live.base.manifest.id;
+        let (revision, prior_inputs) = self.registry.before_disabling(app, live.expected.as_deref()?, layer).ok()??;
+        let mut inputs = after.inputs.clone();
+        inputs.revision = revision;
+        // Each live activation advances the store's schema counter, even
+        // for DeskCalc. For an app with no record types or operations,
+        // look up its earlier pass at that counter. Both replays above
+        // and the final Apply still run against the current inputs.
+        if let Some(current) = observed
+            && current.grants == prior_inputs.grants
+            && program.needs.is_empty()
+            && program.brings.is_empty()
+            && program.lenses.is_empty()
+            && inputs.dependencies.is_empty()
+        {
+            inputs.access = access_digest(effective, Some(&prior_inputs)).ok()?;
+        }
+        let prior = Reviews::current(self.registry, app, &inputs).ok()?;
+        after.evidence.iter().all(|e| prior.replay.get(&e.rule) == Some(&Status::Passed)).then_some(layer)
     }
 
     pub fn approved(&self, live: &Draft, draft: &Draft, effective: &Effective, expect: &[Expectation], observed: Option<&LiveInputs>) -> Result<(Arc<Program>, otalk_check::Inputs)> {

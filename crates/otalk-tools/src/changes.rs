@@ -427,6 +427,12 @@ fn apply_edit(draft: &mut Draft, edit: &Edit) -> Result<()> {
     Ok(())
 }
 
+fn check_body(source: &str, rule: &str, name: &str) -> Option<Span> {
+    let (file, errors) = parse(source);
+    let [check] = file.checks.as_slice() else { return None };
+    (errors.is_empty() && check.at.of(source) == source && check.line.text.as_ref() == rule && check.how.as_ref() == name).then_some(check.body.at)
+}
+
 /// Edit a named check in its original module. A draft can add a module
 /// or replace one that already contains a check with the same name.
 fn put_check(changes: &Changes, draft: &Draft, line: &str, how: &str, steps: &str) -> Result<(String, String)> {
@@ -465,14 +471,27 @@ fn put_check(changes: &Changes, draft: &Draft, line: &str, how: &str, steps: &st
     let escaped = how.replace('\\', "\\\\").replace('"', "\\\"").replace('{', "\\{").replace('\r', "\\r").replace('\n', "\\n");
     let block = otalk_lang::format_source(&format!("check {line} \"{escaped}\" {{\n{}\n}}", steps.trim_matches('\n')));
     let block = block.trim_end();
-    let (one, errors) = parse(block);
-    ensure!(
-        errors.is_empty() && one.checks.len() == 1 && one.checks[0].at.of(block) == block && one.checks[0].line.text.as_ref() == line && one.checks[0].how.as_ref() == how,
-        "Use a valid rule ID, name and one check body."
-    );
+    let Some(checked) = check_body(block, line, how) else {
+        // Isolate the invalid field with the same parser, only on a rejected edit.
+        if check_body(&format!(r#"check {line} "Example" {{}}"#), line, "Example").is_none() {
+            let mut chars = line.chars().flat_map(char::escape_debug);
+            let mut shown: String = chars.by_ref().take(64).collect();
+            if chars.next().is_some() {
+                shown.push('…');
+            }
+            bail!(
+                "Invalid rule ID “{shown}”. Use one name or join names with dots, as in “hours.this_week”. \
+                 Replace hyphens with underscores in the rule field. Control IDs can keep their hyphens."
+            );
+        }
+        if check_body(&format!(r#"check {line} "{escaped}" {{}}"#), line, how).is_none() {
+            bail!("Use plain text in the check’s name field.");
+        }
+        bail!("Check the syntax in the steps field. Include only the statements of one check, without its header or outer braces.");
+    };
     if let Some((path, body)) = old {
         let mut text = if layer_name(&path).is_some() { read(active, &path)? } else { changes.read(draft, &path)? };
-        text.replace_range(body, one.checks[0].body.at.of(block));
+        text.replace_range(body, checked.of(block));
         return Ok((path, text));
     }
     let mut text = changes.read(draft, files::CHECKS)?;

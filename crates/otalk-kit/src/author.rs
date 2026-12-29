@@ -13,7 +13,7 @@ use std::{
 };
 
 use olo_kit::{
-    Child, Cx, Element, Menu, MenuBar, ParentElement as _, SharedString, Styled as _, View, WindowHandle, WindowOptions, div, metrics as m, px, store, style, undo,
+    Child, Cx, Element, Menu, MenuBar, ParentElement as _, SharedString, Styled as _, View, WindowHandle, WindowOptions, div, metrics as m, px, store, style, tr, undo,
     widgets::{Button, MenuField, StringView, TabView, open_alert},
 };
 use otalk_tools::{Client, Edit, Event, Operation, Request, Response, VERSION};
@@ -37,9 +37,13 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
         _ => 0,
     };
     let ask = command == "otalk-ask" && actions.is_some();
-    let title = format!("{title} · Source");
-    let spec =
-        if ask { WindowOptions::new(title, 480., 320.).floating().min_size(360., 320.).restore_key("ask") } else { WindowOptions::new(title, 680., 510.).min_size(364., 204.).restore_key("source") };
+    let standalone = ask && !restore.as_ref().is_some_and(|work| work.in_editor);
+    let source_title = format!("{title} · {}", tr!("Source"));
+    let spec = if standalone {
+        WindowOptions::new(format!("{title} · {}", tr!("Change Request")), 480., 320.).floating().min_size(360., 320.).restore_key("ask")
+    } else {
+        WindowOptions::new(source_title.clone(), 680., 510.).min_size(364., 204.).restore_key("source")
+    };
     olo_kit::open_window(spec, move |cx| {
         let root = profile.join(&app).join("source-draft.json");
         let client = Client::new(profile);
@@ -52,14 +56,16 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
                 }
             }
         });
-        let source = cx.new_view(|_| Page::new(String::new(), style::MONO_SIZE, true, false).named("Source"));
+        let source = cx.new_view(|_| Page::new(String::new(), style::MONO_SIZE, true, false).named(tr!("Source")));
         cx.subscribe(&source, |a: &mut Author, _: &Edited, cx| {
             a.work.files.insert(a.work.path.clone(), a.source.read(cx).text().to_owned());
             a.changed(cx);
         });
-        let details = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, false).named("Details"));
-        let work = restore.unwrap_or_else(|| Work { app: app.clone(), path: "app.otalk".into(), ..Default::default() });
+        let details = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, false).named(tr!("Details")));
+        let mut work = restore.unwrap_or_else(|| Work { app: app.clone(), path: "app.otalk".into(), ..Default::default() });
+        work.in_editor = false;
         let mut editor = Author {
+            source_title: standalone.then_some(source_title),
             source,
             details,
             client,
@@ -75,7 +81,7 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
             requested_rule: None,
             layers: vec![],
             manager: layers::Manager::new(cx),
-            changes: changes::Changes::new(actions, ask, cx),
+            changes: changes::Changes::new(actions, ask, standalone, cx),
             status: "Opening…".into(),
             request: None,
             generation: 0,
@@ -101,6 +107,9 @@ pub(crate) struct Work {
     edits: Vec<Edit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     question: Option<changes::Question>,
+    // Only the desktop handoff needs to know which window to return to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    in_editor: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +127,7 @@ pub(crate) enum Kind {
 }
 
 pub(crate) enum Msg {
+    LayerDetails,
     Done(Kind, u64, Box<Response>, Option<Work>, Option<String>),
     Host(changes::Finish),
     Compared(String),
@@ -134,6 +144,7 @@ pub(crate) enum Msg {
 }
 
 pub(crate) struct Author {
+    source_title: Option<String>,
     source: Child<Page>,
     details: Child<Page>,
     client: Client,
@@ -241,6 +252,16 @@ impl Author {
         !self.work.files.is_empty() || !self.work.edits.is_empty()
     }
 
+    // Results and their actions belong to the edits that produced them.
+    // A later visit to Results must not confirm a discarded comparison.
+    fn retire_edits(&mut self) {
+        self.work.files.clear();
+        self.work.edits.clear();
+        self.failed.clear();
+        self.jump = None;
+        self.results.clear();
+    }
+
     fn done(&mut self, kind: Kind, generation: u64, response: Response, saved: Option<Work>, cx: &mut Cx<Self>) {
         if self.request.as_deref() != Some(&response.id) {
             return;
@@ -259,6 +280,7 @@ impl Author {
         match kind {
             Kind::Load => {
                 self.manager.reset();
+                self.manager.load(&result["layers"]);
                 self.installed = response.revision.clone();
                 if let Some(saved) = saved
                     && saved.app == self.work.app
@@ -270,7 +292,7 @@ impl Author {
                     self.status = "The app changed. Copy your edits before discarding this draft.".into();
                 } else {
                     self.work.base = response.revision;
-                    self.status = if self.dirty() { "Recovered draft" } else { "Installed source" }.into();
+                    self.status = if self.dirty() { "Recovered draft" } else { tr!("Installed source") }.into();
                 }
                 self.rules = result["text"].as_object().into_iter().flat_map(|map| map.keys().cloned()).collect();
                 self.layers = items(&result["layers"]).filter_map(|l| l["id"].as_str().map(str::to_owned)).collect();
@@ -290,7 +312,7 @@ impl Author {
             Kind::Read => {
                 if let Some(text) = result["text"].as_str() {
                     self.show_text(text, cx);
-                    self.status = if self.dirty() { "Draft" } else { "Installed source" }.into();
+                    self.status = if self.dirty() { "Draft" } else { tr!("Installed source") }.into();
                 }
             }
             Kind::Plan if self.generation == generation => self.planned(&result),
@@ -298,25 +320,57 @@ impl Author {
             Kind::Check => {
                 self.draft = result["draft"].as_str().map(str::to_owned);
                 self.valid = result["valid"].as_bool().unwrap_or(false) && generation == self.generation && self.draft.is_some();
+                let summary = &result["summary"];
+                let unchecked = items(&summary["unchecked_layers"]).filter_map(Value::as_str).collect::<Vec<_>>();
                 self.status = if generation != self.generation {
-                    "Check the latest edit."
+                    "Check the latest edit.".into()
+                } else if self.valid && !unchecked.is_empty() {
+                    let passed = items(&result["report"]["evidence"]).filter(|test| test["status"] == "passed").count();
+                    format!("{}  ·  {passed}", tr!("Passed"))
                 } else if self.valid || result["passed"] == true {
-                    "Checks passed."
+                    tr!("Checks passed.").into()
                 } else {
-                    "Review the results."
-                }
-                .into();
+                    tr!("Review the results.").into()
+                };
                 if generation != self.generation {
                     return;
                 }
                 self.failed.clear();
+                self.manager.overview = None;
+                self.manager.details = false;
+                if self.valid
+                    && self.work.files.is_empty()
+                    && let [edit] = self.work.edits.as_slice()
+                    && summary["recheck_access"] != true
+                    && items(&summary["new_access"]).next().is_none()
+                    && items(&summary["migrations"]).next().is_none()
+                    && items(&result["diagnostics"]).next().is_none()
+                {
+                    self.manager.overview = self.toggle_overview(edit, &summary["layers_plan"]);
+                }
                 if !self.valid && self.draft.is_some() && items(&result["report"]["evidence"]).all(|e| e["status"] == "passed") {
                     self.failed = items(&result["before"]["evidence"])
                         .filter(|e| e["status"] == "failed")
                         .filter_map(|e| Some(Expectation { rule: e["rule"].as_str()?.into(), name: e["name"].as_str()?.into(), assertion: e["assertion"].as_str()?.into() }))
                         .collect();
+                    if !self.failed.is_empty()
+                        && self.work.files.is_empty()
+                        && let [Edit::Toggle { layer, enabled: true }] = self.work.edits.as_slice()
+                        && result["summary"]["restore_layer"].as_str() == Some(layer)
+                    {
+                        let op = Operation::Batch { edits: self.work.edits.clone(), expect: std::mem::take(&mut self.failed) };
+                        self.ask(op, Kind::Check, cx);
+                        return;
+                    }
                 }
                 self.results = setting_changes(&self.info, &self.work.edits);
+                if !unchecked.is_empty() {
+                    self.results.push_str(tr!("OTalk skipped checks for disabled layers."));
+                    for id in unchecked {
+                        self.results.push_str(&format!("\n{}  ·  layers/{id}.otalk", self.manager.label(id)));
+                    }
+                    self.results.push_str("\n\n");
+                }
                 self.results.push_str(&describe(&result));
                 if !self.failed.is_empty() {
                     self.results.push_str("\n\nThese assertions failed on the installed version and passed on the draft.");
@@ -336,25 +390,27 @@ impl Author {
                 }
             }
             Kind::Preview => {
+                self.manager.overview = None;
                 self.results = preview(&result);
                 self.status = "Preview without your records".into();
                 self.tab = 3;
             }
             Kind::Apply | Kind::Reload | Kind::Discard => {
+                let layer = matches!(kind, Kind::Apply) && self.work.files.is_empty() && matches!(self.work.edits.as_slice(), [Edit::Toggle { .. }]);
                 self.draft = None;
                 self.valid = false;
                 self.changes.retire_preview();
                 if generation == self.generation {
-                    self.work.files.clear();
-                    self.work.edits.clear();
+                    self.retire_edits();
                 }
                 self.work.base = response.revision;
                 self.keep(cx);
-                self.tab = 0;
+                self.tab = if layer { 2 } else { 0 };
                 self.ask(Operation::Discover, Kind::Load, cx);
                 return;
             }
             Kind::Guide => {
+                self.manager.overview = None;
                 self.results = result["text"].as_str().unwrap_or_default().to_owned();
                 self.tab = 3;
                 self.status = "otalk guide".into();
@@ -391,9 +447,15 @@ impl Author {
 
     fn refresh(&mut self, cx: &mut Cx<Self>) {
         self.retire_stale_preview();
+        if !self.changes.standalone
+            && let Some(title) = self.source_title.take()
+        {
+            cx.set_window_title(title);
+        }
         let text = match self.tab {
             1 => self.rule(),
             2 => self.layer(),
+            3 if !self.changes.active() && !self.manager.details => self.manager.overview.clone().unwrap_or_else(|| self.change_description()),
             3 => self.change_description(),
             _ => {
                 cx.invalidate();
@@ -508,32 +570,42 @@ impl Author {
         let mut lines = vec![];
         if let Some(id) = self.layers.get(i) {
             let layer = &self.info["layers"][i];
-            let enabled = if self.disabled(id) { "Disabled" } else { "Enabled" };
-            lines.push(format!("{}  ·  {enabled}", layer["name"].as_str().unwrap_or(id)));
-            lines.push(format!("{}  ·  Version {}  ·  {}", layer["origin"].as_str().unwrap_or_default(), layer["version"], id));
-            let requires = items(&layer["requires"]).filter_map(Value::as_str).collect::<Vec<_>>();
-            if !requires.is_empty() {
-                lines.push(format!("Requires {}", requires.join(", ")));
+            let enabled = if self.disabled(id) { tr!("Disabled") } else { tr!("Enabled") };
+            lines.push(format!("{}  ·  {enabled}", self.manager.label(id)));
+            for line in items(&self.info["layer_descriptions"][id]).filter_map(Value::as_str) {
+                lines.push(format!("\n{line}"));
             }
-            let dependents = items(&self.info["layers"]).filter(|l| items(&l["requires"]).any(|needed| needed == id)).filter_map(|l| l["name"].as_str()).collect::<Vec<_>>();
+            lines.push(String::new());
+            let requires = items(&layer["requires"]).filter_map(Value::as_str).map(|id| self.manager.label(id)).collect::<Vec<_>>();
+            if !requires.is_empty() {
+                lines.push(tr!("Requires {}", requires.join(", ")));
+            }
+            let dependents =
+                items(&self.info["layers"]).filter(|l| items(&l["requires"]).any(|needed| needed == id)).filter_map(|l| l["id"].as_str()).map(|id| self.manager.label(id)).collect::<Vec<_>>();
             if !dependents.is_empty() {
-                lines.push(format!("Used by {}", dependents.join(", ")));
+                lines.push(tr!("Used by {}", dependents.join(", ")));
             }
             if items(&layer["access"]).next().is_some() {
-                lines.push("\nRequested access".into());
+                lines.push(format!("\n{}", tr!("Requested access")));
             }
             for a in items(&layer["access"]).filter_map(Value::as_str) {
                 lines.push(a.into());
             }
+            if self.manager.details {
+                lines.push(format!("\n{}  ·  {}  ·  {}", layer["origin"].as_str().unwrap_or_default(), tr!("Version {}", layer["version"]), id));
+            }
         } else {
-            lines.push("No personal layers are installed.".into());
+            lines.push(tr!("No personal layers are installed.").into());
+        }
+        if !self.manager.details {
+            return lines.join("\n");
         }
         if let Some(command) = &self.safe_start {
-            lines.push("\nSafe start".into());
+            lines.push(format!("\n{}", tr!("Safe start")));
             lines.push("Choose Copy Safe Start Command from the Layer menu. Close all windows of this app, then run the command in Terminal to open it without personal layers.".into());
             lines.push(command.clone());
         }
-        lines.push("\nRevision history".into());
+        lines.push(format!("\n{}", tr!("Revision history")));
         for h in self.info["history"].as_array().into_iter().flatten().rev().take(100) {
             let id = h["revision"].as_str().or_else(|| h["draft"].as_str()).unwrap_or("-");
             lines.push(format!("{}  ·  {}  ·  {}", h["phase"].as_str().unwrap_or_default(), h["actor"].as_str().unwrap_or_default(), id.chars().take(12).collect::<String>()));
@@ -555,6 +627,7 @@ impl Author {
                 | "ask-local"
                 | "revise-request"
                 | "view-question"
+                | "view-details"
                 | "choose-agent"
                 | "check-reply"
                 | "defer-change"
@@ -593,6 +666,7 @@ impl Author {
             return self.operation("check", cx);
         }
         match command {
+            "layer-details" if self.tab == 2 => self.message(Msg::LayerDetails, cx),
             "copy-safe-start" => {
                 let Some(command) = &self.safe_start else { return false };
                 olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(command.clone()));
@@ -638,6 +712,7 @@ impl Author {
                 );
                 cx.invalidate();
             }
+            "confirm-failures" if self.failed.is_empty() || self.draft.is_none() || !self.dirty() => return false,
             "check" | "confirm-failures" => {
                 if let Some(edit) = self.manager.proposal.take() {
                     self.work.edits.push(edit);
@@ -657,13 +732,14 @@ impl Author {
             "undo-code" if !self.dirty() => self.ask(Operation::Undo, Kind::Reload, cx),
             "redo-code" if !self.dirty() => self.ask(Operation::Redo, Kind::Reload, cx),
             "discard" if self.dirty() => {
-                let response = cx.listener(|a: &mut Author, pick: &Option<usize>, cx| {
-                    if *pick == Some(1) {
-                        if let Some(draft) = a.draft.clone() {
+                let generation = self.generation;
+                let draft = self.draft.clone();
+                let response = cx.listener(move |a: &mut Author, pick: &Option<usize>, cx| {
+                    if *pick == Some(1) && a.generation == generation && a.draft == draft && a.dirty() && a.request.is_none() {
+                        if let Some(draft) = draft.clone() {
                             a.ask(Operation::Discard { draft }, Kind::Discard, cx);
                         } else {
-                            a.work.files.clear();
-                            a.work.edits.clear();
+                            a.retire_edits();
                             a.keep(cx);
                             a.ask(Operation::Discover, Kind::Load, cx);
                         }
@@ -777,7 +853,15 @@ fn describe(result: &Value) -> String {
         lines.push(layers::describe(plan));
     }
     for test in items(&result["report"]["evidence"]) {
-        lines.push(format!("{}  ·  {}", test["status"].as_str().unwrap_or_default(), test["name"].as_str().unwrap_or_default()));
+        let status = match test["status"].as_str().unwrap_or_default() {
+            "passed" => tr!("Passed"),
+            "failed" => tr!("Failed"),
+            "inconclusive" => tr!("Inconclusive"),
+            "cancelled" => tr!("Cancelled"),
+            "timed_out" => tr!("Timed out"),
+            other => other,
+        };
+        lines.push(format!("{status}  ·  {}", test["name"].as_str().unwrap_or_default()));
         if let Some(assertion) = test["assertion"].as_str() {
             lines.push(format!("Expected {assertion}"));
         }
@@ -794,6 +878,10 @@ fn describe(result: &Value) -> String {
 /// Return each control's kind, name and displayed words for the two
 /// sample previews. The accessibility name can differ from the label on screen.
 pub fn preview_controls(view: &otalk_runtime::View) -> impl Iterator<Item = (&str, &str, String)> {
+    preview_nodes(view).map(|(node, name, words)| (node.kind.as_str(), name, words))
+}
+
+fn preview_nodes(view: &otalk_runtime::View) -> impl Iterator<Item = (&otalk_runtime::Node, &str, String)> {
     use crate::controls::Props;
     let mut stack: Vec<_> = view.nodes.iter().rev().collect();
     std::iter::from_fn(move || {
@@ -804,7 +892,7 @@ pub fn preview_controls(view: &otalk_runtime::View) -> impl Iterator<Item = (&st
             }
             stack.extend(n.children.iter().rev());
             let name = n.string("name");
-            let words = match n.kind.as_str() {
+            let mut words = match n.kind.as_str() {
                 "Check" | "Switch" => {
                     let state = if n.flag("on") { "checked" } else { "unchecked" };
                     match n.string("label") {
@@ -833,20 +921,43 @@ pub fn preview_controls(view: &otalk_runtime::View) -> impl Iterator<Item = (&st
                 _ => n.text().to_owned(),
             };
             if !name.is_empty() || !words.is_empty() {
-                return Some((n.kind.as_str(), name, words));
+                if n.flag("disabled") {
+                    let state = tr!("Disabled");
+                    let marked = |s: &str| s.trim_end_matches(')').strip_suffix(state).is_some_and(|prefix| prefix.is_empty() || prefix.ends_with([' ', '(', '·']));
+                    if !marked(name) && !marked(&words) {
+                        // The review already prints the accessible name.
+                        if words == name || words.is_empty() {
+                            words = state.to_owned();
+                        } else {
+                            words.push_str("    ");
+                            words.push_str(state);
+                        }
+                    }
+                }
+                return Some((n, name, words));
             }
         }
     })
 }
 
-type PreviewLines = [Option<Vec<String>>; 2];
+#[derive(Clone, Debug, Default)]
+struct PreviewPage {
+    lines: Vec<String>,
+    heading: Option<usize>,
+}
+
+type PreviewLines = [Option<PreviewPage>; 2];
 
 fn preview_lines(result: &Value) -> PreviewLines {
+    use crate::controls::Props;
     ["before", "after"].map(|key| {
         let view = serde_json::from_value::<otalk_runtime::View>(result[key]["view"].clone()).ok()?;
-        let mut controls = preview_controls(&view).peekable();
-        let mut lines = Vec::new();
-        while let Some((kind, name, words)) = controls.next() {
+        let mut controls = preview_nodes(&view).peekable();
+        let mut page = PreviewPage::default();
+        while let Some((node, name, words)) = controls.next() {
+            if node.kind == "Text" && node.string("style") == "heading" && name.is_empty() {
+                page.heading.get_or_insert(page.lines.len());
+            }
             let mut line = if name.is_empty() || name == words {
                 words.clone()
             } else if words.is_empty() {
@@ -856,23 +967,23 @@ fn preview_lines(result: &Value) -> PreviewLines {
             };
             // A trail of matching rings needs one line in the review.
             // The live tree still gives each sprite its own position.
-            if kind == "Sprite" {
+            if node.kind == "Sprite" {
                 let mut count = 1;
-                while controls.next_if(|(k, n, w)| *k == kind && *n == name && *w == words).is_some() {
+                while controls.next_if(|(item, n, w)| item.kind == "Sprite" && *n == name && *w == words).is_some() {
                     count += 1;
                 }
                 if count > 1 {
                     line.push_str(&format!(" × {count}"));
                 }
             }
-            lines.push(line);
+            page.lines.push(line);
         }
-        Some(lines)
+        Some(page)
     })
 }
 
 fn preview_text(lines: &PreviewLines, headings: [&str; 2]) -> String {
-    headings.into_iter().zip(lines).filter_map(|(heading, lines)| Some(format!("{heading}\n{}", lines.as_ref()?.join("\n")))).collect::<Vec<_>>().join("\n\n")
+    headings.into_iter().zip(lines).filter_map(|(heading, page)| Some(format!("{heading}\n{}", page.as_ref()?.lines.join("\n")))).collect::<Vec<_>>().join("\n\n")
 }
 
 fn preview(result: &Value) -> String {
@@ -909,6 +1020,10 @@ impl View for Author {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
+            Msg::LayerDetails => {
+                self.manager.details = !self.manager.details;
+                self.refresh(cx);
+            }
             Msg::Host(finish) => self.finished(finish, cx),
             Msg::Compared(id) => self.compared(&id, cx),
             Msg::QuestionWatch(id, watch, changed) => self.watching_question(&id, watch, changed, cx),
@@ -933,8 +1048,16 @@ impl View for Author {
                     self.safe_start = safe_start;
                 }
                 self.done(kind, n, *response, saved, cx);
-                if self.request.is_none() && std::mem::take(&mut self.changes.open_after_load) && self.work.base.is_some() {
-                    self.change_command("ask-change", cx);
+                if self.request.is_none() && std::mem::take(&mut self.changes.open_after_load) {
+                    if self.work.base.is_some() {
+                        self.change_command("ask-change", cx);
+                    }
+                    // A recovered edit can require attention before the
+                    // person can ask for another change.
+                    if self.changes.standalone && !self.changes.active() {
+                        self.changes.standalone = false;
+                        self.refresh(cx);
+                    }
                 }
             }
             Msg::Rule(rule) => {
@@ -966,6 +1089,7 @@ impl View for Author {
             }
             Msg::Pick(index) => {
                 self.choose[self.tab] = index;
+                self.manager.details = false;
                 if self.tab == 0 {
                     self.read(cx);
                 }
@@ -1073,6 +1197,7 @@ impl View for Author {
         }
         let width = f32::from(cx.viewport_size().width);
         let ready = self.request.is_none();
+        let room = width - 2. * (m::SPACING + m::WINDOW_INSET);
         let mut body = div().flex().flex_col().gap(px(m::TIGHT)).flex_1().min_h_0();
         if self.tab == 2 && self.manager.naming() {
             body = body.child(self.manager.name_row(cx));
@@ -1082,31 +1207,32 @@ impl View for Author {
                 1 => ("Rule", &self.rules),
                 _ => ("Layer", &self.layers),
             };
-            let mut row = div().flex().items_center().gap(px(m::TIGHT));
-            let menu = MenuField::new("source-item", items.iter().cloned().map(SharedString::from).collect(), self.choose[self.tab])
+            let choices = items.iter().map(|id| SharedString::from(if self.tab == 2 { self.manager.label(id).to_owned() } else { id.clone() })).collect();
+            let menu = MenuField::new("source-item", choices, self.choose[self.tab])
                 .name(name)
                 .enabled(ready && !self.manager.pending() && !items.is_empty())
                 .empty("None")
                 .on_change(cx.msg_with(|n: &usize| Msg::Pick(*n)));
-            row = row.child(div().flex_1().min_w_0().child(menu));
-            if self.tab == 2
-                && let Some(id) = self.layers.get(self.choose[2])
-            {
-                let toggle = if self.disabled(id) { "Enable" } else { "Disable" };
-                row = row.child(Button::new(toggle).enabled(self.can_change_layer()).on_click(cx.msg_with(|_| Msg::Command("toggle"))));
-                if width >= 560.0 {
-                    row = row
-                        .child(Button::new("Earlier").enabled(self.can_change_layer() && self.choose[2] > 0).on_click(cx.msg_with(|_| Msg::Command("earlier"))))
-                        .child(Button::new("Later").enabled(self.can_change_layer() && self.choose[2] + 1 < items.len()).on_click(cx.msg_with(|_| Msg::Command("later"))));
+            if self.tab == 2 {
+                body = body.child(self.layer_picker(menu, room, cx));
+            } else {
+                let mut row = div().flex().items_center().gap(px(m::TIGHT)).child(div().flex_1().min_w_0().child(menu));
+                if self.tab == 1 {
+                    let linked = self.link("show-source").is_some();
+                    row = row.child(Button::new("Show Source").enabled(ready && !self.manager.pending() && linked).on_click(cx.msg_with(|_| Msg::Command("show-source"))));
                 }
+                body = body.child(row);
             }
-            if self.tab > 0 {
-                let linked = self.tab != 1 || self.link("show-source").is_some();
-                row = row.child(Button::new("Show Source").enabled(ready && !self.manager.pending() && !items.is_empty() && linked).on_click(cx.msg_with(|_| Msg::Command("show-source"))));
-            }
-            body = body.child(row);
         } else if self.manager.proposal.is_some() {
-            body = body.child(div().flex().child(Button::new("Back to Layers").enabled(ready).on_click(cx.msg_with(|_| Msg::Command("cancel-layer")))));
+            let back = Button::new("Back to Layers").enabled(ready).on_click(cx.msg_with(|_| Msg::Command("cancel-layer")));
+            let space = room - back.natural_width() - m::TIGHT;
+            let mut actions = div().flex().gap(px(m::TIGHT)).child(back);
+            if self.manager.overview.is_some() {
+                actions = actions.child(self.details_action(space, cx));
+            }
+            body = body.child(actions);
+        } else if self.manager.overview.is_some() {
+            body = body.child(div().flex().child(self.details_action(room, cx)));
         } else if !self.failed.is_empty() {
             body = body.child(div().flex().child(Button::new("Confirm Expected Failures").enabled(ready).on_click(cx.msg_with(|_| Msg::Command("confirm-failures")))));
         } else if self.jump.is_some() {
@@ -1114,8 +1240,19 @@ impl View for Author {
         }
         let page = if self.tab == 0 { &self.source } else { &self.details };
         body = body.child(div().flex_1().min_h_0().child(page));
-        let tabs = TabView::new("source-tabs", TABS.map(SharedString::from), self.tab).on_select(cx.msg_with(|i: &usize| Msg::Tab(*i))).child(body);
-        let mut footer = div().flex().flex_shrink_0().items_center().gap(px(m::TIGHT)).child(div().flex_1().min_w_0().child(StringView::new(self.status.clone()).cut(true)));
+        let tabs = TabView::new("source-tabs", TABS.map(SharedString::from), self.tab).fit_names().on_select(cx.msg_with(|i: &usize| Msg::Tab(*i))).child(body);
+        let status = if width < 520. && self.status == tr!("Choose Check to test this change.") {
+            tr!("Check first.").to_owned()
+        } else if width < 520. && self.status == tr!("Installed source") {
+            tr!("Installed").to_owned()
+        } else if width < 520. && self.status == tr!("Checks passed.") {
+            tr!("Passed").to_owned()
+        } else if width < 520. && self.status == tr!("Review the results.") {
+            tr!("Results").to_owned()
+        } else {
+            self.status.clone()
+        };
+        let mut footer = div().flex().flex_shrink_0().items_center().gap(px(m::TIGHT)).child(div().flex_1().min_w_0().child(StringView::new(status).cut(true)));
         if ready && self.manager.naming() {
             footer = footer.child(Button::new("Cancel").on_click(cx.msg_with(|_| Msg::Command("cancel-layer")))).child(Button::new("Review").on_click(cx.msg_with(|_| Msg::Command("review-name"))));
         } else if ready {
@@ -1142,7 +1279,13 @@ impl View for Author {
     }
 
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
-        if self.changes.active() || self.changes.open_after_load { serde_json::to_string(&crate::drafts::Panel::Ask(self.work.clone())).ok() } else { serde_json::to_string(&self.work).ok() }
+        if self.changes.active() || self.changes.open_after_load {
+            let mut work = self.work.clone();
+            work.in_editor = !self.changes.standalone;
+            serde_json::to_string(&crate::drafts::Panel::Ask(work)).ok()
+        } else {
+            serde_json::to_string(&self.work).ok()
+        }
     }
 }
 
@@ -1166,7 +1309,7 @@ mod tests {
         let view = View { nodes: vec![item("Sprite"), item("Sprite"), item("Text"), item("Text"), item("Sprite")], revision: 1, ..Default::default() };
         assert_eq!(preview_controls(&view).count(), 5);
         let [before, after] = preview_lines(&serde_json::json!({"before":{"view":view}}));
-        assert_eq!(before.unwrap(), ["Ring × 2", "Ring", "Ring", "Ring"]);
+        assert_eq!(before.unwrap().lines, ["Ring × 2", "Ring", "Ring", "Ring"]);
         assert!(after.is_none());
     }
 
@@ -1231,6 +1374,9 @@ mod tests {
         lint::drawn(&editor, |cx| {
             cx.update_main_view(|a: &mut Author, cx| {
                 assert!(a.rule().contains("No passing check recorded."));
+                a.message(Msg::Tab(2), cx);
+                assert!(!a.layer().contains("--safe"));
+                a.message(Msg::LayerDetails, cx);
                 assert!(a.layer().contains("open 'counter' --safe"));
                 assert!(a.operation("check", cx));
             })
@@ -1251,6 +1397,62 @@ mod tests {
             })
             .unwrap()
         });
+        editor.close();
+        Ok(())
+    }
+
+    #[test]
+    fn discarding_a_layer_comparison_retires_its_confirmation_and_keeps_the_installed_edit() -> anyhow::Result<()> {
+        use olo_kit::{
+            lint::{self, Lint},
+            widgets::{Alert, alert::AlertMessage},
+        };
+        let _lint = Lint::new();
+        let root = tempfile::tempdir()?;
+        let registry = Registry::new(root.path());
+        let mut draft = registry.propose(Package::create("counter", "Counter", "local")?)?;
+        let guide = otalk_tools::guide("start");
+        let layer = guide.split_once("```otalk\n").unwrap().1.split_once("```").unwrap().0.replace("$app", "counter");
+        draft.put(otalk_package::Layer::parse(&layer)?)?;
+        draft.toggle("hint", false)?;
+        let installed = otalk_tools::activate(&registry, &draft, "install")?;
+        let path = "layers/hint.otalk";
+        let edited = layer.replace("Read the hint", "Find the hint");
+        let work = Work { app: "counter".into(), base: Some(installed.revision), path: path.into(), files: [(path.into(), edited.clone())].into(), ..Default::default() };
+        let editor = open(root.path(), "counter", "Counter", "otalk-source", Some(work), None);
+        let wait = || lint::until_drawn(&editor, "the source revision", |a, _| a.request.is_none());
+        let command = |key: &'static str| lint::drawn(&editor, move |cx| cx.update_main_view(|a: &mut Author, cx| a.command(key, cx)).unwrap());
+        let report = || lint::drawn(&editor, |cx| cx.update_main_view(|a: &mut Author, cx| a.details.read(cx).text().to_owned()).unwrap());
+        let confirm = || lint::drawn(&editor, |cx| cx.agent_nodes().iter().any(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_ref() == tr!("Confirm Expected Failures"))));
+        wait();
+        assert!(command("check"));
+        wait();
+        assert!(report().contains(path) && report().contains(tr!("OTalk skipped checks for disabled layers.")));
+        assert!(command("apply"));
+        wait();
+        editor.messenger().send(Msg::Tab(2));
+        lint::until_drawn(&editor, "the edited layer", |a, _| a.tab == 2);
+        assert!(command("toggle"));
+        wait();
+        assert!(command("check"));
+        wait();
+        assert!(confirm() && report().contains("Find the hint"));
+        assert!(command("discard"));
+        let answered = olo_kit::ask_windows(lint::HANG_GUARD, |cx| {
+            if cx.window_title().as_ref() != tr!("Discard Draft") {
+                return None;
+            }
+            cx.update_main_view(|a: &mut Alert, cx| a.message(AlertMessage::Choose(1), cx))
+        });
+        assert_eq!(answered.len(), 1);
+        lint::until_drawn(&editor, "the installed source", |a, _| !a.dirty() && a.request.is_none());
+        editor.messenger().send(Msg::Tab(3));
+        lint::until_drawn(&editor, "results after discard", |a, _| a.tab == 3);
+        assert!(!confirm() && !report().contains("Find the hint"));
+        assert!(!command("confirm-failures"));
+        let saved = registry.edit("counter")?;
+        assert!(saved.disabled.contains("hint"));
+        assert_eq!(saved.layers[0].source(), edited);
         editor.close();
         Ok(())
     }

@@ -138,13 +138,15 @@ pub fn show(st: &mut State, name: &str) -> Option<Page> {
     match name {
         "Connection" => st.open(0),
         "Permissions" => st.open(1),
-        "add-host" => crate::rex_windows::open_add_host(),
-        "add-saved-host" => crate::rex_windows::open_saved_host(),
-        "move" => crate::rex_windows::open_move(None),
-        "repos" => crate::rex_windows::open_repos(),
-        "repos:add" => crate::rex_windows::open_repo_form(None),
+        "add-host" => crate::rex_windows::open_add_host(st.owner),
+        "add-saved-host" => crate::rex_windows::open_saved_host(st.owner),
+        "move" => crate::rex_windows::open_move(st.owner, None),
+        "repos" => {
+            crate::rex_windows::open_repos(st.owner);
+        }
+        "repos:add" => crate::rex_windows::open_repo_form(crate::rex_windows::open_repos(st.owner), None),
         _ => match name.strip_prefix("repos:edit:").map(str::parse::<usize>) {
-            Some(Ok(at)) => crate::rex_windows::open_repo_form(Some(at)),
+            Some(Ok(at)) => crate::rex_windows::open_repo_form(crate::rex_windows::open_repos(st.owner), Some(at)),
             Some(Err(_)) => return None,
             None => return show_host(st, name),
         },
@@ -173,16 +175,16 @@ fn show_host(st: &mut State, name: &str) -> Option<Page> {
         Some("server-update") => (Some("rex"), Some(true)),
         Some("backup-restore") => {
             if let Selection::Host(id) = &st.selected {
-                crate::rex_windows::open_backup_restore(id);
+                crate::rex_windows::open_backup_restore(st.owner, id);
             }
             (Some("backups"), None)
         }
         Some(window @ ("account" | "carry" | "move")) => {
             if let Selection::Host(id) = &st.selected {
                 match window {
-                    "account" => crate::rex_windows::open_account(id),
-                    "carry" => crate::rex_windows::open_carry(id),
-                    _ => crate::rex_windows::open_move(Some(id)),
+                    "account" => crate::rex_windows::open_account(st.owner, id),
+                    "carry" => crate::rex_windows::open_carry(st.owner, id),
+                    _ => crate::rex_windows::open_move(st.owner, Some(id)),
                 }
             }
             (None, None)
@@ -196,7 +198,7 @@ fn show_host(st: &mut State, name: &str) -> Option<Page> {
     };
     st.open(section);
     if let (Some(update), Selection::Host(id)) = (server, &st.selected) {
-        crate::rex_server::open(id, update);
+        crate::rex_server::open(st.owner, id, update);
     }
     Some(Page::Hosts)
 }
@@ -276,6 +278,8 @@ impl Selection {
 }
 
 pub struct State {
+    // Links can request a dialog before the panel gets keyboard focus.
+    owner: Option<olo_kit::WindowId>,
     pub detail: Option<usize>,
     message: Option<Child<olo_kit::widgets::TextField>>,
     scroll: olo_kit::ScrollHandle,
@@ -298,6 +302,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            owner: None,
             detail: None,
             message: None,
             scroll: olo_kit::ScrollHandle::new(),
@@ -317,6 +322,10 @@ impl Default for State {
 }
 
 impl State {
+    pub fn in_window(id: olo_kit::WindowId) -> Self {
+        Self { owner: Some(id), ..Self::default() }
+    }
+
     pub fn inspector(&mut self, hosts: &[RexHost]) -> Option<(usize, String, usize)> {
         let at = self.detail?;
         let (name, count) = match &self.selected {
@@ -746,7 +755,7 @@ fn host_list(ui: &mut Ui, st: &mut State) {
     }));
     let add = ui.on_click_view(|v, cx| {
         if crate::rex_live::there() {
-            crate::rex_windows::open_add_host();
+            crate::rex_windows::open_add_host(Some(cx.window_id()));
         } else if let panel::State::Rex(st) = &mut v.state {
             prefs().edit_as("", words::tr("Add Host"), |s| st.selected = add_host(&mut s.rex.hosts));
             st.focus_name = true;

@@ -71,30 +71,37 @@ fn current_demos_require_a_matching_id_and_complete_package() -> Result<()> {
 }
 
 fn latest(id: &str) -> u32 {
-    if matches!(id, "rex" | "activity" | "tracker" | "diskusage" | "screenshot") { 3 } else { 2 }
+    match id {
+        "rex" => 4,
+        "calculator" | "activity" | "tracker" | "diskusage" | "screenshot" => 3,
+        _ => 2,
+    }
 }
 
 #[test]
 fn archived_workspaces_can_upgrade_and_rollback_without_trusting_a_modified_source() -> Result<()> {
-    for id in ["activity", "tracker", "diskusage", "screenshot", "rdp", "rex", "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint"] {
-        let previous = Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("history").join(format!("{id}-v{}", latest(id) - 1)))?;
-        let mut changed = previous.clone();
-        changed.files.get_mut("app.otalk").unwrap().push(b' ');
-        assert!(!matches_demo_base(id, &changed)?);
-        let folder = tempfile::tempdir()?;
-        let registry = Registry::new(folder.path());
-        let current = demo(id)?;
-        assert_eq!(current.manifest.version, latest(id));
-        for (version, op) in [(&previous, "install"), (&current, "update")] {
-            registry.activate(&registry.propose(version.clone())?, op, proof)?;
-            let installed = registry.edit(id)?;
-            assert!(matches_demo_base(id, &installed.base)?);
-            let program = std::sync::Arc::new(installed.effective()?.compile(&[])?);
-            let checks = otalk_check::Runner::default().run(program, &Default::default());
-            assert!(checks.passed(), "{id} {:?}", checks.evidence);
+    for id in ["activity", "tracker", "diskusage", "screenshot", "rdp", "rex", "calculator", "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint"] {
+        for version in 1..latest(id) {
+            let previous = Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("history").join(format!("{id}-v{version}")))?;
+            assert_eq!(previous.manifest.version, version);
+            let mut changed = previous.clone();
+            changed.files.get_mut("app.otalk").unwrap().push(b' ');
+            assert!(!matches_demo_base(id, &changed)?);
+            let folder = tempfile::tempdir()?;
+            let registry = Registry::new(folder.path());
+            let current = demo(id)?;
+            assert_eq!(current.manifest.version, latest(id));
+            for (version, op) in [(&previous, "install"), (&current, "update")] {
+                registry.activate(&registry.propose(version.clone())?, op, proof)?;
+                let installed = registry.edit(id)?;
+                assert!(matches_demo_base(id, &installed.base)?);
+                let program = std::sync::Arc::new(installed.effective()?.compile(&[])?);
+                let checks = otalk_check::Runner::default().run(program, &Default::default());
+                assert!(checks.passed(), "{id} {:?}", checks.evidence);
+            }
+            registry.activate(&registry.rollback(id)?, "rollback", proof)?;
+            assert!(registry.edit(id)?.base == previous);
         }
-        registry.activate(&registry.rollback(id)?, "rollback", proof)?;
-        assert!(registry.edit(id)?.base == previous);
     }
     Ok(())
 }

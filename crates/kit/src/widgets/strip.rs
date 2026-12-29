@@ -698,14 +698,14 @@ fn tab_name(tab: &StripTab, group: Option<&StripGroup>) -> SharedString {
         name = format!("{name}, {s}");
     }
     if tab.children_count > 0 {
-        let noun = if tab.children_count == 1 { "child tab" } else { "child tabs" };
-        name = format!("{name}, {} {noun}", tab.children_count);
+        let count = crate::words::count(tab.children_count as u64, "{n} child tab", "{n} child tabs");
+        name = format!("{name}, {count}");
     }
     if let Some(f) = &tab.faded {
         name = format!("{name}, {f}");
     }
     if let Some(g) = group {
-        name = format!("{name}, in {}", g.name);
+        name = format!("{name}, {}", crate::tr!("in {}", g.name));
     }
     name.into()
 }
@@ -1215,9 +1215,9 @@ impl IntoElement for TabStrip {
                 let value = s.extra_icons.get(i).filter(|row| row.hidden > 0 || !row.icons.is_empty()).map(|row| row.icons.len().saturating_add(row.hidden).saturating_add(1).to_string().into());
                 g.agent(agent::Node { role: "Tab", name: Some(tab_name(tab, group)), value, bounds: l.slots[i], enabled: true, clickable: true, selected: Some(i == s.active), ..Default::default() });
                 if let Some(tr) = l.trees[i] {
-                    g.agent(agent::Node::button(format!("Child tabs of {} ({})", tab.label, tab.children_count), tr));
+                    g.agent(agent::Node::button(crate::tr!("Child tabs of {} ({})", tab.label, tab.children_count), tr));
                 }
-                g.agent(agent::Node::button(format!("Close {}", tab.label), l.closes[i]));
+                g.agent(agent::Node::button(crate::tr!("Close {}", tab.label), l.closes[i]));
             }
             for &(group, _, r) in &l.chips {
                 // (Down the side, the chip as it shows: its heading takes a click.)
@@ -1243,7 +1243,7 @@ impl IntoElement for TabStrip {
                 g.agent(button);
             }
             if let Some(r) = l.edge {
-                g.agent(agent::Node { role: "Splitter", name: Some("Tab Width".into()), bounds: r, enabled: true, ..Default::default() });
+                g.agent(agent::Node { role: "Splitter", name: Some(crate::words::tr("Tab Width").into()), bounds: r, enabled: true, ..Default::default() });
             }
         })
         .id(id)

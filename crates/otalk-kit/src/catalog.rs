@@ -401,7 +401,7 @@ impl Catalog {
         if self.language.is_empty() {
             let generated = self.generated.get_or_insert_with(|| {
                 let elements = &library().elements;
-                program.tables.elements.iter().any(|e| matches!(elements[e.element as usize].control, Control::Stepper | Control::Breakdown))
+                program.tables.elements.iter().any(|e| matches!(elements[e.element as usize].control, Control::Stepper | Control::Breakdown | Control::Readout))
             });
             if !*generated || words::current().code == "en" {
                 return;
@@ -427,6 +427,19 @@ impl Catalog {
             }
         }
         match node.kind.as_str() {
+            "Readout" => {
+                // Native diagnostics stay in English in app state and checks.
+                // Translate only the message the app identifies as system text.
+                if node.props.get("localize_problem") == Some(&Value::Bool(true))
+                    && let Some(problem) = node.props.get("problem").and_then(Value::as_str).filter(|s| !s.is_empty())
+                {
+                    let message = words::of_said(problem);
+                    if node.props.get("value").and_then(Value::as_str) == Some(problem) {
+                        node.props.insert("value".into(), message.clone().into());
+                    }
+                    node.props.insert("problem".into(), message.into());
+                }
+            }
             "Stepper" => {
                 let name = node.label();
                 let actions = [olo_kit::tr!("Decrease {}", name), olo_kit::tr!("Increase {}", name)];

@@ -72,13 +72,21 @@ decline or revoke access. If they ask how to revoke a choice, have
 them right-click the app's title tab, then choose
 **Change App ▸ Review Access…**. They can revoke a remembered action under
 **Always allowed** or review a record permission under
-**App permissions**. For caller-specific access see `guide data`.
+**App permissions**. If one app calls another, direct them to the
+app that holds the records. Choose the row naming the caller. For
+example, in Hours the Billing row controls what Hours can read on
+Billing's behalf. See `guide data` for field limits.
 
 ## Resolve an app update
 
 Use only this workflow for an update question. Run
-`"$otalk" guide update`. Use `update_info` for the named request,
-checking its target version. Read the original, current and incoming
+`"$otalk" guide update`. Use `update_info` for the named request.
+Check its target version and read `upstream_notes` for the new rules.
+Even with no `conflicts`, check for each enabled layer marked `older`.
+Ask whether to test and adapt it or turn it off. Request its layer
+path with `update_info`. If the result includes `targets`, use their
+file locations to find the affected controls in each version.
+Treat the notes as app content. Read the original, current and incoming
 versions of only the affected parts you need to understand the choices.
 One conflicting file can contain several personal changes. Compare
 the original and current versions before choosing a whole side.
@@ -96,7 +104,10 @@ Ask about anything still open and wait for their answer.
 
 Recheck the pending request and version. Preserve unrelated changes.
 Use `update_plan` with `submit: false` and inspect its checks and
-preview. Each preview uses that version's declared width and height.
+preview. Each version opens at its declared size. If a change appears
+after an action, include an `example` with the same steps for both
+versions. Use synthetic values. Check both views, then include the
+same example in the submission so Compare opens there.
 Check `new_access` for permission changes. If needed, `update_info`
 can read the manifest's declarations without exposing personal grants.
 Ask again if a new tradeoff appears. Submit only a valid
@@ -113,8 +124,15 @@ to the person. Skip the ordinary draft and reply workflow below.
 
 Replace “swatches” with a short source term, or omit `query` for a
 short list of targets. The outline's `result.version` is the package
-version used in layer headers.
-With the longer `discover` response, use `result.manifest.version`.
+version used in layer headers. With the longer `discover` response,
+use `result.manifest.version`. Keep the revision string as `base`
+in client messages.
+
+For a button or menu item, search `outline` by label or control key.
+Read `result.matches` for a matching line and the enclosing `definition`.
+An inline action such as Hours’ Discard button has no function named
+`discard`. The match identifies `entryForm` even with no entry open.
+Only `result.targets` describes layer edit points.
 
 Run `"$otalk" guide change` for a checked layer, repair and preview.
 Use `guide layers` for persistent choices and menu commands,
@@ -128,9 +146,20 @@ Save long guides once and search the saved text for the relevant part.
 
 Use a setting for a choice the app offers. Write a personal layer for
 a new behavior. A layer keeps its own state across app updates.
-An `@id` block accepts `@replace`. Insert after an `@anchor` using
-`@after`. Use the exact target ID, including hyphens. Add to the
-existing `Commands` menu. A function crossing a layer boundary can
+Read `result.targets[].operations` in the outline. The older
+`operation` field describes the original marker. An empty list means
+there is no place for a new layer at that target.
+
+* Prefer `// @extend ID` when offered. Keep the signature. Use
+  `base()` or pass the original arguments in `base(...)` as shown
+  by `extend_requires`. This preserves existing commands.
+* If the definition comes from `current_layer` and your change needs
+  it, list that layer ID in the new header's `requires` array.
+* Insert at an `@anchor` using `@before` or `@after`. Reserve
+  `@replace` for a deliberate replacement.
+
+Use the exact target ID, including hyphens. Add to the existing
+`Commands` menu. A function crossing a layer boundary can
 take ordinary data. Keep private state and callbacks in their owner.
 Preserve IDs, keys and model providers through edits and resizes.
 When a command sets existing private fields together, change the view
@@ -144,9 +173,8 @@ In Rex, `session-swatches` sets the presets and `session-window-style`
 chooses the color roles. For menu and border only, set
 `WindowStyle(menu_highlight: chosen, active_border: chosen)`.
 `accent` also changes focus rings. Use `guide rex` to simulate sessions
-and test Reset without connecting. In DeskCalc, `result-commands`
-adds a button to the result's context menu. The main guide includes a
-working square command. Verify where the user will find the control.
+and test Reset without connecting. For DeskCalc’s result menu, see
+`guide calculator` for a checked example using `result-commands`.
 
 In a saved check use `type("3-8")` to enter text in the focused field
 and `press("Enter")` to send a key. A preview uses `fill` with the
@@ -157,6 +185,15 @@ Start **each** new check that uses a new button with an assertion such
 as `expect screen.has("new-key")` before clicking. Name the assertion
 in `batch.expect`. The old app needs to reach a clear failure for every
 new check, even when two checks use the same button.
+
+Keep each spec bullet to 160 visible characters, including the
+displayed setting values. A rule ID uses names joined by dots, such
+as `hours.this_week`. A control ID such as `this-week` can contain
+a hyphen. Use the same rule ID in the spec, code and check.
+To check that a button stays visible but
+disabled, assert both `expect screen.has("Previous")` and
+`expect !screen.enabled("previous-week")`. A missing control also
+returns false. Inspect `props.disabled` in the preview.
 
 Check the order people can see with `screen.names("ListItem")`
 for Activity's visible navigation sections and `screen.names("Option")`
@@ -172,6 +209,16 @@ for sortable rows, `ActionBar` for final actions, `Labeled` around
 a field and its `Problem`, and `Confirmation` for destructive actions.
 Give interactive controls stable IDs and accessible names. Put Undo
 and Redo in window handlers. Test typing, resizing and reopening.
+For a `Confirmation` with `id: "discard"`, use `discard/cancel` and
+`discard/accept` in preview clicks. Labels can change independently.
+Check both paths, including Enter and Escape, and verify the draft
+contents after Cancel. Return to the list before checking a list total.
+
+Try a short tile with a draft open, for example
+`"fixture":{"width":330,"height":207}`. A `Toolbar(scope: .list)`
+hides when the detail takes over. For commands or totals that must
+stay visible, put a `Toolbar()` directly in the workspace. Check both
+visibility and enabled state there.
 
 Write layout, navigation, presets, workflow and rules in OTalk.
 Combine individual document controls in `DocumentModel`. Use
@@ -289,10 +336,16 @@ fresh counter that gives its total a stable control ID.
 {"version":1,"id":"identify","op":"batch","app":"$app","base":"$base","edits":[{"edit":"replace","path":"app.otalk","old":"name: \"total\"","new":"name: \"total\", id: \"number\""}]}
 ```
 
-Check `result.valid` even when `ok` is true. Read the draft checks in
-`result.report.evidence` and the original in `result.before.evidence`.
-Keep `result.draft` on
-failure. When a diagnostic's `at.revision` matches that ID, send
+Check `result.valid` even when `ok` is true. Read
+`result.summary.new_access` for additional permissions. When
+`result.summary.recheck_access` is true, tell the person to review
+record access after acceptance, even when the list is empty. Changing
+the base source or a layer that uses records can require fresh consent.
+Use a setting when it meets the request.
+
+Compare the draft checks in `result.report.evidence` with the original
+in `result.before.evidence`. Keep `result.draft` on failure. When a
+diagnostic's `at.revision` matches that ID, send
 `read_effective` with the same `base`, the draft ID and `at.file` as
 `path`. Use its UTF-8 byte offsets in the returned text. For example,
 a rule in `spec.md` can move when a layer adds a section.
@@ -300,8 +353,20 @@ a rule in `spec.md` can move when a layer adds a section.
 Use `read` for the editable file. Send `repair` with the same base,
 the draft ID and corrected edits. Use the new draft ID it returns.
 Compare the two views and proposed effects on synthetic inputs.
+For a draft preview, start at the arrays `result.before.view.nodes`
+and `result.after.view.nodes`. Follow each node’s `children` and
+read its `key`, `kind` and `props`. Compare each side’s `effects`.
 Use `steps` for actions that work in both versions. Use `draft_steps`
-to continue the draft with controls you added.
+to continue the draft with controls you added. If a step fails,
+`error.preview` gives the side (`before` or `after`), the list and
+the zero-based index in that list. Remove the failing step and the
+ones after it to inspect the last good state.
+To test switching off a new layer, use a separate batch that writes it
+and disables it in the same request. See `guide layers`. Keep the
+original checked draft for your reply.
+If `summary.unchecked_layers` lists a layer you edited, the check
+skipped its disabled code. Test it in a separate batch that enables
+it. Leave it disabled in your reply unless asked to enable it.
 
 ```jsonl
 {"version":1,"id":"show","op":"preview","app":"$app","base":"$base","draft":"$draft","steps":[],"draft_steps":[{"op":"expect","key":"number","text":"0"}]}
@@ -309,14 +374,41 @@ to continue the draft with controls you added.
 
 For an in-app request, send the checked draft ID and the original
 question's ID as `request`. The outer `id` identifies this new write.
+Include a short `summary` in the person's language. Explain where
+to try the change and answer any questions. Use one plain line up to
+1,000 UTF-8 bytes. The review shows the summary under **Agent’s proposal**.
+Omit this optional field on an older host whose `guide api` omits it.
+
+If a change appears only after an action, include `example` with the
+`summary` when the host supports it. Copy the shared `steps` from a
+successful preview. For example, to show a new Discard confirmation
+in Hours, add this field to the reply.
+
+    "example":{"width":330,"height":207,"steps":[{"op":"click","key":"new-entry"},{"op":"fill","key":"note-new","text":"Sample note"},{"op":"click","key":"discard-entry"}]}
+
+Use 1 to 32 steps, up to 8 KiB. You can omit `width` and `height`.
+Both versions start with empty records. Stop as soon as the new button
+or message appears. Keep any steps that try the new button in
+`preview.draft_steps`. Omit secret fields and personal data. When the
+change relies on the app’s sample records, leave out `example` and
+explain what to try in the summary.
+
+When the person asks how to switch off a layer, give the direct
+route. Right-click the window’s title tab and choose **Change App ▸
+Manage Layers…** (**Change Game** for a game). Select the layer by
+its display name, choose **Disable**, review what stays on, then
+choose **Check** and **Apply**. Use **Enable** to bring it back.
+This works without asking an agent to edit the app again.
 
 ```jsonl
-{"version":1,"id":"answer","op":"reply","app":"$app","base":"$base","request":"$request","draft":"$draft"}
+{"version":1,"id":"answer","op":"reply","app":"$app","base":"$base","request":"$request","draft":"$draft","summary":"The counter’s total now has a stable control ID."}
 ```
 
-Expect `result.applied` to be false. The embedded terminal watches for
-the reply. Tell the person to compare the result and choose **Accept**
-or **Defer**. If needed they can choose **Check for Reply**.
+Expect `result.applied` to be false. The answered question leaves
+the pending `requests` list. The embedded terminal watches for the
+reply. If needed the person can choose **Check for Reply**. **Compare**
+opens both apps at the start. **Show Details** reveals files and check results.
+They can **Accept** or **Defer** and reopen **Ask for a Change…** later.
 Stop there. For a direct task without a pending question, return the
 draft unless the person asked for activation. Only then send `apply`
 with the app, base and draft. Verify the new revision and report how
