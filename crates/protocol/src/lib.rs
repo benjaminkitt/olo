@@ -3838,6 +3838,7 @@ pub enum TermFontWeight {
 pub struct TerminalSettings {
     /// Where New Worktree… makes a repository's worktrees:
     /// `<this>/<repository>/<worktree>` (`~` for the home folder).
+    #[serde(deserialize_with = "TerminalSettings::read_worktrees")]
     pub worktrees: String,
     /// Claude Code and Codex in a tab of a group are told the group's
     /// name and the repositories its tabs are in (Terminal's
@@ -3876,6 +3877,13 @@ pub struct TerminalSettings {
 }
 
 impl TerminalSettings {
+    // Older Preferences saved an empty field verbatim while showing
+    // ~/worktrees. Use that folder for saved settings and live updates.
+    fn read_worktrees<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+        let folder = String::deserialize(input)?;
+        Ok(if folder.is_empty() { Self::default().worktrees } else { folder })
+    }
+
     fn deserialized_omitted() -> Self {
         Self { tint_chosen_tab: None, ..Self::default() }
     }
@@ -6204,6 +6212,23 @@ mod tests {
             assert_eq!(old, back);
             let p = back.security.passwords;
             assert!(!p.manager_omitted.0 && !p.unlock_with_screen_omitted.0);
+        }
+    }
+
+    /// Clearing the field in older Preferences saved an empty string
+    /// while showing ~/worktrees. Terminal then used its working folder.
+    #[test]
+    fn terminal_uses_the_folder_preferences_showed_when_worktrees_was_empty() {
+        for (file, folder) in [
+            (r#"{"terminal":{"worktrees":""}}"#, "~/worktrees"),
+            (r#"{"terminal":{}}"#, "~/worktrees"),
+            (r#"{"terminal":{"worktrees":"~/Projects/Work trees "}}"#, "~/Projects/Work trees "),
+            (r#"{"terminal":{"worktrees":"/"}}"#, "/"),
+        ] {
+            let settings: Settings = serde_json::from_str(file).unwrap();
+            assert_eq!(settings.terminal.worktrees, folder);
+            let wire = serde_json::to_value(&settings).unwrap();
+            assert_eq!(wire["terminal"]["worktrees"], folder);
         }
     }
 

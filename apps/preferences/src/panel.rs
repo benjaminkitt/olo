@@ -266,7 +266,7 @@ impl Page {
                 settings.deskbar.running_group = from.deskbar.running_group;
             }
             Page::Network(_) => {}
-            Page::Tracker => settings.tracker = from.tracker.clone(),
+            Page::Tracker => settings.tracker.default_view = from.tracker.default_view,
             Page::Browser(page) => page.reset(settings, from),
             Page::Chrome => settings.chrome = from.chrome.clone(),
             Page::Updates => settings.check_for_system_updates = from.check_for_system_updates,
@@ -1402,6 +1402,22 @@ mod tests {
         assert!(!now.deskbar.main_display_only);
         Page::Whole(Panel::Deskbar).reset(&mut now, &edited, false);
         assert_eq!(now.deskbar, edited.deskbar);
+    }
+
+    #[test]
+    fn tracker_defaults_and_revert_leave_the_width_and_navigator_as_tracker_set_them() {
+        let defaults = Settings::default();
+        let mut opened = defaults.clone();
+        opened.tracker.default_view = olo_protocol::FolderView::List;
+        let mut settings = opened.clone();
+        settings.tracker.column_width = 319;
+        settings.tracker.show_navigator = false;
+        for (from, to_defaults) in [(&defaults, true), (&opened, false)] {
+            Page::Tracker.reset(&mut settings, from, to_defaults);
+            assert_eq!(settings.tracker.default_view, from.tracker.default_view);
+            assert_eq!(settings.tracker.column_width, 319);
+            assert!(!settings.tracker.show_navigator);
+        }
     }
 
     #[test]
