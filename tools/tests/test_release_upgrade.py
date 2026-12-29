@@ -1,4 +1,6 @@
 """Exercise release selection and publication without publishing anything."""
+import hashlib
+import json
 import os
 from pathlib import Path
 import tarfile
@@ -10,7 +12,172 @@ TOOLS = Path(__file__).resolve().parents[1]
 UPGRADE = TOOLS / "dev/release-upgrade"
 
 
+def private_env(work, *commands, **env):
+    # If a stand-in fails to start, the test must never reach GitHub.
+    if os.pathsep in str(work):
+        raise ValueError("The test folder must fit in one PATH entry")
+    for command in commands:
+        (work / command).symlink_to("/usr/bin/" + command)
+    return dict(HOME=str(work), TMPDIR=str(work), PATH=str(work), **env)
+
+
 class UpgradeTest(unittest.TestCase):
+    def test_publication_uses_the_files_checked_in_this_run(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        pack = script[script.index('step "3.'):script.index('step "3b.')]
+        finish = script[script.index('step "6.'):script.index('step "9b.')]
+        harness = r"""
+set -euo pipefail
+step() { :; }
+lap() { :; }
+times_said() { :; }
+say() { echo "$*"; }
+fail() { echo "$*"; cat "$LOG"; exit 7; }
+in_image() { cp -a ready "$TARGET_AT/dist"; }
+guest() {
+    "$@" || return 1
+    if [ "$1" = cp ] && [ "$CASE" = copy ]; then
+        # A different, internally consistent copy would pass a local checksum check.
+        (cd target/dist && printf xxx > oa-linux-aarch64 &&
+         sha256sum oa-linux-aarch64 > oa-linux-aarch64.sha256 &&
+         sha512sum oa-linux-aarch64 > oa-linux-aarch64.sha512)
+    fi
+}
+WORK=$PWD
+REPO=$PWD
+TARGET_AT="$WORK/guest"
+IMAGE_DIR="$WORK/image"
+LOG="$WORK/log"
+NOTES="$WORK/notes"
+SHA=1234567890123456789012345678901234567890
+VERSION=2026.12.16-12345678
+PUBLISH_REPO=local/olo
+TAG=v2026.12.16
+TITLE=Olo
+MACHINE=guest
+if [ "$CASE" = local ]; then MACHINE=; TARGET_AT="$WORK/target"; fi
+DRY=1
+OLO_NO_README_UPDATE=1
+""" + pack + r"""
+if [ "$CASE" = replaced ]; then printf xxx > target/dist/oa-linux-aarch64; fi
+""" + finish
+        for case in ("ok", "local", "version", "copy", "replaced", "checksum"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+                work = Path(tmp)
+                for folder in ("target", "guest", "image", "ready"):
+                    (work / folder).mkdir(parents=True)
+                (work / "image/release-artifacts").symlink_to(TOOLS / "dev/release-artifacts")
+                (work / "notes").write_text("Olo VERSION.")
+                version = "other" if case == "version" else "2026.12.16-12345678"
+                archive = f"olo-{version}-x86_64.tar.zst"
+                walls = f"olo-wallpapers-{version}.tar.zst"
+                dist = work / "ready"
+                (dist / walls).write_bytes(b"abc")
+                for name in (archive, "olo-installer-x86_64", "oa-linux-aarch64"):
+                    (dist / name).write_bytes(b"abc")
+                    for algorithm in ("sha256", "sha512"):
+                        digest = hashlib.new(algorithm, b"abc").hexdigest()
+                        names = (archive, walls) if name == archive else (name,)
+                        (dist / f"{name}.{algorithm}").write_text("".join(f"{digest}  {f}\n" for f in names))
+                if case == "checksum":
+                    (dist / f"{archive}.sha512").write_text("invalid\n")
+                env = private_env(work, "rm", "cp", "sha256sum", "sha512sum", "du", "tail", "cut", "sed", "cat", CASE=case)
+                result = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, timeout=10,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0 if case in ("ok", "local") else 7, result.stdout + result.stderr)
+
+    def test_only_a_verified_release_can_prune_its_predecessors(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        publish = script[script.index('step "7.'):script.index('step "9b.')]
+        harness = r"""
+set -euo pipefail
+step() { :; }
+lap() { :; }
+say() { echo "$*"; }
+fail() { echo "$*"; cat "$LOG"; exit 7; }
+WORK=$PWD
+REPO=$PWD
+DIST=$PWD
+LOG=$PWD/log
+PUBLISH_REPO=local/olo
+SHA=abc
+TAG=v1
+TITLE=Olo
+FILES=("$PWD/oa-linux-aarch64")
+DIGESTS=$(sha256sum oa-linux-aarch64)
+""" + publish
+        github = """#!/bin/sh
+case "$1 $2" in
+    "release create") if [ "$CASE" = changed ]; then printf xxx > oa-linux-aarch64; exit 1; fi ;;
+    "release upload") echo "$*" > retried; cp complete response ;;
+    "release download") touch downloaded; if [ "$CASE" = corrupt ]; then printf xxx; else printf abc; fi ;;
+    "api repos/local/olo/releases/tags/v1") cat response ;;
+    "api repos/local/olo/commits/v1") cat commit ;;
+    *) exit 91 ;;
+esac
+"""
+        for case in ("digest", "wrong", "legacy", "null", "corrupt", "tag", "draft", "changed", "missing", "short", "large"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+                work = Path(tmp)
+                (work / "tools").mkdir()
+                for path, text in (("gh", github), ("tools/release-prune.sh", '#!/bin/sh\necho "$GH_REPO" > pruned\n')):
+                    (work / path).write_text(text)
+                    (work / path).chmod(0o700)
+                file = work / "oa-linux-aarch64"
+                file.write_bytes(b"abc")
+                asset = {"name": file.name, "size": file.stat().st_size}
+                if case == "null":
+                    asset["digest"] = None
+                elif case not in ("legacy", "corrupt"):
+                    asset["digest"] = "sha256:" + hashlib.sha256(b"xxx" if case == "wrong" else b"abc").hexdigest()
+                response = {"tag_name": "v1", "draft": case == "draft", "assets": [asset]}
+                (work / "complete").write_text(json.dumps(response))
+                if case in ("changed", "missing"):
+                    response["assets"] = []
+                if case == "short":
+                    asset["size"] = 2
+                if case == "large":
+                    asset["size"] = 4
+                (work / "response").write_text(json.dumps(response))
+                (work / "commit").write_text(json.dumps({"sha": "other" if case == "tag" else "abc"}))
+                env = private_env(work, "sha256sum", "cat", "touch", "timeout", "tail", "cp", CASE=case,
+                                  ARTIFACT_TOOL=str(TOOLS / "dev/release-artifacts"))
+                result = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, timeout=10,
+                                        capture_output=True, text=True)
+                ok = case in ("digest", "legacy", "null", "missing", "short")
+                self.assertEqual(result.returncode, 0 if ok else 7, result.stdout + result.stderr)
+                self.assertEqual((work / "downloaded").exists(), case in ("legacy", "null", "corrupt"))
+                self.assertEqual((work / "retried").exists(), case in ("missing", "short"))
+                if case in ("missing", "short"):
+                    self.assertEqual("--clobber" in (work / "retried").read_text(), case == "short")
+                self.assertEqual((work / "pruned").exists(), ok)
+                if ok:
+                    self.assertEqual((work / "pruned").read_text().strip(), "local/olo")
+
+    def test_pruning_refuses_ambiguous_or_invalid_retention_before_calling_github(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            work = Path(tmp)
+            env = private_env(work, "dirname", "sed")
+            (work / "gh").write_text("""#!/bin/sh
+echo "$2 $3" >> "$HOME/calls"
+if [ "$2" = list ]; then printf '%s\\n' newest second third old; fi
+""")
+            (work / "gh").chmod(0o700)
+            calls = work / "calls"
+            for args in (("3", "--dry-run"), ("--dry-run", "3", "4"), ("",), ("00",), ("9" * 30,), ("-2",)):
+                with self.subTest(args=args):
+                    calls.unlink(missing_ok=True)
+                    result = subprocess.run([TOOLS / "release-prune.sh", *args], env=env, timeout=5, capture_output=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertFalse(calls.exists())
+            for args, deleted in ((("--dry-run", "2"), []), ((), ["delete old"]), (("2",), ["delete third", "delete old"])):
+                with self.subTest(args=args):
+                    calls.write_text("")
+                    result = subprocess.run([TOOLS / "release-prune.sh", *args], env=env, timeout=5, check=True, capture_output=True)
+                    if "--dry-run" in args:
+                        self.assertIn(b"would delete 2, keep 2", result.stdout)
+                    self.assertEqual(calls.read_text().splitlines()[1:], deleted)
+
     def test_release_guests_check_zstd_after_installing_their_dependencies(self):
         script = (TOOLS / "publish-release.sh").read_text()
         harness = r"""

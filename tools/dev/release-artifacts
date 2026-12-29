@@ -1,0 +1,137 @@
+#!/usr/bin/python3
+"""Record the checked files, retry incomplete uploads and verify the release before pruning."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def record(dist, version):
+    archive = f"olo-{version}-x86_64.tar.zst"
+    wallpapers = f"olo-wallpapers-{version}.tar.zst"
+    bundles = {"olo-installer-x86_64": (), archive: (wallpapers,)}
+    for extra in ("Olo-Agent-Armada-x86_64.AppImage", "olo-armadad-linux-x86_64", "oa-linux-x86_64",
+                  "olo-armadad-linux-aarch64", "oa-linux-aarch64"):
+        if any(os.path.lexists(dist / (extra + suffix)) for suffix in ("", ".sha256", ".sha512")):
+            bundles[extra] = ()
+
+    # release.sh lists both archives in the desktop's checksum files.
+    # Check those files too. They go to GitHub alongside the programs.
+    for name, parts in bundles.items():
+        sums = {"sha256": b"", "sha512": b""}
+        for part in (name, *parts):
+            path = dist / part
+            require(path.is_file() and not path.is_symlink() and path.stat().st_size, f"Missing or invalid {part}")
+            hashes = {key: hashlib.new(key) for key in sums}
+            with path.open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
+                    for digest in hashes.values():
+                        digest.update(chunk)
+            for key, digest in hashes.items():
+                sums[key] += f"{digest.hexdigest()}  {part}\n".encode()
+            print(hashes["sha256"].hexdigest(), part, sep="  ")
+        for key, expected in sums.items():
+            path = dist / f"{name}.{key}"
+            require(path.is_file() and not path.is_symlink(), f"Missing or invalid {path.name}")
+            with path.open("rb") as stream:
+                require(stream.read(len(expected) + 1) == expected, f"{path.name} does not match the release files")
+            print(hashlib.sha256(expected).hexdigest(), path.name, sep="  ")
+
+
+def downloaded_digest(repo, tag, name):
+    # Older GitHub servers omit the digest or return null. Stream even the
+    # wallpaper pack without keeping another copy in memory or on disk.
+    command = ["timeout", "-k", "5", "3600", "gh", "release", "download", tag,
+               "--repo", repo, "--pattern", name, "--output", "-"]
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as process:
+        digest = hashlib.file_digest(process.stdout, "sha256")
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, command)
+    return "sha256:" + digest.hexdigest()
+
+
+def finish(dist, repo, tag, commit):
+    wanted = {}
+    for line in sys.stdin:
+        digest, name = line.rstrip("\n").split("  ", 1)
+        require(name and name == Path(name).name and name not in wanted, "Invalid release file list")
+        wanted[name] = "sha256:" + digest
+    require(wanted, "No release files to check")
+
+    def api(path):
+        data = subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"], stdin=subprocess.DEVNULL, timeout=60)
+        return json.loads(data)
+
+    # A failed create can leave some files missing. Never overwrite files
+    # for a tag that another publisher put on a different commit.
+    retries = 0
+    checks_left = 5
+    while checks_left:
+        try:
+            release = api(f"releases/tags/{tag}")
+            require(release["tag_name"] == tag and release["draft"] is False and not release.get("prerelease"),
+                    f"GitHub has no published release for {tag}")
+            require(api(f"commits/{tag}")["sha"] == commit, f"{tag} does not name {commit} on GitHub")
+            assets = {item["name"]: item for item in release["assets"]}
+            require(len(assets) == len(release["assets"]), f"Duplicate asset names on {tag}")
+            missing = []
+            download = []
+            for name, expected in wanted.items():
+                asset = assets.get(name)
+                size = (dist / name).stat().st_size
+                if asset is None or 0 <= asset["size"] < size:
+                    missing.append(name)
+                elif asset["size"] != size:
+                    raise RuntimeError(f"Unexpected size for {name} on GitHub")
+                elif not asset.get("digest"):
+                    download.append(name)
+                else:
+                    require(asset["digest"] == expected, f"{name} on GitHub differs from the file checked for {tag}")
+            if not missing:
+                for name in download:
+                    require(downloaded_digest(repo, tag, name) == wanted[name], f"{name} on GitHub differs from the file checked for {tag}")
+                return
+            problem = f"GitHub lacks complete copies of {', '.join(missing)} for {tag}"
+            if retries < 3:
+                retries += 1
+                for name in missing:
+                    path = dist / name
+                    require(path.is_file() and not path.is_symlink(), f"Missing or invalid {name}")
+                    with path.open("rb") as stream:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    require("sha256:" + digest == wanted[name], f"{name} changed after its checks")
+                    print(f"Sending {name} again ({retries} of 3).", flush=True)
+                    # A missing asset can be a stale listing. Only replace a file
+                    # when the release actually reports an incomplete upload.
+                    command = ["gh", "release", "upload", tag, str(path), "--repo", repo]
+                    if name in assets:
+                        command.append("--clobber")
+                    subprocess.run(command, stdin=subprocess.DEVNULL, timeout=3600, check=True)
+                continue
+        except (subprocess.SubprocessError, json.JSONDecodeError) as error:
+            problem = f"Could not verify {tag} on GitHub ({error})"
+        checks_left -= 1
+        if not checks_left:
+            raise RuntimeError(problem)
+        print(f"{problem}. Checking again in 10 seconds.", flush=True)
+        time.sleep(10)
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) == 4 and sys.argv[1] == "record":
+            record(Path(sys.argv[2]), sys.argv[3])
+        elif len(sys.argv) == 6 and sys.argv[1] == "finish":
+            finish(Path(sys.argv[2]), *sys.argv[3:])
+        else:
+            sys.exit("usage: release-artifacts record DIST VERSION | finish DIST REPO TAG COMMIT")
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        sys.exit(f"release-artifacts: {error}")

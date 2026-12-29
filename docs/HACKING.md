@@ -28996,7 +28996,7 @@ where that group is the caller's alone), made 0700 where it isn't
 there, or the script stops before writing anything; one run uses it
 at a time: `flock` holds a lock on its `run.lock` while the run lasts,
 and a second run stops before it writes anything there); makes
-the five files with `tools/release.sh` in the same container; unpacks
+the files with `tools/release.sh` in the same container; unpacks
 them as Setup does (the test above); unpacks Olo in plain Fedora 44
 and 45 containers (each by its pin in `tools/image-pins`) and has
 `ldd` say no program lacks a library, and
@@ -29006,8 +29006,14 @@ reads their crash reports: each must name the function that panicked
 and every frame under it, or the release fails, saying which;
 names it `vYYYY.MM.DD`, "Olo YYYY.MM.DD" (a second on a day
 `.2`, "(update 2)"); publishes it at HEAD's full hash as the latest,
-VERSION in the notes put in as the release's own; sends again what
-didn't go up whole (three tries) and checks GitHub's size of each.
+with VERSION in the notes replaced by the release's own version.
+
+`tools/dev/release-artifacts` checks the filenames and checksums before
+Setup runs. The copy from the build machine and the files about to go
+to GitHub must match those checksums. Before pruning, the publisher
+checks the tag's commit, the file sizes and the SHA-256 digests on
+GitHub. It downloads any file whose digest is missing and checks it
+locally. It retries missing or incomplete uploads up to three times.
 An installation can skip any number of releases. Step 4b of every
 publication, including a dry run, tests one such jump. The tenth previous
 release comes from the publishing remote's dated tags, ordered by day
