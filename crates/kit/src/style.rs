@@ -462,6 +462,27 @@ pub fn text_width(text: impl Into<SharedString>, size: f32, font: Font) -> Pixel
     olo_interface::thread_text_system().shape_line(text, px(size), &[run], None).width
 }
 
+/// The parts of a status line that fit in the small UI font, in display
+/// order. Lower numbers drop first. Keep required messages (`None`) and
+/// draw them with [`label_fit`] if they alone exceed the available room.
+pub fn status_parts(parts: &[(SharedString, Option<u8>)], gap: Pixels, room: Pixels) -> impl Iterator<Item = &SharedString> {
+    let font = ui_font(FontWeight::NORMAL);
+    let mut shown = smallvec::SmallVec::<[(&SharedString, Option<u8>, Pixels); 8]>::new();
+    let mut total = -gap;
+    for (part, priority) in parts {
+        if !part.is_empty() {
+            let width = text_width(part.clone(), SMALL_SIZE, font.clone()) + gap;
+            total += width;
+            shown.push((part, *priority, width));
+        }
+    }
+    while total > room {
+        let Some((_, index)) = shown.iter().enumerate().filter_map(|(i, (_, priority, _))| priority.map(|p| (p, i))).min() else { break };
+        total -= shown.remove(index).2;
+    }
+    shown.into_iter().map(|(part, ..)| part)
+}
+
 /// One line of text with its capitals centred on `center_y` and its
 /// baseline on a device pixel, `x` its left edge, centre or right edge
 /// (`align`). Returns where it was drawn.

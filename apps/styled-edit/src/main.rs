@@ -1396,18 +1396,20 @@ impl DocView {
     }
 
     /// The status line: where the caret is and what the file is.
-    fn status(&mut self) -> String {
-        let (line, col) = self.editor.line_col(self.doc.text(), self.editor.caret());
-        let mut info = olo_kit::tr!("Line {}, Column {}", line, col);
-        if let Some((selected, all)) = self.word_count() {
-            info.push_str("   ");
-            info.push_str(&match selected {
-                Some(sel) => olo_kit::words::fill(&olo_kit::words::count(all as u64, "{} of 1 word", "{} of {n} words"), &[&sel]),
-                None => olo_kit::words::count(all as u64, "1 word", "{n} words"),
-            });
-        }
+    fn status(&mut self) -> Vec<(olo_kit::SharedString, Option<u8>)> {
+        let mut info = Vec::new();
         if self.loading() {
-            info = olo_kit::words::tr("Loading…").into();
+            info.push((olo_kit::words::tr("Loading…").into(), None));
+        } else {
+            let (line, col) = self.editor.line_col(self.doc.text(), self.editor.caret());
+            info.push((olo_kit::tr!("Line {}, Column {}", line, col).into(), Some(3)));
+            if let Some((selected, all)) = self.word_count() {
+                let words = match selected {
+                    Some(sel) => olo_kit::words::fill(&olo_kit::words::count(all as u64, "{} of 1 word", "{} of {n} words"), &[&sel]),
+                    None => olo_kit::words::count(all as u64, "1 word", "{n} words"),
+                };
+                info.push((words.into(), Some(1)));
+            }
         }
         let activity = match self.work {
             Work::Writing { .. } => Some(olo_kit::words::tr("Saving…")),
@@ -1415,25 +1417,19 @@ impl DocView {
             _ => None,
         };
         if let Some(activity) = activity {
-            info.push_str("   ");
-            info.push_str(activity);
+            info.push((activity.into(), None));
         }
-        // (In the person's language, with what an alert said about it.)
         if self.read_only {
-            info.push_str("   ");
-            info.push_str(olo_kit::words::tr("Read-only"));
+            info.push((olo_kit::words::tr("Read-only").into(), None));
         }
         if self.styles_unreadable {
-            info.push_str("   ");
-            info.push_str(olo_kit::words::tr("Styles unreadable"));
+            info.push((olo_kit::words::tr("Styles unreadable").into(), None));
         }
         if self.latin1 {
-            info.push_str("   ");
-            info.push_str(olo_kit::words::tr("Latin-1 (saved as UTF-8)"));
+            info.push((olo_kit::words::tr("Latin-1 (saved as UTF-8)").into(), Some(0)));
         }
         if let Some(name) = self.mode.name() {
-            info.push_str("   ");
-            info.push_str(name);
+            info.push((name.into(), Some(2)));
         }
         info
     }
@@ -2287,8 +2283,13 @@ impl View for DocView {
             style::hline(g, b.left(), b.right(), b.top(), style::shade(&p, p.panel_background, 1.3));
             // Centred under the line along the top.
             let y = b.center().y + style::hairline(g) / 2.0;
-            let at = style::label(g, b.left() + px(m::TIGHT + 2.0), y, style::Align::Left, status.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.panel_text));
-            olo_kit::agent::record(g, olo_kit::agent::Node::label(status.clone(), at));
+            let font = style::ui_font(FontWeight::NORMAL);
+            let inset = px(m::TIGHT + 2.0);
+            let room = b.size.width - inset * 2.0;
+            let gap = style::text_width("   ", style::SMALL_SIZE, font.clone());
+            let text = style::status_parts(&status, gap, room).map(|part| part.as_str()).collect::<Vec<_>>().join("   ");
+            let at = style::label_fit(g, b.left() + inset, y, style::Align::Left, text.clone(), style::SMALL_SIZE, font, style::c(p.panel_text), room);
+            olo_kit::agent::record(g, olo_kit::agent::Node::label(text, at));
         })
         .w_full()
         .h(px(STATUS_H));
@@ -9405,6 +9406,8 @@ mod tests {
 
     #[test]
     fn the_status_line_counts_selected_words_in_the_windows_language() {
+        use olo_kit::px;
+
         let ran = olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
             child.env("OLO_LANGUAGE", "de");
         });
@@ -9423,6 +9426,18 @@ mod tests {
             cx.invalidate();
         });
         assert!(says("1 von 2 Wörtern"), "{:?}", said());
+        on(&window, |d, cx| {
+            d.read_only = true;
+            d.styles_unreadable = true;
+            cx.resize_window(olo_kit::size(px(280.0), px(440.0)));
+            cx.invalidate();
+        });
+        for scale in [1.0, 1.5, 2.0] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            olo_kit::lint::until_drawn(&window, "the narrow document", move |_, cx| cx.viewport_size().width == px(280.0) && cx.scale_factor() == scale);
+            let status = olo_kit::lint::nodes(&window).into_iter().filter_map(|n| n.name).find(|name| name.contains("Schreibgeschützt")).unwrap();
+            assert!(status.contains("Stile unlesbar") && !status.contains("Latin-1") && !status.contains("Wörtern"), "{scale}×: {status}");
+        }
         window.close();
     }
 

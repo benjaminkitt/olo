@@ -2981,6 +2981,8 @@ impl FolderWin {
             (text, false, false)
         };
         let free = if self.error.is_some() || error_count { None } else { self.free_space() };
+        let free = free.map(|bytes| olo_kit::tr!("{} free", fs::format_size(bytes))).unwrap_or_default();
+        let status = [(count.into(), None), (free.into(), Some(0))];
         // (The list view's own sunken frame edges it: an etched edge
         // under that one too crowded the two, a line apart.)
         let etched = self.view != ViewMode::List || self.error.is_some();
@@ -3001,7 +3003,9 @@ impl FolderWin {
             // Readable secondary ink (>= 4.8:1 in both light and dark modes).
             let quiet_ink = style::c(olo_theme::readable(mix(p.panel_text, p.panel_background, 0.38), p.panel_background, 4.8));
             let err_ink = style::c(olo_theme::readable(p.failure, p.panel_background, 4.8));
-            if !count.is_empty() {
+            let avail = (b.size.width - px(2.0 * m::CELL_INSET)).max(px(0.0));
+            let mut parts = style::status_parts(&status, px(m::SPACING), avail);
+            if let Some(count) = parts.next() {
                 let ink = if error_count {
                     err_ink
                 } else if muted_count {
@@ -3010,18 +3014,12 @@ impl FolderWin {
                     style::c(p.panel_text)
                 };
                 // In line with the list's first column (its icons) above.
-                let avail = (b.size.width - px(2.0 * m::CELL_INSET)).max(px(0.0));
-                let at = if error_count {
-                    style::label_fit(g, b.left() + px(m::CELL_INSET), cy, Align::Left, count.clone(), style::SMALL_SIZE, font.clone(), ink, avail)
-                } else {
-                    style::label(g, b.left() + px(m::CELL_INSET), cy, Align::Left, count.clone(), style::SMALL_SIZE, font.clone(), ink)
-                };
+                let at = style::label_fit(g, b.left() + px(m::CELL_INSET), cy, Align::Left, count.clone(), style::SMALL_SIZE, font.clone(), ink, avail);
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(count.clone(), at));
             }
-            if let Some(free) = free {
-                let text = olo_kit::tr!("{} free", fs::format_size(free));
+            if let Some(text) = parts.next() {
                 let at = style::label(g, b.right() - px(m::CELL_INSET), cy, Align::Right, text.clone(), style::SMALL_SIZE, font, quiet_ink);
-                olo_kit::agent::record(g, olo_kit::agent::Node::label(text, at));
+                olo_kit::agent::record(g, olo_kit::agent::Node::label(text.clone(), at));
             }
         })
         .w_full()
@@ -4612,6 +4610,35 @@ mod tests {
         }
         assert_eq!(download(3_250_000, 10_485_760).size_text_within(room(1)), "3.1 MB");
         assert_eq!(download(3_250_000, 10_485_760).size_text_within(200.0), "3.1 of 10 MB");
+    }
+
+    #[test]
+    fn the_folder_count_keeps_its_place_when_free_space_no_longer_fits() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("count-bar-");
+            let path = dir.path().join("Brief.txt");
+            std::fs::write(&path, "Brief").unwrap();
+            for (width, show_free) in [(360.0, true), (150.0, false)] {
+                let root = dir.path().to_owned();
+                let file = crate::fs::entry(&path).unwrap();
+                let tree = lint.tree_after(
+                    &olo_kit::WindowOptions::new("Files", width, 320.0),
+                    move |cx| super::FolderWin::new(1, root.clone(), crate::ViewMode::List, false, cx),
+                    move |view, cx| {
+                        view.root_generation += 1;
+                        view.loading = false;
+                        view.entries = vec![file];
+                        view.list.select(0);
+                        view.free_bytes = Some(1023u64 << 30);
+                        cx.invalidate();
+                    },
+                );
+                let words: Vec<_> = tree.iter().filter_map(|n| n.name.as_deref()).collect();
+                assert!(words.contains(&"1 von 1 ausgewählt"), "{width} pt: {words:?}");
+                assert_eq!(words.iter().any(|text| text.ends_with(" frei")), show_free, "{width} pt: {words:?}");
+            }
+        });
     }
 
     #[test]

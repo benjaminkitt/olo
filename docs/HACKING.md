@@ -4865,6 +4865,11 @@ a quotation or a bulleted, numbered or task list, by their marks.
    space, dash or stop ("Token Manager…", not "Token Manager —…": a separator
    with nothing after it looks unfinished). Counts people read have
    digit grouping in the window language (`style::thousands(n)`).
+   Use `style::status_parts` for a status line in the small UI font.
+   It drops optional parts in order of priority, lowest first. Mark
+   required parts with `None` and use `label_fit` if they alone
+   exceed the available width. Tracker keeps the selection count
+   when the free space no longer fits.
    Fonts: `style::ui_font(weight)` and `style::mono_font(weight)`, at
    `PLAIN_SIZE` (12), `DETAIL_SIZE` (11: a subtitle, a caption, a chip)
    or `SMALL_SIZE` (10.5: graphs' labels, headings in capitals); a
