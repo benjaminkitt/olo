@@ -26,6 +26,26 @@ pub fn real_session_file() -> PathBuf {
     crate::runtime_dir().join("olo-real-session")
 }
 
+/// An Agent Screen can start before the first login. Reserve the empty mark
+/// that logout would leave so a watcher can follow this file directly,
+/// without waking on every change in the shared runtime directory.
+pub fn agent_session_watch() -> Option<PathBuf> {
+    if crate::screen().is_none() || std::env::var_os("OLO_TEST_DESKTOP").is_some() {
+        return None;
+    }
+    let path = real_session_file();
+    reserve_mark(&path);
+    Some(path)
+}
+
+fn reserve_mark(path: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    // A concurrent login may already have installed a mark. Never open it
+    // for writing. A failed reservation still allows a watch for creation.
+    let _ = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
+}
+
 /// This process is the real session on `display` (olo-session's to say).
 pub fn mark_real(display: &str) -> std::io::Result<()> {
     mark_at(&real_session_file(), display)
@@ -210,7 +230,11 @@ mod tests {
     fn a_mark_is_its_makers() {
         let dir = crate::test_dir::new("xdg-session-");
         let path = dir.path().join("olo-real-session");
+        reserve_mark(&path);
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        assert_eq!(read(&path), None);
         mark_at(&path, "wayland-1").unwrap();
+        reserve_mark(&path);
         assert_eq!(read(&path), Some(("wayland-1".to_owned(), std::process::id())));
         // Another session's (a later login's) isn't ours to take away.
         std::fs::write(&path, "wayland-1\n1\n").unwrap();

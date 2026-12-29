@@ -9,6 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Sender, channel},
     },
     time::Duration,
@@ -316,6 +317,31 @@ fn worth_following(path: &std::path::Path, runtime: &std::path::Path, writer: bo
 fn followed_service_paths(paths: impl IntoIterator<Item = (PathBuf, bool)>, writers_running: bool) -> impl Iterator<Item = PathBuf> {
     let runtime = olo_protocol::runtime_dir();
     paths.into_iter().filter_map(move |(path, shown)| (shown && worth_following(&path, &runtime, writers_running)).then_some(path))
+}
+
+type ServiceWatches = (Arc<olo_kit::watch::Watch>, Option<olo_kit::watch::Watch>);
+
+fn watch_services(paths: Vec<(PathBuf, bool)>, live: Arc<AtomicBool>, changed: impl Fn(&[PathBuf]) + Send + Sync + 'static) -> Option<ServiceWatches> {
+    use olo_kit::watch::{follow, watch};
+
+    let Some(mark) = olo_xdg::session::agent_session_watch() else {
+        let followed = followed_service_paths(paths, olo_xdg::session::real_display().is_some());
+        return Some((Arc::new(watch(followed, changed)?), None));
+    };
+    let paths: Vec<PathBuf> = paths.into_iter().filter_map(|(path, shown)| shown.then_some(path)).collect();
+    let read = Arc::new(changed);
+    let on_change = read.clone();
+    let files = Arc::new(watch([], move |changed| on_change(changed))?);
+    // Install the session watch before reading the mark. A service can
+    // already have published its first state by the time we add its file.
+    let services = files.clone();
+    let session = follow([mark], move |_| {
+        let running = olo_xdg::session::real_display().is_some();
+        live.store(running, Ordering::Release);
+        services.set(paths.iter().filter(|_| running).cloned());
+        read(&paths);
+    });
+    Some((files, session))
 }
 
 /// The supervisor (Preferences ▸ Performance) as its tray item shows
@@ -705,6 +731,8 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
         tracing::debug!("NetworkManager: {e}");
     }
     let (notes, screens, upgrades, sharing) = (NotificationState::path(), olo_kit::moving::screens_dir(), upgrade_path(), olo_protocol::SharingState::path());
+    // On a fresh login, watch the inventory itself from the first screen.
+    let _ = std::fs::create_dir_all(&screens);
     use olo_protocol::performance::{PerformanceSettings, SupervisorState};
     let (perf, supervising) = (PerformanceSettings::path(), SupervisorState::path());
     let pods = olo_protocol::airpods::AirPodsState::path();
@@ -712,7 +740,6 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let voice = olo_protocol::voice::Settings::path();
     let doctor = olo_protocol::doctor::DoctorFound::path();
     let remote = olo_protocol::remote_desktop::State::path();
-    let services = olo_xdg::session::real_display().is_some();
     // (Remote Desktop's device uses the person's own session: an Agent
     // Screen's Deskbar, which shares its runtime folder, neither shows it
     // nor offers to disconnect it.)
@@ -736,24 +763,31 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     } else {
         None
     };
+    let live = Arc::new(AtomicBool::new(true));
     let read = {
+        // The initial read and the periodic check for abandoned shares
+        // must not publish stale data after a newer file notification.
+        let serial = Mutex::new(());
+        let live = live.clone();
         let (notes, screens, upgrades, sharing, shared) = (notes.clone(), screens.clone(), upgrades.clone(), sharing.clone(), shared.clone());
         let (perf, supervising, pods, voice, doctor) = (perf.clone(), supervising.clone(), pods.clone(), voice.clone(), doctor.clone());
         let (phone, remote) = (phone.clone(), remote.clone());
         let (recording, airplay, paired) = (recording.clone(), airplay.clone(), paired.clone());
         let (backup_state, backup_settings) = (backup_state.clone(), backup_settings.clone());
         move |changed: &[PathBuf]| {
+            let _guard = serial.lock().unwrap_or_else(|e| e.into_inner());
             let all = changed.is_empty();
+            let services = live.load(Ordering::Acquire);
             // The screens' folder also has viewers' frames going through
             // it, several a second: only a screen's own file counts.
             let screens_changed = screen_inventory_changed(&screens, changed);
             let (state, n, up) = ((all || changed.contains(&notes)).then(NotificationState::load), (all || screens_changed).then(agent_screens), (all || changed.contains(&upgrades)).then(upgrade));
             let shares = (all || changed.contains(&sharing)).then(|| olo_protocol::SharingState::load().shares);
             let remote_device = (all || changed.contains(&remote)).then(|| olo_protocol::remote_desktop::State::load().connected.filter(|_| here));
-            let airpods = (all || changed.contains(&pods)).then(|| Arc::new(olo_protocol::airpods::AirPodsState::load()));
-            let the_phone = (all || changed.contains(&phone)).then(|| Some(olo_protocol::phone::PhoneState::load()).filter(phone_shown));
+            let airpods = (all || changed.contains(&pods)).then(|| Arc::new(services.then(olo_protocol::airpods::AirPodsState::load).unwrap_or_default()));
+            let the_phone = (all || changed.contains(&phone)).then(|| services.then(olo_protocol::phone::PhoneState::load).filter(phone_shown));
             let voice_settings = (all || changed.contains(&voice)).then(olo_protocol::voice::Settings::load);
-            let found = (all || changed.contains(&doctor)).then(olo_protocol::doctor::DoctorFound::load);
+            let found = (all || changed.contains(&doctor)).then(|| services.then(olo_protocol::doctor::DoctorFound::load).unwrap_or_default());
             let recording = recording_update(all || changed.contains(&recording));
             // (Each play says how it goes in a file of its own in the folder.)
             let plays = (all || changed.iter().any(|p| p.starts_with(&airplay))).then(olo_protocol::airplay::all);
@@ -806,19 +840,13 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
             });
         }
     };
-    read(&[]);
     let read = Arc::new(read);
     let on_change = read.clone();
-    // Those in the runtime folder itself only while what writes them runs
-    // (`worth_following`): the supervisor's, Olo Doctor's, the AirPods'
-    // and the phone's services run in the person's real session alone,
-    // and write there for every session of theirs (agent screens' too);
-    // DiskBackup's state only while it shows here (`follow_backup_state`,
-    // looked at again as its settings change). The Agent Screens' folder
-    // always: a screen is started at any time, by any agent, and the first
-    // makes it (no setting says one will).
+    // Agent Screens follow the services that run in the real session
+    // across logins. DiskBackup follows its own visibility setting.
     let mut followed = vec![notes, screens, upgrades, sharing, perf, voice, recording, backup_settings.clone(), airplay, paired];
-    followed.extend(followed_service_paths([(supervising, installed), (pods, true), (phone, true), (doctor, true), (remote, here)], services));
+    let service_change = read.clone();
+    let services = watch_services(vec![(supervising, installed), (pods, true), (phone, true), (doctor, true), (remote, here)], live, move |paths| service_change(paths));
     let backup_following = Arc::new(Mutex::new(backup_shown_by(&olo_protocol::diskbackup::Settings::load())));
     let backup_followed = *backup_following.lock().unwrap_or_else(|e| e.into_inner());
     followed.extend(backup_followed.then_some(backup_state));
@@ -840,9 +868,8 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     if let Some(w) = kept.get() {
         follow_backup_state(w, &backup_following);
     }
-    std::mem::forget(kept);
-    // (And what changed before the watch was kept, read again: the first
-    // reading was made before it, Astra's review, 2026-11-29.)
+    std::mem::forget((kept, services));
+    // Read after subscribing so the first change cannot slip past us.
     read(&[]);
     // A screen whose session ended without a word (killed) leaves its
     // file behind: looked at now and then while there are any.
@@ -1608,6 +1635,104 @@ pub fn draw_phone(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, phone: &olo_p
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_screen_follows_services_that_start_and_stop_after_deskbar() {
+        use std::{os::unix::fs::symlink, process::Command, time::Instant};
+
+        let name = "status::tests::an_agent_screen_follows_services_that_start_and_stop_after_deskbar";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_DESKBAR_SESSION", test: name, args: &["--exact", name] };
+        if !invocation.is_child() {
+            // The session mark checks the name of the process that wrote it.
+            let dir = crate::test_dir::new("deskbar-service-watch-");
+            let program = dir.path().join("olo-session");
+            symlink(std::env::current_exe().unwrap(), &program).unwrap();
+            let mut child = invocation.prepare(Command::new(program).env_clear()).env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("OLO_SCREEN", "fixture").spawn().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    assert!(status.success(), "private Deskbar watch failed with {status}");
+                    return;
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("private Deskbar watch did not finish");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let phone = olo_protocol::phone::PhoneState::path();
+        let remote = olo_protocol::remote_desktop::State::path();
+        let (send, changes) = channel();
+        let live = Arc::new(AtomicBool::new(true));
+        let observed = phone.clone();
+        let showing = live.clone();
+        let (watch, session) = watch_services(vec![(phone.clone(), true), (remote.clone(), false)], live.clone(), move |paths| {
+            if paths.contains(&observed) {
+                let _ = send.send((showing.load(Ordering::Acquire), std::fs::read(&observed).ok()));
+            }
+        })
+        .unwrap();
+        let mark = olo_xdg::session::real_session_file();
+        assert!(mark.is_file() && session.as_ref().unwrap().covers(&mark));
+        assert!(!live.load(Ordering::Acquire));
+        assert!(!watch.covers(&phone));
+        let heard = |step: &str, on, bytes: Option<&[u8]>| {
+            let mut observed = Vec::new();
+            loop {
+                let (active, read) = changes.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|err| {
+                    panic!(
+                        "{step}: {err:?}, got {observed:?}, display {:?}, live {}, watching mark {}, watching phone {}, phone {:?}",
+                        olo_xdg::session::real_display(),
+                        live.load(Ordering::Acquire),
+                        session.as_ref().unwrap().covers(&mark),
+                        watch.covers(&phone),
+                        std::fs::read(&phone)
+                    )
+                });
+                if active == on && read.as_deref() == bytes {
+                    break;
+                }
+                observed.push((active, read));
+            }
+        };
+        olo_xdg::session::mark_real("wayland-1").unwrap();
+        heard("login", true, None);
+        assert!(watch.covers(&phone));
+        assert!(!watch.covers(&remote));
+        std::fs::write(&phone, b"{}").unwrap();
+        heard("new phone state", true, Some(b"{}"));
+        olo_xdg::session::unmark_real().unwrap();
+        heard("logout with state left", false, Some(b"{}"));
+        assert!(!watch.covers(&phone));
+        olo_xdg::session::mark_real("wayland-2").unwrap();
+        olo_xdg::session::mark_real("wayland-3").unwrap();
+        heard("replacement", true, Some(b"{}"));
+        std::fs::remove_file(&phone).unwrap();
+        heard("phone service exits", true, None);
+        olo_xdg::session::unmark_real().unwrap();
+        heard("logout after replacement", false, None);
+        assert!(!watch.covers(&phone));
+    }
+
+    #[test]
+    fn private_desktops_leave_the_real_session_mark_alone() {
+        let mut scratch = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let root = scratch.insert(crate::test_dir::new("deskbar-private-desktop-")).path();
+            child.env_clear().env("HOME", root).env("XDG_RUNTIME_DIR", root).env("OLO_SCREEN", "fixture").env("OLO_TEST_DESKTOP", "private");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let phone = olo_protocol::phone::PhoneState::path();
+        let (watch, session) = watch_services(vec![(phone.clone(), true)], Arc::new(AtomicBool::new(true)), |_| {}).unwrap();
+        assert!(!watch.covers(&phone));
+        assert!(session.is_none());
+        assert!(!olo_xdg::session::real_session_file().try_exists().unwrap());
+    }
     use crate::test_language;
     use olo_protocol::ClockSettings;
 
