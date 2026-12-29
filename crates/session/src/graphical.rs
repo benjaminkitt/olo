@@ -26,6 +26,20 @@ const TARGET: &str = "olo-session.target";
 /// started on that build upgrades in place with it running.
 const OLD_TARGET: &str = "tabula-session.target";
 
+/// The worker can still be waiting for D-Bus when the session ends.
+/// Finish publishing a file or starting the target before teardown,
+/// and let no later write bring it back.
+static ENDING: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+
+pub fn ending() -> bool {
+    *ENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn during_session<T>(publish: impl FnOnce() -> T) -> Option<T> {
+    let ending = ENDING.lock().unwrap_or_else(|e| e.into_inner());
+    (!*ending).then(publish)
+}
+
 const TARGET_UNIT: &str = "\
 # Written by olo-session: the Olo desktop is running.
 [Unit]
@@ -172,7 +186,7 @@ fn write_files(config: &Path, data: &Path, runtime: &Path) -> std::io::Result<Wr
     let conf = put(&config.join("xdg-desktop-portal").join("olo-portals.conf"), PORTALS)?;
     let backend = put(&data.join("xdg-desktop-portal").join("portals").join("olo.portal"), OLO_PORTAL)?;
     let backend = put(&data.join("xdg-desktop-portal").join("portals").join("olo-secrets.portal"), OLO_SECRETS_PORTAL)? || backend;
-    let drop_in = put(&portal_drop_in(runtime), PORTAL_DROP_IN)? | put(&gio_drop_in_path(runtime), &gio_drop_in())?;
+    let drop_in = during_session(|| -> std::io::Result<bool> { Ok(put(&portal_drop_in(runtime), PORTAL_DROP_IN)? | put(&gio_drop_in_path(runtime), &gio_drop_in())?) }).transpose()?.unwrap_or(false);
     let unit = put(&config.join("systemd").join("user").join(TARGET), TARGET_UNIT)? || drop_in;
     if let Some(bin_dir) = crate::exe().parent() {
         // (An error setting up other programs' file associations is
@@ -327,6 +341,9 @@ pub(crate) fn unreachable(path: &Path) -> Option<(&Path, &'static str, std::io::
 /// thread), after the environment is exported, so the portals it lets
 /// start find our display.
 pub fn start() {
+    if ending() {
+        return;
+    }
     let Some((config, data)) = homes() else { return };
     // Seed the file associations and login items before a program can
     // ask to open a document. Only the real session runs this worker.
@@ -334,6 +351,9 @@ pub fn start() {
         olo_xdg::experimental::set_otalk_enabled(settings.otalk_enabled());
     }
     let written = write_files(&config, &data, &crate::runtime_dir());
+    if ending() {
+        return;
+    }
     follow_experiments(config, data);
     let written = match written {
         Ok(w) => w,
@@ -344,7 +364,8 @@ pub fn start() {
     {
         log(format!("could not reload systemd units: {e}"));
     }
-    if let Err(e) = olo_system::env::start_unit(TARGET, true) {
+    let Some(started) = during_session(|| olo_system::env::start_unit(TARGET, true)) else { return };
+    if let Err(e) = started {
         log(format!("could not start {TARGET}: {e}"));
     }
     // A portal started before (by an app) still has the old backends.
@@ -357,7 +378,9 @@ pub fn start() {
         take_dconf(bin, &crate::runtime_dir());
         name_file_manager(bin, &crate::runtime_dir());
     }
-    stop_gvfs();
+    if !ending() {
+        stop_gvfs();
+    }
 }
 
 fn follow_experiments(config: PathBuf, data: PathBuf) {
@@ -445,7 +468,7 @@ fn name(service: &Service, bin: &Path, runtime: &Path) -> Option<bool> {
         return None;
     }
     // (Another prompter is a program of the person's own choice.)
-    let named = if PROMPTERS.iter().any(|p| p.name == service.name) { service.add(runtime, bin) } else { service.put(runtime, bin) };
+    let named = during_session(|| if PROMPTERS.iter().any(|p| p.name == service.name) { service.add(runtime, bin) } else { service.put(runtime, bin) })?;
     match named {
         Ok(new) => return Some(new),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -483,9 +506,23 @@ fn name_first(bin: &Path, runtime: &Path) -> bool {
 }
 
 fn reload_bus() {
-    if let Err(e) = olo_system::env::reload_bus_services() {
-        log(format!("could not reload the session bus's services: {e}"));
+    use std::io::ErrorKind::*;
+    let Err(mut error) = olo_system::env::reload_bus_services() else { return };
+    // The bus can still be coming up at login. An invalid service file
+    // or a denied request won't improve on a second try.
+    let transient = match &error {
+        olo_system::Error::Connection(e, _) | olo_system::Error::InputOutput(e) => {
+            matches!(e.kind(), Interrupted | WouldBlock | ConnectionRefused | ConnectionAborted | ConnectionReset | BrokenPipe | UnexpectedEof | NotFound)
+        }
+        olo_system::Error::MethodError(name, ..) => matches!(name.as_str(), "org.freedesktop.DBus.Error.NoReply" | "org.freedesktop.DBus.Error.Disconnected"),
+        _ => false,
+    };
+    if transient {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let Err(retried) = olo_system::env::reload_bus_services() else { return };
+        error = retried;
     }
+    log(format!("could not reload the session bus's services: {error}"));
 }
 
 /// Settings kept in dconf go through Olo's service from now on (named,
@@ -512,7 +549,7 @@ fn take_dconf(bin: &Path, runtime: &Path) {
 /// that a new Olo session writes meanwhile is there from then on. Once that is
 /// the person's session, it relies on what is named, whoever wrote it, and
 /// does this in turn as it ends.
-fn step_down() {
+fn step_down() -> bool {
     if let Err(e) = olo_xdg::session::unmark_real() {
         log(format!("could not empty {}: {e}", olo_xdg::session::real_session_file().display()));
     }
@@ -527,7 +564,7 @@ fn step_down() {
         }
     }
     if olo_xdg::session::another_is_real() {
-        return;
+        return false;
     }
     let mut removed = false;
     for service in services() {
@@ -539,16 +576,20 @@ fn step_down() {
     if removed {
         reload_bus();
     }
+    !olo_xdg::session::another_is_real()
 }
 
 /// End it (the portals and other session services stop with it), and
 /// take away the colours GTK 4 imports while Olo runs (app_server's
 /// toolkits.rs).
 pub fn stop() {
+    *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    if !step_down() {
+        return;
+    }
     let _ = std::fs::remove_file(crate::runtime_dir().join("olo").join("gtk-4.0.css"));
     let _ = std::fs::remove_file(portal_drop_in(&crate::runtime_dir()));
     let _ = std::fs::remove_file(gio_drop_in_path(&crate::runtime_dir()));
-    step_down();
     let _ = std::fs::remove_file(crate::runtime_dir().join(olo_xdg::legacy::OLD).join("gtk-4.0.css"));
     if let Err(e) = olo_system::env::start_unit(TARGET, false) {
         log(format!("could not stop {TARGET}: {e}"));
@@ -776,6 +817,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_late_start_cannot_name_programs_after_logout() {
+        crate::children_tests::in_children(&["logout"], alone, |_, root| {
+            let programs = programs_in(root);
+            let (bin, run) = (programs.path(), root.join("run"));
+            for service in [DCONF, FILE_MANAGER] {
+                std::fs::write(bin.join(service.program), "").unwrap();
+            }
+            olo_xdg::session::mark_real("wayland-1").unwrap();
+            name_first(bin, &run);
+            stop();
+            // The worker returns from starting the target after logout.
+            take_dconf(bin, &run);
+            name_file_manager(bin, &run);
+            for service in [DCONF, FILE_MANAGER] {
+                let text = std::fs::read_to_string(service.path(&run)).unwrap_or_default();
+                assert_eq!(olo_xdg::dbus_service::program(&text), None, "{}", service.name);
+            }
+        });
+    }
+
+    #[test]
+    fn a_session_bus_that_resets_the_first_connection_gets_another_request() {
+        crate::children_tests::in_children(&["bus"], alone, |_, root| {
+            let listener = std::os::unix::net::UnixListener::bind(root.join("no-bus")).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let worker = std::thread::spawn(reload_bus);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut attempts = 0;
+            while !worker.is_finished() {
+                assert!(std::time::Instant::now() < until, "waiting for the bus reload");
+                match listener.accept() {
+                    Ok((socket, _)) => {
+                        drop(socket);
+                        attempts += 1;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(5)),
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            worker.join().unwrap();
+            assert_eq!(attempts, 2);
+        });
+    }
+
     /// Without these D-Bus starts GTK's gcr-prompter whenever something
     /// asks while Olo's agent isn't there: at a first login, that window
     /// was the first one shown. The bus splits `Exec` as a shell does, so
@@ -937,7 +1023,14 @@ mod tests {
                 assert_eq!(olo_xdg::session::real_display(), None);
             }
             let names = named();
+            let shared = [run.join("olo/gtk-4.0.css"), run.join(olo_xdg::legacy::OLD).join("gtk-4.0.css"), portal_drop_in(&run), gio_drop_in_path(&run)];
+            for path in &shared {
+                put(path, "for both logins").unwrap();
+            }
             stop();
+            if marks && case != "its mark is a link" {
+                assert!(shared.iter().all(|path| path.is_file()), "the first logout tore down the new session");
+            }
             assert_eq!([&named()[..1], &named()[2..]], [&names[..1], &names[2..]]);
             assert_eq!(started()[1], if case == "its mark is a link" { None } else { olo_s[1].clone() });
             assert_eq!(std::fs::read_to_string(&mark).unwrap(), if marks { format!("wayland-2\n{}\n", next.0.id()) } else { String::new() });
@@ -952,6 +1045,7 @@ mod tests {
                 end(next);
             }
             assert_eq!(started(), [None, None, None], "another desktop's session has its own again");
+            assert!(shared.iter().all(|path| !path.exists()), "the last logout left the graphical session set up");
         });
     }
 
