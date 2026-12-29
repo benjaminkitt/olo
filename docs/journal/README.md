@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### The dialog shrinks when the list goes away
+
+*15:03*
+
+Choose Global and the dialog gives back the space the project rows used. Import Skill and Edit Server resize the same way.
+
+![The dialog shrinks when the list goes away](2026-12-29/150333-the-dialog-shrinks-when-the-list-goes-away.png)
+
+### Choose projects for an MCP server
+
+*15:03*
+
+The German Add MCP Server dialog makes room for the project list. Changing the scope keeps the URL and sign-in settings in view.
+
+![Choose projects for an MCP server](2026-12-29/150333-choose-projects-for-an-mcp-server.png)
+
 ### Editing an end date clears the old warning
 
 *14:54*
