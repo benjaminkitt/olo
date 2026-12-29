@@ -73,6 +73,31 @@ fn a_drag_can_leave_the_picture_and_losing_focus_releases_everything() {
 }
 
 #[test]
+fn a_resize_releases_keys_and_waits_for_the_new_picture_before_typing() {
+    let _lint = lint::Lint::new();
+    let (window, events) = desktop();
+    window.update(|host, cx| host.0.update(cx, RemoteSurface::focus));
+    lint::until_drawn(&window, "the focused desktop", |host, cx| host.0.is_focused(cx));
+    drawn(&window, |cx| cx.headless_key_event(KeyDownEvent { keystroke: Keystroke::parse("left").unwrap(), is_held: false })).recv_timeout(DRAWN_GUARD).unwrap();
+    assert_eq!(events.recv_timeout(DRAWN_GUARD).unwrap(), Input::Key { key: 105, pressed: true });
+
+    window.update(|host, cx| host.0.update(cx, RemoteSurface::clear));
+    assert_eq!(events.recv_timeout(DRAWN_GUARD).unwrap(), Input::Key { key: 105, pressed: false });
+    drawn(&window, |cx| cx.headless_key("ctrl-a")).recv_timeout(DRAWN_GUARD).unwrap();
+    drawn(&window, |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("東京".into())));
+    drawn(&window, |_| ());
+    assert!(events.try_recv().is_err());
+
+    window.update(|host, cx| host.0.update(cx, |v, cx| v.set_frame(Frame { width: 800, height: 600, bgra: vec![255; 800 * 600 * 4] }, cx)));
+    lint::until_drawn(&window, "the new desktop", |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Image" && n.value.as_deref() == Some("800 × 600")));
+    drawn(&window, |cx| cx.headless_key("right")).recv_timeout(DRAWN_GUARD).unwrap();
+    for pressed in [true, false] {
+        assert_eq!(events.recv_timeout(DRAWN_GUARD).unwrap(), Input::Key { key: 106, pressed });
+    }
+    window.close();
+}
+
+#[test]
 fn actual_size_tracks_the_scrolled_origin_at_fractional_scale() {
     let _lint = lint::Lint::new();
     let (window, events) = desktop();

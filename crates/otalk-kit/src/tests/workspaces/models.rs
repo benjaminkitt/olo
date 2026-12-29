@@ -446,6 +446,60 @@ fn model_permissions(root: &std::path::Path) -> anyhow::Result<olo_kit::app_acce
 }
 
 #[test]
+fn changing_scale_keeps_the_sign_in_form_but_another_display_starts_empty() -> anyhow::Result<()> {
+    let _lint = Lint::new();
+    let root = tempfile::tempdir()?;
+    let mut options = personal(
+        root.path(),
+        r#"app Budget {
+            state display = "ledger"
+            state fit = true
+            view for line countUp {
+                Panel {
+                    Toolbar {
+                        Button("Change scale", id:"scale", press:()=>fit = !fit)
+                        Button("Other display", id:"switch", press:()=>display = "other")
+                    }
+                    DisplayModel("1280x800", fit, id:display, grow:1, change:phase=>{}) {
+                        DisplayLogin { ComputerField(); AccountField(); RemotePassword(); ConnectionIssue(); ConnectButton() }
+                        RemoteScreen(view_only:false)
+                        DisplayBar { ConnectedComputer(); DisconnectButton() }
+                    }
+                }
+            }
+        }"#,
+    )?;
+    let access = model_permissions(root.path())?;
+    access.remember("model:rdp", "Remote Desktop").map_err(anyhow::Error::msg)?;
+    Arc::get_mut(&mut options).unwrap().remembered = access;
+    let mut hub = Hub::new(options, Proxy::new(|_| {}));
+    hub.open(None);
+    let w = &hub.windows[&1];
+    wait(w);
+    let nodes = || lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
+    let connect = || nodes().into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Connect")).unwrap().enabled;
+    for (name, value) in [("Computer", "office.example"), ("Username", "reader"), ("Password", "test phrase")] {
+        on(w, move |_, cx| {
+            let field = cx.agent_nodes().into_iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_str() == name)).unwrap();
+            cx.click_at(field.bounds.center());
+        });
+        on(w, move |_, cx| cx.headless_text_input(TextInputEvent::Insert(value.into())));
+    }
+    assert!(connect());
+    press(w, "otalk:scale");
+    wait(w);
+    assert!(connect());
+    press(w, "otalk:switch");
+    wait(w);
+    assert!(!connect());
+    for name in ["Computer", "Username"] {
+        assert!(nodes().into_iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some(name)).unwrap().value.is_none());
+    }
+    w.close();
+    Ok(())
+}
+
+#[test]
 fn workspace_remembers_a_provider_across_editors_and_revocation_keeps_the_unsaved_sheet() -> anyhow::Result<()> {
     let _lint = Lint::new();
     let root = tempfile::tempdir()?;

@@ -53,7 +53,7 @@ pub(crate) async fn connect(options: Options, emit: &mut dyn FnMut(Event)) -> Re
     let cert = Certificate::from_der(&certificate).map_err(|_| "The remote computer’s certificate is invalid.")?;
     // A certificate or its approval can expire while the user is
     // comparing fingerprints or waiting for a replacement connection.
-    valid_at(&cert, UnixTime::now()).map_err(|_| "The remote computer’s certificate is invalid.")?;
+    valid_at(&cert, UnixTime::now()).map_err(|error| tls_problem(Some(&error)))?;
     if options.authorization.as_ref().is_some_and(|allowed| !allowed()) {
         return Err("This permission changed. Review it again.".into());
     }
@@ -108,12 +108,22 @@ async fn negotiate(options: &Options) -> Result<Pending, String> {
             .with_custom_certificate_verifier(Arc::new(verifier))
             .with_no_client_auth();
         tls.resumption = rustls::client::Resumption::disabled();
-        let stream = TlsConnector::from(Arc::new(tls)).connect(name, stream).await.map_err(|_| "Couldn’t connect to the remote computer.")?;
+        let stream = TlsConnector::from(Arc::new(tls)).connect(name, stream).await.map_err(|error| tls_problem(error.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>())))?;
         let upgraded = mark_as_upgraded(upgrade, &mut connector);
         Ok(Pending { stream, connector, upgraded })
     })
     .await
     .map_err(|_| "The remote computer took too long to connect.")?
+}
+
+fn tls_problem(error: Option<&rustls::Error>) -> &'static str {
+    use rustls::{CertificateError, Error::InvalidCertificate};
+    match error {
+        Some(InvalidCertificate(CertificateError::Expired)) => "The certificate has expired.",
+        Some(InvalidCertificate(CertificateError::NotValidYet)) => "The certificate is not valid yet.",
+        Some(InvalidCertificate(_)) => "The remote computer’s certificate is invalid.",
+        _ => "Couldn’t connect to the remote computer.",
+    }
 }
 
 fn valid_at(cert: &Certificate, now: UnixTime) -> Result<(), rustls::Error> {

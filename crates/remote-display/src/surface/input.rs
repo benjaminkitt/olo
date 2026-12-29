@@ -126,7 +126,7 @@ impl RemoteSurface {
 
     pub(super) fn keyboard(root: Element, cx: &Cx<Self>) -> Element {
         root.on_modifiers_changed(cx.listener(|v, e: &ModifiersChangedEvent, cx| {
-            if cx.is_focused() {
+            if v.takes_keys(cx) {
                 v.modifiers(e.modifiers, cx);
                 if v.input.caps_lock != e.capslock.on {
                     v.input.caps_lock = e.capslock.on;
@@ -134,14 +134,13 @@ impl RemoteSurface {
                         cx.emit(Input::Key { key: 58, pressed });
                     }
                 }
-                cx.stop_propagation();
             }
         }))
         .on_key_down(cx.listener(|v, e: &KeyDownEvent, cx| v.key(&e.keystroke, true, e.is_held, cx)))
         .on_key_up(cx.listener(|v, e: &KeyUpEvent, cx| v.key(&e.keystroke, false, false, cx)))
         .text_purpose(TextPurpose::Terminal)
-        .on_text_input(cx.listener(|_, e: &TextInputEvent, cx| {
-            if cx.is_focused()
+        .on_text_input(cx.listener(|v, e: &TextInputEvent, cx| {
+            if v.takes_keys(cx)
                 && let TextInputEvent::Insert(text) = e
             {
                 send_text(text, cx);
@@ -149,11 +148,23 @@ impl RemoteSurface {
         }))
     }
 
-    fn key(&mut self, k: &Keystroke, pressed: bool, repeat: bool, cx: &mut Cx<Self>) {
+    fn takes_keys(&mut self, cx: &mut Cx<Self>) -> bool {
         if !cx.is_focused() {
-            return;
+            return false;
         }
         cx.stop_propagation();
+        // The desktop keeps focus during a resize. Wait for its first picture before sending keystrokes.
+        if self.view_only || self.picture.get().is_none() {
+            self.release_input(cx);
+            return false;
+        }
+        true
+    }
+
+    fn key(&mut self, k: &Keystroke, pressed: bool, repeat: bool, cx: &mut Cx<Self>) {
+        if !self.takes_keys(cx) {
+            return;
+        }
         let (base, shifted) = keys::unshifted(&k.key);
         let physical = cx.physical_keycode();
         let key = physical.unwrap_or_else(|| if base == "insert" { 110 } else { keys::evdev(base) });

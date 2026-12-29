@@ -13,7 +13,7 @@ use ironrdp_server::{BitmapUpdate, Credentials, DesktopSize, DisplayContext, Dis
 use olo_protocol::remote_desktop::{Device, Input as Received};
 use olo_rdp_client::{Client, Event, Frame, Input, Options};
 use tokio::{
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::{Mutex, mpsc},
     time::timeout,
 };
@@ -93,6 +93,38 @@ async fn next(events: &mut mpsc::UnboundedReceiver<Event>, what: &str) -> Event 
     }
 }
 
+#[test]
+fn otalk_reports_certificate_dates_before_offering_a_sign_in() {
+    run(async || {
+        let dir = test_dir::new("olo-otalk-dates-");
+        let key = rcgen::KeyPair::generate_rsa_for(&rcgen::PKCS_RSA_SHA256, rcgen::RsaKeySize::_2048).unwrap();
+        std::fs::write(dir.path().join("key.pem"), key.serialize_pem()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        for (year, expected) in [(2000, "The certificate has expired."), (2100, "The certificate is not valid yet.")] {
+            let mut params = rcgen::CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
+            params.not_before = rcgen::date_time_ymd(year, 1, 1);
+            params.not_after = rcgen::date_time_ymd(year + 1, 1, 1);
+            std::fs::write(dir.path().join("cert.pem"), params.self_signed(&key).unwrap().pem()).unwrap();
+            let identity = cert::load_or_make(dir.path()).unwrap();
+            let session = Session::new(Device { name: "OTalk".into(), network: "Loopback".into() }, false, false).unwrap();
+            let (_display, changes) = mpsc::unbounded_channel();
+            let mut peer = Box::new(server(addr, &identity, session, changes));
+            let options = Options::new(&addr.to_string(), USER, PASSWORD.into(), INITIAL.width, INITIAL.height).unwrap();
+            let (tx, mut events) = mpsc::unbounded_channel();
+            let _client = Client::start(options, move |event| {
+                let _ = tx.send(event);
+            })
+            .unwrap();
+            let (stream, _) = wait("the date check", listener.accept()).await.unwrap();
+            let served = tokio::task::spawn_local(async move { assert!(peer.run_connection_handshake(stream).await.is_err()) });
+            let Some(Event::Disconnected(Err(reason))) = wait("the certificate error", events.recv()).await else { panic!("OTalk offered to sign in with a certificate outside its dates") };
+            assert_eq!(reason, expected);
+            wait("the failed handshake to end", served).await.unwrap();
+        }
+    });
+}
+
 fn pixel(frame: &Frame, x: usize, y: usize) -> &[u8] {
     let start = (y * usize::from(frame.width) + x) * 4;
     &frame.bgra[start..start + 4]
@@ -117,18 +149,51 @@ async fn check_input(client: &Client, mut input: mpsc::Receiver<Vec<Received>>) 
     assert_eq!(received, expected);
 }
 
+// End the first negotiation while the person is comparing fingerprints.
+// Wait for the client to release that socket before answering the original prompt.
+async fn approve_after_close(listener: &TcpListener, identity: &cert::Identity, events: &mut mpsc::UnboundedReceiver<Event>) {
+    let (stream, _) = wait("the connection for certificate review", listener.accept()).await.unwrap();
+    let socket = stream.into_std().unwrap();
+    let stream = TcpStream::from_std(socket.try_clone().unwrap()).unwrap();
+    let session = Session::new(Device { name: "OTalk".into(), network: "Loopback".into() }, false, false).unwrap();
+    let (_display, changes) = mpsc::unbounded_channel();
+    let mut peer = Box::new(server(listener.local_addr().unwrap(), identity, session, changes));
+    let request = tokio::select! {
+        _ = Box::pin(peer.run_connection_handshake(stream)) => panic!("The handshake ended before certificate review"),
+        event = next(events, "the original certificate") => event,
+    };
+    let Event::Certificate { fingerprint, reply } = request else { panic!("OTalk skipped the certificate prompt") };
+    assert_eq!(fingerprint, identity.fingerprint);
+    socket.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut closing = TcpStream::from_std(socket).unwrap();
+    wait("OTalk to release the first connection", tokio::io::copy(&mut closing, &mut tokio::io::sink())).await.unwrap();
+    assert!(matches!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+    reply.send(true).unwrap();
+}
+
 #[test]
 fn otalk_checks_the_certificate_before_sharing_the_desktop() {
+    enum Review {
+        Decline,
+        Accept,
+        Reconnect,
+        ChangedCertificate,
+    }
+
     run(async || {
         let dir = test_dir::new("olo-otalk-rdp-");
         let identity = cert::load_or_make(dir.path()).unwrap();
+        let replacement = cert::load_or_make(&dir.path().join("replacement")).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        for approve in [false, true] {
+        for review in [Review::Decline, Review::Accept, Review::Reconnect, Review::ChangedCertificate] {
+            let delayed = matches!(review, Review::Reconnect | Review::ChangedCertificate);
+            let signs_in = matches!(review, Review::Accept | Review::Reconnect);
+            let peer = if matches!(review, Review::ChangedCertificate) { &replacement } else { &identity };
             let session = Session::new(Device { name: "OTalk".into(), network: "Loopback".into() }, false, false).unwrap();
             let input = session.input_queue().unwrap();
             let (display, changes) = mpsc::unbounded_channel();
-            let mut server = Box::new(server(addr, &identity, session, changes));
+            let mut server = Box::new(server(addr, peer, session, changes));
             let control = server.event_sender().clone();
             let (tx, mut events) = mpsc::unbounded_channel();
             let options = Options::new(&addr.to_string(), USER, PASSWORD.into(), INITIAL.width, INITIAL.height).unwrap();
@@ -136,22 +201,30 @@ fn otalk_checks_the_certificate_before_sharing_the_desktop() {
                 let _ = tx.send(event);
             })
             .unwrap();
+            if delayed {
+                approve_after_close(&listener, &identity, &mut events).await;
+            }
             let (stream, _) = wait("OTalk to connect", listener.accept()).await.unwrap();
             stream.set_nodelay(true).unwrap();
             let served = tokio::task::spawn_local(async move {
                 let handshake = server.run_connection_handshake(stream).await;
-                if approve {
+                if signs_in {
                     server.run_connection_session(handshake.unwrap()).await.unwrap();
                 } else {
                     assert!(handshake.is_err(), "OTalk signed in with a rejected certificate");
                 }
             });
 
-            let Event::Certificate { fingerprint, reply } = next(&mut events, "the certificate").await else { panic!("OTalk skipped the certificate prompt") };
-            assert_eq!(fingerprint, identity.fingerprint);
-            reply.send(approve).unwrap();
-            if !approve {
-                assert!(matches!(wait("OTalk to reject the certificate", events.recv()).await, Some(Event::Disconnected(Err(_)))));
+            if !delayed {
+                let Event::Certificate { fingerprint, reply } = next(&mut events, "the certificate").await else { panic!("OTalk skipped the certificate prompt") };
+                assert_eq!(fingerprint, identity.fingerprint);
+                reply.send(signs_in).unwrap();
+            }
+            if !signs_in {
+                let Some(Event::Disconnected(Err(reason))) = wait("OTalk to reject the certificate", events.recv()).await else { panic!("OTalk proceeded without approval for this certificate") };
+                if delayed {
+                    assert!(reason.contains("certificate changed") && reason.contains("fingerprint"), "{reason}");
+                }
             } else {
                 assert!(matches!(next(&mut events, "NLA").await, Event::Authenticating));
                 for (size, x, y) in [(INITIAL, 13, 21), (DesktopSize { width: 800, height: 600 }, 796, 598)] {

@@ -118,6 +118,85 @@ fn a_remote_display_only_reports_its_phase_to_the_installed_app() {
 }
 
 #[test]
+fn only_the_same_remote_display_restores_the_account_from_a_draft_or_handoff() -> anyhow::Result<()> {
+    use otalk_package::{Package, Proof, Registry};
+
+    let _lint = Lint::new();
+    for source in ["../otalk-examples/history/rdp-v1", "../../data/otalk/apps/rdp"] {
+        let root = tempfile::tempdir()?;
+        let registry = Registry::new(root.path());
+        let package = Package::open(source)?;
+        registry.activate(&registry.propose(package.clone())?, "person", |effective| Ok(Proof::new(&effective.compile(&[])?)))?;
+        let installed = registry.clone();
+        let build = move || -> anyhow::Result<otalk_sandbox::Runtime> { Ok(otalk_runtime::Runtime::new(Arc::new(installed.launch("rdp", false)?.compile(&[])?))?.into()) };
+        let desktop = Desktop::new("olo.otalk-rdp", "Remote Desktop", build.clone()).foundation(Foundation::RemoteDisplay, package).drafts(root.path().join("window-drafts")).sandboxed_revisions(
+            &registry,
+            "rdp",
+            move |_| build(),
+        )?;
+        let options = Arc::new(desktop.options);
+        let open = |saved| {
+            let mut hub = Hub::new(options.clone(), Proxy::new(|_| {}));
+            hub.open(saved);
+            wait(&hub.windows[&1]);
+            hub
+        };
+        let fill = |w: &WindowHandle<Window>| {
+            for (field, value) in [("Computer", "studio.example"), ("Username", "reader"), ("Password", "test phrase")] {
+                if field != "Computer" {
+                    type_key(w, "tab");
+                }
+                on(w, move |_, cx| cx.headless_text_input(TextInputEvent::Insert(value.into())));
+            }
+            wait(w);
+            assert!(node(w, "Button", "Connect").enabled);
+            on(w, |w, cx| w.save_state(cx)).unwrap()
+        };
+        let first = open(None);
+        let w = &first.windows[&1];
+        let saved = fill(w);
+        let handoff: Vec<String> = serde_json::from_str(&options.handoff(vec![saved]).unwrap())?;
+        assert!(!handoff[0].contains("test phrase"));
+        w.close();
+
+        // Earlier releases kept the two fields without a model ID.
+        let mut old: Snapshot = serde_json::from_str(&handoff[0])?;
+        old.native.as_object_mut().unwrap().remove("modelKey");
+        let same = open(Some(old));
+        let w = &same.windows[&1];
+        assert_eq!(read(w, "Computer"), "studio.example");
+        assert_eq!(read(w, "Username"), "reader");
+        assert!(!node(w, "Button", "Connect").enabled);
+        w.close();
+
+        let mut edit = registry.edit("rdp")?;
+        let module = edit.base.files.get_mut("app.otalk").unwrap();
+        *module = std::str::from_utf8(module)?.replace(r#"id: "display""#, r#"id: "other""#).into_bytes();
+        registry.activate(&edit, "person", |effective| Ok(Proof::new(&effective.compile(&[])?)))?;
+        for saved in [Some(serde_json::from_str(&handoff[0])?), None] {
+            let cold = saved.is_none();
+            let other = open(saved);
+            let w = &other.windows[&1];
+            for field in ["Computer", "Username"] {
+                assert!(node(w, "TextInput", field).value.is_none(), "{source} restored {field} in a different display");
+            }
+            assert!(!node(w, "Button", "Connect").enabled);
+            if cold {
+                let custom = fill(w);
+                let restored = open(Some(serde_json::from_str(&custom)?));
+                let next = &restored.windows[&1];
+                assert_eq!(read(next, "Computer"), "studio.example");
+                assert_eq!(read(next, "Username"), "reader");
+                assert!(!node(next, "Button", "Connect").enabled);
+                next.close();
+            }
+            w.close();
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn choices_keep_the_selection_across_presentations_and_reject_a_reordered_popup() {
     let _lint = Lint::new();
     let hub = sample(

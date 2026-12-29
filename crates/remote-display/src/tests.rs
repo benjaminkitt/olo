@@ -230,11 +230,23 @@ fn remembered_certificates_match_only_one_app_destination_and_mode() {
     assert!(matches!(declined.try_recv(), Err(oneshot::error::TryRecvError::Closed)));
     assert!(access.list().is_empty());
 
+    let waiting = open(access.clone());
+    let mut waiting_reply = challenge(&waiting, host, true, "1F");
     let mut accepted = challenge(&w, host, true, "1F");
     click(&w, "Always Allow…");
     decide(true);
     lint::until_drawn(&w, "the remembered viewer", |v, _| v.phase() == "authenticating");
     assert!(accepted.try_recv().unwrap());
+
+    // A second sign-in can displace the first. Leave an open request for the user to answer.
+    waiting.update(RemoteDisplay::access_changed);
+    assert!(drawn(&waiting, |cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("View Once") && n.enabled)));
+    assert!(matches!(waiting_reply.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    click(&waiting, "Cancel");
+    lint::until_drawn(&waiting, "the other window to cancel its own request", |v, _| v.phase() == "idle");
+    assert!(matches!(waiting_reply.try_recv(), Err(oneshot::error::TryRecvError::Closed)));
+    waiting.close();
+
     let [(key, label)]: [(String, String); 1] = access.list().try_into().expect("Expected one remembered destination");
     assert!(key.starts_with("rdp:v1:view:"));
     assert!(label.starts_with("studio.example:3391 · ") && !label.contains("private account"));

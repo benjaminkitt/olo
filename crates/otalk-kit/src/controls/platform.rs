@@ -271,7 +271,8 @@ impl Platform {
         let p = &w.controls.platform;
         let direct = p.binding.as_ref().is_some_and(|id| Arc::ptr_eq(id, binding));
         let target = if direct { p.service_target.as_ref().map(|(k, t)| (k.as_str(), t.as_str())) } else { p.mixed.route(binding) };
-        if let Some((key, kind)) = target {
+        // The original RemoteDisplay control uses the installed app's native callback.
+        if let Some((key, kind)) = target.filter(|(_, kind)| *kind != "RemoteDisplay") {
             if services::accepts(kind, event) {
                 let (key, kind) = (key.to_owned(), kind.to_owned());
                 w.model_event(&key, &kind, event, Arc::downgrade(binding), cx);
@@ -326,7 +327,12 @@ impl Platform {
             return;
         };
         let tree = models.get(&n.key);
-        self.service_target = tree.filter(|t| t.kind != "DocumentModel").map(|_| (n.key.clone(), n.kind.clone()));
+        // A different display needs its own form, even if the app can use both.
+        // Keep the current connection when the same display moves or changes scale.
+        if host == Foundation::RemoteDisplay && self.service_target.as_ref().is_some_and(|(key, _)| key != &n.key) {
+            self.remove_display(cx);
+        }
+        self.service_target = (n.kind == "RemoteDisplay" || tree.is_some_and(|t| t.kind != "DocumentModel")).then(|| (n.key.clone(), n.kind.clone()));
         // Validate the full description before changing the running surface.
         // A rejected edit must not replace a shell or trigger a command.
         let mut layout = None;
@@ -389,7 +395,13 @@ impl Platform {
                             Self::forward(w, &id, phase, cx);
                         }
                     });
-                    if let Some(state) = saved.and_then(|s| s.get("display")) {
+                    // Both shipped versions used "display" before the host saved its ID.
+                    // Mixed windows already matched the provider and ID in native.models.
+                    let same = saved.filter(|s| match s.get("modelKey") {
+                        Some(key) => key.as_str() == Some(n.key.as_str()),
+                        None => options.foundation != Foundation::RemoteDisplay || n.key == "display",
+                    });
+                    if let Some(state) = same.and_then(|s| s.get("display")) {
                         pane.update(cx, |p, cx| p.restore(state, cx));
                     }
                     Session::RemoteDisplay(pane)
@@ -509,7 +521,7 @@ impl Platform {
         let mut state = match self.session.as_ref() {
             Some(Session::Terminal(c)) => serde_json::json!({"workspace":c.snapshot(cx)}),
             Some(Session::Files(pane)) => serde_json::json!({"folder":pane.read(cx).opaque_state()}),
-            Some(Session::RemoteDisplay(pane)) => serde_json::json!({"display":pane.read(cx).snapshot(cx)}),
+            Some(Session::RemoteDisplay(pane)) => serde_json::json!({"modelKey":self.service_target.as_ref().map(|(key, _)| key),"display":pane.read(cx).snapshot(cx)}),
             Some(Session::Workspace(pane)) => pane.state(cx),
             Some(Session::Disk(pane)) => serde_json::json!({"disk":pane.read(cx).otalk_save()}),
             _ => Value::Null,
