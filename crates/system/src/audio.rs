@@ -105,6 +105,14 @@ impl Conn {
         protocol::read_ack_message(&mut self.sock).map(|_| ())
     }
 
+    /// Subscribe needs an answer within the usual timeout. Once the
+    /// server has accepted it, a quiet device can wait indefinitely.
+    fn subscribe(&mut self, events: SubscriptionMask) -> Result<()> {
+        self.ack(&Command::Subscribe(events))?;
+        self.sock.get_ref().set_read_timeout(None)?;
+        Ok(())
+    }
+
     fn sink(&mut self) -> Result<protocol::SinkInfo> {
         let q = protocol::GetSinkInfo { index: None, name: Some(CString::new(DEFAULT_SINK).unwrap()) };
         self.request(&Command::GetSinkInfo(q))
@@ -629,9 +637,8 @@ pub fn watch_devices_raw(mut changed: impl FnMut(Option<Devices>)) -> ! {
         let r: Result<()> = (|| {
             let mut query = Conn::connect()?;
             let mut events = Conn::connect()?;
-            events.sock.get_ref().set_read_timeout(None)?;
             // (Cards too: a Bluetooth device's profile turned on or off.)
-            events.ack(&Command::Subscribe(SubscriptionMask::SINK | SubscriptionMask::SOURCE | SubscriptionMask::SERVER | SubscriptionMask::CARD))?;
+            events.subscribe(SubscriptionMask::SINK | SubscriptionMask::SOURCE | SubscriptionMask::SERVER | SubscriptionMask::CARD)?;
             report(Some(query.devices()?));
             loop {
                 let (_, cmd) = protocol::read_command_message(&mut events.sock, events.version)?;
@@ -719,8 +726,7 @@ pub fn watch(mut changed: impl FnMut(Option<Volume>)) -> ! {
 fn watch_once(report: &mut impl FnMut(Option<Volume>)) -> Result<()> {
     let mut query = Conn::connect()?;
     let mut events = Conn::connect()?;
-    events.sock.get_ref().set_read_timeout(None)?;
-    events.ack(&Command::Subscribe(SubscriptionMask::SINK | SubscriptionMask::SERVER))?;
+    events.subscribe(SubscriptionMask::SINK | SubscriptionMask::SERVER)?;
     report(Some(query.volume()?));
     loop {
         let (_, cmd) = protocol::read_command_message(&mut events.sock, events.version)?;
@@ -734,6 +740,48 @@ fn watch_once(report: &mut impl FnMut(Option<Volume>)) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    // Private socket pairs start at the end of authentication. The event
+    // peer accepts Subscribe or stays silent until the client gives up.
+    fn subscription(answer: bool) -> (Result<Streams>, std::thread::JoinHandle<()>) {
+        use std::io::Read as _;
+        let (query, _unused) = UnixStream::pair().unwrap();
+        let (events, peer) = UnixStream::pair().unwrap();
+        let guard = Duration::from_secs(2);
+        peer.set_read_timeout(Some(guard)).unwrap();
+        events.set_read_timeout(Some(if answer { guard } else { Duration::from_millis(100) })).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut peer = BufReader::new(peer);
+            let (seq, cmd) = protocol::read_command_message(&mut peer, protocol::MAX_VERSION).unwrap();
+            assert!(matches!(cmd, Command::Subscribe(_)));
+            if answer {
+                protocol::write_ack_message(peer.get_mut(), seq).unwrap();
+            }
+            let _ = peer.read(&mut [0u8]);
+        });
+        let connected = |socket| Conn { sock: BufReader::new(socket), version: protocol::MAX_VERSION, seq: 0 };
+        (Streams::open_on(connected(query), connected(events)), server)
+    }
+
+    #[test]
+    fn a_silent_sound_server_cannot_hold_stream_setup() {
+        use std::io::ErrorKind;
+        let (opened, server) = subscription(false);
+        let result = opened.map(drop);
+        server.join().unwrap();
+        assert!(matches!(&result, Err(ProtocolError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)), "{result:?}");
+    }
+
+    #[test]
+    fn a_zero_stream_wait_checks_once_and_expires() {
+        let (streams, server) = subscription(true);
+        let mut streams = streams.unwrap();
+        streams.until(Duration::ZERO, |_| Ok(true)).unwrap();
+        let result = streams.until(Duration::ZERO, |_| Ok(false));
+        drop(streams);
+        server.join().unwrap();
+        assert!(matches!(result, Err(ProtocolError::Invalid(_))), "{result:?}");
+    }
 
     /// A Bluetooth card with no output: said why (off, no way, not
     /// started), with the profile that plays (music's before a call's);
@@ -815,11 +863,11 @@ mod tests {
 mod live_write {
     use super::*;
 
-    /// Writes the default input's own level and mute state back (a no-op
-    /// that exercises the setters): `cargo test -- --ignored`.
+    /// Write the private sound server's default input settings back.
     #[test]
     #[ignore]
     fn rewrite_input_unchanged() {
+        sandbox().unwrap();
         let before = devices().unwrap();
         let mic = before.default_device(Kind::Input).expect("an input").clone();
         set_device_volume(Kind::Input, &mic.name, mic.volume.level, mic.channels).unwrap();
@@ -848,8 +896,7 @@ pub fn watch_playing(mut changed: impl FnMut(Option<bool>)) -> ! {
         let r: Result<()> = (|| {
             let mut query = Conn::connect()?;
             let mut events = Conn::connect()?;
-            events.sock.get_ref().set_read_timeout(None)?;
-            events.ack(&Command::Subscribe(SubscriptionMask::SINK_INPUT))?;
+            events.subscribe(SubscriptionMask::SINK_INPUT)?;
             let playing = |q: &mut Conn| -> Result<bool> {
                 let list: protocol::SinkInputInfoList = q.request(&Command::GetSinkInputInfoList)?;
                 Ok(list.iter().any(|s| !s.corked))
@@ -888,8 +935,7 @@ pub fn watch_listening(mut changed: impl FnMut(Option<Vec<String>>)) -> ! {
         let r: Result<()> = (|| {
             let mut query = Conn::connect()?;
             let mut events = Conn::connect()?;
-            events.sock.get_ref().set_read_timeout(None)?;
-            events.ack(&Command::Subscribe(SubscriptionMask::SOURCE_OUTPUT))?;
+            events.subscribe(SubscriptionMask::SOURCE_OUTPUT)?;
             report(Some(listening(&mut query)?));
             loop {
                 let (_, cmd) = protocol::read_command_message(&mut events.sock, events.version)?;
@@ -934,12 +980,13 @@ pub struct Streams {
 
 impl Streams {
     pub fn open() -> Result<Streams> {
-        let query = Conn::connect()?;
-        let mut events = Conn::connect()?;
-        events.sock.get_ref().set_read_timeout(None)?;
+        Self::open_on(Conn::connect()?, Conn::connect()?)
+    }
+
+    fn open_on(query: Conn, mut events: Conn) -> Result<Streams> {
         // (Outputs and the default too: the one moved to may come later,
         // the default change.)
-        events.ack(&Command::Subscribe(SubscriptionMask::SINK_INPUT | SubscriptionMask::SINK | SubscriptionMask::SERVER))?;
+        events.subscribe(SubscriptionMask::SINK_INPUT | SubscriptionMask::SINK | SubscriptionMask::SERVER)?;
         Ok(Streams { query, events })
     }
 
@@ -1057,7 +1104,8 @@ impl Streams {
             return Err(std::io::Error::last_os_error().into());
         }
         while !done(self)? {
-            if !self.wait_or(timer.as_fd())? {
+            // Zero disarms a timerfd, so it would never wake this wait.
+            if within.is_zero() || !self.wait_or(timer.as_fd())? {
                 return Err(ProtocolError::Invalid(format!("the sound server didn't answer within {} s", within.as_secs())));
             }
         }
@@ -1102,6 +1150,7 @@ mod mic_mute_tests {
     #[test]
     #[ignore]
     fn mic_key() {
+        super::sandbox().unwrap();
         let led = || std::fs::read_to_string("/sys/class/leds/platform::micmute/brightness").unwrap_or_default().trim().to_owned();
         eprintln!("before: light {}", led());
         let muted = super::toggle_input_mute().unwrap();
@@ -1122,6 +1171,7 @@ mod no_output_tests {
     fn live_no_output() {
         use super::{Command, Conn, Duration, SubscriptionMask, protocol};
 
+        super::sandbox().unwrap();
         const HANG_GUARD: Duration = Duration::from_secs(75);
         // Subscribe first so a change during the query stays queued.
         let mut events = Conn::connect().unwrap();
