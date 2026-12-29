@@ -1660,9 +1660,13 @@ fn stream_loop(name: &str) -> i32 {
     let mut shot_conn: Option<IpcConn> = IpcConn::connect_verified_cancellable(&initial.olo_socket, initial.pid, name, hs_timeout, Some(shared.stop_rd.raw())).ok();
     let mut screen_dims = (initial.width, initial.height, initial.scale);
     let mut oversize_warned = false;
+    let (kind, path) = match capture_path.to_str() {
+        Some(text) => ("screenshot", json!(text)),
+        None => ("screenshot_bytes", json!(capture_path.as_os_str().as_encoded_bytes())),
+    };
     let shot_req = serde_json::to_vec(&json!({
-        "type": "screenshot",
-        "path": capture_path.display().to_string(),
+        "type": kind,
+        "path": path,
         "border": true,
         "pointer": true,
         "format": "rgba",

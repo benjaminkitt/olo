@@ -535,6 +535,23 @@ pub enum Request {
         #[serde(default)]
         as_shown: bool,
     },
+    /// Like `Screenshot`, for a Unix path that cannot be sent as UTF-8.
+    /// Use `Screenshot` for text paths so earlier servers can still read them.
+    ScreenshotBytes {
+        path: Vec<u8>,
+        #[serde(default)]
+        output: Option<String>,
+        #[serde(default)]
+        window: Option<WindowId>,
+        #[serde(default = "yes")]
+        border: bool,
+        #[serde(default)]
+        pointer: bool,
+        #[serde(default)]
+        format: ImageFormat,
+        #[serde(default)]
+        as_shown: bool,
+    },
     /// Headless only, for finding flicker: save what `output` (or the
     /// first screen) shows after each of app_server's next `frames` turns
     /// as PNGs in `path` (`NNNN-MS.png`, milliseconds from the start;

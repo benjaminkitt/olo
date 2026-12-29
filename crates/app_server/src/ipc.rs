@@ -1774,10 +1774,16 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             Request::Screenshot { path, output, window, border, pointer, format, as_shown } => {
                 let shot = crate::screenshot::Shot { path: PathBuf::from(path), conn: Some(conn.clone()), output, window, border, pointer, format, as_shown, withdrawn: None };
-                match self.request_screenshot(shot) {
-                    Ok(()) => return None,
-                    Err(message) => Reply::Error { message },
+                return self.request_screenshot(shot).err().map(|message| Reply::Error { message });
+            }
+            Request::ScreenshotBytes { path, output, window, border, pointer, format, as_shown } => {
+                use std::os::unix::ffi::OsStringExt as _;
+                if path.is_empty() || path.contains(&0) {
+                    return Some(Reply::Error { message: "invalid screenshot path".into() });
                 }
+                let path = PathBuf::from(std::ffi::OsString::from_vec(path));
+                let shot = crate::screenshot::Shot { path, conn: Some(conn.clone()), output, window, border, pointer, format, as_shown, withdrawn: None };
+                return self.request_screenshot(shot).err().map(|message| Reply::Error { message });
             }
             Request::Record { path, frames, output } => {
                 // Choose once so unplugging the first display ends its
@@ -2046,6 +2052,31 @@ mod tests {
     use super::*;
     use olo_protocol::WindowInfo;
     use std::io::{BufRead, BufReader};
+
+    #[test]
+    fn a_screenshot_preserves_the_requested_filename_bytes() {
+        use crate::test_panels::{Rig, isolated, ready, test_dir};
+        use std::os::{fd::AsRawFd as _, unix::ffi::OsStrExt as _};
+        isolated("ipc::tests::a_screenshot_preserves_the_requested_filename_bytes", || {
+            let mut rig = Rig::start();
+            let dir = test_dir::new("screenshot-path-");
+            let path = dir.path().join(std::ffi::OsStr::from_bytes(b"image-\xff.rgba"));
+            let other = dir.path().join("image-\u{fffd}.rgba");
+            std::fs::write(&other, b"keep").unwrap();
+            let wire = serde_json::json!({"type":"screenshot_bytes","path":path.as_os_str().as_bytes(),"output":"DSI-1","format":"rgba"});
+            let (conn, peer) = Conn::test_pair();
+            assert!(rig.state.handle_ipc(serde_json::from_value(wire).unwrap(), &conn).is_none());
+            let shot = rig.state.ipc.shots_for(&rig.panels[0]).pop().unwrap();
+            let pixels = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+            crate::screenshot::save_taken(&mut rig.state.ipc, shot, Ok(pixels), 1.0, None, false);
+            rig.until("the screenshot did not finish", |_| ready(peer.as_raw_fd(), 0));
+            let mut line = String::new();
+            BufReader::new(peer).read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<Reply>(&line).unwrap(), Reply::Ok);
+            assert_eq!(std::fs::read(path).unwrap(), [1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, 255]);
+            assert_eq!(std::fs::read(other).unwrap(), b"keep");
+        });
+    }
 
     #[cfg(feature = "udev")]
     #[test]
