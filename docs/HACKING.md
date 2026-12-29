@@ -38388,6 +38388,12 @@ Terminal's `asking before closing` names the program and where the
 close came from, app_server's `asked to close a window` and `close box
 clicked` the window and who), dependencies only their warnings.
 
+On reload Log Viewer restores the source, search, Live setting and
+Back history. It maps the selected lines and scroll position onto
+the rows that still pass the filter. The journal reader opens only
+regular files, keeps the current file open while loading older ones
+and resumes at the last position for each file across rotations.
+
 Logs an app writes beside the journal are read too: File ▸ Agent Screen
 Logs lists the Agent Screens' latest logs in
 `$XDG_RUNTIME_DIR/olo-screens/logs` (a folder of their own so that
