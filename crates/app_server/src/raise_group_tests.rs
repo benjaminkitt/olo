@@ -581,6 +581,25 @@ fn minimizing_a_parent_leaves_the_keyboard_with_its_mapped_modal() {
 }
 
 #[test]
+fn showing_the_desktop_never_gives_the_keyboard_to_a_window_behind_another() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::showing_the_desktop_never_gives_the_keyboard_to_a_window_behind_another", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.ungrouped_apps.push("olo.test.editor".into());
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let (behind, typing) = (editor.open(&mut rig), editor.open(&mut rig));
+        assert_eq!((front(&rig), focused(&rig)), (vec![typing, behind], Some(typing)));
+        editor.entered(&mut rig);
+        let toggle = || Request::RunShortcut { id: "show-desktop".into(), window: None, output: None };
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![], None));
+        let hiding = editor.entered(&mut rig);
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![typing, behind], Some(typing)));
+        assert_eq!((hiding, editor.entered(&mut rig)), (vec![], vec![1]), "only the second window should get the keyboard back");
+    });
+}
+
+#[test]
 fn hiding_an_app_does_not_give_the_keyboard_to_another_window_it_is_hiding() {
     isolated("input_handler::touch_input_tests::raise_group_tests::hiding_an_app_does_not_give_the_keyboard_to_another_window_it_is_hiding", || {
         let mut rig = Rig::start();

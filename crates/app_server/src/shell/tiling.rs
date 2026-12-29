@@ -2798,16 +2798,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn show_desktop(&mut self) {
         let hidden: Vec<WindowElement> = std::mem::take(&mut self.desktop_shown);
         let back: Vec<WindowElement> = hidden.into_iter().filter(|w| w.meta().minimized.get() && self.parked.0.borrow().contains(w)).collect();
-        if !back.is_empty() {
-            for w in &back {
-                self.restore(w);
+        if let Some((front, below)) = back.split_last() {
+            for w in below {
+                self.restore_without_focus(w);
             }
+            self.restore(front);
             return;
         }
         let visible: Vec<WindowElement> = self.space.elements().cloned().collect();
-        for w in visible.iter().rev() {
-            self.minimize(w);
-        }
+        self.minimize_mapped(&visible);
         self.desktop_shown = visible;
     }
 

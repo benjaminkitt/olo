@@ -2963,13 +2963,19 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Overview and Deskbar pick the visible frame. If it shows a bundle,
     /// leave the keyboard on its panel and the client behind it.
     pub(crate) fn restore_visible_tab(&mut self, window: &WindowElement) {
+        if self.restore_without_focus(window) {
+            self.focus_window(window);
+        }
+    }
+
+    /// Show Desktop restores the whole stack before returning the keyboard.
+    pub(crate) fn restore_without_focus(&mut self, window: &WindowElement) -> bool {
         if !self.can_restore(window) {
-            return;
+            return false;
         }
         self.overview_interrupted();
-        // On another of its display's workspaces: the display goes there,
-        // the keyboard straight to it (below), not first to the front
-        // window there.
+        // Switching displays or workspaces here must leave the keyboard
+        // free for the caller's choice of window.
         if !self.shows(window)
             && let Some(o) = self.display_of(window)
         {
@@ -2982,7 +2988,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.sync_groups();
             }
         }
-        self.focus_window(window);
+        true
     }
 
     /// An app's windows brought forward together (Deskbar's row, as BeOS's
