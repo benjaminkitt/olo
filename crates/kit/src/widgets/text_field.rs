@@ -149,7 +149,6 @@ pub struct TextField {
     pass_empty_up_down: bool,
     /// The window handles Paste for this field.
     window_handles_paste: bool,
-    trim_pasted_line_endings: bool,
     /// The view that owns this field pastes into it.
     owner_pastes: bool,
     /// A multi-line field's paragraphs as drawn, the line height, and how
@@ -270,7 +269,6 @@ impl TextField {
             keeps_enter: false,
             pass_empty_up_down: false,
             window_handles_paste: false,
-            trim_pasted_line_endings: false,
             owner_pastes: false,
             paragraphs: RefCell::new(Vec::new()),
             line_height: Cell::new(px(style::PLAIN_SIZE * style::LINE_HEIGHT)),
@@ -356,10 +354,9 @@ impl TextField {
         self
     }
 
-    /// Drop trailing CR and LF when pasting into a single-line field.
-    /// A copied path can end in a newline. Spaces before it belong to the name.
-    pub fn trim_pasted_line_endings(mut self) -> Self {
-        self.trim_pasted_line_endings = true;
+    /// Kept for existing callers. Every single-line field now drops
+    /// line breaks at the ends of pasted text.
+    pub fn trim_pasted_line_endings(self) -> Self {
         self
     }
 
@@ -653,11 +650,10 @@ impl TextField {
         if !self.password && !self.secret && self.replace_next_typed.take().is_some_and(|test| text.starts_with(test)) { 0..self.text.len() } else { range }
     }
 
-    /// Its own Undo and Redo, for an app's menus (the palette, agents):
-    /// what ⌘Z and ⇧⌘Z do in it. Neither while an input method composes:
-    /// the input method ends its own composition first.
+    /// Undo cancels a composition before it touches earlier edits.
+    /// Redo waits for the composition to end.
     pub fn can_undo(&self) -> bool {
-        self.marked.is_none() && !self.undo.is_empty()
+        self.marked.is_some() || !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
@@ -966,6 +962,10 @@ impl TextField {
     /// (A secret goes from the field only once it is on the clipboard: what
     /// couldn't be put there stays.)
     fn cut(&mut self, cx: &mut Cx<Self>) {
+        if self.password {
+            return;
+        }
+        self.stop_for_edit(cx);
         if !self.copyable() {
             return;
         }
@@ -1013,6 +1013,7 @@ impl TextField {
     }
 
     fn paste_text(&mut self, cx: &mut Cx<Self>) {
+        self.stop_for_edit(cx);
         if self.owner_pastes {
             return cx.emit(PasteAsked);
         }
@@ -1024,15 +1025,12 @@ impl TextField {
         });
     }
 
-    /// Paste `text` over the selection. In a single-line field each
-    /// remaining line break becomes one space.
+    /// Paste `text` over the selection. In a single-line field drop
+    /// line breaks at the ends and replace interior breaks with spaces.
+    /// Ordinary spaces at either end can belong to a file name.
     pub fn insert(&mut self, text: &str, cx: &mut Cx<Self>) {
-        let text = if self.multiline {
-            text.replace("\r\n", "\n").replace('\r', "\n").into()
-        } else {
-            let text = if self.trim_pasted_line_endings { text.trim_end_matches(['\r', '\n']) } else { text };
-            crate::style::one_line(text)
-        };
+        self.stop_for_edit(cx);
+        let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n").into() } else { crate::style::one_line(text.trim_matches(['\r', '\n', '\u{2028}', '\u{2029}'])) };
         self.replace(self.selected.clone(), &text, cx);
     }
 
@@ -1205,9 +1203,8 @@ impl TextField {
     }
 
     fn undo(&mut self, cx: &mut Cx<Self>) {
-        // (Nothing while an input method composes: the text, what it
-        // marks and both stacks stay as they are.)
         if self.marked.is_some() {
+            self.stop_composition(cx);
             return;
         }
         self.typed = None;
@@ -1407,6 +1404,38 @@ impl TextField {
 }
 
 impl TextField {
+    fn stop_composition(&mut self, cx: &mut Cx<Self>) {
+        if cx.is_focused() {
+            cx.stop_ime();
+        }
+        self.typed = None;
+        self.delete_marked_text(cx);
+    }
+
+    /// Cut and Paste act on the original selection. If the user moved
+    /// the caret or selected other text since the last Mark, keep that
+    /// selection across the change in length when the mark comes out.
+    fn stop_for_edit(&mut self, cx: &mut Cx<Self>) {
+        let Some(marked) = self.marked.clone() else { return };
+        let chosen = self.selected.clone();
+        self.stop_composition(cx);
+        if chosen != (marked.end..marked.end) {
+            let restored = self.selected.clone();
+            let position = |byte: usize, through: bool| {
+                if byte <= marked.start {
+                    byte
+                } else if byte >= marked.end {
+                    restored.end + (byte - marked.end)
+                } else if through {
+                    restored.end
+                } else {
+                    restored.start
+                }
+            };
+            self.selected = position(chosen.start, false)..position(chosen.end, !chosen.is_empty());
+        }
+    }
+
     /// Restore the selection before a cancellation or a final commit.
     /// Only a commit can create an undo step, and passwords keep none.
     fn end_marked(&mut self) -> Range<usize> {

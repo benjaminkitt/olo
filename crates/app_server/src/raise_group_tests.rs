@@ -449,6 +449,27 @@ fn active(rig: &Rig, id: u64) -> bool {
 }
 
 #[test]
+fn the_active_tab_dims_while_the_palette_has_the_keyboard() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::the_active_tab_dims_while_the_palette_has_the_keyboard", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.edit", false);
+        let editor = app.open(&mut rig);
+        tick(&mut rig);
+        assert_eq!((focused(&rig), active(&rig, editor)), (Some(editor), true));
+        let mut palette = super::KeyboardLayer::open(&mut rig, crate::power::PALETTE_LAYER);
+        palette.sync(&mut rig);
+        tick(&mut rig);
+        assert!(matches!(rig.state.seat.get_keyboard().unwrap().current_focus(), Some(crate::focus::KeyboardFocusTarget::LayerSurface(layer)) if layer.namespace() == crate::power::PALETTE_LAYER));
+        let lit = active(&rig, editor);
+        palette.layer.destroy();
+        palette._surface.destroy();
+        palette.sync(&mut rig);
+        tick(&mut rig);
+        assert_eq!((lit, focused(&rig), active(&rig, editor)), (false, Some(editor), true));
+    });
+}
+
+#[test]
 fn minimizing_an_unfocused_window_keeps_the_keyboard_below_an_on_top_window() {
     isolated("input_handler::touch_input_tests::raise_group_tests::minimizing_an_unfocused_window_keeps_the_keyboard_below_an_on_top_window", || {
         let mut rig = Rig::start();
@@ -3593,6 +3614,7 @@ fn a_tab_come_forward_shows_once_drawn_at_its_groups_size() {
         let n = notes.surface();
         let n_id = notes.begin(&mut rig, n);
         notes.draw(&mut rig, n);
+        assert!(listed(&mut rig, n_id).settling, "the first size was reported ready before joining the group");
         at(&mut rig, 0);
         assert_eq!(tabs(&rig, x), vec![x, n_id], "the new window didn't join its group");
         assert_eq!((shows(&rig, x), shows(&rig, n_id)), (true, false), "joined, the new tab showed before it drew at its group's size");
@@ -3609,10 +3631,12 @@ fn a_tab_come_forward_shows_once_drawn_at_its_groups_size() {
         notes.draw(&mut rig, n);
         at(&mut rig, 32);
         assert_eq!((shows(&rig, x), shows(&rig, n_id)), (true, false), "the new tab showed, drawn at another size than the one it acknowledged");
+        assert!(listed(&mut rig, n_id).settling, "the new tab said it was ready for a click while the old document still showed");
         notes.heard.sizes.push((notes.heard.surfaces[n].clone(), (WIDTH * 3 / 4, HEIGHT * 3 / 4)));
         notes.draw(&mut rig, n);
         at(&mut rig, 48);
         assert_eq!((shows(&rig, x), shows(&rig, n_id)), (false, true), "drawn at its group's size, the new tab doesn't show");
+        assert!(!listed(&mut rig, n_id).settling, "the group size is still reported pending after it was drawn");
         assert_eq!((front(&rig)[0], frame(&rig, n_id)), (n_id, frame(&rig, x)), "the new tab isn't in front in its group's frame");
         // Never drawn at its group's size.
         crate::shell::groups::hold_time(Some(t0 + Duration::from_millis(1000)));

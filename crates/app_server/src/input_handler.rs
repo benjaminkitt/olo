@@ -27,11 +27,7 @@ use smithay::{
     output::Output,
     reexports::{wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1, wayland_server::protocol::wl_pointer},
     utils::{Logical, Point, SERIAL_COUNTER as SCOUNTER, Serial, Transform},
-    wayland::{
-        input_method::InputMethodSeat,
-        keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat,
-        shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer},
-    },
+    wayland::{input_method::InputMethodSeat, keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat, shell::wlr_layer::Layer as WlrLayer},
 };
 
 use smithay::backend::input::AbsolutePositionEvent;
@@ -425,7 +421,26 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         let focus = app.as_deref().map_or(crate::keymap::Focus::Olo, |id| crate::keymap::Focus::of(id, &self.settings.keyboard.terminal_apps, &self.settings.keyboard.browser_apps));
         let now = std::time::Instant::now();
+        // The keymap forgets a forwarded prefix as it reads the next
+        // key. If the desktop takes that key, the window needs to hear
+        // about it before the next press reaches it.
+        let local = self.keymap.chord_waiting().is_none() && self.keymap.group_waits(now);
         let outs = self.keymap.feed(key, pressed, now, opts, focus);
+        if local
+            && outs.iter().any(|out| {
+                use crate::keymap::{Action, Out};
+                match out {
+                    Out::Action(Action::HintsAhead) => false,
+                    Out::Action(_) | Out::Recorded(_) | Out::Grabbed(_, true) => true,
+                    _ => false,
+                }
+            })
+        {
+            self.keymap.cancel_forwarded();
+            if let Some(surface) = focused.as_ref().and_then(|w| w.wl_surface()) {
+                crate::chord::cancel::send(&surface);
+            }
+        }
         // The first key of a group the window keeps for itself goes on to
         // the window, which then waits for the second. The guide goes
         // first, as it does when a group of the desktop's begins
@@ -484,13 +499,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.rescue.is_some() || self.lock.locked() || crate::desktop::greeter_session() {
             return false;
         }
-        let is_own = |surface: &crate::focus::WlSurface| {
-            own.is_some_and(|own| self.space.outputs().any(|o| layer_map_for_output(o).layer_for_surface(surface, WindowSurfaceType::TOPLEVEL).is_some_and(|l| l.namespace() == own)))
-        };
-        let exclusive = self.layer_shell_state.layer_surfaces().any(|layer| {
-            layer.with_cached_state(|data| data.keyboard_interactivity == KeyboardInteractivity::Exclusive && matches!(data.layer, WlrLayer::Top | WlrLayer::Overlay)) && !is_own(layer.wl_surface())
-        });
-        if exclusive {
+        if self.exclusive_layers().any(|layer| Some(layer.namespace()) != own) {
             return false;
         }
         let Some(keyboard) = self.seat.get_keyboard() else { return true };
@@ -1060,17 +1069,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// had the keyboard before, so nothing else can take the keyboard
     /// from it for longer than until the next key.
     pub(crate) fn keyboard_layer(&self) -> Option<smithay::desktop::LayerSurface> {
-        self.layer_shell_state.layer_surfaces().rev().find_map(|layer| {
-            let exclusive = layer.with_cached_state(|data| data.keyboard_interactivity == KeyboardInteractivity::Exclusive && (data.layer == WlrLayer::Top || data.layer == WlrLayer::Overlay));
-            if !exclusive {
-                return None;
-            }
-            let surface = self.space.outputs().find_map(|o| {
-                let map = layer_map_for_output(o);
-                map.layers().find(|l| l.layer_surface() == &layer).cloned()
-            });
-            surface.filter(crate::rescue::shows_layer)
-        })
+        self.exclusive_layers().next()
     }
 
     /// Whether a press or a move is in hand, which nothing asked for by

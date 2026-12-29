@@ -2957,6 +2957,11 @@ impl PlatformWindow for WaylandWindow {
         client.update_ime_surrounding(&self.0);
     }
 
+    fn stop_ime(&self) {
+        let client = self.borrow().client.clone();
+        client.stop_ime(&self.0);
+    }
+
     fn set_text_input(&self, purpose: Option<crate::TextPurpose>) {
         let client = {
             let mut state = self.borrow_mut();

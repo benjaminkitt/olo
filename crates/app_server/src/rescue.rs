@@ -346,7 +346,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         for o in &outputs {
             // Every window put away: a workspace of nothing.
-            self.switch_workspace_on(o, workspace);
+            self.switch_workspace_then(o, workspace, crate::desktop::WorkspaceSwitch::EnterRescue);
             self.set_safe_color(o);
         }
         ACTIVE.store(true, Ordering::Relaxed);

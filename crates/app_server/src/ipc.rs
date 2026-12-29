@@ -1037,7 +1037,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Some((token, display)) => Reply::LaunchActivationToken { token, display },
                 None => Reply::Error { message: "This display cannot issue a launch location.".into() },
             },
-            Request::Activate { id } => match self.window_by_id(id) {
+            Request::Activate { id } => match self.window_by_id(id).filter(|w| self.can_restore(w)) {
                 Some(w) => {
                     self.restore_window(&w);
                     Reply::Ok

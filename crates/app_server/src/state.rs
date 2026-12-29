@@ -121,6 +121,8 @@ pub struct ClientState {
     pub(crate) ours: std::sync::atomic::AtomicBool,
     /// The first toplevel ends the wait for a new application's window.
     pub(crate) opened: std::sync::atomic::AtomicBool,
+    /// The client's optional listener for interrupted menu shortcuts.
+    pub(crate) key_cancel: crate::chord::cancel::Listener,
     /// The order of the client's last raise group raised: one of an
     /// order no higher is superseded (raise_group.rs).
     pub(crate) raised: std::sync::Mutex<Option<u32>>,
@@ -744,6 +746,13 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
         self.keyboard_moves += 1;
+        // The Palette takes the keyboard without raising a window.
+        // Dim the active tab until focus_topmost raises a window again.
+        if matches!(target, Some(KeyboardFocusTarget::LayerSurface(layer)) if layer.namespace() == crate::power::PALETTE_LAYER)
+            && let Some(front) = self.space.elements().rev().find(|w| w.decoration().focused)
+        {
+            front.set_activate(false);
+        }
         self.security_key_taps.keyboard_moved();
         self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
@@ -1979,6 +1988,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::close_group::init::<BackendData>(&dh);
         // Olo's own programs hear of a copy that is refused.
         crate::copy_answers::init::<BackendData>(&dh);
+        crate::chord::cancel::init::<BackendData>(&dh);
         // Log Out, Restart and Shut Down ask Olo's own programs first.
         crate::session_end::init::<BackendData>(&dh);
         // Several windows of one of Olo's own programs raised as one act

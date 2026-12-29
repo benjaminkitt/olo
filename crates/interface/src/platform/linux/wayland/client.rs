@@ -141,6 +141,7 @@ pub struct Globals {
     /// Olo: windows raised as one act (olo-raise-group-v1,
     /// `crate::RaiseGroup`); only app_server's direct socket has it.
     pub raise_group: Option<super::raise_group::OloRaiseGroupManagerV1>,
+    _key_cancel: Option<key_cancel::OloKeyCancelV1>,
     /// Olo: asked before the session ends (olo-session-end-v1,
     /// `on_session_ending`). Bound, it tells app_server this program
     /// answers; only app_server's direct socket has it.
@@ -179,6 +180,7 @@ impl Globals {
             sight: globals.bind(&qh, 1..=1, ()).ok(),
             close_group: globals.bind(&qh, 1..=1, ()).ok(),
             raise_group: globals.bind(&qh, 1..=1, ()).ok(),
+            _key_cancel: globals.bind(&qh, 1..=1, ()).ok(),
             session_end: globals.bind(&qh, 1..=1, ()).ok(),
             registry: Rc::new(globals),
             executor,
@@ -1058,6 +1060,27 @@ impl WaylandClientStatePtr {
         let client = self.get_client();
         let state = client.borrow();
         state.keyboard_focused_window.as_ref().is_some_and(|w| w.ptr_eq(window)) && state.ime_surface.as_ref() == Some(&window.surface().id())
+    }
+
+    /// A shortcut can interrupt either a local dead key or the
+    /// compositor's preedit. Ignore a request from a window that
+    /// lost the keyboard while this was on its way to the display.
+    pub(super) fn stop_ime(&self, window: &WaylandWindowStatePtr) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        if !state.keyboard_focused_window.as_ref().is_some_and(|w| w.ptr_eq(window)) {
+            return;
+        }
+        if let Some(compose) = state.compose_state.as_mut() {
+            compose.reset();
+        }
+        state.pre_edit_text = None;
+        if state.ime_on.is_some() && state.ime_surface.as_ref() == Some(&window.surface().id()) {
+            drop(state);
+            // text-input-v3 resets the composition on a new enable.
+            self.disable_ime();
+            self.enable_ime();
+        }
     }
 
     pub fn disable_ime(&self) {
@@ -2486,6 +2509,28 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
 
                 state.wl_pointer = Some(pointer);
             }
+        }
+    }
+}
+
+#[allow(non_upper_case_globals, non_camel_case_types, unused_imports, dead_code, missing_docs, clippy::all)]
+mod key_cancel {
+    use wayland_client::{self, protocol::*};
+    pub mod __interfaces {
+        use wayland_client::{backend as wayland_backend, protocol::__interfaces::*};
+        wayland_scanner::generate_interfaces!("protocols/olo-key-cancel-v1.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("protocols/olo-key-cancel-v1.xml");
+    pub(super) use olo_key_cancel_v1::{Event, OloKeyCancelV1};
+}
+
+impl Dispatch<key_cancel::OloKeyCancelV1, ()> for WaylandClientStatePtr {
+    fn event(this: &mut Self, _: &key_cancel::OloKeyCancelV1, event: key_cancel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        let key_cancel::Event::Cancelled { surface } = event;
+        let window = this.get_client().borrow().keyboard_focused_window.clone();
+        if let Some(window) = window.filter(|w| w.surface() == surface) {
+            window.handle_input(crate::PlatformInput::CancelPendingKey);
         }
     }
 }

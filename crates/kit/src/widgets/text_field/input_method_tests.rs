@@ -326,9 +326,9 @@ fn an_input_method_replaces_whole_letters_round_the_caret() {
 /// make the value longer than its limit allows, or break it over
 /// lines. What an input method composed and left is held to the same,
 /// where it was kept raw. In a field of one line, with control
-/// characters kept or not, each line break pasted or put in by an
-/// input method is one space, a CR LF too. Before, an input method's
-/// line break was dropped in such a field, and a CR LF was two spaces.
+/// characters kept or not, Paste drops line breaks at either end.
+/// Each break between words or put in by an input method becomes one
+/// space, even when it consists of CR and LF.
 #[test]
 fn a_field_without_control_characters_keeps_what_is_put_in_on_one_line() {
     const HANG_GUARD: Duration = Duration::from_secs(75);
@@ -352,16 +352,17 @@ fn a_field_without_control_characters_keeps_what_is_put_in_on_one_line() {
             Form { field, changes: 0 }
         });
         on(&window, deadline, |form, cx| form.field.focus(cx));
-        for line_end in ["\n", "\r", "\r\n"] {
+        for line_end in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
             for pasted in [true, false] {
-                let text = format!("North{line_end}West{line_end}");
+                let text = format!("{line_end} North{line_end}West {line_end}");
                 on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.set_text(String::new(), cx)));
                 on(&window, deadline, move |form, cx| match pasted {
                     true => form.field.update(cx, |f, cx| f.insert(&text, cx)),
                     false => cx.headless_text_input(TextInputEvent::Insert(text)),
                 });
                 let got = on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned());
-                assert_eq!(got, "North West ", "{line_end:?}, pasted: {pasted}, without control characters: {clean}");
+                let expected = if pasted { " North West " } else { "  North West  " };
+                assert_eq!(got, expected, "{line_end:?}, pasted: {pasted}, without control characters: {clean}");
             }
         }
         window.close();
@@ -503,9 +504,8 @@ fn a_shown_secret_stays_out_of_the_input_method_and_leaves_the_clipboard() {
     field.close();
 }
 
-/// While an input method composes, Undo and Redo do nothing and say
-/// so (`can_undo` and `can_redo` false, so a menu dims them): the
-/// input method ends its own composition. What it commits is an undo
+/// Undo cancels a composition and leaves earlier edits in place.
+/// Redo waits until it ends. What the input method commits is an undo
 /// step of its own, ended with an Unmark or put in without one,
 /// whatever was typed just before or after it. In a single-line
 /// field what it commits stays on one line. Before, Undo during a
@@ -514,7 +514,7 @@ fn a_shown_secret_stays_out_of_the_input_method_and_leaves_the_clipboard() {
 /// joined the letters typed beside it; and a committed line break
 /// went into a field of one line.
 #[test]
-fn undo_waits_for_a_composition_and_takes_what_it_commits_back_alone() {
+fn undo_cancels_a_composition_and_takes_what_it_commits_back_alone() {
     const HANG_GUARD: Duration = Duration::from_secs(75);
     let deadline = Instant::now() + HANG_GUARD;
     let _lint = crate::lint::Lint::new();
@@ -534,9 +534,10 @@ fn undo_waits_for_a_composition_and_takes_what_it_commits_back_alone() {
     let window = field();
     input(&window, TextInputEvent::Insert("x".into()));
     input(&window, TextInputEvent::Mark("に".into()));
-    undo(&window);
     on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.redo_step(cx)));
-    assert_eq!(state(&window), ("xに".to_owned(), Some(1..4), false, false), "Undo or Redo changed a composition under way");
+    assert_eq!(state(&window), ("xに".to_owned(), Some(1..4), true, false), "Undo must be available while composing");
+    undo(&window);
+    assert_eq!(state(&window), ("x".to_owned(), None, true, false), "Undo left the composition or removed the preceding letter");
     input(&window, TextInputEvent::Mark("にほ".into()));
     input(&window, TextInputEvent::Unmark);
     assert_eq!(state(&window), ("xにほ".to_owned(), None, true, false));
@@ -595,6 +596,28 @@ fn what_an_input_method_composes_over_a_selection_undoes_in_one_step() {
             });
         });
     };
+    for cut in [true, false] {
+        two_selected(&window);
+        input(&window, TextInputEvent::Mark("に".into()));
+        on(&window, deadline, move |form, cx| {
+            form.field.update(cx, |f, cx| if cut { f.cut(cx) } else { f.insert("three", cx) });
+        });
+        let expected = if cut { "one " } else { "one three" };
+        assert_eq!(shown(&window).0, expected, "cut {cut}");
+        undo(&window);
+        assert_eq!(shown(&window), ("one two".to_owned(), 4..7), "cut {cut}");
+    }
+    two_selected(&window);
+    input(&window, TextInputEvent::Mark("日本".into()));
+    on(&window, deadline, |form, cx| {
+        form.field.update(cx, |f, cx| {
+            f.select_all_text(cx);
+            f.insert("three", cx);
+        });
+    });
+    assert_eq!(shown(&window), ("three".to_owned(), 5..5));
+    undo(&window);
+    assert_eq!(shown(&window), ("one two".to_owned(), 0..7));
     for unmarked in [true, false] {
         two_selected(&window);
         input(&window, TextInputEvent::Mark("に".into()));

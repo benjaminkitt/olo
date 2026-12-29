@@ -575,6 +575,8 @@ pub enum PlatformInput {
     KeyUp(KeyUpEvent),
     /// The keyboard modifiers were changed.
     ModifiersChanged(ModifiersChangedEvent),
+    /// The desktop took a shortcut while this window awaited its second key.
+    CancelPendingKey,
     /// The mouse was pressed.
     MouseDown(MouseDownEvent),
     /// The mouse was released.

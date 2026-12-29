@@ -71,6 +71,55 @@ impl View for Counter {
 }
 
 #[test]
+fn a_field_shown_by_a_click_takes_the_very_next_key() {
+    use crate::{Child, InteractiveElement as _, MouseButton, point, px};
+    struct Field(mpsc::Sender<String>);
+    impl View for Field {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let (press, release) = (self.0.clone(), self.0.clone());
+            div().size_full().focusable().on_key_down(move |e, _| press.send(format!("+{}", e.keystroke.key)).unwrap()).on_key_up(move |e, _| release.send(format!("-{}", e.keystroke.key)).unwrap())
+        }
+    }
+    struct Name(Option<Child<Field>>, mpsc::Sender<String>);
+    impl View for Name {
+        type Message = ();
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            if let Some(field) = &self.0 {
+                return div().size_full().child(field.element());
+            }
+            div().size_full().on_click(cx.listener(|name: &mut Self, _, cx| {
+                let field = cx.new_view(|_| Field(name.1.clone()));
+                field.focus(cx);
+                name.0 = Some(field);
+                cx.invalidate();
+            }))
+        }
+    }
+
+    crate::clock_tests::program();
+    let (send, events) = mpsc::channel();
+    let window = crate::open_window(WindowSpec::new("Rename", 160., 40.), move |_| Name(None, send));
+    let (sent, queued) = mpsc::channel();
+    window.with(move |cx| {
+        cx.flush_then(move |cx| {
+            let at = point(px(20.), px(20.));
+            for down in [true, false] {
+                cx.headless_button(at, MouseButton::Left, down).recv_timeout(HANG_GUARD).unwrap();
+            }
+            cx.headless_key("a").recv_timeout(HANG_GUARD).unwrap();
+            sent.send(()).unwrap();
+        });
+    });
+    queued.recv_timeout(HANG_GUARD).unwrap();
+    let (sent, drained) = mpsc::channel();
+    window.with(move |cx| cx.flush_then(move |_| sent.send(()).unwrap()));
+    drained.recv_timeout(HANG_GUARD).unwrap();
+    window.close();
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), ["+a", "-a"]);
+}
+
+#[test]
 fn a_popup_takes_queued_presses_and_releases_in_order_until_escape() {
     use crate::{Corner, InteractiveElement as _, WindowKind};
 

@@ -391,6 +391,7 @@ impl WindowCx<'_> {
             }
             PlatformInput::MouseExited(_) => self.pointer_left(),
             PlatformInput::KeyDown(event) => self.key_down(event),
+            PlatformInput::CancelPendingKey => self.cancel_pending_key(),
             PlatformInput::KeyUp(event) => {
                 self.core.modifiers = event.keystroke.modifiers;
                 if !self.captured(&event.keystroke, true) {

@@ -570,6 +570,38 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
     }
 
+    /// An exclusive request takes effect with the first buffer and only
+    /// while the layer is on a live display. Start with the topmost layer.
+    pub(crate) fn exclusive_layers(&self) -> impl Iterator<Item = LayerSurface> + '_ {
+        self.layer_shell_state.layer_surfaces().rev().filter_map(move |layer| {
+            let takes = with_states(layer.wl_surface(), |states| {
+                states.data_map.get::<LayerShown>().is_some_and(|shown| {
+                    let (_, exclusive, _) = shown.0.get();
+                    exclusive
+                })
+            });
+            if !takes {
+                return None;
+            }
+            self.space
+                .outputs()
+                .find_map(|o| {
+                    let map = layer_map_for_output(o);
+                    map.layers().find(|l| l.layer_surface() == &layer).cloned()
+                })
+                .filter(crate::rescue::shows_layer)
+        })
+    }
+
+    fn focus_below_layer(&mut self) {
+        if let Some(layer) = self.keyboard_layer() {
+            let keyboard = self.seat.get_keyboard().unwrap();
+            keyboard.set_focus(self, Some(layer.into()), smithay::utils::SERIAL_COUNTER.next_serial());
+        } else {
+            self.focus_topmost();
+        }
+    }
+
     /// A client can keep a layer alive after its output has sent Closed.
     /// Only a layer still showing on a current output can get focus back.
     pub(crate) fn restore_layer_keyboard(&self, layer: &LayerSurface) -> bool {
@@ -611,9 +643,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         if locked {
             return;
         }
-        // A layer that had the keyboard and wants it no more gives it
-        // back to the window in front: made None, from Exclusive or from
-        // OnDemand, or hidden by a commit with no buffer. Deskbar does so
+        // A layer gives back the keyboard when it asks for None or
+        // hides itself by committing without a buffer. Deskbar does so
         // once it has taken Escape for a drag, Notifications' banners once
         // no card has a reply field, and any other layer that took the
         // keyboard for a while. A menu may already have taken it.
@@ -622,7 +653,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             && let Some(crate::focus::KeyboardFocusTarget::LayerSurface(layer)) = self.seat.get_keyboard().and_then(|k| k.current_focus())
             && layer.wl_surface() == surface
         {
-            self.focus_topmost();
+            self.focus_below_layer();
         }
         if came {
             // (Under the pointer, it has it: Quick Look over Tracker takes
@@ -716,9 +747,8 @@ impl<BackendData: Backend> WlrLayerShellHandler for AnvilState<BackendData> {
         if let Some(output) = unmapped_on {
             self.usable_maybe_changed(&[output]);
         }
-        // It had the keyboard (the palette, Quick Look's overlay…): give
-        // it back to the window in front, or nothing would have it and
-        // the next palette would find no window to act on.
+        // Another layer may still want the keyboard. Otherwise the
+        // window in front gets it back as soon as this layer goes away.
         let keyboard = self.seat.get_keyboard().unwrap();
         let had_focus = match keyboard.current_focus() {
             Some(crate::focus::KeyboardFocusTarget::LayerSurface(l)) => l.layer_surface() == &surface,
@@ -726,7 +756,7 @@ impl<BackendData: Backend> WlrLayerShellHandler for AnvilState<BackendData> {
             None => true,
         };
         if had_focus && !self.lock.locked() {
-            self.focus_topmost();
+            self.focus_below_layer();
         }
     }
 }

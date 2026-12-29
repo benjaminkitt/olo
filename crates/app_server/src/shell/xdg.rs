@@ -554,7 +554,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                             }
                             keyboard.set_focus(state, Some(back), serial);
                         }
-                        None => state.focus_topmost(),
+                        None => state.focus_below_layer(),
                     }
                 }
             }

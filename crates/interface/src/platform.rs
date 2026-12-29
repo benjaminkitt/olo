@@ -595,6 +595,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// (None: nothing does). The input method is told, and turned on for
     /// it or off.
     fn set_text_input(&self, _purpose: Option<crate::TextPurpose>) {}
+    /// The field ended a composition while keeping the keyboard.
+    fn stop_ime(&self) {}
     /// The current field can withdraw its offer when focus or privacy changes.
     fn update_ime_surrounding(&self, _context: Option<Arc<ImeSurrounding>>) {}
 

@@ -180,6 +180,7 @@ struct Client {
     closes: usize,
     layer_closes: usize,
     layer_frames: usize,
+    layer_hidden: bool,
     synced: usize,
     outputs: std::collections::HashMap<u32, SeenOutput>,
     xdg_outputs: Option<ZxdgOutputManagerV1>,
@@ -418,6 +419,9 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> 
             c.layer_closes += 1;
         } else if let zwlr_layer_surface_v1::Event::Configure { serial, width, height } = event {
             layer.ack_configure(serial);
+            if c.layer_hidden {
+                return;
+            }
             let (w, h) = if width > 0 && height > 0 { (width as i32, height as i32) } else { (WIDTH, HEIGHT) };
             let file = tempfile::tempfile().unwrap();
             let size = w * h * 4;
@@ -1164,6 +1168,16 @@ impl KeyboardLayer {
     }
 
     fn open_with_keyboard(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
+        let mut bar = Self::before_first_buffer(rig, namespace, keyboard);
+        let deadline = Instant::now() + HANG_GUARD;
+        while !layer_shows(rig, namespace) {
+            bar.sync(rig);
+            assert!(Instant::now() < deadline, "hit the hang guard waiting for the layer to show");
+        }
+        bar
+    }
+
+    fn before_first_buffer(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
         rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
@@ -1178,11 +1192,6 @@ impl KeyboardLayer {
         layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
         layer.set_keyboard_interactivity(keyboard);
         surface.commit();
-        let deadline = Instant::now() + HANG_GUARD;
-        while !layer_shows(rig, namespace) {
-            Window::roundtrip(rig, &connection, &mut queue, &mut client);
-            assert!(Instant::now() < deadline, "hit the hang guard waiting for the layer to show");
-        }
         Self { connection, queue, client, _surface: surface, layer }
     }
 
@@ -1195,6 +1204,140 @@ impl KeyboardLayer {
     fn sync(&mut self, rig: &mut Rig) {
         Window::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
+}
+
+#[test]
+fn an_exclusive_layer_waits_for_its_first_buffer_before_taking_a_key() {
+    isolated("input_handler::touch_input_tests::an_exclusive_layer_waits_for_its_first_buffer_before_taking_a_key", || {
+        let mut rig = Rig::start();
+        let mut editor = Window::framed(&mut rig, 0);
+        let mut layer = KeyboardLayer::before_first_buffer(&mut rig, "deskbar", zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+        layer.client.keyboard = Some(layer.client.seat.as_ref().unwrap().get_keyboard(&layer.queue.handle(), ()));
+        layer.queue.flush().unwrap();
+        let deadline = Instant::now() + HANG_GUARD;
+        while !layer_shows(&rig, "deskbar") {
+            rig.step();
+            assert!(Instant::now() < deadline, "waiting for the first layer commit");
+        }
+        let commands = rig.state.commands_live();
+        rig.state.press_physical(&[30]);
+        layer.sync(&mut rig);
+        layer.sync(&mut rig);
+        rig.state.press_physical(&[48]);
+        layer.sync(&mut rig);
+        assert_eq!((editor.take_keys(&mut rig), layer.client.keys, commands), (vec![30, 30], vec![48, 48], true));
+    });
+}
+
+#[test]
+fn a_layer_returns_the_keyboard_to_the_exclusive_layer_under_it() {
+    isolated("input_handler::touch_input_tests::a_layer_returns_the_keyboard_to_the_exclusive_layer_under_it", || {
+        let mut rig = Rig::start();
+        let mut editor = Window::framed(&mut rig, 0);
+        let mut bar = KeyboardLayer::open(&mut rig, "deskbar");
+        bar.sync(&mut rig);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let owner = keyboard.current_focus();
+        assert!(matches!(owner, Some(crate::focus::KeyboardFocusTarget::LayerSurface(_))));
+        editor.take_enters(&mut rig);
+        let mut top = KeyboardLayer::open(&mut rig, "test-overlay");
+        top.sync(&mut rig);
+        assert_ne!(keyboard.current_focus(), owner);
+        top.set_keyboard(&mut rig, zwlr_layer_surface_v1::KeyboardInteractivity::None);
+        let released = keyboard.current_focus();
+        top.set_keyboard(&mut rig, zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+        assert_ne!(keyboard.current_focus(), owner);
+        top.layer.destroy();
+        top._surface.destroy();
+        top.sync(&mut rig);
+        assert_eq!([released, keyboard.current_focus()], [owner.clone(), owner]);
+        assert_eq!(editor.take_enters(&mut rig), 0, "the window behind both layers got the keyboard");
+    });
+}
+
+#[test]
+fn a_menu_returns_to_the_window_if_its_layer_gave_up_the_keyboard() {
+    isolated("input_handler::touch_input_tests::a_menu_returns_to_the_window_if_its_layer_gave_up_the_keyboard", || {
+        use zwlr_layer_surface_v1::KeyboardInteractivity as Keyboard;
+        let mut rig = Rig::start();
+        let _editor = Window::framed(&mut rig, 0);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        for (hide, overlay) in [(false, false), (true, false), (false, true)] {
+            let mut bar = overlay.then(|| KeyboardLayer::open(&mut rig, "deskbar"));
+            if let Some(bar) = bar.as_mut() {
+                bar.sync(&mut rig);
+            }
+            let owner = keyboard.current_focus();
+            assert!(owner.is_some());
+            let mut layer = KeyboardLayer::open(&mut rig, "test-menu");
+            layer.sync(&mut rig);
+            layer.set_keyboard(&mut rig, Keyboard::OnDemand);
+            assert!(matches!(keyboard.current_focus(), Some(crate::focus::KeyboardFocusTarget::LayerSurface(_))));
+            let menu = Menu::new(&layer.client, &layer.queue.handle(), None);
+            layer.layer.get_popup(&menu.popup);
+            menu.grab(&layer.client);
+            layer.sync(&mut rig);
+            layer.sync(&mut rig);
+            assert!(matches!(keyboard.current_focus(), Some(crate::focus::KeyboardFocusTarget::Popup(_))));
+            if hide {
+                layer.client.layer_hidden = true;
+                layer._surface.attach(None, 0, 0);
+                layer._surface.commit();
+                layer.sync(&mut rig);
+            } else {
+                layer.set_keyboard(&mut rig, Keyboard::None);
+            }
+            menu.destroy();
+            layer.sync(&mut rig);
+            rig.step();
+            assert_eq!(keyboard.current_focus(), owner, "hide = {hide}, overlay = {overlay}");
+            layer.layer.destroy();
+            layer._surface.destroy();
+            layer.sync(&mut rig);
+        }
+    });
+}
+
+#[test]
+fn rescue_keeps_personal_windows_off_its_workspace_when_activated() {
+    isolated("input_handler::touch_input_tests::rescue_keeps_personal_windows_off_its_workspace_when_activated", || {
+        let mut rig = Rig::start();
+        let mut editor = Window::framed(&mut rig, 0);
+        let window = rig.state.focused_window().unwrap();
+        let id = window.id();
+        rig.request_ok(Request::Rescue { on: true });
+        assert!(rig.state.space.element_location(&window).is_none());
+        editor.take_enters(&mut rig);
+        let (one, _) = rig.ask(&Request::Activate { id });
+        let (all, _) = rig.ask(&Request::ActivateAll { ids: vec![id] });
+        rig.state.restore_visible_tab(&window);
+        assert_eq!(editor.take_enters(&mut rig), 0);
+        assert!(rig.state.space.element_location(&window).is_none());
+        assert!(matches!((one, all), (Reply::Error { .. }, Reply::Error { .. })));
+        rig.request_ok(Request::Rescue { on: false });
+        rig.request_ok(Request::Activate { id });
+        assert_eq!(rig.state.focused_window().map(|w| w.id()), Some(id));
+    });
+}
+
+#[test]
+fn rescue_puts_away_pinned_windows_and_picture_in_picture_then_restores_both() {
+    isolated("input_handler::touch_input_tests::rescue_puts_away_pinned_windows_and_picture_in_picture_then_restores_both", || {
+        let mut rig = Rig::start();
+        let _player = Window::framed(&mut rig, 0);
+        let video = rig.state.focused_window().unwrap();
+        video.meta().pip.set(true);
+        let _editor = Window::framed(&mut rig, 1);
+        let pinned = rig.state.focused_window().unwrap();
+        assert_ne!(video.id(), pinned.id());
+        rig.state.set_all_workspaces(&pinned, true);
+        let visible = |r: &Rig| [&video, &pinned].map(|w| r.state.space.element_location(w).is_some());
+        assert_eq!(visible(&rig), [true, true]);
+        rig.request_ok(Request::Rescue { on: true });
+        let during = visible(&rig);
+        rig.request_ok(Request::Rescue { on: false });
+        assert_eq!((during, visible(&rig), pinned.meta().all_workspaces.get(), video.meta().pip.get()), ([false, false], [true, true], true, true));
+    });
 }
 
 #[test]

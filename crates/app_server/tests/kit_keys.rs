@@ -11,6 +11,8 @@
 
 #[path = "../../../tools/dev/test_dir.rs"]
 pub mod test_dir;
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 
 // (Its Wayland pump is for a test's own client in process.)
 #[allow(dead_code)]
@@ -28,7 +30,7 @@ use std::{
     time::Instant,
 };
 
-use olo_interface::{Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, Styled as _, View, WindowSpec, div};
+use olo_interface::{Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, Styled as _, View, WindowSpec, div};
 use olo_protocol::{EventKind, Reply, Request, SyntheticEvent};
 
 /// Set where this binary runs as the program.
@@ -75,15 +77,15 @@ impl Program {
         let dir = server.dir.path();
         let compose = dir.join("Compose");
         std::fs::write(&compose, "<dead_circumflex> <e> : \"ê\" ecircumflex\n").unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", test, "--nocapture", "--test-threads=1"])
-            .env_clear()
-            .env(PROGRAM, "1")
+        let invocation = test_invocation::Invocation { marker: PROGRAM, test, args: &["--ignored", "--exact", test, "--nocapture", "--test-threads=1"] };
+        let child = invocation
+            .prepare(Command::new(std::env::current_exe().unwrap()).env_clear())
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("TMPDIR", dir)
             .env("HOME", dir.join("h"))
             .env("XDG_RUNTIME_DIR", dir.join("r"))
             .env("WAYLAND_DISPLAY", server.wayland.file_name().unwrap())
+            .env(olo_protocol::SOCKET_ENV, server.ipc_path())
             .env("XCOMPOSEFILE", compose)
             .env("OLO_REALTIME", "0")
             .env("OLO_POOL_PORT", "0")
@@ -131,7 +133,9 @@ impl Program {
 #[test]
 #[ignore = "live: a kit program on a headless app_server"]
 fn a_kit_program_hears_a_keys_place_and_what_it_began() {
-    if std::env::var_os(PROGRAM).is_some() {
+    let test = "a_kit_program_hears_a_keys_place_and_what_it_began";
+    let invocation = test_invocation::Invocation { marker: PROGRAM, test, args: &["--ignored", "--exact", test, "--nocapture", "--test-threads=1"] };
+    if invocation.is_child() {
         return olo_interface::run("olo.test.kit-keys", |app| {
             app.open_window(WindowSpec { no_parent: true, ..WindowSpec::new("Keys", 300.0, 200.0) }, |cx| {
                 let focus = FocusHandle::new();
@@ -141,10 +145,136 @@ fn a_kit_program_hears_a_keys_place_and_what_it_began() {
         });
     }
     let server = Server::start();
-    let program = Program::start(&server, "a_kit_program_hears_a_keys_place_and_what_it_began");
+    let program = Program::start(&server, test);
     let names = |layout: &str, keys: &[u32]| program.told(&server, layout, keys).split(' ').next().unwrap().to_owned();
     assert_eq!(names("ru", &[COMMAND, LEFT_BRACKET]), "BracketLeft/Key4122");
     assert_eq!(names("us", &[COMMAND, BESIDE_Z]), "Key86");
     assert_eq!(program.told(&server, "de", &[GRAVE]), "Grave/Key4137 nothing true");
     assert_eq!(program.told(&server, "de", &[E]), "E/Key4114 ê false");
+}
+
+/// The window can remove its preedit while the display still holds
+/// a dead key. The next letter must arrive without that accent.
+#[test]
+#[ignore = "live: a kit program on a headless app_server"]
+fn undo_in_a_field_releases_the_pending_dead_key() {
+    use olo_kit::widgets::{TextField, text_field};
+    struct Form(olo_interface::Child<TextField>);
+    impl View for Form {
+        type Message = ();
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            div().size_full().child(self.0.element()).on_key_up(cx.listener(|form: &mut Self, _, cx| {
+                let field = form.0.read(cx);
+                println!("\n{TOLD}{}|{}", field.is_composing(), field.text());
+            }))
+        }
+    }
+
+    let test = "undo_in_a_field_releases_the_pending_dead_key";
+    let invocation = test_invocation::Invocation { marker: PROGRAM, test, args: &["--ignored", "--exact", test, "--nocapture", "--test-threads=1"] };
+    if invocation.is_child() {
+        return olo_kit::run("olo.test.kit-field", |_| {
+            olo_kit::open_window(olo_kit::WindowOptions::new("Keys", 300., 120.), |cx| {
+                let field = text_field(cx, |f| f.name("Name"));
+                field.focus(cx);
+                Form(field)
+            });
+        });
+    }
+    let server = Server::start();
+    let program = Program::start(&server, test);
+    let key = |keys: &[u32]| program.told(&server, "de", keys);
+    assert_eq!(key(&[GRAVE]), "true|^");
+    assert_eq!(key(&[E]), "false|ê");
+    assert_eq!(key(&[GRAVE]), "true|ê^");
+    // Ctrl+Z on the German layout.
+    assert_eq!(key(&[29, 21]), "false|ê");
+    assert_eq!(key(&[E]), "false|êe");
+}
+
+/// The same menu group Armada uses, with a focused view behind it.
+struct Commands(FocusHandle);
+
+impl olo_kit::View for Commands {
+    type Message = ();
+
+    fn body(&mut self, cx: &mut olo_kit::Cx<Self>) -> Element {
+        // Armada receives Command with the extra Shift reserved for terminals.
+        let bar = olo_kit::MenuBar::raw(cx, vec![olo_kit::Menu::new("Project").item("Choose Host", "host.choose")]);
+        let input = div().size_full().track_focus(&self.0).agent("Button", "Sample").agent_clickable(true).on_key_down(cx.listener(|_, e: &KeyDownEvent, _| {
+            if e.keystroke.key == "h" {
+                println!("\n{TOLD}letter");
+            }
+        }));
+        div().size_full().flex().flex_col().child(bar).child(input).into_element()
+    }
+
+    fn command(&mut self, command: &str, _: &mut olo_kit::Cx<Self>) -> bool {
+        println!("\n{TOLD}{command}");
+        true
+    }
+}
+
+#[test]
+#[ignore = "live: a kit program on a headless app_server"]
+fn a_desktop_command_ends_a_shortcut_waiting_in_the_window() {
+    let test = "a_desktop_command_ends_a_shortcut_waiting_in_the_window";
+    let invocation = test_invocation::Invocation { marker: PROGRAM, test, args: &["--ignored", "--exact", test, "--nocapture", "--test-threads=1"] };
+    if invocation.is_child() {
+        return olo_kit::run("olo.armada", |_| {
+            olo_kit::open_window(olo_kit::WindowOptions::new("Keys", 420., 280.), |cx| {
+                let focus = FocusHandle::new();
+                focus.focus(cx);
+                Commands(focus)
+            });
+        });
+    }
+    let server = Server::start();
+    let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+    settings.keyboard.hints = true;
+    settings.keyboard.layout = "us".into();
+    settings.keyboard.layout_from_computer = Some(false);
+    server.ask(Request::SetSettings { settings });
+    let program = Program::start(&server, test);
+    let press = |keys: &[u32]| {
+        let down = keys.iter().map(|&key| SyntheticEvent::Key { key, pressed: true });
+        let up = keys.iter().rev().map(|&key| SyntheticEvent::Key { key, pressed: false });
+        server.ask(Request::Synthetic { events: down.chain(up).collect() });
+    };
+    let begin = || press(&[COMMAND, 32]); // Command+D
+    let finish = || {
+        press(&[35]); // H
+        program.told.recv_timeout(server.deadline.saturating_duration_since(Instant::now())).expect("the program should report H or Choose Host")
+    };
+    begin();
+    assert_eq!(finish(), "host.choose");
+
+    begin();
+    press(&[29, 56, 105]); // Tile left
+    let Reply::Windows { windows } = server.request(&Request::ListWindows) else { panic!("no windows") };
+    assert!(windows.iter().any(|w| w.focused && w.tiled));
+    let tiled = finish();
+
+    begin();
+    press(&[29]);
+    press(&[29]);
+    while !matches!(server.request(&Request::Hints), Reply::Hints { hints } if !hints.is_empty()) {
+        assert!(Instant::now() < server.deadline, "waiting for the keyboard hints");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    press(&[1]);
+    let hints = finish();
+
+    begin();
+    press(&[29, 56, COMMAND, 34]); // Show Places
+    assert!(matches!(server.request(&Request::Snap), Reply::Snap { snap } if snap.keyboard));
+    press(&[1]);
+    let guide = finish();
+
+    begin();
+    press(&[120]); // The dedicated Overview key
+    assert!(matches!(server.request(&Request::Overview { show: None, app: None }), Reply::Overview { overview } if overview.shown));
+    press(&[1]);
+    let overview = finish();
+    assert_eq!([tiled, hints, guide, overview], ["letter"; 4]);
 }

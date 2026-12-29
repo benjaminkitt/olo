@@ -5151,13 +5151,16 @@ it.
   names read as ending there), and the whole text is in a tip on hover
   (`cut::note`; never a password's). A label that is cut ends by the
   letter (`style::fit`): most are names, where each letter kept tells
-  one from another. While an input method composes, Undo and Redo do
-  nothing (`can_undo` and `can_redo` are false); what it commits is an
-  undo step of its own. In a one-line field each line break pasted or
-  committed (CR LF, CR or LF) becomes one space, before `no_controls`
-  drops other control characters.
-  Go To, Save As and Palette use `trim_pasted_line_endings()` to drop
-  trailing CR and LF first, keeping any spaces in the filename.
+  one from another. Undo cancels a composition before touching
+  earlier edits. Redo waits for composition to end. A committed
+  composition has its own undo step. Cut and Paste stop the input
+  method with `WindowCx::stop_ime()` and use the original selection
+  unless the user made a new one.
+  Single-line fields drop line breaks at both ends of pasted text,
+  preserving spaces in filenames. Each remaining CR LF pair, CR,
+  LF, line separator or paragraph separator becomes one space. An
+  input method commit replaces even outer breaks with spaces.
+  `trim_pasted_line_endings()` remains available to older callers.
   `TextFieldEvent::Changed` and `Typed`. No frame: callers draw the
   well (`TextControl` does). `set_colors` colours parts of its text from
   the text (a search's filters), `selection`/`set_selection`,
@@ -17313,7 +17316,11 @@ and shared menu groups to the kit. Desktop and session groups stay
 with the server, including any app command under the same first key.
 When you hold the modifiers, app_server passes a matching second
 key to the window. Other desktop shortcuts such as Cmd+Tab still
-work. A new server still handles groups for old windows.
+work. If the desktop interrupts a group, app_server sends
+`olo_key_cancel_v1.cancelled` to the focused surface on its Wayland
+connection. The kit drops the pending shortcut before handling the
+next key. Clients bind this protocol only when the server offers it.
+A new server still handles groups for old windows.
 An old server keeps both keys of a group it recognises. The kit starts
 a group only when it receives the first press. On older servers,
 release the modifiers before the second key of a new group so that
@@ -35430,8 +35437,10 @@ When a form needs to replace a field during composition, wait for the
 input method to commit or cancel. A commit sends the usual edit event.
 On cancellation the field emits `widgets::text_field::CompositionCancelled`
 without sending `Changed`. An ordinary field restores the previous text
-and selection. A password field keeps no such copy. OTalk uses this
-event when a field switches between one line and several lines.
+and selection. A password field keeps only the displaced selection in
+`SecretText`. It restores that selection on cancellation and wipes
+the temporary copy when composition ends. OTalk uses the event when
+a field switches between one line and several lines.
 
 ## Other toolkits' programs (app_server toolkits.rs, state.rs; olo_theme::toolkit)
 

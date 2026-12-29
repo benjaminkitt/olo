@@ -1571,10 +1571,12 @@ impl<'a> WindowCx<'a> {
                 if matches!(input, I::MouseMove(_) | I::PointerArrived(_) | I::MouseDown(_) | I::MouseUp(_) | I::MouseExited(_) | I::ScrollWheel(_) | I::Pinch(_) | I::FileDrop(_)) {
                     self.core.mouse_from = number;
                 }
-                // A popup can have the keyboard before its first draw
-                // installs the listeners. Keep presses and releases in
-                // order, including when the window still awaits a size.
-                let before_draw = self.core.commits == 0 && matches!(input, I::KeyDown(_) | I::KeyUp(_) | I::ModifiersChanged(_));
+                // A popup or a field opened by the previous click can
+                // have the keyboard before its first draw installs the
+                // listeners. Keep presses and releases in order without
+                // drawing again for a field that stays disabled.
+                let waiting = (self.core.pending_focus.is_some() || self.core.pending_focus_handle.is_some()) && (self.core.needs_commit || !self.core.dirty_views.is_empty());
+                let before_draw = (self.core.commits == 0 || waiting) && matches!(input, I::KeyDown(_) | I::KeyUp(_) | I::ModifiersChanged(_) | I::CancelPendingKey);
                 let dispatch = move |cx: &mut WindowCx| {
                     if !cx.core.closed {
                         crate::platform::taking_input(command);
@@ -2525,6 +2527,12 @@ impl<'a> WindowCx<'a> {
         if let Some(cancel) = self.core.key_cancel.take() {
             cancel(self);
         }
+    }
+
+    /// Tell the input method the focused field ended its composition.
+    /// The field keeps the keyboard for the next character.
+    pub fn stop_ime(&mut self) {
+        self.on_display(|window| window.stop_ime());
     }
 
     /// Tells the input method where the text being typed is (its caret,

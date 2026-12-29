@@ -97,6 +97,14 @@ impl Centred {
     }
 }
 
+/// Which windows and keyboard focus go along on a workspace switch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkspaceSwitch {
+    FocusFront,
+    RestoreWindow,
+    EnterRescue,
+}
+
 /// The keyboard a new window can take back as it first draws.
 #[derive(Clone, Copy)]
 pub(crate) enum FocusWhenDrawn {
@@ -2455,6 +2463,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             // way to its first frame, not a window shrunk to nothing.)
             info.settling = self.gliding(w)
                 || self.round_moving(w)
+                // The client can acknowledge the group size yet draw
+                // its old size. A click still reaches the previous tab.
+                || (w.decorated() && w.decoration().fronting.is_some())
                 || match w.0.underlying_surface() {
                     smithay::desktop::WindowSurface::Wayland(t) => {
                         crate::shell::settling(t) || !smithay::backend::renderer::utils::with_renderer_surface_state(t.wl_surface(), |s| s.buffer().is_some()).unwrap_or(false)
@@ -2902,8 +2913,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// A program opened in Rescue can bring its own windows forward.
+    /// Windows from the regular desktop stay on their workspaces.
+    pub(crate) fn can_restore(&self, window: &WindowElement) -> bool {
+        self.rescue.as_ref().is_none_or(|rescue| self.workspace_of(window) == rescue.workspace)
+    }
+
     pub fn restore(&mut self, window: &WindowElement) {
-        if self.twitch.is_none() {
+        if self.twitch.is_none() && self.can_restore(window) {
             self.expose_bundle_window(window);
         }
         self.restore_visible_tab(window);
@@ -2912,6 +2929,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Overview and Deskbar pick the visible frame. If it shows a bundle,
     /// leave the keyboard on its panel and the client behind it.
     pub(crate) fn restore_visible_tab(&mut self, window: &WindowElement) {
+        if !self.can_restore(window) {
+            return;
+        }
         self.overview_interrupted();
         // On another of its display's workspaces: the display goes there,
         // the keyboard straight to it (below), not first to the front
@@ -2949,8 +2969,11 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn activate_app(&mut self, windows: &[WindowElement]) -> bool {
         // (Ranked before anything moves: the last is the one chosen.)
         let stack: Vec<u64> = self.space.elements().map(|w| w.id()).collect();
-        let mut ranked: Vec<_> =
-            windows.iter().map(|w| ((!w.meta().pip.get(), !w.decoration().behind, std::cmp::Reverse(self.recency(w.id())), stack.iter().position(|id| *id == w.id())), w.clone())).collect();
+        let mut ranked: Vec<_> = windows
+            .iter()
+            .filter(|w| self.can_restore(w))
+            .map(|w| ((!w.meta().pip.get(), !w.decoration().behind, std::cmp::Reverse(self.recency(w.id())), stack.iter().position(|id| *id == w.id())), w.clone()))
+            .collect();
         ranked.sort_by(|a, b| a.0.cmp(&b.0));
         // Parking can change which tab was last visible. When the app
         // comes back as a whole, give its selected document the keyboard.
@@ -3962,16 +3985,16 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Show workspace `index` on `output`: its windows there go, that
     /// workspace's come; the other displays stay as they are.
     pub fn switch_workspace_on(&mut self, output: &Output, index: u32) {
-        self.switch_workspace_then(output, index, true);
+        self.switch_workspace_then(output, index, WorkspaceSwitch::FocusFront);
     }
 
     /// As `switch_workspace_on`, for a window there about to take the
     /// keyboard: it isn't handed to the front window there on the way.
     pub(crate) fn switch_workspace_quietly(&mut self, output: &Output, index: u32) {
-        self.switch_workspace_then(output, index, false);
+        self.switch_workspace_then(output, index, WorkspaceSwitch::RestoreWindow);
     }
 
-    fn switch_workspace_then(&mut self, output: &Output, index: u32, focus_front: bool) {
+    pub(crate) fn switch_workspace_then(&mut self, output: &Output, index: u32, change: WorkspaceSwitch) {
         // Rescue keeps to its own (rescue.rs).
         if self.rescue.is_some() {
             info!(workspace = index, "not in Olo Rescue");
@@ -3989,10 +4012,11 @@ impl<B: Backend + 'static> AnvilState<B> {
         // workspace switched to. A swipe that switches starts it again.)
         crate::swipe::end_slide(&output.name());
         self.overview_interrupted();
-        // Park everything on it, bottom-most first to keep stacking order
-        // (not picture in picture: it is on each workspace).
-        // (Nor a window on all workspaces: it stays, on the one coming.)
-        let leaving: Vec<WindowElement> = self.space.elements().filter(|w| self.window_output(w).as_ref() == Some(output) && !w.meta().pip.get() && !w.meta().all_workspaces.get()).cloned().collect();
+        // Picture in picture and pinned windows follow an ordinary
+        // workspace switch. Rescue puts both away with the other windows.
+        let rescue = change == WorkspaceSwitch::EnterRescue;
+        let leaving: Vec<WindowElement> =
+            self.space.elements().filter(|w| self.window_output(w).as_ref() == Some(output) && (rescue || !w.meta().pip.get() && !w.meta().all_workspaces.get())).cloned().collect();
         let had_focus = match self.seat.get_keyboard().and_then(|k| k.current_focus()) {
             Some(KeyboardFocusTarget::Popup(popup)) => {
                 let goes = find_popup_root_surface(&popup).is_ok_and(|root| leaving.iter().any(|w| w.wl_surface().as_deref() == Some(&root)));
@@ -4017,8 +4041,10 @@ impl<B: Backend + 'static> AnvilState<B> {
         // On every workspace: on this one now, minimized ones too, so
         // shown again it is shown here (a reveal from here doesn't take
         // the display back to where it was minimized).
-        for w in self.all_windows().iter().filter(|w| w.meta().all_workspaces.get() && self.display_of(w).as_ref() == Some(output)) {
-            w.meta().workspace.set(Some(index));
+        if !rescue {
+            for w in self.all_windows().iter().filter(|w| w.meta().all_workspaces.get() && self.display_of(w).as_ref() == Some(output)) {
+                w.meta().workspace.set(Some(index));
+            }
         }
         let coming: Vec<WindowElement> =
             self.parked.0.borrow().iter().filter(|w| w.meta().workspace.get() == Some(index) && !w.meta().minimized.get() && self.display_of(w).as_ref() == Some(output)).cloned().collect();
@@ -4032,7 +4058,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         // The keyboard goes to the front window there (none if it has
         // none), not to another display's.
-        if had_focus && focus_front {
+        if had_focus && change != WorkspaceSwitch::RestoreWindow {
             self.focus_topmost_on(output);
         }
         self.tell_workspaces();
