@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### StyledEdit warns about a change before Save All
+
+*08:58*
+
+Another window replaced Notes.md. The warning appears under that file, and the other document still shows where it would be saved.
+
+![StyledEdit warns about a change before Save All](2026-12-29/085857-stylededit-warns-about-a-change-before-save-all.png)
+
+### Browser names the missing file and its folder
+
+*08:58*
+
+Reload keeps the query and fragment from the original address. Open File lets you choose a different file.
+
+![Browser names the missing file and its folder](2026-12-29/085857-browser-names-the-missing-file-and-its-folder.png)
+
+### Ignored processes on the Watchdog page
+
+*08:58*
+
+In the German Performance panel, the ignored list sits below the alert thresholds. An empty list explains how to add a process.
+
+![Ignored processes on the Watchdog page](2026-12-29/085857-ignored-processes-on-the-watchdog-page.png)
+
+### Calendar keeps the event and its calendar together
+
+*08:58*
+
+The narrow German Agenda shows the calendar at the right of each event. Events with matching IDs in other accounts keep their own reminders.
+
+![Calendar keeps the event and its calendar together](2026-12-29/085856-calendar-keeps-the-event-and-its-calendar-togeth.png)
+
+### Mail keeps replies with the chosen account
+
+*08:58*
+
+The thread and its account appear together. A reply starts above the quoted text, and switching accounts leaves the draft with its sender.
+
+![Mail keeps replies with the chosen account](2026-12-29/085856-mail-keeps-replies-with-the-chosen-account.png)
+
 ### Viewer shows how much of a large table it can search
 
 *07:28*
