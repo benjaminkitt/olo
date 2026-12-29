@@ -988,10 +988,10 @@ fn ink(p: &Palette) -> Hsla {
     c(p.panel_text)
 }
 
-/// Ink for an off or empty part: halfway to the background, so it reads in
-/// light and dark alike (a darker shade vanishes on a dark tray).
-fn dim(p: &Palette) -> Hsla {
-    c(olo_kit::palette::mix(p.panel_text, p.panel_background, 0.6))
+/// Dim marks can disappear on the open menu's blue selection plate.
+fn dim(p: &Palette, selected: bool) -> Hsla {
+    let muted = olo_kit::palette::mix(p.panel_text, p.panel_background, 0.6);
+    c(if selected { olo_kit::palette::readable(muted, p.menu_selected_background, 3.0) } else { muted })
 }
 
 /// `v` points as whole device pixels.
@@ -1097,14 +1097,14 @@ pub fn draw_battery(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, percent: u3
 
 /// Wi-Fi: a dot and three arcs, as many lit as the signal is strong
 /// (`wifi_bars`); all dim while it isn't connected (`bars` None).
-pub fn draw_wifi(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, bars: Option<u8>) {
+pub fn draw_wifi(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, bars: Option<u8>, selected: bool) {
     let origin = (f32::from(r.center().x), f32::from(r.bottom()) - 2.5);
     let (joined, bars) = (bars.is_some(), bars.unwrap_or(0));
-    disc(g, origin, 1.4, if joined { ink(p) } else { dim(p) });
+    disc(g, origin, 1.4, if joined { ink(p) } else { dim(p, selected) });
     // A quarter turn each, centred on straight up.
     let pi = std::f32::consts::PI;
     for i in 1..=3 {
-        let color = if i <= bars { ink(p) } else { dim(p) };
+        let color = if i <= bars { ink(p) } else { dim(p, selected) };
         arc(g, origin, 3.5 * i as f32, 1.5, 1.75 * pi, 0.5 * pi, color);
     }
 }
@@ -1112,8 +1112,8 @@ pub fn draw_wifi(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, bars: Option<u
 /// Bluetooth's rune: dim while it's off, with a dot at each side (`dots`)
 /// while a device is connected, or a dim one while the first connects.
 /// Its stem is on device pixels, and all the rest is placed from it.
-pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool, dots: Option<bool>) {
-    let color = if on { ink(p) } else { dim(p) };
+pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool, dots: Option<bool>, selected: bool) {
+    let color = if on { ink(p) } else { dim(p, selected) };
     let (s, mid) = (g.scale_factor(), r.center());
     let line = 1.4;
     let stem = style::snap_centred(g, point(mid.x, mid.y - px(0.25)), line, 14.6);
@@ -1135,7 +1135,7 @@ pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool,
     if let Some(connected) = dots {
         let at = (6.0 * s).round() / s;
         for x in [cx - at, cx + at] {
-            disc(g, (x, cy), 1.25, if connected { ink(p) } else { dim(p) });
+            disc(g, (x, cy), 1.25, if connected { ink(p) } else { dim(p, selected) });
         }
     }
 }
@@ -1178,7 +1178,7 @@ pub fn draw_ethernet(g: &mut Painter, r: Bounds<Pixels>, p: &Palette) {
     }
 }
 
-pub fn draw_volume(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, level: f32, muted: bool) {
+pub fn draw_volume(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, level: f32, muted: bool, selected: bool) {
     let x = f32::from(r.left()) + 1.0;
     let cy = f32::from(r.center().y);
     polygon(g, &[(x, cy - 2.5), (x + 3.0, cy - 2.5), (x + 7.0, cy - 6.0), (x + 7.0, cy + 6.0), (x + 3.0, cy + 2.5), (x, cy + 2.5)], ink(p));
@@ -1200,7 +1200,7 @@ pub fn draw_volume(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, level: f32, 
     // Round 3 o'clock, 0.8 radians each way.
     let half_turn = std::f32::consts::FRAC_PI_2;
     for i in 1..=3 {
-        let color = if i <= waves { ink(p) } else { dim(p) };
+        let color = if i <= waves { ink(p) } else { dim(p, selected) };
         arc(g, (x + 6.0, cy), 2.5 + 2.6 * i as f32, 1.3, half_turn - 0.8, 1.6, color);
     }
 }
@@ -1230,8 +1230,8 @@ pub fn draw_upgrade(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, done: Optio
 
 /// A bell, with a count of unread notifications (in `badge_hue`, or the
 /// look's red); struck through and dim while Do Not Disturb is on.
-pub fn draw_bell(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, unread: u32, quiet: bool, badge_hue: Option<olo_kit::palette::Hue>) {
-    let color = if quiet { dim(p) } else { ink(p) };
+pub fn draw_bell(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, unread: u32, quiet: bool, badge_hue: Option<olo_kit::palette::Hue>, selected: bool) {
+    let color = if quiet { dim(p, selected) } else { ink(p) };
     let cx = f32::from(r.center().x) - 0.5;
     // The body: a dome widening to a lip.
     let top = f32::from(r.top()) + 2.5;
@@ -1290,13 +1290,21 @@ fn monitor(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, fill: Hsla) -> Bound
 /// Agent screens are running: a monitor with a pointer on it, and their
 /// count when there is more than one.
 pub fn draw_screens(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, count: usize) {
-    let screen = monitor(g, r, p, c(p.keyboard_navigation).opacity(0.35));
-    // The agent's pointer, in the middle of the screen.
-    let (x, y) = (f32::from(screen.center().x) - 2.5, f32::from(screen.top()) + 1.5);
+    // Keep the pointer and the stand below the count. The right
+    // edge of the pill stays in its slot even when it reads 99+.
+    let body = if count > 1 {
+        let (x, y) = left_top(r);
+        rect(x - 1.5, y + 3.0, 16.0, 15.0)
+    } else {
+        r
+    };
+    let screen = monitor(g, body, p, c(p.keyboard_navigation).opacity(0.35));
+    let (x, y) = if count > 1 { (f32::from(screen.left()) + 2.0, f32::from(screen.bottom()) - 7.5) } else { (f32::from(screen.center().x) - 2.5, f32::from(screen.top()) + 1.5) };
     polygon(g, &[(x, y), (x, y + 5.5), (x + 4.2, y + 4.2)], ink(p));
     g.paint_segment(pt(x + 1.8, y + 4.0), pt(x + 3.4, y + 6.6), px(1.3), false, ink(p));
     if count > 1 {
-        badge(g, r, p, count, p.keyboard_navigation);
+        let blue = olo_kit::palette::readable(p.keyboard_navigation, [255; 4], 4.5);
+        badge(g, r, p, count, blue);
     }
 }
 
@@ -1304,8 +1312,8 @@ pub fn draw_screens(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, count: usiz
 /// at the bottom with its needle up at speed (the dial tinted) while it's
 /// on, resting low and dim while off; what it found as a count, red if
 /// any is urgent.
-pub fn draw_gauge(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool, findings: usize, urgent: bool) {
-    let line = if on { ink(p) } else { dim(p) };
+pub fn draw_gauge(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool, findings: usize, urgent: bool, selected: bool) {
+    let line = if on { ink(p) } else { dim(p, selected) };
     let centre = style::snap_centred(g, pt(f32::from(r.center().x), f32::from(r.top()) + 8.5), 1.0, 1.0).center();
     let centre = (f32::from(centre.x), f32::from(centre.y));
     let radius = 6.6;
@@ -1393,8 +1401,8 @@ pub fn draw_airplay(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, paused: boo
 /// not the selection's blue, so it shows with its menu open); all dim while
 /// it isn't backing up (turned off, on battery); a dot (`trouble`'s
 /// colour) when there's something to see.
-pub fn draw_backup(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, busy: bool, off: bool, trouble: Option<Hsla>) {
-    let line = if off { dim(p) } else { ink(p) };
+pub fn draw_backup(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, busy: bool, off: bool, trouble: Option<Hsla>, selected: bool) {
+    let line = if off { dim(p, selected) } else { ink(p) };
     let centre = style::snap_centred(g, r.center(), 1.0, 1.0).center();
     let centre = (f32::from(centre.x), f32::from(centre.y));
     // The drive, an odd number of points wide so it sits in the middle.
@@ -1451,7 +1459,7 @@ fn outline(g: &mut Painter, b: Bounds<Pixels>, color: Hsla) {
 pub fn draw_mode(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, mode: olo_protocol::WindowingMode, over: Option<olo_kit::Hsla>) {
     use olo_protocol::WindowingMode as M;
     let on = mode != M::Standard;
-    let line = over.unwrap_or(if on { ink(p) } else { dim(p) });
+    let line = over.unwrap_or(if on { ink(p) } else { dim(p, false) });
     let (l, t) = left_top(r);
     let (l, t) = (l + 1.0, t + 2.0);
     let at = |x0: f32, y0: f32, x1: f32, y1: f32| corners((l + x0, t + y0), (l + x1, t + y1));
@@ -1491,8 +1499,8 @@ pub fn draw_mode(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, mode: olo_prot
 
 /// A coffee cup; full and steaming when `on` (caffeinated). Its lines are
 /// hairlines, the cup's sides on device pixels.
-pub fn draw_cup(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool) {
-    let color = if on { ink(p) } else { dim(p) };
+pub fn draw_cup(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool, selected: bool) {
+    let color = if on { ink(p) } else { dim(p, selected) };
     let hair = f32::from(style::hairline(g));
     let (l, t) = left_top(r);
     let cup = style::snap(g, rect(l + 1.0, t + 6.0, 10.0, 9.0));
@@ -1528,8 +1536,8 @@ pub fn draw_cup(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool) {
 
 /// A key, its bow gold while requests are approved without asking. Its
 /// lines are hairlines, the shaft and teeth on device pixels.
-pub fn draw_key(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool) {
-    let color = if on { ink(p) } else { dim(p) };
+pub fn draw_key(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool, selected: bool) {
+    let color = if on { ink(p) } else { dim(p, selected) };
     let hair = f32::from(style::hairline(g));
     let y = whole(g, f32::from(r.center().y));
     let bow = (f32::from(r.left()) + 4.5, y + hair / 2.0);
@@ -1573,9 +1581,9 @@ pub fn phone_shown(p: &olo_protocol::phone::PhoneState) -> bool {
 /// A phone: a tall rounded slab with its screen, dim while it's out of
 /// reach, amber when its battery is low and red when it's nearly empty;
 /// a dot at its top right while messages are unread.
-pub fn draw_phone(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, phone: &olo_protocol::phone::PhoneState) {
+pub fn draw_phone(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, phone: &olo_protocol::phone::PhoneState, selected: bool) {
     let color = match phone.battery {
-        _ if !phone.link.connected() => dim(p),
+        _ if !phone.link.connected() => dim(p, selected),
         Some(b) if b <= 10 => c(p.failure),
         Some(b) if b <= 20 => c(p.warning),
         _ => ink(p),

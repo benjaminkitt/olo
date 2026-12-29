@@ -5735,9 +5735,6 @@ other: Non disturbare (ancora {n} minuti)
 Do Not Disturb is on
 Non disturbare attivo
 
-Do Not Disturb is on — {} unread
-Non disturbare attivo — {} da leggere
-
 Do the result's other action
 Esegui l’altra azione del risultato
 
@@ -11892,6 +11889,9 @@ Qualità musica (AAC)
 Mute
 Disattiva audio
 
+Muted
+Audio disattivato
+
 Mute All
 Disattiva tutto l’audio
 
@@ -15449,6 +15449,9 @@ other: {n} job eseguiti di nuovo.
 
 Range
 Intervallo
+
+Rate
+Velocità di trasmissione
 
 Rate limited
 Troppe richieste
@@ -22224,6 +22227,9 @@ Tensione
 Volume
 Volume
 
+Volume {}%
+Volume {}%
+
 Volume:
 Volume:
 
@@ -24400,6 +24406,9 @@ collegato alla corrente, limite di carica {}%
 
 plugged in, held at the {}% limit
 collegato alla corrente, carica mantenuta al {}%
+
+plugged in
+collegato alla corrente
 
 plugged in, not charging
 collegato alla corrente, non in carica

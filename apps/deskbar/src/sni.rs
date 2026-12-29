@@ -1089,7 +1089,7 @@ fn item_of(key: String, props: &HashMap<String, OwnedValue>) -> (Item, Option<St
         .and_then(|v| <(String, Vec<(i32, i32, Vec<u8>)>, String, String)>::try_from(v.try_clone().ok()?).ok())
         .map(|(_, _, title, body)| {
             let body = strip_markup(&body);
-            [title, body].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" — ")
+            [title, body].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
         })
         .unwrap_or_default();
     let title = string(props, "Title");

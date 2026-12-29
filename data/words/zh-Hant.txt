@@ -5695,9 +5695,6 @@ other: 勿擾模式（還剩 {n} 分鐘）
 Do Not Disturb is on
 勿擾模式已開啟
 
-Do Not Disturb is on — {} unread
-勿擾模式已開啟 — {} 條未讀
-
 Do the result's other action
 執行結果的另一項操作
 
@@ -11812,6 +11809,9 @@ Music Quality (AAC)
 Mute
 靜音
 
+Muted
+已靜音
+
 Mute All
 全部靜音
 
@@ -15366,6 +15366,9 @@ other: 已再次執行 {n} 個工作。
 
 Range
 範圍
+
+Rate
+傳輸速率
 
 Rate limited
 請求過於頻繁
@@ -22114,6 +22117,9 @@ Voltage
 Volume
 音量
 
+Volume {}%
+音量 {}%
+
 Volume:
 磁碟區：
 
@@ -24273,6 +24279,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 已接電，電量保持在 {}% 的上限
+
+plugged in
+已接上電源
 
 plugged in, not charging
 已接電，未充電

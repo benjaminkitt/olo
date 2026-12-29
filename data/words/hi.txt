@@ -5735,9 +5735,6 @@ other: परेशान न करें ({n} मिनट और)
 Do Not Disturb is on
 परेशान न करें चालू है
 
-Do Not Disturb is on — {} unread
-परेशान न करें चालू है — {} अपठित
-
 Do the result's other action
 नतीजे की दूसरी कार्रवाई करें
 
@@ -11892,6 +11889,9 @@ Music Quality (AAC)
 Mute
 म्यूट करें
 
+Muted
+आवाज़ बंद है
+
 Mute All
 सभी म्यूट करें
 
@@ -15449,6 +15449,9 @@ other: {n} जॉब फिर से चलाए गए।
 
 Range
 दायरा
+
+Rate
+डेटा दर
 
 Rate limited
 बहुत ज़्यादा अनुरोध
@@ -22224,6 +22227,9 @@ Voltage
 Volume
 आवाज़
 
+Volume {}%
+आवाज़ {}%
+
 Volume:
 वॉल्यूम:
 
@@ -24400,6 +24406,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 बिजली जुड़ी है, {}% की सीमा पर
+
+plugged in
+बिजली से जुड़ा है
 
 plugged in, not charging
 बिजली जुड़ी है, चार्ज नहीं हो रहा

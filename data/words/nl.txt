@@ -5735,9 +5735,6 @@ other: Niet storen (nog {n} minuten)
 Do Not Disturb is on
 Niet storen staat aan
 
-Do Not Disturb is on — {} unread
-Niet storen staat aan — {} ongelezen
-
 Do the result's other action
 De andere actie van het resultaat uitvoeren
 
@@ -11892,6 +11889,9 @@ Muziekkwaliteit (AAC)
 Mute
 Dempen
 
+Muted
+Gedempt
+
 Mute All
 Alles dempen
 
@@ -15449,6 +15449,9 @@ other: {n} jobs opnieuw uitgevoerd.
 
 Range
 Bereik
+
+Rate
+Overdrachtssnelheid
 
 Rate limited
 Te veel verzoeken
@@ -22224,6 +22227,9 @@ Spanning
 Volume
 Volume
 
+Volume {}%
+Volume {}%
+
 Volume:
 Volume:
 
@@ -24400,6 +24406,9 @@ op netvoeding, laadlimiet {}%
 
 plugged in, held at the {}% limit
 op netvoeding, lading op {}% gehouden
+
+plugged in
+aangesloten op netstroom
 
 plugged in, not charging
 op netvoeding, laadt niet op

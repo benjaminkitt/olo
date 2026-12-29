@@ -5815,9 +5815,6 @@ other: Не беспокоить (ещё {n} минуты)
 Do Not Disturb is on
 Режим «Не беспокоить» включён
 
-Do Not Disturb is on — {} unread
-Режим «Не беспокоить» включён — непрочитанных: {}
-
 Do the result's other action
 Выполнить другое действие результата
 
@@ -12052,6 +12049,9 @@ Music Quality (AAC)
 Mute
 Отключить звук
 
+Muted
+Звук выключен
+
 Mute All
 Выключить весь звук
 
@@ -15615,6 +15615,9 @@ other: Снова запущено {n} задания.
 
 Range
 Диапазон
+
+Rate
+Скорость передачи
 
 Rate limited
 Слишком много запросов
@@ -22444,6 +22447,9 @@ Voltage
 Volume
 Громкость
 
+Volume {}%
+Громкость {} %
+
 Volume:
 Том:
 
@@ -24654,6 +24660,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 от сети, заряд удерживается на {}%
+
+plugged in
+питание от сети
 
 plugged in, not charging
 от сети, без зарядки

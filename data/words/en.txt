@@ -1896,7 +1896,6 @@ Do I need sunscreen today?
 Do Not Disturb
 Do Not Disturb (for {n} more minutes)
 Do Not Disturb is on
-Do Not Disturb is on — {} unread
 Do the result's other action
 Dockerfile
 Doctor
@@ -3935,6 +3934,7 @@ Multiplex local & remote SSH/Tailscale workspaces with Ghostty VT, splits, float
 Music
 Music Quality (AAC)
 Mute
+Muted
 Mute All
 My keys
 N
@@ -5120,6 +5120,7 @@ Raise the limits on open files and file watches
 Ran for
 Ran {n} jobs again.
 Range
+Rate
 Rate limited
 Re-enable PostQuantumKeyAgreementEnabled in Chrome/Chromium managed policies.
 Reach its local servers
@@ -7369,6 +7370,7 @@ Voice Processing
 Voice message {}.ogg
 Voltage
 Volume
+Volume {}%
 Volume:
 Volumes
 W
@@ -8089,6 +8091,7 @@ paused
 pausing
 plugged in, charge limit {}%
 plugged in, held at the {}% limit
+plugged in
 plugged in, not charging
 process {}
 pull request #{} {}{}

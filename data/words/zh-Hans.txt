@@ -5695,9 +5695,6 @@ other: 勿扰模式（还剩 {n} 分钟）
 Do Not Disturb is on
 勿扰模式已开启
 
-Do Not Disturb is on — {} unread
-勿扰模式已开启 — {} 条未读
-
 Do the result's other action
 执行结果的另一项操作
 
@@ -11812,6 +11809,9 @@ Music Quality (AAC)
 Mute
 静音
 
+Muted
+已静音
+
 Mute All
 全部静音
 
@@ -15366,6 +15366,9 @@ other: 已再次运行 {n} 个作业。
 
 Range
 范围
+
+Rate
+传输速率
 
 Rate limited
 请求过于频繁
@@ -22114,6 +22117,9 @@ Voltage
 Volume
 音量
 
+Volume {}%
+音量 {}%
+
 Volume:
 卷：
 
@@ -24273,6 +24279,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 已接电，电量保持在 {}% 的上限
+
+plugged in
+已接通电源
 
 plugged in, not charging
 已接电，未充电

@@ -5695,9 +5695,6 @@ other: 방해 금지 ({n}분 남음)
 Do Not Disturb is on
 방해 금지 켜짐
 
-Do Not Disturb is on — {} unread
-방해 금지 켜짐 — 읽지 않음 {}개
-
 Do the result's other action
 결과의 다른 동작 실행
 
@@ -11812,6 +11809,9 @@ Music Quality (AAC)
 Mute
 음소거
 
+Muted
+음소거됨
+
 Mute All
 모두 음소거
 
@@ -15366,6 +15366,9 @@ other: 작업 {n}개를 다시 실행했습니다.
 
 Range
 범위
+
+Rate
+전송 속도
 
 Rate limited
 요청 한도 초과
@@ -22114,6 +22117,9 @@ Voltage
 Volume
 볼륨
 
+Volume {}%
+음량 {}%
+
 Volume:
 볼륨:
 
@@ -24273,6 +24279,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 전원 연결됨, {}% 한도 유지 중
+
+plugged in
+전원에 연결됨
 
 plugged in, not charging
 전원 연결됨, 충전 안 함

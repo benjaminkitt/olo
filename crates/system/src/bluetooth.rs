@@ -1,9 +1,8 @@
 //! BlueZ: the adapter, devices nearby and paired, pairing (with an
 //! agent for passkeys and PINs), connecting and forgetting.
 //!
-//! The agent is registered for this process only (never as the default
-//! agent), so BlueZ uses it for pairings we start and leaves any other
-//! desktop's agent alone.
+//! Preferences asks BlueZ to make its agent the default while it is
+//! registered so it can also answer a pairing started on a phone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -454,8 +453,12 @@ pub fn watch(changed: impl Fn() + Send + 'static) -> Result<()> {
 /// Like [`watch`], including devices that come into range, get a name
 /// or go away while the Bluetooth panel is looking for them.
 pub fn watch_nearby(looking: impl Fn() -> bool + Send + 'static, changed: impl Fn() + Send + 'static) -> Result<()> {
+    let conn = zbus::blocking::connection::Builder::system()?.method_timeout(bus::ANSWER).build()?;
+    watch_nearby_on(conn, looking, changed)
+}
+
+fn watch_nearby_on(conn: Connection, looking: impl Fn() -> bool + Send + 'static, changed: impl Fn() + Send + 'static) -> Result<()> {
     use zbus::{MatchRule, message::Type};
-    let conn = Connection::system()?;
     let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
     let messages = zbus::blocking::MessageIterator::from(&conn);
     let objects = MatchRule::builder().msg_type(Type::Signal).sender(DEST)?.interface("org.freedesktop.DBus.ObjectManager")?.build();
@@ -467,12 +470,18 @@ pub fn watch_nearby(looking: impl Fn() -> bool + Send + 'static, changed: impl F
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     // (Read first once it's followed, and always on the one thread: no
     // change is missed between the two, and none is told out of order.)
-    let _ = tx.send(());
     std::thread::Builder::new().name("bluez-signals".into()).spawn(move || {
-        let _keep = (conn, dbus);
-        let mut heard = Heard::default();
+        let _keep = dbus;
+        let mut heard = Heard::current(&conn);
+        let _ = tx.send(());
         for m in messages.flatten() {
-            if heard.tells(&m, looking()) && tx.send(()).is_err() {
+            if !heard.tells(&m, looking()) {
+                continue;
+            }
+            if m.header().member().is_some_and(|name| name.as_str() == "NameOwnerChanged") {
+                heard = Heard::current(&conn);
+            }
+            if tx.send(()).is_err() {
                 return;
             }
         }
@@ -500,6 +509,20 @@ struct Heard {
 }
 
 impl Heard {
+    /// BlueZ doesn't send InterfacesAdded for devices it already knew
+    /// when we subscribed. Seed the filter after installing the matches.
+    fn current(conn: &Connection) -> Self {
+        let mut heard = Self::default();
+        if let Ok(Some(objects)) = objects_if_running(conn) {
+            for (path, ifaces) in objects {
+                if ifaces.get(DEVICE).is_some_and(|props| get(props, "Paired") == Some(false)) {
+                    heard.nearby.insert(path.to_string());
+                }
+            }
+        }
+        heard
+    }
+
     fn tells(&mut self, m: &zbus::Message, looking: bool) -> bool {
         const TOLD: &[&str] = &["Connected", "Paired", "Alias", "Name", "Icon", "Modalias", "Trusted", "Powered", "PowerState", "Discovering", "ServicesResolved"];
         let shown = |iface: &str| [ADAPTER, DEVICE, BATTERY].contains(&iface);
@@ -525,8 +548,14 @@ impl Heard {
             Some("PropertiesChanged") => {
                 let Ok((iface, props, gone)) = body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() else { return false };
                 let path = h.path().map(|p| p.as_str()).unwrap_or_default();
-                if iface == DEVICE && get(&props, "Paired").unwrap_or(false) {
-                    self.nearby.remove(path);
+                if iface == DEVICE {
+                    match get(&props, "Paired") {
+                        Some(true) => _ = self.nearby.remove(path),
+                        // Tell the tray to remove the row, then ignore
+                        // changes to the unpaired device.
+                        Some(false) if self.nearby.insert(path.to_owned()) => return true,
+                        _ => {}
+                    }
                 }
                 (looking || !self.nearby.contains(path)) && shown(&iface) && (iface == BATTERY || props.keys().chain(gone.iter()).any(|k| TOLD.contains(&k.as_str())))
             }
@@ -789,6 +818,60 @@ mod tests {
         announce(":1.6", "after restart");
         assert_eq!(registrations.try_iter().collect::<Vec<_>>(), [":1.5", ":1.6"]);
         assert_eq!(reused, "fresh");
+        peer.close().unwrap();
+    }
+
+    #[test]
+    fn devices_already_nearby_do_not_wake_the_tray_until_paired() {
+        use std::{os::unix::net::UnixStream, sync::mpsc, time::Duration};
+        use zbus::blocking::connection::Builder;
+        const GUARD: Duration = Duration::from_secs(10);
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().build_message_iterator().unwrap());
+        let client = Builder::async_io_unix_stream(b).p2p().method_timeout(GUARD).build().unwrap();
+        let calls = server.join().unwrap();
+        let peer = Connection::from(&calls);
+        std::thread::spawn(move || {
+            let server = Connection::from(&calls);
+            let mut stopped = true;
+            for call in calls.map_while(|msg| msg.ok()) {
+                let h = call.header();
+                match h.member().unwrap().as_str() {
+                    "AddMatch" | "RemoveMatch" => server.reply(&h, &()),
+                    "GetManagedObjects" => {
+                        assert!(h.primary().flags().contains(zbus::message::Flags::NoAutoStart));
+                        if std::mem::take(&mut stopped) {
+                            server.reply_error(&h, "org.freedesktop.DBus.Error.ServiceUnknown", &"stopped").unwrap();
+                            continue;
+                        }
+                        let props = HashMap::from([("Paired".into(), OwnedValue::from(false))]);
+                        let objects = Objects::from([(OwnedObjectPath::try_from(PASSER_BY).unwrap(), HashMap::from([(DEVICE.into(), props)]))]);
+                        server.reply(&h, &objects)
+                    }
+                    name => panic!("unexpected request to the private bus {name}"),
+                }
+                .unwrap();
+            }
+        });
+        assert!(objects_if_running(&client).unwrap().is_none());
+        let (wake, updates) = mpsc::channel();
+        watch_nearby_on(
+            client,
+            || false,
+            move || {
+                let _ = wake.send(());
+            },
+        )
+        .unwrap();
+        updates.recv_timeout(GUARD).unwrap();
+        peer.send(&changed(PASSER_BY, DEVICE, "Name", "Nearby watch")).unwrap();
+        assert_eq!(updates.recv_timeout(Duration::from_millis(300)), Err(mpsc::RecvTimeoutError::Timeout));
+        peer.send(&changed(PASSER_BY, DEVICE, "Paired", true)).unwrap();
+        updates.recv_timeout(GUARD).expect("pairing adds the watch to the menu");
+        peer.send(&changed(PASSER_BY, DEVICE, "Paired", false)).unwrap();
+        updates.recv_timeout(GUARD).expect("unpairing removes the watch");
+        peer.send(&removed(PASSER_BY, DEVICE)).unwrap();
+        assert_eq!(updates.recv_timeout(Duration::from_millis(300)), Err(mpsc::RecvTimeoutError::Timeout));
         peer.close().unwrap();
     }
 

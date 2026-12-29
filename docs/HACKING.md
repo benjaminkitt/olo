@@ -13089,12 +13089,13 @@ lint at a time).
   `OLO_FAKE_NETWORKS=1` (debug builds; pass it with `tsession run NAME
   env OLO_FAKE_NETWORKS=1 …`) shows made-up networks instead and
   pretends to join, so the panel and the sheet can be driven headless.
-* Bluetooth (`bluetooth.rs`) reads BlueZ (`olo_system::bluetooth`,
-  ObjectManager) every second, searches for 30 s when it opens or on
-  Search, lists named or paired devices, and pairs, connects, disconnects
-  and removes on a thread per action. Its pairing agent is registered for
-  this process only (never `RequestDefaultAgent`) and shows passkeys and
-  PIN requests in the panel. Under the list and its buttons, "Pause
+* Bluetooth (`bluetooth.rs`) subscribes to BlueZ changes before it
+  reads the initial list of named or paired devices. Opening the
+  panel or choosing Search starts a 30-second search. Pair, Connect,
+  Disconnect and Remove each run on a worker. Preferences calls
+  `RegisterAgent` and `RequestDefaultAgent` so the panel can show
+  passkeys and PIN requests even when a phone starts pairing. It
+  registers again when BlueZ restarts. Under the list, "Pause
   music when you take your headphones off" is app_server's setting
   (`headphones_pause`; "Bluetooth headphones" in Power). **Tests only
   look and search: never Pair, Connect, Remove or toggle Bluetooth on
@@ -14041,13 +14042,13 @@ contacts centred in device pixels at every scale) while a wired link is
 connected, Wi-Fi while there's an adapter. With both connected, the one
 not carrying the traffic (NetworkManager's primary connection, where
 the default route goes) is drawn faint (`with_element_opacity`), its
-tooltip saying it stands by. A click opens Preferences ▸ Network; a
-right-click the link's menu (`link_menu`), as a Mac's Option-click on
-Wi-Fi: what it's joined to, In Use for Internet Traffic or Standing By,
-the signal and rate (Wi-Fi) or speed (Ethernet), IP address, router,
-DNS servers, interface, hardware address, bytes received and sent
-(`network::traffic`, the interface's counters, read as it opens), and
-Network Preferences…. The addresses and rates aren't in `Status` (the
+tooltip saying it stands by. Either mouse button opens the link's
+menu (`link_menu`). It names the network and says whether it carries
+Internet traffic. The menu shows the signal and rate for Wi-Fi,
+the speed for Ethernet, the IP address, router, DNS servers,
+interface and hardware address. It reads the received and sent
+byte counts through `network::traffic` as it opens. Network
+Preferences… comes last. The addresses and rates aren't in `Status` (the
 tray doesn't draw them, and a rate changes every few seconds): the
 watch keeps them aside (`status::links`) for the menu to read.
 

@@ -426,6 +426,32 @@ fn the_active_app_keeps_its_recessed_row_while_deskbar_has_the_drag() {
 }
 
 #[test]
+fn german_tray_tips_describe_power_volume_and_the_standby_link() {
+    let home = crate::test_dir::new("tray-tips-");
+    if own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+    })
+    .is_some()
+    {
+        return;
+    }
+    let bar = Bar::open(Spot::TopRight);
+    {
+        let mut desk = bar.model.read();
+        desk.status.battery = Some(status::Battery { percent: 73, plugged: true, charging: true });
+        desk.status.wifi = Some(status::Wifi { ssid: Some("Studio".into()), bars: 2 });
+        desk.status.wired = Some(status::Wired { speed: Some(1000) });
+        desk.status.primary = Some(olo_system::network::Kind::Ethernet);
+        desk.status.volume = Some(status::Volume { muted: false, level: 0.42 });
+        desk.status.notifications = Some(olo_protocol::NotificationState { quiet: true, unread: 2, ..Default::default() });
+    }
+    let labels = bar.named();
+    for text in ["73% · lädt", "Studio", "Ethernet ist in Gebrauch", "Lautstärke 42%", "2 ungelesen"] {
+        assert!(labels.iter().any(|(s, _)| s.contains(text)), "Missing {text} in {labels:?}");
+    }
+}
+
+#[test]
 fn the_bluetooth_tip_follows_the_connection_under_a_still_pointer() {
     let bar = Bar::open(Spot::TopRight);
     tip::set_delay(0);

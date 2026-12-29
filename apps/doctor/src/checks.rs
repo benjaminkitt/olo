@@ -571,16 +571,16 @@ impl Roots {
         // SAFETY: getuid has no preconditions.
         let uid = sudo_uid.unwrap_or_else(|| unsafe { libc::getuid() });
         let scope = scope_of(&std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default());
-        // AirPods paired, as BlueZ says (the service needn't be running).
-        let airpods = olo_system::bluetooth::status().map(|s| s.devices.iter().any(|d| d.paired && d.modalias.as_deref().is_some_and(olo_system::airpods::is_airpods))).unwrap_or(false);
-        let phones: Vec<bool> = olo_system::bluetooth::status()
-            .map(|s| s.devices.iter().filter(|d| d.paired && d.icon == "phone").map(|d| d.modalias.as_deref().is_some_and(|m| m.to_ascii_lowercase().starts_with("bluetooth:v004c"))).collect())
-            .unwrap_or_default();
-        let (phone, iphone) = (!phones.is_empty(), phones.contains(&true));
-        let phone_connected = olo_system::bluetooth::status().map(|s| s.devices.iter().any(|d| d.paired && d.connected && d.icon == "phone")).unwrap_or(false);
-        let bluetooth_class = olo_system::bluetooth::status().ok().and_then(|s| s.adapter).map(|a| a.class);
-        let bluetooth_stuck =
-            olo_system::bluetooth::status().ok().and_then(|s| s.adapter).filter(|a| a.not_answering()).map(|a| a.path.rsplit('/').next().unwrap_or_default().to_owned()).into_iter().collect();
+        // Use one snapshot for every check. Looking for a paired
+        // phone or AirPods must leave a stopped BlueZ stopped.
+        let bluetooth = olo_system::bluetooth::status_if_running().ok().flatten().unwrap_or_default();
+        let airpods = bluetooth.devices.iter().any(|d| d.paired && d.modalias.as_deref().is_some_and(olo_system::airpods::is_airpods));
+        let mut phones = bluetooth.devices.iter().filter(|d| d.paired && d.icon == "phone");
+        let phone = phones.clone().next().is_some();
+        let iphone = phones.clone().any(|d| d.modalias.as_deref().is_some_and(|m| m.to_ascii_lowercase().starts_with("bluetooth:v004c")));
+        let phone_connected = phones.any(|d| d.connected);
+        let bluetooth_class = bluetooth.adapter.as_ref().map(|a| a.class);
+        let bluetooth_stuck = bluetooth.adapter.filter(|a| a.not_answering()).map(|a| a.path.rsplit('/').next().unwrap_or_default().to_owned()).into_iter().collect();
         Roots {
             fs: PathBuf::from("/"),
             bin,

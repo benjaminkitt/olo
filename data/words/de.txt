@@ -5735,9 +5735,6 @@ other: Nicht stören (noch {n} Minuten)
 Do Not Disturb is on
 „Nicht stören“ ist an
 
-Do Not Disturb is on — {} unread
-„Nicht stören“ ist an – {} ungelesen
-
 Do the result's other action
 Andere Aktion des Ergebnisses ausführen
 
@@ -11892,6 +11889,9 @@ Musikqualität (AAC)
 Mute
 Stumm
 
+Muted
+Stummgeschaltet
+
 Mute All
 Alle stummschalten
 
@@ -15449,6 +15449,9 @@ other: {n} Jobs erneut ausgeführt.
 
 Range
 Zeitraum
+
+Rate
+Datenrate
 
 Rate limited
 Zu viele Anfragen
@@ -22224,6 +22227,9 @@ Spannung
 Volume
 Lautstärke
 
+Volume {}%
+Lautstärke {}%
+
 Volume:
 Volume:
 
@@ -24400,6 +24406,9 @@ am Netz, Ladegrenze {} %
 
 plugged in, held at the {}% limit
 angeschlossen, gehalten bei der Grenze von {} %
+
+plugged in
+angeschlossen
 
 plugged in, not charging
 angeschlossen, lädt nicht

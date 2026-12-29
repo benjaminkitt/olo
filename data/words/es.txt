@@ -5735,9 +5735,6 @@ other: No molestar (faltan {n} minutos)
 Do Not Disturb is on
 No molestar está activado
 
-Do Not Disturb is on — {} unread
-No molestar está activado — {} sin leer
-
 Do the result's other action
 Hacer la otra acción del resultado
 
@@ -11892,6 +11889,9 @@ Calidad de música (AAC)
 Mute
 Silenciar
 
+Muted
+Silenciado
+
 Mute All
 Silenciar todo
 
@@ -15449,6 +15449,9 @@ other: {n} trabajos ejecutados de nuevo.
 
 Range
 Periodo
+
+Rate
+Velocidad de transmisión
 
 Rate limited
 Demasiadas solicitudes
@@ -22224,6 +22227,9 @@ Voltaje
 Volume
 Volumen
 
+Volume {}%
+Volumen {} %
+
 Volume:
 Volumen:
 
@@ -24400,6 +24406,9 @@ con cargador, límite de carga {} %
 
 plugged in, held at the {}% limit
 enchufado, retenido en el límite del {} %
+
+plugged in
+enchufado
 
 plugged in, not charging
 enchufado, sin cargar

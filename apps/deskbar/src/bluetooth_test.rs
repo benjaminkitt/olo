@@ -223,6 +223,33 @@ fn refusing_adapter(test: impl FnOnce(status::Bluetooth, String)) {
 }
 
 #[test]
+fn the_bluetooth_menu_uses_current_levels_while_airpods_reconnect() {
+    use olo_protocol::airpods::{AirPods, AirPodsState, Charge};
+    let address = "02:00:00:00:A1:01";
+    let mut b = status::Bluetooth {
+        adapter: ADAPTER.into(),
+        powered: true,
+        not_answering: false,
+        devices: vec![status::BluetoothDevice { path: HEADPHONES.into(), address: address.into(), name: "Studio".into(), connected: true, battery: Some(75) }],
+    };
+    let mut pods = AirPodsState {
+        devices: vec![AirPods { address: address.into(), path: HEADPHONES.into(), nearby: true, left: Some(Charge { percent: 31, charging: false }), ..Default::default() }],
+        ..Default::default()
+    };
+    let shown = |b: &status::Bluetooth, pods: &AirPodsState| {
+        let menu = crate::bluetooth::menu(b, &Asks::default(), pods);
+        menu.find_action(&format!("bluetooth:disconnect {HEADPHONES}")).unwrap().detail.as_ref().map(|d| d.prefix.to_string())
+    };
+    assert_eq!(shown(&b, &pods).as_deref(), Some("75%"));
+    b.devices[0].battery = None;
+    pods.devices[0].connected = true;
+    assert_eq!(shown(&b, &pods), None);
+    pods.devices[0].linked = true;
+    pods.devices[0].left.as_mut().unwrap().percent = 68;
+    assert_eq!(shown(&b, &pods).as_deref(), Some("68%"));
+}
+
+#[test]
 fn a_bluetooth_menu_cannot_turn_off_a_replacement_adapter() {
     refusing_adapter(|mut b, off| {
         let mut asks = Asks::default();

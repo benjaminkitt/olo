@@ -5735,9 +5735,6 @@ other: Ne pas déranger (encore {n} minutes)
 Do Not Disturb is on
 Ne pas déranger est activé
 
-Do Not Disturb is on — {} unread
-Ne pas déranger est activé — {} non lues
-
 Do the result's other action
 Effectuer l’autre action du résultat
 
@@ -11892,6 +11889,9 @@ Qualité musique (AAC)
 Mute
 Couper le son
 
+Muted
+Son coupé
+
 Mute All
 Tout couper
 
@@ -15449,6 +15449,9 @@ other: {n} tâches relancées.
 
 Range
 Période
+
+Rate
+Débit
 
 Rate limited
 Trop de requêtes
@@ -22224,6 +22227,9 @@ Tension
 Volume
 Volume
 
+Volume {}%
+Volume {} %
+
 Volume:
 Volume :
 
@@ -24400,6 +24406,9 @@ sur secteur, limite de charge à {} %
 
 plugged in, held at the {}% limit
 branché, maintenu à la limite de {} %
+
+plugged in
+sur secteur
 
 plugged in, not charging
 branché, pas en charge

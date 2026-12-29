@@ -186,7 +186,7 @@ pub fn tip(b: &Bluetooth, asks: &Asks) -> String {
         return olo_kit::tr!("Connecting to {}…", connecting).replace("… …", "…").replace("……", "…");
     }
     let connected = names(&mut b.connected());
-    if connected.is_empty() { olo_kit::tr!("{}: Not Connected", "Bluetooth") } else { format!("Bluetooth: {connected}") }
+    if connected.is_empty() { olo_kit::tr!("{}: Not Connected", tr("Bluetooth")) } else { olo_kit::tr!("{}: {}", tr("Bluetooth"), connected) }
 }
 
 /// Bluetooth's menu: on or off, the paired devices (the connected ones
@@ -212,8 +212,10 @@ pub fn menu(b: &Bluetooth, asks: &Asks, pods: &AirPodsState) -> Menu {
             let ask = asks.about(&d.path);
             named_item(&mut m, &cut(&one_line(&d.name), NAME), format!("bluetooth:{} {}", if d.connected { "disconnect" } else { "connect" }, d.path), None);
             m = m.checked(d.connected && ask != Some(Ask::Connect)).enabled(ask.is_none());
-            // (AirPods tell their levels to Olo's own service, not to BlueZ.)
-            let level = pods.by_address(&d.address).and_then(|p| p.lowest()).or(d.battery).filter(|_| d.connected);
+            // An old broadcast can still be in the AirPods snapshot
+            // when BlueZ reports a connection. Until the accessory
+            // channel opens, use BlueZ's own battery reading.
+            let level = pods.by_address(&d.address).filter(|p| p.connected && p.linked && !d.address.is_empty()).and_then(|p| p.lowest()).or(d.battery).filter(|_| d.connected);
             let detail = match ask {
                 Some(Ask::Connect) => Some(tr("Connecting…").to_owned()),
                 Some(_) => Some(tr("Disconnecting…").to_owned()),

@@ -64,6 +64,7 @@ struct Dev {
     tried_at: Option<Instant>,
 }
 
+#[derive(Default)]
 struct Inner {
     devices: BTreeMap<String, Dev>,
     settings: AirPodsSettings,
@@ -94,28 +95,18 @@ struct Service {
 
 fn service() -> &'static Service {
     static S: OnceLock<Service> = OnceLock::new();
-    S.get_or_init(|| Service {
-        inner: Mutex::new(Inner {
-            devices: BTreeMap::new(),
-            settings: AirPodsSettings::load(),
-            published: None,
-            inputs: Vec::new(),
-            computer_input: None,
-            sound_seen: false,
-            fake: std::env::var_os("OLO_FAKE_AIRPODS").is_some(),
-            listening: false,
-            not_listening: None,
-            keys: BTreeMap::new(),
-            keys_read: None,
-            playing: false,
-            expiring: false,
-        }),
-    })
+    S.get_or_init(|| Service { inner: Mutex::new(Inner { settings: AirPodsSettings::load(), fake: std::env::var_os("OLO_FAKE_AIRPODS").is_some(), ..Default::default() }) })
+}
+
+impl Inner {
+    fn state(&self) -> AirPodsState {
+        AirPodsState { pid: std::process::id(), devices: self.devices.values().map(|d| d.info.clone()).collect(), listening: self.listening, not_listening: self.not_listening.clone() }
+    }
 }
 
 /// Publish the state if it changed (the lock held by the caller).
 fn publish(inner: &mut Inner) {
-    let state = AirPodsState { pid: std::process::id(), devices: inner.devices.values().map(|d| d.info.clone()).collect(), listening: inner.listening, not_listening: inner.not_listening.clone() };
+    let state = inner.state();
     if inner.published.as_ref() == Some(&state) {
         return;
     }
@@ -308,11 +299,24 @@ fn refresh() {
             return;
         }
     };
-    let mut start = Vec::new();
-    {
+    let start = {
         let mut inner = service().inner.lock().unwrap();
+        let start = inner.refresh_devices(&status);
+        publish(&mut inner);
+        start
+    };
+    for addr in start {
+        std::thread::Builder::new().name("airpods-link".into()).spawn(move || talk(addr)).expect("thread");
+    }
+}
+
+impl Inner {
+    /// Update the published devices from one BlueZ snapshot and return
+    /// the addresses that need a new accessory channel.
+    fn refresh_devices(&mut self, status: &bt::Status) -> Vec<String> {
+        let mut start = Vec::new();
         let ours: Vec<&bt::Device> = status.devices.iter().filter(|d| d.paired && d.modalias.as_deref().is_some_and(sys::is_airpods)).collect();
-        inner.devices.retain(|addr, d| {
+        self.devices.retain(|addr, d| {
             let keep = ours.iter().any(|o| &o.address == addr);
             if !keep && let Some(l) = &d.link {
                 l.close();
@@ -322,7 +326,7 @@ fn refresh() {
         for o in ours {
             let product = o.modalias.as_deref().and_then(sys::ids).map_or(0, |(_, p)| p);
             let model = Model::of(product);
-            let d = inner.devices.entry(o.address.clone()).or_default();
+            let d = self.devices.entry(o.address.clone()).or_default();
             let i = &mut d.info;
             i.address = o.address.clone();
             i.path = o.path.clone();
@@ -331,20 +335,22 @@ fn refresh() {
             i.model = model.name.to_owned();
             i.abilities = ap::Abilities { noise_control: model.noise_control, adaptive: model.adaptive, buds: model.buds };
             if o.connected {
+                // A nearby pair reported these levels in its broadcast.
+                // A new connection gets fresh readings on its own channel.
+                if !i.connected {
+                    (i.left, i.right, i.case, i.whole) = (None, None, None, None);
+                }
                 i.connected = true;
                 i.elsewhere = false;
                 if !d.linking {
                     d.linking = true;
                     start.push(o.address.clone());
                 }
-            } else {
+            } else if i.connected || i.linked || d.link.is_some() {
                 disconnected(d);
             }
         }
-        publish(&mut inner);
-    }
-    for addr in start {
-        std::thread::Builder::new().name("airpods-link".into()).spawn(move || talk(addr)).expect("thread");
+        start
     }
 }
 
@@ -1137,6 +1143,45 @@ fn fake_pair() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_connection_does_not_publish_the_last_broadcast_as_a_live_charge() {
+        let address = "02:00:00:00:A1:01";
+        let charge = |percent| Some(Charge { percent, charging: false });
+        let mut status = bt::Status {
+            adapter: None,
+            devices: vec![bt::Device {
+                path: "/org/bluez/hci0/dev_02_00_00_00_A1_01".into(),
+                address: address.into(),
+                name: "Studio".into(),
+                icon: "audio-headphones".into(),
+                named: true,
+                paired: true,
+                connected: false,
+                trusted: true,
+                rssi: None,
+                battery: None,
+                modalias: Some("bluetooth:v004Cp2024d1D0A".into()),
+            }],
+        };
+        let mut inner = Inner::default();
+        inner.refresh_devices(&status);
+        let d = &mut inner.devices.get_mut(address).unwrap().info;
+        d.nearby = true;
+        d.left = charge(17);
+        d.case = charge(31);
+        inner.refresh_devices(&status);
+        assert_eq!(inner.state().devices[0].lowest(), Some(17));
+
+        status.devices[0].connected = true;
+        inner.refresh_devices(&status);
+        assert!(inner.state().connected().unwrap().levels().is_empty());
+        let d = &mut inner.devices.get_mut(address).unwrap().info;
+        d.linked = true;
+        d.right = charge(81);
+        inner.refresh_devices(&status);
+        assert_eq!(inner.state().connected().unwrap().lowest(), Some(81));
+    }
 
     fn ago(s: u64) -> Option<Instant> {
         Instant::now().checked_sub(Duration::from_secs(s))

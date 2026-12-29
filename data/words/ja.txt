@@ -5695,9 +5695,6 @@ other: 通知を一時停止（あと{n}分）
 Do Not Disturb is on
 通知を一時停止中
 
-Do Not Disturb is on — {} unread
-通知を一時停止中 — 未読{}件
-
 Do the result's other action
 結果のもう一方のアクションを実行
 
@@ -11812,6 +11809,9 @@ Music Quality (AAC)
 Mute
 ミュート
 
+Muted
+消音中
+
 Mute All
 すべて消音
 
@@ -15366,6 +15366,9 @@ other: {n}件のジョブをもう一度実行しました。
 
 Range
 範囲
+
+Rate
+通信速度
 
 Rate limited
 リクエスト過多
@@ -22114,6 +22117,9 @@ Voltage
 Volume
 音量
 
+Volume {}%
+音量 {}%
+
 Volume:
 音量:
 
@@ -24273,6 +24279,9 @@ plugged in, charge limit {}%
 
 plugged in, held at the {}% limit
 電源接続中、上限{}%で維持
+
+plugged in
+電源に接続中
 
 plugged in, not charging
 電源接続中、充電停止
