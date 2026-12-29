@@ -66,18 +66,45 @@ fn children(entries: &[Entry], dir: &Path) -> Vec<Node> {
     out
 }
 
-/// Where a file taken out to be opened goes: Tracker's cache, a folder
-/// for each archive as it is now (its path, size and time).
-fn cache_for(archive: &Path) -> PathBuf {
+/// A replacement can have the same size and modification time. The
+/// inode identifies a replacement, and ctime catches in-place edits.
+fn cache_for(archive: &Path) -> std::io::Result<PathBuf> {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    archive.hash(&mut h);
-    if let Ok(m) = std::fs::metadata(archive) {
-        m.len().hash(&mut h);
-        m.modified().ok().hash(&mut h);
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(archive)?;
+    if !m.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
     }
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache"));
-    base.join("olo/tracker/archives").join(format!("{:016x}", h.finish()))
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (archive, m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()).hash(&mut h);
+    Ok(olo_xdg::cache_dir().join("tracker/archives").join(format!("{:016x}", h.finish())))
+}
+
+fn cached_member(archive: &Path, member: &Path, extract: impl FnOnce(&Path) -> olo_archive::Result<Vec<PathBuf>>) -> olo_archive::Result<Vec<PathBuf>> {
+    let cache = cache_for(archive)?;
+    let there = cache.join(member);
+    let made = if std::fs::symlink_metadata(&there).is_ok_and(|m| m.is_file()) {
+        vec![there]
+    } else {
+        let folder = there.parent().ok_or(std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        std::fs::create_dir_all(folder)?;
+        extract(folder)?
+    };
+    if cache_for(archive)? != cache {
+        return Err(std::io::Error::other("The archive changed while Tracker was opening the file.").into());
+    }
+    Ok(made)
+}
+
+fn open_file(path: PathBuf) {
+    #[cfg(test)]
+    if let Some(opened) = tests::OPENED.get() {
+        let _ = opened.send(path);
+        return;
+    }
+    if let Err(e) = olo_protocol::launch::open(&olo_xdg::open::Target::Path(path.clone())) {
+        tracing::warn!("open {}: {e}", path.display());
+    }
 }
 
 #[derive(Clone)]
@@ -152,15 +179,13 @@ impl ArchiveWin {
 
     fn read(&mut self, cx: &mut Cx<Self>) {
         let (path, pw) = (self.path.clone(), self.password.clone());
+        let stop = self.cancel.clone();
         self.busy = Some((0.0, "Reading…".into()));
         cx.work(
-            move || {
-                let stop = AtomicBool::new(false);
-                match olo_archive::list(&path, pw.as_deref(), &stop) {
-                    Ok(e) => (Ok(Arc::new(e)), false),
-                    Err(olo_archive::Error::Password(wrong)) => (Err(String::new()), wrong || pw.is_some()),
-                    Err(e) => (Err(e.to_string()), false),
-                }
+            move || match olo_archive::list(&path, pw.as_deref(), &stop) {
+                Ok(e) => (Ok(Arc::new(e)), false),
+                Err(olo_archive::Error::Password(wrong)) => (Err(String::new()), wrong || pw.is_some()),
+                Err(e) => (Err(e.to_string()), false),
             },
             |(r, wrong)| Msg::Listed(r, wrong),
         );
@@ -177,26 +202,32 @@ impl ArchiveWin {
         self.list.state().selected.iter().filter_map(|r| self.rows.get(*r)).cloned().collect()
     }
 
-    /// Take `nodes` out into `into` (a worker; progress here; Undo's).
-    fn extract(&mut self, nodes: Vec<Node>, into: PathBuf, to_open: bool, cx: &mut Cx<Self>) {
-        let names: Vec<String> = nodes.iter().map(|n| n.rel.to_string_lossy().into_owned()).collect();
+    /// Without a destination, open the selected file from Tracker's cache.
+    fn extract(&mut self, nodes: Vec<Node>, into: Option<PathBuf>, cx: &mut Cx<Self>) {
+        if self.busy.is_some() || nodes.is_empty() {
+            return;
+        }
+        let to_open = into.is_none();
         let strip = self.dir.to_string_lossy().into_owned();
         let (path, pw) = (self.path.clone(), self.password.clone());
-        self.cancel.store(false, Ordering::Relaxed);
         let cancel = self.cancel.clone();
+        let closing = self.cancel.clone();
         let progress = cx.messenger();
         self.busy = Some((0.0, if to_open { "Opening…".into() } else { "Extracting…".into() }));
         cx.work(
             move || {
-                if to_open {
-                    let _ = std::fs::create_dir_all(&into);
-                }
+                let names: Vec<String> = nodes.iter().map(|n| n.rel.to_string_lossy().into_owned()).collect();
                 let mut said = |p: &olo_archive::Progress| {
                     let f = if p.total > 0 { p.done as f32 / p.total as f32 } else { 0.0 };
                     progress.send(Msg::Progress(f, p.item.rsplit('/').next().unwrap_or_default().to_owned()));
                 };
                 let ctl = olo_archive::Control::new(&cancel, &mut said);
-                match olo_archive::extract_some(&path, &names, &strip, &into, pw.as_deref(), &ctl) {
+                let extract = |dir: &Path| olo_archive::extract_some(&path, &names, &strip, dir, pw.as_deref(), &ctl);
+                let result = match into {
+                    Some(folder) => extract(&folder),
+                    None => cached_member(&path, &nodes[0].rel, extract),
+                };
+                match result {
                     Ok(made) => (Ok(made), false),
                     Err(olo_archive::Error::Password(wrong)) => (Err((String::new(), Vec::new())), wrong || pw.is_some()),
                     Err(olo_archive::Error::Partial { made, error }) if !to_open => (Err((error.to_string(), made)), false),
@@ -205,13 +236,10 @@ impl ArchiveWin {
             },
             move |(r, wrong)| match (to_open, r) {
                 (true, Ok(made)) => {
-                    // Opened with what opens its kind, off the UI thread.
-                    if let Some(p) = made.into_iter().next() {
-                        std::thread::spawn(move || {
-                            if let Err(e) = olo_protocol::launch::open(&olo_xdg::open::Target::Path(p.clone())) {
-                                tracing::warn!("open {}: {e}", p.display());
-                            }
-                        });
+                    if !closing.load(Ordering::Relaxed)
+                        && let Some(p) = made.into_iter().next()
+                    {
+                        open_file(p);
                     }
                     Msg::Opened
                 }
@@ -228,16 +256,7 @@ impl ArchiveWin {
             self.show();
             return;
         }
-        // Taken out once into the cache (the archive as it is now), then opened.
-        let cache = cache_for(&self.path).join(self.dir.as_os_str());
-        let there = cache.join(&n.name);
-        if there.exists() {
-            std::thread::spawn(move || {
-                let _ = olo_protocol::launch::open(&olo_xdg::open::Target::Path(there));
-            });
-            return;
-        }
-        self.extract(vec![n], cache, true, cx);
+        self.extract(vec![n], None, cx);
     }
 
     /// The password typed has worked: kept in Passwords, if asked.
@@ -259,7 +278,7 @@ impl ArchiveWin {
                 .app_items(Some("tracker"))
                 .item("Open", "open")
                 .key("o")
-                .enabled(any)
+                .enabled(any && self.busy.is_none())
                 .separator()
                 .item("Extract Selected To…", "extract-selected")
                 .enabled(any && self.busy.is_none())
@@ -326,10 +345,7 @@ impl View for ArchiveWin {
                 to_hub(ToHub::ArchiveJob { kind: ops::Kind::Extract, sources: vec![self.path.clone()], dest: None, targets: Vec::new(), origin: None, password: self.password.clone(), keep: false });
             }
             Msg::ExtractTo(into) => {
-                let nodes = self.selected();
-                if !nodes.is_empty() {
-                    self.extract(nodes, into, false, cx);
-                }
+                self.extract(self.selected(), Some(into), cx);
             }
             Msg::Extracted(r, wrong) => {
                 self.busy = None;
@@ -528,4 +544,63 @@ impl View for ArchiveWin {
 fn date(t: i64) -> String {
     let st = std::time::UNIX_EPOCH + std::time::Duration::from_secs(t.max(0) as u64);
     olo_kit_base::files::format_time(Some(st))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use olo_kit::lint::{DRAWN_GUARD, Lint, own_program_with, until_drawn};
+    use std::sync::{OnceLock, mpsc};
+
+    pub(super) static OPENED: OnceLock<mpsc::Sender<PathBuf>> = OnceLock::new();
+
+    #[test]
+    fn opening_a_replaced_archive_reads_the_new_member() {
+        let dir = crate::test_dir::new("tracker-archive-");
+        let test = "archive_win::tests::opening_a_replaced_archive_reads_the_new_member";
+        if own_program_with(test, |child| {
+            child.env_clear().env("HOME", dir.path()).env("XDG_CACHE_HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path());
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        let (opened, files) = mpsc::channel();
+        OPENED.set(opened).unwrap();
+        let member = dir.path().join("letter.txt");
+        let path = dir.path().join("letters.tar");
+        let replace = |text: &str, in_place: bool| {
+            std::fs::write(&member, text).unwrap();
+            let next = dir.path().join("next.tar");
+            let cancel = AtomicBool::new(false);
+            olo_archive::compress(std::slice::from_ref(&member), olo_archive::Format::Tar, &next, None, &olo_archive::Control::new(&cancel, &mut |_| {})).unwrap();
+            if in_place {
+                std::fs::copy(&next, &path).unwrap();
+            } else {
+                std::fs::rename(&next, &path).unwrap();
+            }
+            let file = std::fs::File::open(&path).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH).unwrap();
+            file.metadata().unwrap().len()
+        };
+        let len = replace("one", false);
+        let source = path.clone();
+        let win = olo_kit::open_window(options(&path), move |cx| ArchiveWin::new(source, cx));
+        let open = |expected: &str| {
+            until_drawn(&win, "the archive's first row", |view, _| view.busy.is_none() && view.rows.len() == 1);
+            win.update(|view, cx| view.open_row(0, cx));
+            let copy = files.recv_timeout(DRAWN_GUARD).expect("the archive did not open the selected file");
+            assert!(copy.starts_with(olo_xdg::cache_dir()));
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), expected);
+            copy
+        };
+        let first = open("one");
+        assert_eq!(open("one"), first);
+        assert_eq!(replace("two", false), len);
+        assert_ne!(open("two"), first);
+        assert_eq!(replace("six", true), len);
+        open("six");
+        win.close();
+    }
 }

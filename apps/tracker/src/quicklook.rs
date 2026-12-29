@@ -363,6 +363,9 @@ pub struct QuickLook {
     what: String,
     /// Its preview has come (or failed): the window's size follows it.
     pub shown: bool,
+    /// The display scale at the last fit. A full-screen window leaves
+    /// a new fit pending until the compositor gives its size back.
+    fitted_scale: Option<f32>,
     awake: bool,
     press: Option<Point<Pixels>>,
     /// Has the keyboard (its keys: Space, Escape, the arrows).
@@ -443,6 +446,7 @@ impl QuickLook {
             failed: None,
             what: String::new(),
             shown: false,
+            fitted_scale: None,
             awake: false,
             press: None,
             focus,
@@ -518,8 +522,14 @@ impl QuickLook {
     /// The window takes the size that suits what is shown, within its
     /// screen, and shows (if it was waiting to).
     fn fit(&mut self, cx: &mut Cx<Self>) {
-        if !cx.is_fullscreen() {
-            let (w, h) = self.ideal_size(screen(cx), cx);
+        if cx.is_fullscreen() {
+            self.fitted_scale = None;
+        } else {
+            self.fitted_scale = Some(cx.scale_factor());
+            let (mut w, h) = self.ideal_size(screen(cx), cx);
+            if self.preview.read(cx).finding(cx) {
+                w = w.max(olo_kit::widgets::find_bar::MIN_WIDTH.ceil() as u32);
+            }
             cx.resize_window(size(px(w as f32), px(h as f32)));
         }
         cx.release_commit();
@@ -857,6 +867,12 @@ impl View for QuickLook {
         to_hub(ToHub::LookClosed);
     }
 
+    fn displays_changed(&mut self, cx: &mut Cx<Self>) {
+        // The size in points can arrive separately from the new scale.
+        self.fitted_scale = None;
+        cx.invalidate();
+    }
+
     /// Its menu's commands (it has no bar: their keys, the command
     /// palette and agents choose them).
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
@@ -906,6 +922,9 @@ impl View for QuickLook {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        if self.shown && self.fitted_scale != Some(cx.scale_factor()) && !cx.is_fullscreen() {
+            self.fit(cx);
+        }
         self.focus.focus_if_none(cx);
         // Edit's commands, with no bar to show them: their keys, the
         // command palette and agents.
@@ -1397,6 +1416,36 @@ mod tests {
         assert_eq!((chosen(), bar()), (vec![], Some(0.0)), "the table shown after another file");
         ask(Box::new(|cx: &mut olo_kit::WindowCx| cx.headless_key("escape")));
         ended.recv_timeout(HANG_GUARD).expect("the second Escape put Quick Look away");
+    }
+
+    #[test]
+    fn quick_look_refits_the_open_picture_when_the_scale_changes() {
+        use olo_kit::lint;
+
+        let mut scratch = None;
+        let ran = lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("quick-look-")).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).current_dir(home);
+        });
+        if ran.is_some() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let file = std::env::current_dir().unwrap().join("photo.png");
+        image::RgbaImage::new(1024, 768).save(&file).unwrap();
+        let picture = Entry { kind: Kind::Image, ..entry(file.to_str().unwrap(), "photo.png", false, 1) };
+        lint::set_room_for_tests(Some(600.0 + FOOTER));
+        let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| QuickLook::new(1, picture, 1, cx));
+        lint::until_drawn(&window, "the first picture", |q, cx| q.shown && !cx.resize_pending());
+        // Less room in points at the larger scales. The same 4:3 picture
+        // should still fill the space above the footer in both directions.
+        for (scale, width, height) in [(1.0, 800.0, 600.0), (1.5, 640.0, 480.0), (2.0, 480.0, 360.0), (1.0, 800.0, 600.0)] {
+            lint::set_room_for_tests(Some(height + FOOTER));
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "Quick Look at the new scale", move |_, cx| cx.scale_factor() == scale && !cx.resize_pending());
+            assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), size(px(width), px(height + FOOTER)), "scale {scale}");
+        }
+        window.close();
     }
 
     #[test]
