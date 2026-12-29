@@ -2143,6 +2143,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 에이전트에게 스탠드업, 번다운 등 최신으로 유지할 수 있는 것을 요청하면 여기에 고정합니다(oa pin set). 핀에서 누른 것은 그 핀을 만든 에이전트에게 전달됩니다.
 
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+에이전트에게 페이지나 앱을 열어 달라고 요청하세요. 여기에 화면이 나타나면 지켜보거나 직접 제어할 수 있습니다. 아래에서 시작하는 화면은 내 계정에 속하며 프로젝트와 별개입니다.
+
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 예보에 대해 질문하세요. 도우미가 시간대별 예보 전체를 참고합니다.
 
@@ -20392,6 +20395,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 사용하려면 환경설정 ▸ Olo Rex Client에서 Olo 입력 도우미를 켜세요.
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+프로젝트의 에이전트를 보려면 Olo Agent Armada에서 에이전트 화면을 여세요.
+
 To {}
 {}에게
 
@@ -22011,6 +22017,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 멈춘 프로세스, 메모리 누수 및 과다 사용 감시
+
+Watch this project’s agents here. Name a screen below to start your own.
+여기서 이 프로젝트의 에이전트를 지켜볼 수 있습니다. 내 화면을 시작하려면 아래에 이름을 입력하세요.
 
 Watchdog
 워치독
@@ -28252,6 +28261,12 @@ Nothing to change.
 Setup kept your login screen because it can only restore GDM or SDDM.
 설치 프로그램은 GDM과 SDDM만 복원할 수 있어 기존 로그인 화면을 유지했습니다.
 
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+실행 중인 화면({})을 보호하기 위해 설정을 일시 중지했습니다. 에이전트 화면 앱도 확인하세요. 화면이 멈추면 다시 시도하세요.
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+이 호스트에서 실행 중인 화면({})을 보호하기 위해 설정을 일시 중지했습니다. 화면이 멈추면 다시 시도하세요.
+
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 plymouth 훅을 추가하지 못했습니다. mkinitcpio에서 사용 중인 HOOKS 목록의 systemd 또는 udev 뒤에 plymouth를 추가하고 다시 시도하세요.
 
@@ -33385,6 +33400,15 @@ No accounts yet
 No account ready
 준비된 계정이 없습니다
 
+No account screens on this computer.
+이 컴퓨터에는 내 계정의 화면이 없습니다.
+
+No account screens on {}.
+{}에 내 계정의 화면이 없습니다.
+
+No account screens yet.
+내 계정에 아직 화면이 없습니다.
+
 Couldn’t save sign-in
 로그인 정보를 저장할 수 없습니다
 
@@ -34083,6 +34107,9 @@ Review Requests
 
 Run {}
 실행 {}
+
+Run {} or use the button below.
+{} 명령을 실행하거나 아래 버튼을 누르세요.
 
 Runs
 실행

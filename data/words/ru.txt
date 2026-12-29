@@ -2170,6 +2170,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Попросите агента о стендапе, диаграмме сгорания или о чём-то ещё, что он может держать в актуальном виде, и он закрепит это здесь (oa pin set). То, что вы нажимаете на закрепе, передаётся агенту, который его сделал.
 
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+Попросите агента открыть страницу или приложение. Здесь появится его экран. Вы сможете наблюдать за ним или взять управление на себя. Экран, запущенный ниже, принадлежит вашей учётной записи и отделён от проекта.
+
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Задайте вопрос о прогнозе: помощнику доступны почасовые данные за весь период.
 
@@ -20713,6 +20716,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 Чтобы пользоваться им, включите помощник ввода Olo в разделе Настройки ▸ Olo Rex Client.
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+Чтобы увидеть агента проекта, откройте «Экраны агентов» в Olo Agent Armada.
+
 To {}
 В {}
 
@@ -22332,6 +22338,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 Искать зависания, утечки и перерасход памяти
+
+Watch this project’s agents here. Name a screen below to start your own.
+Здесь можно наблюдать за агентами проекта. Чтобы запустить свой экран, введите его имя ниже.
 
 Watchdog
 Сторожевой таймер
@@ -29119,6 +29128,12 @@ Nothing to change.
 Setup kept your login screen because it can only restore GDM or SDDM.
 Установщик сохранил ваш экран входа, поскольку может восстановить только GDM или SDDM.
 
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+Настройка приостановлена, чтобы не прерывать работу экранов ({}). Проверьте также приложение «Экраны агентов». Повторите попытку после остановки экранов.
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+Настройка приостановлена, чтобы не прерывать работу экранов на этом хосте ({}). Повторите попытку после остановки экранов.
+
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo не удалось добавить хук plymouth. Добавьте plymouth после systemd или udev в активном списке HOOKS mkinitcpio и повторите попытку.
 
@@ -34342,6 +34357,15 @@ No accounts yet
 No account ready
 Нет готовых аккаунтов
 
+No account screens on this computer.
+На этом компьютере у вашей учётной записи нет экранов.
+
+No account screens on {}.
+На хосте {} у вашей учётной записи нет экранов.
+
+No account screens yet.
+У вашей учётной записи пока нет экранов.
+
 Couldn’t save sign-in
 Не удалось сохранить данные входа
 
@@ -35046,6 +35070,9 @@ Review Requests
 
 Run {}
 Запуск {}
+
+Run {} or use the button below.
+Выполните {} или нажмите кнопку ниже.
 
 Runs
 Запуски

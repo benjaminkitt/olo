@@ -2143,6 +2143,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 让代理做一份站会、燃尽图或其他它能保持更新的内容，它就会置顶在这里（oa pin set）。您在置顶上按下的内容会告诉制作它的代理。
 
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+请智能体打开网页或应用。它的屏幕会显示在这里，供你观看或接管。在下方启动的屏幕属于你的账户，独立于项目。
+
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 在这里询问天气。助手可以参考完整的逐小时预报。
 
@@ -20392,6 +20395,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 要使用它，请在偏好设置 ▸ Olo Rex Client中打开 Olo 输入助手。
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+要查看项目中的智能体，请在 Olo Agent Armada 中打开“智能体屏幕”。
+
 To {}
 到 {}
 
@@ -22011,6 +22017,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 监测卡死的进程、内存泄漏和内存占用过高的程序
+
+Watch this project’s agents here. Name a screen below to start your own.
+在这里查看此项目的智能体。要启动自己的屏幕，请在下方输入名称。
 
 Watchdog
 看门狗
@@ -28252,6 +28261,12 @@ Nothing to change.
 Setup kept your login screen because it can only restore GDM or SDDM.
 安装程序只能恢复 GDM 或 SDDM，因此保留了当前登录界面。
 
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+为保护正在运行的屏幕（{}），设置已暂停。请同时检查“智能体屏幕”应用。屏幕停止后，请重试。
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+为保护此主机上正在运行的屏幕（{}），设置已暂停。屏幕停止后，请重试。
+
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo 无法添加 plymouth 钩子。请在 mkinitcpio 当前生效的 HOOKS 列表中将 plymouth 添加到 systemd 或 udev 之后，然后重试。
 
@@ -33385,6 +33400,15 @@ No accounts yet
 No account ready
 没有就绪的账户
 
+No account screens on this computer.
+此计算机上没有属于你账户的屏幕。
+
+No account screens on {}.
+{} 上没有属于你账户的屏幕。
+
+No account screens yet.
+你的账户还没有屏幕。
+
 Couldn’t save sign-in
 无法保存登录信息
 
@@ -34083,6 +34107,9 @@ Review Requests
 
 Run {}
 运行 {}
+
+Run {} or use the button below.
+运行 {} 或使用下方的按钮。
 
 Runs
 运行次数

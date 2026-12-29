@@ -3907,6 +3907,24 @@ impl Viewer {
             .into_any_element()
     }
 
+    fn empty_account_pane(&self, icon: &'static str, title: String, host: Option<&RexHost>, action: (String, String, bool), cx: &mut Cx<Self>) -> Element {
+        // Translate the whole sentence so the command can move and still use the monospace font.
+        let command = start_command_for_host(host);
+        let instruction = olo_kit::tr!("Run {} or use the button below.", command);
+        let (before, after) = instruction.split_once(&command).unwrap_or(("", ""));
+        self.host_or_empty_pane(
+            icon,
+            false,
+            title,
+            before.into(),
+            Some(command),
+            after.into(),
+            Some(olo_kit::tr!("To watch a project’s agent, open Agent Screens in Olo Agent Armada.").into()),
+            Some(action),
+            cx,
+        )
+    }
+
     fn host_summary_pane(&self, host_key: &str, cx: &mut Cx<Self>) -> Element {
         let busy = self.busy;
         if host_key == LOCAL_HOST_KEY {
@@ -3916,17 +3934,7 @@ impl Viewer {
             let archived = local_groups.iter().find(|(g, _)| *g == "Archived").map_or(0, |(_, rs)| rs.len());
             let new_local_label = if busy { "Starting…".to_owned() } else { "New Screen on This Computer…".to_owned() };
             if running + stopped + archived == 0 {
-                return self.host_or_empty_pane(
-                    "desktop",
-                    false,
-                    "No screens on this computer.".into(),
-                    "An agent starts one with ".into(),
-                    Some(start_command_for_host(None)),
-                    ", or start one yourself.".into(),
-                    None,
-                    Some((new_local_label, "new-local".into(), !busy)),
-                    cx,
-                );
+                return self.empty_account_pane("desktop", olo_kit::tr!("No account screens on this computer.").into(), None, (new_local_label, "new-local".into(), !busy), cx);
             }
             // Design B.3: selected This Computer WITH screens gets header + sunken list well.
             let mut items = Vec::new();
@@ -3946,15 +3954,11 @@ impl Viewer {
         }
 
         let Some(host) = self.rex_hosts.iter().find(|h| h.key == host_key) else {
-            return self.host_or_empty_pane(
+            return self.empty_account_pane(
                 "agent-screens",
-                false,
-                "No agent screens yet.".into(),
-                "An agent starts one with ".into(),
-                Some(start_command_for_host(None)),
-                ", or start one yourself.".into(),
+                olo_kit::tr!("No account screens yet.").into(),
                 None,
-                Some((if busy { "Starting…".into() } else { "New Screen…".into() }, "new-local".into(), !busy)),
+                (if busy { "Starting…".into() } else { "New Screen…".into() }, "new-local".into(), !busy),
                 cx,
             );
         };
@@ -4028,17 +4032,9 @@ impl Viewer {
                     cx,
                 )
             }
-            RexHostConn::Connected if visible.is_empty() => self.host_or_empty_pane(
-                "rex",
-                false,
-                format!("No screens on {}.", host.label),
-                "An agent there starts one with ".into(),
-                Some(start_command_for_host(Some(host))),
-                ", or start one yourself.".into(),
-                None,
-                Some((new_host_label, new_host_cmd, !busy)),
-                cx,
-            ),
+            RexHostConn::Connected if visible.is_empty() => {
+                self.empty_account_pane("rex", olo_kit::tr!("No account screens on {}.", host.label), Some(host), (new_host_label, new_host_cmd, !busy), cx)
+            }
             RexHostConn::Connected => {
                 // Design B.3 (Opus 3): selected connected host WITH screens
                 // renders the screen-style header block + BeOS sunken well list.
@@ -4117,15 +4113,11 @@ impl View for Viewer {
             self.set_pane_visible(false, cx);
             let bar = MenuBar::of(self, cx, |v, cx| v.menus(cx));
             let busy = self.busy;
-            let empty = self.host_or_empty_pane(
+            let empty = self.empty_account_pane(
                 "agent-screens",
-                false,
-                "No agent screens yet.".into(),
-                "An agent starts one with ".into(),
-                Some(start_command_for_host(None)),
-                ", or start one yourself.".into(),
+                olo_kit::tr!("No account screens yet.").into(),
                 None,
-                Some((if busy { "Starting…".into() } else { "New Screen…".into() }, "new-local".into(), !busy)),
+                (if busy { "Starting…".into() } else { "New Screen…".into() }, "new-local".into(), !busy),
                 cx,
             );
             return div().size_full().flex().flex_col().bg(style::c(p.panel_background)).child(bar).child(div().flex_1().min_h_0().child(empty)).into_any_element();
@@ -4429,6 +4421,21 @@ mod tests {
         v.select(Some(Selection::Screen(ScreenId::local(names[0]))), cx);
         for name in &names[1..] {
             v.pick(ScreenId::local(*name), false, cx);
+        }
+    }
+
+    #[test]
+    fn empty_viewer_points_to_project_screens_in_armada() {
+        let own = tempfile::tempdir().unwrap();
+        if !in_own_program("viewer::tests::empty_viewer_points_to_project_screens_in_armada", own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        let words: Vec<_> = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect());
+        window.close();
+        for expected in ["No account screens yet.", "olo-screen start checkout-qa", "Agent Screens in Olo Agent Armada"] {
+            assert!(words.iter().any(|line| line.contains(expected)), "{expected} missing from {words:?}");
         }
     }
 

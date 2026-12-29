@@ -2143,6 +2143,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 スタンドアップ、バーンダウン、そのほか最新に保てるものをエージェントに頼むと、ここにピン留めされます（oa pin set）。ピン上で押したものは、それを作ったエージェントに伝えられます。
 
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+エージェントにページやアプリを開くよう依頼してください。ここに画面が表示され、様子を見たり操作を引き継いだりできます。下から起動した画面は自分のアカウントに属し、プロジェクトとは別に管理されます。
+
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 天気について自由に質問してください。アシスタントは1時間ごとの詳しい予報を参照できます。
 
@@ -20392,6 +20395,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 使うには、環境設定 ▸ Olo Rex ClientでOlo入力ヘルパーをオンにしてください。
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+プロジェクトのエージェントを見るには、Olo Agent Armada の「エージェント画面」を開きます。
+
 To {}
 {}へ
 
@@ -22011,6 +22017,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 応答停止、メモリリーク、メモリの過剰使用を監視
+
+Watch this project’s agents here. Name a screen below to start your own.
+このプロジェクトのエージェントをここで確認できます。自分の画面を起動するには下に名前を入力してください。
 
 Watchdog
 ウォッチドッグ
@@ -28252,6 +28261,12 @@ Nothing to change.
 Setup kept your login screen because it can only restore GDM or SDDM.
 セットアップで復元できるのは GDM と SDDM だけなので、現在のログイン画面を残しました。
 
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+実行中の画面（{}）を保護するため、設定を一時停止しました。「エージェント画面」アプリも確認してください。画面が停止してから、もう一度お試しください。
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+このホストで実行中の画面（{}）を保護するため、設定を一時停止しました。画面が停止してから、もう一度お試しください。
+
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 plymouth フックを追加できませんでした。mkinitcpio で使用中の HOOKS リストの systemd または udev の後に plymouth を追加してから、やり直してください。
 
@@ -33385,6 +33400,15 @@ No accounts yet
 No account ready
 使えるアカウントがありません
 
+No account screens on this computer.
+このコンピューターには自分のアカウントの画面がありません。
+
+No account screens on {}.
+{} には自分のアカウントの画面がありません。
+
+No account screens yet.
+自分のアカウントにはまだ画面がありません。
+
 Couldn’t save sign-in
 サインイン情報を保存できません
 
@@ -34083,6 +34107,9 @@ Review Requests
 
 Run {}
 実行 {}
+
+Run {} or use the button below.
+{} を実行するか、下のボタンを使ってください。
 
 Runs
 実行

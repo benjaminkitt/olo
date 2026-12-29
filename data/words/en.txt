@@ -712,6 +712,7 @@ Ask about the weather…
 Ask about your calendars
 Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Ask for Changes
 Ask for Full Access at Start
@@ -6795,6 +6796,7 @@ To the next display
 To the previous display
 To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 To {}
 To {}.
 To-Do
@@ -7335,6 +7337,7 @@ Warnings and Errors
 Was due {} · {}
 Watch Agent Screens
 Watch for stuck processes, leaks and memory hogs
+Watch this project’s agents here. Name a screen below to start your own.
 Watchdog
 Weak Password
 Weather
@@ -9415,6 +9418,8 @@ pacman’s settings (/etc/pacman.conf) can’t be read: {}
 Replaced by another
 Nothing to change.
 Setup kept your login screen because it can only restore GDM or SDDM.
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 It can’t be worked out
 It didn’t finish
@@ -11126,6 +11131,9 @@ Changing account
 Starting fresh sessions
 No accounts yet
 No account ready
+No account screens on this computer.
+No account screens on {}.
+No account screens yet.
 Couldn’t save sign-in
 Transcript needs repair
 Couldn’t verify accounts
@@ -11359,6 +11367,7 @@ Requested
 Requests
 Review Requests
 Run {}
+Run {} or use the button below.
 Runs
 Show all {} runs…
 Show available runs

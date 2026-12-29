@@ -41,6 +41,8 @@ struct Install {
     /// What the host said last that is no step of its own (Chrome's fetch says its own).
     detail: String,
     errors: Vec<String>,
+    /// Chrome or the font may fail after the screen tools are ready.
+    installed: bool,
     /// Running screens that held the install (`"held": [...]`), if any.
     held: Vec<String>,
     stop: Arc<FollowStop>,
@@ -92,6 +94,7 @@ impl Install {
         } else if let Some(version) = said.get("installed").and_then(|v| v.as_str())
             && self.held.is_empty()
         {
+            self.installed = true;
             self.doing = olo_kit::tr!("Olo {} is on the host", version);
             self.fraction = Some(1.0);
             self.detail.clear();
@@ -2502,7 +2505,8 @@ impl ArmadaApp {
                 // (The bar of a step with no end known is moved four times a second, for as
                 // long as the setting up goes on and no longer.)
                 let tick = cx.every(std::time::Duration::from_millis(250), move || Msg::Screens(ScreensMsg::SetUpTick(id)));
-                self.screens_pane.install = Some(Install { id, doing, fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: stop.clone(), tick: Some(tick), phase: 0.0 });
+                self.screens_pane.install =
+                    Some(Install { id, doing, fraction: None, detail: String::new(), errors: Vec::new(), installed: false, held: Vec::new(), stop: stop.clone(), tick: Some(tick), phase: 0.0 });
                 self.screens_pane.failed = None;
                 self.screens_pane.held_by.clear();
                 let shell = conn.shell();
@@ -2585,7 +2589,7 @@ impl ArmadaApp {
                     // what it lacked may be there, and what its helper can do follows what
                     // was put (stopping a screen, taking control need Olo's release there).)
                     self.screens_ask_again(cx);
-                    if self.screens_pane.failed.is_none() && self.screens_pane.held_by.is_empty() && !install.stop.is_stopped() {
+                    if (install.installed || self.screens_pane.failed.is_none()) && self.screens_pane.held_by.is_empty() && !install.stop.is_stopped() {
                         if let Some(conn) = self.conn.clone().filter(|_| self.connected_host_id.as_deref() == Some(host.as_str())) {
                             cx.work(
                                 move || {
@@ -2773,7 +2777,18 @@ impl ArmadaApp {
         // (Set up again from the list, below, the setting up is said in its place too.)
         if !ready || self.screens_pane.install.is_some() {
             let status = self.screens_pane.feed.status.clone().unwrap_or_default();
-            let failed = self.screens_pane.failed.as_deref().map(failure_said);
+            // On first setup there is no update banner to explain a hold.
+            // Use the same summary so another project's names stay private.
+            let failed = if self.screens_pane.held_by.is_empty() {
+                self.screens_pane.failed.as_deref().map(failure_said)
+            } else {
+                let names = held_screens_summary(&self.screens_pane.held_by, &self.screens_for_hold(), self.active_tree.as_deref(), |_| None);
+                Some(if on_this_computer {
+                    olo_kit::tr!("Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.", names)
+                } else {
+                    olo_kit::tr!("Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.", names)
+                })
+            };
             let failed_line = |why: &String| {
                 StringView::new(why.clone()).small(true).wrap(true).color(style::c(olo_theme::readable(theme::palette().failure, theme::palette().panel_background, 4.5))).into_element()
             };
@@ -3163,9 +3178,9 @@ impl ArmadaApp {
             let empty_avail_h = avail_h - update_card_h - foot;
             let empty_compact = compact || empty_avail_h < 280.0;
             let empty_detail = if empty_avail_h < 180.0 {
-                "An agent starts a screen with olo-screen start, or name one below."
+                "Watch this project’s agents here. Name a screen below to start your own."
             } else {
-                "An agent starts a screen when it needs a graphical app or a browser (olo-screen start), and you watch it here, live, and can take it over. Name one below to start one of your own, in no project."
+                "Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project."
             };
             filled(armada_empty_well_with("agent-screens", title, empty_detail, empty_compact, 300.0, more))
         } else if beside {
@@ -4004,8 +4019,18 @@ mod tests {
     /// writes, and would have shown its JSON.)
     #[test]
     fn the_setting_up_is_said_from_what_the_helper_writes() {
-        let mut install =
-            Install { id: 0, doing: String::new(), fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: Arc::new(FollowStop::default()), tick: None, phase: 0.0 };
+        let mut install = Install {
+            id: 0,
+            doing: String::new(),
+            fraction: None,
+            detail: String::new(),
+            errors: Vec::new(),
+            installed: false,
+            held: Vec::new(),
+            stop: Arc::new(FollowStop::default()),
+            tick: None,
+            phase: 0.0,
+        };
         install.said(r#"{"doing":"downloading","fraction":0.412}"#);
         assert_eq!((install.doing.as_str(), install.fraction), ("Fetching Olo’s release", Some(0.412)));
         install.said(r#"{"installed":"0.9.141","changed":212}"#);
@@ -4017,7 +4042,22 @@ mod tests {
         install.said(r#"{"error":"a font with emoji wasn't put here (timed out)"}"#);
         install.said(r#"{"installed":"0.9.141","prefix":"/home/a/.local/share/olo/desktop","missing":[],"older":{},"software_drawing":true,"running":[]}"#);
         assert_eq!(install.errors, ["a font with emoji wasn't put here (timed out)"]);
+        assert!(install.installed);
         assert_eq!(install.doing, "Olo 0.9.141 is on the host");
+    }
+
+    #[test]
+    fn first_setup_explains_a_hold_even_before_the_host_is_ready() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_window(None, |_| (true, String::new()));
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.feed.status = Some(HostScreenStatus { installed: None, ..Default::default() });
+            app.screens_pane.held_by = vec!["private@another-run".into()];
+            cx.invalidate();
+        });
+        assert!(says(&window, "Setup paused"), "{:?}", olo_kit::lint::nodes(&window).iter().filter_map(|node| node.name.clone()).collect::<Vec<_>>());
+        assert!(!says(&window, "private@another-run"));
+        assert!(says(&window, "Set Up Agent Screens"));
     }
 
     /// A screen of the host's, stopped: what the pane needs to draw its head.
@@ -7208,8 +7248,18 @@ mod tests {
         screen_tree_ask(&window, |app, cx| {
             // Deliver the worker's receipt before the reconnect timer can run.
             let id = NEXT_INSTALL_ID.fetch_add(1, Ordering::Relaxed);
-            app.screens_pane.install =
-                Some(Install { id, doing: String::new(), fraction: None, detail: String::new(), errors: Vec::new(), held: Vec::new(), stop: Arc::new(FollowStop::default()), tick: None, phase: 0.0 });
+            app.screens_pane.install = Some(Install {
+                id,
+                doing: String::new(),
+                fraction: None,
+                detail: String::new(),
+                errors: Vec::new(),
+                installed: false,
+                held: Vec::new(),
+                stop: Arc::new(FollowStop::default()),
+                tick: None,
+                phase: 0.0,
+            });
             let generation = app.connections.generation("box").unwrap();
             app.lost("box", generation, "connection lost during local setup", cx);
             assert!(app.conn.is_none());

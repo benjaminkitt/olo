@@ -2152,6 +2152,9 @@ Posez ici vos questions sur vos calendriers : l’assistant reçoit les évén
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Demandez à un agent un point d’équipe, un burn-down ou tout ce qu’il peut tenir à jour, et il l’épingle ici (oa pin set). Ce que vous touchez sur une épingle est dit à l’agent qui l’a faite.
 
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+Demandez à un agent d’ouvrir une page ou une application. Son écran apparaît ici. Vous pouvez le regarder ou en prendre le contrôle. Un écran démarré ci-dessous appartient à votre compte et reste indépendant du projet.
+
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Que voulez-vous savoir sur les prévisions ? L’assistant les connaît en entier, heure par heure.
 
@@ -20499,6 +20502,9 @@ Pour réutiliser le fichier, quittez Armada et renommez-le {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 Pour l’utiliser, activez l’assistant de frappe d’Olo dans Préférences ▸ Olo Rex Client.
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+Pour suivre un agent du projet, ouvrez Écrans d’agents dans Olo Agent Armada.
+
 To {}
 Vers {}
 
@@ -22118,6 +22124,9 @@ Regarder les écrans d’agents
 
 Watch for stuck processes, leaks and memory hogs
 Surveiller processus bloqués, fuites et gloutons de mémoire
+
+Watch this project’s agents here. Name a screen below to start your own.
+Suivez ici les agents de ce projet. Nommez un écran ci-dessous pour démarrer le vôtre.
 
 Watchdog
 Chien de garde
@@ -28544,6 +28553,12 @@ Aucune modification à apporter.
 Setup kept your login screen because it can only restore GDM or SDDM.
 Le programme d’installation a conservé votre écran de connexion, car il ne peut rétablir que GDM ou SDDM.
 
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+La configuration est en pause pour protéger les écrans actifs ({}). Vérifiez aussi l’application Écrans d’agents. Réessayez après l’arrêt des écrans.
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+La configuration est en pause pour protéger les écrans actifs sur cet hôte ({}). Réessayez après l’arrêt des écrans.
+
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo n’a pas pu ajouter le module plymouth. Ajoutez plymouth après systemd ou udev dans la liste HOOKS active de mkinitcpio, puis réessayez.
 
@@ -33707,6 +33722,15 @@ Aucun compte pour le moment
 No account ready
 Aucun compte prêt
 
+No account screens on this computer.
+Votre compte n’a aucun écran sur cet ordinateur.
+
+No account screens on {}.
+Votre compte n’a aucun écran sur {}.
+
+No account screens yet.
+Votre compte n’a pas encore d’écran.
+
 Couldn’t save sign-in
 Échec de l’enregistrement de la connexion
 
@@ -34407,6 +34431,9 @@ Examiner les demandes
 
 Run {}
 Exécution {}
+
+Run {} or use the button below.
+Exécutez {} ou utilisez le bouton ci-dessous.
 
 Runs
 Exécutions

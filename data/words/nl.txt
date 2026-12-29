@@ -2152,6 +2152,9 @@ Stel hier een vraag over uw agenda’s. De assistent krijgt de afspraken uit de 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Vraag een agent om een standup, een burn-down of iets anders dat hij bij kan houden, en hij zet het hier vast (oa pin set). Wat u op een pin indrukt, wordt gezegd tegen de agent die hem maakte.
 
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+Vraag een agent om een pagina of app te openen. Het scherm verschijnt hier, zodat je kunt meekijken of de besturing kunt overnemen. Een scherm dat je hieronder start, hoort bij je account en staat los van het project.
+
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 Stel hier een vraag over het weer. De assistent beschikt over de volledige verwachting, uur voor uur.
 
@@ -20499,6 +20502,9 @@ Wil je het bestand weer gebruiken, sluit Armada dan af en geef het weer de naam 
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 Zet Olo’s typhulp aan in Voorkeuren ▸ Olo Rex Client om die te gebruiken.
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+Open Agentschermen in Olo Agent Armada om een agent van een project te volgen.
+
 To {}
 Naar {}
 
@@ -22118,6 +22124,9 @@ Meekijken op agentschermen
 
 Watch for stuck processes, leaks and memory hogs
 Letten op vastgelopen processen, geheugenlekken en grootverbruikers
+
+Watch this project’s agents here. Name a screen below to start your own.
+Volg hier de agenten van dit project. Geef hieronder een naam op om je eigen scherm te starten.
 
 Watchdog
 Procesbewaking
@@ -28540,6 +28549,12 @@ Er hoeft niets te veranderen.
 Setup kept your login screen because it can only restore GDM or SDDM.
 Het installatieprogramma heeft uw aanmeldscherm behouden omdat het alleen GDM of SDDM kan herstellen.
 
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+De installatie is gepauzeerd om actieve schermen te beschermen ({}). Kijk ook in de app Agentschermen. Probeer het opnieuw zodra de schermen zijn gestopt.
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+De installatie is gepauzeerd om actieve schermen op deze host te beschermen ({}). Probeer het opnieuw zodra de schermen zijn gestopt.
+
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo kon de hook plymouth niet toevoegen. Voeg plymouth na systemd of udev toe aan de actieve HOOKS-lijst van mkinitcpio en probeer het opnieuw.
 
@@ -33703,6 +33718,15 @@ Nog geen accounts
 No account ready
 Geen account klaar
 
+No account screens on this computer.
+Je account heeft geen schermen op deze computer.
+
+No account screens on {}.
+Je account heeft geen schermen op {}.
+
+No account screens yet.
+Je account heeft nog geen schermen.
+
 Couldn’t save sign-in
 Aanmelding opslaan mislukt
 
@@ -34403,6 +34427,9 @@ Verzoeken bekijken
 
 Run {}
 Uitvoering {}
+
+Run {} or use the button below.
+Voer {} uit of gebruik de knop hieronder.
 
 Runs
 Uitvoeringen

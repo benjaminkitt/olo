@@ -63404,7 +63404,9 @@ in it is a fixture, a demo or a painted stand-in):
     matches and restore saved folds when cleared. Folds persist per
     `(host, project)` in `SavedWindowState`.
 - **Agent Screens** (`screens_tab.rs`, `screens_host.rs`; the daemon's
-  `screens.rs`). A host's screens are Olo's real Agent Screens. The app
+  `screens.rs`). The standalone viewer follows account screens on the
+  desktop and connected Rex hosts. Armada also follows the current
+  project's agent runs. Both use the same screen controls. The app
   puts Olo's helper for hosts under the account (`crates/rex-link-carried`
   carries the one build of it for Rex and for Armada), follows `screen
   follow` for the account's own, and shows a screen with the shared

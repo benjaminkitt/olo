@@ -2143,6 +2143,9 @@ Ask about your calendars here: the assistant is given the events of the ones you
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 請代理做一份站會、燃盡圖或其他它能保持更新的內容，它就會釘選在這裡（oa pin set）。您在釘選上按下的內容會告訴製作它的代理。
 
+Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
+請代理開啟網頁或應用程式。代理的螢幕會顯示在這裡，供你觀看或接管。在下方啟動的螢幕屬於你的帳號，與專案分開。
+
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
 在這裡詢問天氣。助手可以參考完整的逐小時預報。
 
@@ -20392,6 +20395,9 @@ To use it again, quit Armada and rename it back to {}.
 To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 若要使用，請在偏好設定 ▸ Olo Rex Client中開啟 Olo 輸入輔助程式。
 
+To watch a project’s agent, open Agent Screens in Olo Agent Armada.
+若要查看專案中的代理，請在 Olo Agent Armada 中開啟「代理螢幕」。
+
 To {}
 到 {}
 
@@ -22011,6 +22017,9 @@ Watch Agent Screens
 
 Watch for stuck processes, leaks and memory hogs
 監測卡死的行程、記憶體流失和記憶體佔用過高的程式
+
+Watch this project’s agents here. Name a screen below to start your own.
+在這裡查看此專案的代理。若要啟動自己的螢幕，請在下方輸入名稱。
 
 Watchdog
 看門狗
@@ -28252,6 +28261,12 @@ Nothing to change.
 Setup kept your login screen because it can only restore GDM or SDDM.
 安裝程式只能還原 GDM 或 SDDM，因此保留了目前的登入畫面。
 
+Setup paused to protect running screens ({}). Check the Agent Screens app, too. Try again when the screens have stopped.
+為保護執行中的螢幕（{}），設定已暫停。也請檢查「代理螢幕」應用程式。螢幕停止後，請再試一次。
+
+Setup paused to protect running screens on this host ({}). Try again when the screens have stopped.
+為保護此主機上執行中的螢幕（{}），設定已暫停。螢幕停止後，請再試一次。
+
 Olo couldn’t add the plymouth hook. Add plymouth after systemd or udev in the active mkinitcpio HOOKS list, then try again.
 Olo 無法加入 plymouth 掛鉤。請在 mkinitcpio 使用中的 HOOKS 清單中將 plymouth 加在 systemd 或 udev 之後，然後再試一次。
 
@@ -33385,6 +33400,15 @@ No accounts yet
 No account ready
 沒有就緒的帳戶
 
+No account screens on this computer.
+這部電腦上沒有屬於你帳號的螢幕。
+
+No account screens on {}.
+{} 上沒有屬於你帳號的螢幕。
+
+No account screens yet.
+你的帳號還沒有螢幕。
+
 Couldn’t save sign-in
 無法儲存登入資訊
 
@@ -34083,6 +34107,9 @@ Review Requests
 
 Run {}
 執行 {}
+
+Run {} or use the button below.
+執行 {} 或使用下方的按鈕。
 
 Runs
 執行次數
