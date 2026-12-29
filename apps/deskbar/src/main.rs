@@ -5048,7 +5048,7 @@ impl Deskbar {
                 .positions(apps.iter().zip(&slots[tray_widgets.len()..]).map(|(item, &slot)| (item.key.as_str(), bounds.map(|d| tray_point(d, spot, cx.viewport_size(), slot)).unwrap_or_default())));
         }
         let mut slot = slots.into_iter();
-        let plate = if row { ROW_PLATE } else { PLATE };
+        let tray_button = move |r| expand(r, if row { ROW_PLATE } else { PLATE });
         // A tray item: its glyph drawn (lit while hot or its menu is
         // open), its tip, and what the pointer does on it.
         let mut tray_item = |d: &mut Drawing, id: &str, tip_text: String, draw: Box<dyn Fn(&mut Painter, Bounds<Pixels>, bool)>| -> (Bounds<Pixels>, Element) {
@@ -5060,6 +5060,7 @@ impl Deskbar {
                 Bounds::default()
             });
             let key = format!("tray:{id}");
+            let button = tray_button(r);
             let lit = pointer.open(&key);
             if pointer.hot(&key) && widget_of(&key).is_none() {
                 d.retext.push((key.clone().into(), tip_text.clone().into()));
@@ -5068,12 +5069,12 @@ impl Deskbar {
             d.paint(move |g| {
                 if lit {
                     let p = theme::palette();
-                    style::fill_rect(g, expand(r, plate), c(p.menu_selected_background));
+                    style::fill_rect(g, button, c(p.menu_selected_background));
                 }
                 draw(g, r, lit);
-                agent::record(g, agent::Node { role: "Button", name: Some(said.clone().into()), bounds: expand(r, plate), enabled: true, clickable: true, ..Default::default() });
+                agent::record(g, agent::Node { role: "Button", name: Some(said.clone().into()), bounds: button, enabled: true, clickable: true, ..Default::default() });
             });
-            (r, hit(view, &key, expand(r, plate), Some(tip_text)))
+            (r, hit(view, &key, button, Some(tip_text)))
         };
         // The live widgets first, as BeOS's ProcessController sat at the
         // tray's left.
@@ -5084,7 +5085,7 @@ impl Deskbar {
             let inbox_info = is_inbox.then(|| self.inbox_menu_info(w.id)).flatten();
             // (Drawn on the layer over the bar.)
             let (r, h) = tray_item(&mut d, &key, tip_text, Box::new(|_g, _, _| {}));
-            d.placed.push(widgets::Placed { widget: w, spot: widgets::Spot::Tray(r) });
+            d.placed.push(widgets::Placed { widget: w, spot: widgets::Spot::Tray { icon: r, button: tray_button(r) } });
             d.hits.push(self.widget_hit(h, &format!("tray:{key}"), r, false, None, inbox_info, view, &model));
         }
         for (it, picture) in apps.iter().zip(pictures) {
@@ -6271,7 +6272,7 @@ impl Deskbar {
                 let key = format!("widget:{}", w.id);
                 let tip_text = self.widget_tip(&w);
                 let at = match spot {
-                    widgets::Spot::Row(r) | widgets::Spot::Tray(r) => r,
+                    widgets::Spot::Row(r) | widgets::Spot::Tray { button: r, .. } => r,
                     // (A cell's hit takes in half the gap at each side;
                     // not above or below, where the rows beside it are.)
                     widgets::Spot::Cell(c) => Bounds { origin: point(c.left() - px(olo_kit::metrics::TIGHT / 2.0), c.top()), size: size(c.size.width + px(olo_kit::metrics::TIGHT), c.size.height) },

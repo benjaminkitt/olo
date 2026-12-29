@@ -181,9 +181,9 @@ const INBOX_NAV_INK: f32 = 1.5;
 const INBOX_HEAD: f32 = 16.0;
 const INBOX_TITLE: f32 = 19.0;
 const INBOX_TEXT: f32 = 15.0;
-/// (A point over its buttons' 20 and their 3 below: at 1.25× a card's
-/// text came 5.4 points from them, under the least things keep apart.)
-const INBOX_BAR: f32 = 25.0;
+/// Leave room for the second bold title line. At 1.75× the gap above
+/// Next shrank to 5.4 points when the baseline landed on the next pixel.
+const INBOX_BAR: f32 = 27.0;
 /// A button on it.
 const INBOX_BUTTON: (f32, f32) = (22.0, 20.0);
 /// Clear All stands on the card's centre line, its own group (browse |
@@ -1047,6 +1047,7 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
         let left = f32::from(r.left()) + inset;
         let icon = style::snap_centred(g, point(px(left + INBOX_ICON / 2.0), r.center().y), INBOX_ICON, INBOX_ICON);
         icons::paint_faded(g, icon, "notifications", 0.55);
+        let empty = crate::words::tr("Nothing new");
         let b = style::label_fit(
             g,
             // (Where Deskbar's rows under it start their names: the review
@@ -1054,13 +1055,13 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
             icon.right() + px(8.0),
             r.center().y,
             Align::Left,
-            "Nothing new",
+            empty,
             style::PLAIN_SIZE,
             style::ui_font(FontWeight::NORMAL),
             dim,
             r.right() - px(inset) - icon.right() - px(8.0),
         );
-        said(g, "Nothing new", b);
+        said(g, empty, b);
         return;
     };
     let at = shown.selected.min(cards.len() - 1);
@@ -1093,10 +1094,32 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
     // its stem's middle: its end tells one screenshot from the next, which
     // "screenshot4…" doesn't.)
     let names_file = picture.as_ref().is_some_and(|(pic, ..)| std::path::Path::new(&pic.file).file_name().is_some_and(|n| n.to_string_lossy() == card.title.as_str()));
+    let event = card.title.rsplit_once(" · ").filter(|(source, event)| !source.is_empty() && !event.is_empty());
     let title_fit = |g: &mut Painter, x: Pixels, cy: Pixels, font: Font, room: Pixels| {
         let said: SharedString = card.title.clone().into();
         if names_file {
             style::label_fit_name(g, x, cy, Align::Left, said, style::PLAIN_SIZE, font, ink.text, room)
+        } else if let Some((_, event)) = event
+            && style::text_width(said.clone(), style::PLAIN_SIZE, font.clone()) > room
+        {
+            // Keep the event, or at least its last word, after the shortened
+            // source. A long session name used to hide “Agent finished”.
+            for end in std::iter::once(event).chain(event.rsplit_once(' ').map(|(_, word)| word)) {
+                let tail = format!(" {end}");
+                let left = room - style::text_width(tail.clone(), style::PLAIN_SIZE, font.clone());
+                let Some(prefix) = said.strip_suffix(&tail).filter(|_| left > px(0.0)) else { continue };
+                let head = style::fit(g, prefix.to_owned().into(), style::PLAIN_SIZE, &font, left);
+                if head.as_ref() == "…" {
+                    continue;
+                }
+                let compact = format!("{head}{tail}");
+                if style::text_width(compact.clone(), style::PLAIN_SIZE, font.clone()) <= room {
+                    let at = style::label(g, x, cy, Align::Left, compact, style::PLAIN_SIZE, font, ink.text);
+                    g.note_cut(said, at);
+                    return at;
+                }
+            }
+            style::label_fit_middle(g, x, cy, Align::Left, said, style::PLAIN_SIZE, font, ink.text, room)
         } else {
             style::label_fit(g, x, cy, Align::Left, said, style::PLAIN_SIZE, font, ink.text, room)
         }
@@ -1108,7 +1131,7 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
     let fresh = card.strength(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
     let bold = style::ui_font(FontWeight::BOLD);
     let plain = style::ui_font(FontWeight::NORMAL);
-    let who = if card.app.trim().is_empty() { "Notification" } else { card.app.trim() };
+    let who = if card.app.trim().is_empty() { crate::words::tr("Notification") } else { card.app.trim() };
     if size == Size::Small {
         // One line: the dot, the title, Snooze and Dismiss.
         let cy = face.center().y;
@@ -1128,7 +1151,7 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
         let cy = icon.center().y;
         let mut name_right = right;
         if cards.len() > 1 {
-            let count = format!("{} of {}", at + 1, cards.len());
+            let count = crate::tr!("{} of {}", at + 1, cards.len());
             let b = style::label(g, right, cy, Align::Right, count, style::DETAIL_SIZE, plain.clone(), ink.dim);
             name_right = b.left() - px(6.0);
         }
@@ -1148,7 +1171,14 @@ fn paint_inbox(g: &mut Painter, r: Bounds<Pixels>, cards: &[olo_protocol::notifi
         // a file's name is one word, cut in its stem's middle where it is long.)
         let long = lines > 0 && picture.is_none() && style::fit(g, card.title.clone().into(), style::PLAIN_SIZE, &bold, words_right - x).as_ref() != card.title.as_str();
         if long {
-            for (i, line) in inbox_wrap(g, &card.title, 2, f32::from(words_right - x), &bold, style::PLAIN_SIZE).into_iter().enumerate() {
+            let room = words_right - x;
+            let title = match event {
+                Some((source, event)) => {
+                    vec![style::fit(g, format!("{source} ·").into(), style::PLAIN_SIZE, &bold, room), style::fit_middle(g, event.to_owned().into(), style::PLAIN_SIZE, &bold, room)]
+                }
+                None => inbox_wrap(g, &card.title, 2, f32::from(room), &bold, style::PLAIN_SIZE),
+            };
+            for (i, line) in title.into_iter().enumerate() {
                 style::label(g, x, cy + px((INBOX_TITLE / 2.0 - 1.0 + INBOX_TEXT / 2.0) * i as f32), Align::Left, line, style::PLAIN_SIZE, bold.clone(), ink.text);
             }
         } else {
@@ -1941,6 +1971,39 @@ mod tests {
         let some_one = lookup(&ru, "Clear {n} Notifications").unwrap();
         assert_ne!(all_one, some_one, "Russian `one` form (used for 21) must distinguish all vs partial: {all_one:?}");
         assert!(all_one.contains("все"), "Russian all `one` form should say все: {all_one:?}");
+    }
+
+    #[test]
+    fn the_inbox_keeps_the_event_in_a_long_title_and_counts_in_the_desktop_language() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
+        use olo_protocol::notifications::InboxCard;
+
+        struct Cards(Size);
+        impl View for Cards {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let size = self.0;
+                let top = InboxCard { app: "Rex".into(), title: "morning-crew · Agent finished".into(), ..Default::default() };
+                let body = Body::Inbox { cards: vec![top, InboxCard::default()], snooze_minutes: 15, preview: true };
+                let gl = Glance { body: Some(body), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, size, 9., Inbox::default())).size_full()
+            }
+        }
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            let lines = |size| {
+                let window = open_window(WindowOptions::new("Inbox", metrics::DESKBAR_WIDTH, 120.), move |_| Cards(size));
+                let parts = lint::drawn(&window, crate::review::drawn_parts);
+                window.close();
+                parts.texts.into_iter().map(|t| t.label).collect::<Vec<_>>()
+            };
+            let small = lines(Size::Small);
+            let medium = lines(Size::Medium);
+            assert!(small.iter().any(|s| s.contains('…') && s.ends_with("finished")), "{small:?}, {medium:?}");
+            assert!(medium.iter().any(|s| s == "Agent finished"), "{medium:?}");
+            assert!(medium.iter().any(|s| s == "1 von 2"), "{medium:?}");
+        });
     }
 
     #[test]

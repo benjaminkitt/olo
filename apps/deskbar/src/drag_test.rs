@@ -112,6 +112,24 @@ fn by(at: Point<Pixels>, x: f32, y: f32) -> Point<Pixels> {
     point(at.x + px(x), at.y + px(y))
 }
 
+#[test]
+fn a_tray_meter_reports_the_whole_button_to_agents() {
+    use olo_protocol::deskbar::{Measure, Place, Widget};
+    for spot in [Spot::TopRight, Spot::Top] {
+        let bar = Bar::open(spot);
+        let mut cpu = Widget::new(1, Measure::Cpu { cores: false });
+        cpu.place = Place::Tray;
+        bar.model.read().live.widgets = vec![cpu];
+        bar.window.with(|cx| cx.refresh());
+        let nodes = drawn(&bar.window, |cx| agent::tree(cx).nodes);
+        let meter = nodes.iter().find(|n| n.role == "Meter" && n.clickable).expect("CPU meter");
+        let x = meter.x + meter.width / 2.;
+        let y = meter.y + meter.height / 2.;
+        let button = nodes.iter().find(|n| n.role == "Button" && n.x + n.width / 2. == x && n.y + n.height / 2. == y).expect("tray button");
+        assert_eq!((meter.x, meter.y, meter.width, meter.height), (button.x, button.y, button.width, button.height), "{spot:?}");
+    }
+}
+
 struct SlowFile {
     path: PathBuf,
     started: std::sync::mpsc::Sender<()>,
