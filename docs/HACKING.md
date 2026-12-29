@@ -11693,6 +11693,11 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
     the 2-point grid lands on pixels (1×, 1.5×, 2× and up), not at 1.25×
     or 1.75×, where edges are still crisp but spacing may differ by a
     pixel.
+  - While a resize is pending, Kit clips the agent tree to the current
+    window bounds. If the app holds the next frame after the new size
+    arrives, Kit marks its controls offscreen until the frame is ready.
+    The layout review retains the top edge of a tab page even when its
+    insets leave no space. That lets it report rows hidden by the page.
   - Layout and spacing, on what the kit drew and the window's agent tree
     (every control as laid out, the clip it was painted in):
     `collapsed` (a control laid out to nothing), `outside` and `cut` (a

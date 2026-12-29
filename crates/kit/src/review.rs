@@ -247,7 +247,16 @@ pub fn container(g: &mut Painter, b: Bounds<Pixels>) {
 pub fn holding_box(g: &mut Painter, b: Bounds<Pixels>) {
     let (frame, holder) = (g.lineage().first().copied(), g.lineage().get(1).copied());
     with_parts(g, |parts, clip| {
-        if let Some(r) = shown(b, clip) {
+        // A short pane can lose all its height to the bottom inset.
+        // Keep its top edge for the rows it holds, even when none fit.
+        // A normal pane scrolled out of sight still drops out.
+        let mut rect = kb(b);
+        let collapsed = rect.height() <= 0.0;
+        if collapsed {
+            rect.max.y = rect.min.y;
+        }
+        let r = rect.intersect(clip);
+        if r.is_positive() || (collapsed && r.width() > 0.0 && r.height() == 0.0) {
             if let (Some(frame), Some(holder)) = (frame, holder) {
                 parts.holders.push((parts.containers.len(), holder, frame));
             }

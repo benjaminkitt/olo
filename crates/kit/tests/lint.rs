@@ -2707,6 +2707,79 @@ fn ui_lint_a_line_under_its_page_is_found() {
     assert!(over(OUT_OF_ITS_BOX), "{found:#?}");
 }
 
+struct CollapsedPage;
+
+impl View for CollapsedPage {
+    type Message = ();
+
+    fn body(&mut self, _: &mut Cx<Self>) -> Element {
+        use olo_kit::widgets::{StringView, TabView};
+        let tabs: Vec<olo_kit::SharedString> = vec!["Screens".into()];
+        let page = div().flex().flex_col().child(StringView::new(UNDER_THE_PAGE)).child(StringView::new(WRAPPED_UNDER_IT).wrap(true));
+        div().size_full().child(div().relative().h(px(34.0)).overflow_hidden().child(TabView::new("pages", tabs, 0).child(page)))
+    }
+}
+
+/// The tabs take 22 points. The 12 remaining points cannot show even the first line.
+#[test]
+fn ui_lint_a_collapsed_page_with_no_visible_rows() {
+    let mut lint = Lint::new();
+    let options = WindowOptions::new("Screens", 360.0, 220.0);
+    let trees = lint.trees(&options, |_| CollapsedPage);
+    let found = lint.window(&options, |_| CollapsedPage);
+    for line in [UNDER_THE_PAGE, WRAPPED_UNDER_IT] {
+        assert!(trees[0].1.iter().any(|n| n.name.as_deref() == Some(line) && n.offscreen), "{trees:#?}");
+        for &scale in olo_kit::lint::SCALES {
+            assert!(found.iter().any(|f| f.scale == scale && f.kind == "overflow" && f.text.contains(line)), "{line} at {scale}×: {found:#?}");
+        }
+    }
+}
+
+struct GrowingBanner;
+
+impl View for GrowingBanner {
+    type Message = ();
+
+    fn body(&mut self, _: &mut Cx<Self>) -> Element {
+        use olo_kit::{Bounds, agent, canvas, point, size};
+        div().size_full().child(
+            canvas(|g, _| {
+                let rect = Bounds { origin: point(px(10.0), px(30.0)), size: size(px(60.0), px(20.0)) };
+                agent::record(g, agent::Node::button("Open", rect));
+            })
+            .size_full(),
+        )
+    }
+}
+
+/// The display can answer a resize before the window commits the new drawing.
+#[test]
+fn ui_lint_a_banner_action_waits_for_the_new_window_size() {
+    use olo_kit::{LayerShellLayer, agent, lint, size};
+    let _lint = Lint::new();
+    let options = WindowOptions::new("Notifications", 172.0, 1.0).layer("notifications", LayerShellLayer::Top, (false, true, false, true)).no_panel();
+    let window = olo_kit::open_window(options, |_| GrowingBanner);
+    let (pending, small) = lint::drawn(&window, |cx| {
+        cx.resize_window(size(px(172.0), px(100.0)));
+        let answer = (cx.resize_pending(), agent::tree(cx));
+        cx.hold_commit(lint::DRAWN_GUARD);
+        answer
+    });
+    lint::until_drawn(&window, "the banner's new size", |_, cx| !cx.resize_pending());
+    let held = lint::drawn(&window, |cx| {
+        let targets = agent::tree(cx).pickable();
+        cx.release_commit();
+        targets
+    });
+    lint::settle(&window);
+    let large = lint::drawn(&window, agent::tree);
+    window.close();
+    assert!(pending && small.height == 1, "{small:#?}");
+    assert!(small.nodes.iter().any(|n| n.role == "Button" && n.offscreen), "{small:#?}");
+    assert!(held.nodes.is_empty(), "{held:#?}");
+    assert!(large.nodes.iter().any(|n| n.role == "Button" && n.clickable && !n.offscreen), "{large:#?}");
+}
+
 /// A row as wide as `width`, a line as wide as its words at its end.
 struct HungOff {
     width: f32,
