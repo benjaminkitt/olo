@@ -3261,7 +3261,8 @@ mod tests {
     #[test]
     fn a_table_shows_its_own_rows_after_another_of_as_many() {
         let _lint = olo_kit::lint::Lint::new();
-        let table = |lines: &[&str]| Body::Table { sheets: vec![(String::new(), Arc::new(lines.iter().map(|l| l.split(',').map(str::to_owned).collect()).collect()))], note: String::new() };
+        let table =
+            |lines: &[&str]| Body::Table { sheets: vec![(String::new(), Arc::new(lines.iter().map(|l| l.split(',').map(str::to_owned).collect()).collect()))], limited: false, note: String::new() };
         let first = table(&["Crop,Weight", "beans,4", "kale,2", "peas,3"]);
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
             let mut v = PreviewView::new_pending(made_up("crops.csv"), 1, false, cx);
@@ -3289,7 +3290,7 @@ mod tests {
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), |cx| {
             let mut v = PreviewView::new_pending(made_up("totals.csv"), 1, false, cx);
             let rows = Arc::new((1..=15).map(|n| vec![n.to_string()]).collect());
-            v.show_body(1, Body::Table { sheets: vec![(String::new(), rows)], note: String::new() }, cx);
+            v.show_body(1, Body::Table { sheets: vec![(String::new(), rows)], limited: false, note: String::new() }, cx);
             v
         });
         open_at_ideal_size(&window);
@@ -3305,7 +3306,7 @@ mod tests {
     fn a_sheet_named_across_lines_has_its_tab_on_one_line() {
         let _lint = olo_kit::lint::Lint::new();
         let sheet = |name: &str| (name.to_owned(), Arc::new(vec![vec!["a".to_owned()]]));
-        let book = Body::Table { sheets: vec![sheet("Q1\nsales"), sheet("Q2")], note: String::new() };
+        let book = Body::Table { sheets: vec![sheet("Q1\nsales"), sheet("Q2")], limited: false, note: String::new() };
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
             let mut v = PreviewView::new_pending(made_up("book.xlsx"), 1, false, cx);
             v.show_body(1, book, cx);

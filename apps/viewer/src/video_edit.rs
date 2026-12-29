@@ -1437,7 +1437,7 @@ impl Doc {
         let kept: f64 = e.now.keep().iter().map(|(a, b)| b - a).sum();
         let preview_error = e.picture_error.as_ref().or_else(|| e.peaks.as_ref()?.as_ref().err());
         let status: String = match (&e.exporting, &e.note, preview_error) {
-            (Some(x), _, _) => format!("Exporting… {}%", (x.progress * 100.0).round()),
+            (Some(x), _, _) => olo_kit::tr!("Exporting… {}%", (x.progress * 100.0).round()),
             (None, Some(n), _) => n.clone(),
             (None, None, Some(error)) => olo_kit::tr!("Couldn’t preview this file: {}.", error.trim_end_matches('.')),
             (None, None, None) => olo_kit::tr!("{} kept of {}", olo_preview::media::format_duration(kept), olo_preview::media::format_duration(e.duration)),

@@ -3215,6 +3215,15 @@ impl View for Doc {
                         }
                         area.flex().flex_col().child(video).child(timeline).child(bar)
                     }
+                    // Quick Look has its own footer. Viewer needs the same
+                    // search limit next to the rows it can actually show.
+                    None if matches!(prev.read(cx).body(), Some(Body::Table { limited: true, .. })) => {
+                        let notice = olo_kit::widgets::StringView::new(prev.read(cx).note()).wrap(true).small(true);
+                        area.flex()
+                            .flex_col()
+                            .child(div().flex_1().min_h_0().child(prev))
+                            .child(div().flex_shrink_0().bg(style::c(p.panel_background)).px(px(m::WINDOW_INSET)).py(px(m::TIGHT)).child(notice))
+                    }
                     None => {
                         let mut area = area.child(prev);
                         if let Some(overlay) = self.crop_overlay(prev, cx) {
@@ -5610,6 +5619,20 @@ mod key_tests {
         stepped.expect("the panel held the Viewer window");
         assert_eq!(press(&look, "home").0, "c.txt", "Go ▸ Next File in a look that only shows");
         look.close();
+    }
+
+    #[test]
+    fn viewer_tells_which_rows_can_be_searched_in_a_large_csv() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("totals.csv");
+        std::fs::write(&path, format!("Name,Count\n{}Last,2\n", "First,1\n".repeat(4999))).unwrap();
+        let window = open(path, false);
+        loaded(&window, "totals.csv");
+        let notice = olo_kit::tr!("Only the first {} of {} are shown and searched.", olo_kit::words::grouped_count(4999, "1", "{n}"), olo_kit::words::grouped_count(5000, "1 row", "{n} rows"));
+        let drawn = olo_kit::lint::nodes(&window);
+        window.close();
+        assert!(drawn.iter().any(|n| n.name.as_deref() == Some(notice.as_str()) && !n.offscreen), "no search limit on the table");
     }
 
     /// A table taller than its window: ↓ scrolls it two rows and leaves

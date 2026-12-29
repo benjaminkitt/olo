@@ -70,6 +70,8 @@ pub enum Body {
     /// Spreadsheets and CSV: each sheet's rows.
     Table {
         sheets: Vec<(String, crate::table::Rows)>,
+        /// The note explains the search limit when a CSV or TSV has more rows.
+        limited: bool,
         note: String,
     },
     /// Folders and archives.
