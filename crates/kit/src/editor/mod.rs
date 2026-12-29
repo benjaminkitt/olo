@@ -279,6 +279,17 @@ pub fn cell_columns(row: &Row, n: usize, width: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// Fit pictures to a cell's inner width on screen and on paper. Only the
+/// layout spans change, so widening a column can show the full size again.
+pub fn fit_cell_pictures(spans: &mut [Span], width: f32) {
+    for (w, h) in spans.iter_mut().filter_map(|span| span.picture.as_mut()) {
+        if *w > width {
+            *h = *h * width / *w;
+            *w = width;
+        }
+    }
+}
+
 /// Bytes of `para` (a row's text) in each cell, as (start, length).
 pub fn cells(para: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -1258,6 +1269,7 @@ impl Editor {
                     doc.spans(range.start + start..range.start + start + len, &mut spans);
                     self.make_legible(&mut spans);
                     cover(&mut spans, len);
+                    fit_cell_pictures(&mut spans, inner);
                     let params = Params { wrap: Some(inner), width: inner, first: 0.0, align: halign, justify: f.justify.unwrap_or(false), tabs: TabStops::default() };
                     let cell = &text[start..start + len];
                     let mut h = std::collections::hash_map::DefaultHasher::new();

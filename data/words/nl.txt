@@ -38002,6 +38002,57 @@ Deze schijf kan ze niet bij ‘{}’ bewaren. De tekst is opgeslagen, en de kop-
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 De afbeeldingen ervan konden niet worden opgeslagen. Maak ruimte vrij in uw thuismap en open het daarna opnieuw.
 
+Header & Footer
+Kop- en voettekst
+
+Page Header
+Koptekst
+
+Page Footer
+Voettekst
+
+Left:
+Links:
+
+Center:
+Midden:
+
+Right:
+Rechts:
+
+Header Left
+Koptekst links
+
+Header Center
+Koptekst midden
+
+Header Right
+Koptekst rechts
+
+Footer Left
+Voettekst links
+
+Footer Center
+Voettekst midden
+
+Footer Right
+Voettekst rechts
+
+{page} shows the page number. {pages} shows the total.
+{page} toont het paginanummer en {pages} het aantal pagina’s.
+
+“{}” couldn’t be printed.
+‘{}’ afdrukken is mislukt.
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit leest dit document nog. Wacht tot het klaar is en druk het dan opnieuw af.
+
+The document changed while the Print panel was open. Check the document and print again.
+Het document is gewijzigd terwijl het afdrukvenster openstond. Controleer het document en druk het opnieuw af.
+
+The document closed before it could be printed.
+Het document werd gesloten voordat het kon worden afgedrukt.
+
 The picture couldn’t be pasted.
 De afbeelding kon niet worden geplakt.
 

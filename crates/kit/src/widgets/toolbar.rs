@@ -5,7 +5,8 @@
 //! the menus the window has now, so the bar and the menus never
 //! disagree, and the keyboard reaches each through the menus and the
 //! command palette (the bar's tools aren't tab stops, as a Mac's and
-//! Haiku's aren't: Tab is the document's).
+//! Haiku's aren't: Tab is the document's). A pointer press also leaves
+//! the keyboard with the document so typing can continue after Bold.
 //!
 //! A tool is a button (`command`), one that stays down while its command
 //! is checked (`toggle`: Bold, Align Left), a picker (`picker`: a pop-up
@@ -18,7 +19,9 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use olo_interface::{ContentMask, Corner, Element, FontWeight, Hsla, IntoElement, ParentElement as _, PathBuilder, SharedString, Styled as _, WindowCx, agent, canvas, div, point, px};
+use olo_interface::{
+    ContentMask, Corner, Element, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, SharedString, Styled as _, WindowCx, agent, canvas, div, point, px,
+};
 use olo_kit_base::metrics as m;
 
 use super::{control::control, menu_field::paint_field};
@@ -479,6 +482,7 @@ impl ToolBar {
                 .tip(tip)
                 .on_click(move |_, cx| f(&command, cx))
                 .into_element()
+                .keeps_focus()
             }
             Tool::Picker { name, value, swatch, width, enabled, menu } => {
                 let (swatch, enabled) = (*swatch, *enabled);
@@ -519,7 +523,7 @@ impl ToolBar {
                         None => menu::popup(cx, menu, at, Corner::BottomLeft, choose),
                     };
                 });
-                super::menu_field::enable_field(picker, enabled).into_element()
+                super::menu_field::enable_field(picker, enabled).into_element().keeps_focus()
             }
             Tool::Separator => {
                 let groove = canvas(move |g, b| {
@@ -598,6 +602,7 @@ fn more_button(id: &str, menu: MakeMenu, vertical: bool, f: OnCommand) -> Elemen
         menu::popup(cx, menu, at, if vertical { Corner::TopRight } else { Corner::BottomLeft }, move |cmd: &str, cx: &mut WindowCx| f(cmd, cx));
     })
     .into_element()
+    .keeps_focus()
 }
 
 #[cfg(test)]

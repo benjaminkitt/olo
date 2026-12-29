@@ -804,6 +804,11 @@ impl Hub {
             return self.agree(BTreeMap::new());
         }
         let Some(a) = self.take_act() else { return };
+        // Only a completed Quit gives up pending imports. A reply before
+        // the last close joins this act, and Cancel keeps the rest alive.
+        if a.others.is_none() {
+            self.imports.clear();
+        }
         match a.others {
             // (The notice's hold, if one is out, keeps the app until it
             // has gone.)

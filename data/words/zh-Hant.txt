@@ -37666,6 +37666,57 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 無法存放它的圖片。請釋出個人資料夾中的空間，然後重新開啟。
 
+Header & Footer
+頁首與頁尾
+
+Page Header
+頁首
+
+Page Footer
+頁尾
+
+Left:
+左側：
+
+Center:
+置中：
+
+Right:
+右側：
+
+Header Left
+頁首左側
+
+Header Center
+頁首中央
+
+Header Right
+頁首右側
+
+Footer Left
+頁尾左側
+
+Footer Center
+頁尾中央
+
+Footer Right
+頁尾右側
+
+{page} shows the page number. {pages} shows the total.
+{page} 顯示目前頁碼，{pages} 顯示總頁數。
+
+“{}” couldn’t be printed.
+未能列印「{}」。
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit 仍在讀取此文件。請等讀取完成後再次列印。
+
+The document changed while the Print panel was open. Check the document and print again.
+列印面板開啟期間，文件已變更。請檢查文件，然後再次列印。
+
+The document closed before it could be printed.
+文件在列印前已關閉。
+
 The picture couldn’t be pasted.
 無法貼上圖片。
 

@@ -38007,6 +38007,57 @@ Este disco não consegue guardá-los com “{}”. O texto foi salvo, e o cabeç
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Não foi possível guardar as imagens dele. Libere espaço na sua pasta pessoal e abra-o de novo.
 
+Header & Footer
+Cabeçalho e rodapé
+
+Page Header
+Cabeçalho
+
+Page Footer
+Rodapé
+
+Left:
+Esquerda:
+
+Center:
+Centro:
+
+Right:
+Direita:
+
+Header Left
+Cabeçalho à esquerda
+
+Header Center
+Cabeçalho ao centro
+
+Header Right
+Cabeçalho à direita
+
+Footer Left
+Rodapé à esquerda
+
+Footer Center
+Rodapé ao centro
+
+Footer Right
+Rodapé à direita
+
+{page} shows the page number. {pages} shows the total.
+{page} mostra a página atual e {pages} o total de páginas.
+
+“{}” couldn’t be printed.
+Não foi possível imprimir “{}”.
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+O StyledEdit ainda está lendo este documento. Aguarde o fim da leitura e imprima novamente.
+
+The document changed while the Print panel was open. Check the document and print again.
+O documento mudou enquanto o painel de impressão estava aberto. Confira o documento e imprima novamente.
+
+The document closed before it could be printed.
+O documento foi fechado antes da impressão.
+
 The picture couldn’t be pasted.
 Não foi possível colar a imagem.
 

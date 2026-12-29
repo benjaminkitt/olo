@@ -38002,6 +38002,57 @@ Dieses Laufwerk kann sie nicht mit „{}“ aufbewahren. Der Text wurde gesicher
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Seine Bilder konnten nicht gespeichert werden. Geben Sie Platz in Ihrem Benutzerordner frei, und öffnen Sie es dann erneut.
 
+Header & Footer
+Kopf- und Fußzeile
+
+Page Header
+Kopfzeile
+
+Page Footer
+Fußzeile
+
+Left:
+Links:
+
+Center:
+Mitte:
+
+Right:
+Rechts:
+
+Header Left
+Kopfzeile links
+
+Header Center
+Kopfzeile Mitte
+
+Header Right
+Kopfzeile rechts
+
+Footer Left
+Fußzeile links
+
+Footer Center
+Fußzeile Mitte
+
+Footer Right
+Fußzeile rechts
+
+{page} shows the page number. {pages} shows the total.
+{page} zeigt die Seitennummer, {pages} die Seitenanzahl.
+
+“{}” couldn’t be printed.
+„{}“ konnte nicht gedruckt werden.
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit liest dieses Dokument noch. Warten Sie, bis es fertig ist, und drucken Sie dann erneut.
+
+The document changed while the Print panel was open. Check the document and print again.
+Das Dokument wurde geändert, während der Druckdialog geöffnet war. Prüfen Sie das Dokument und drucken Sie erneut.
+
+The document closed before it could be printed.
+Das Dokument wurde geschlossen, bevor es gedruckt werden konnte.
+
 The picture couldn’t be pasted.
 Das Bild konnte nicht eingefügt werden.
 

@@ -753,6 +753,9 @@ impl Doc {
         // Typing over a selection starts a step that what's typed next
         // joins, so one undo brings the selection back.
         let kind = match (removed.is_empty(), inserted.chars().count()) {
+            // A named edit such as Paste is a separate undo step even
+            // when it inserts one letter between two typed letters.
+            _ if self.naming.is_some() => EditKind::Other,
             (_, 1) if !inserted.contains(char::is_whitespace) => EditKind::Typing,
             (false, 0) if removed.len() <= 4 => EditKind::Deleting,
             _ => EditKind::Other,

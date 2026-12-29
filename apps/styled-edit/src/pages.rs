@@ -84,7 +84,13 @@ pub fn pages(mut input: Input, paper: Paper) -> Vec<Page> {
             for ((s, len), (x, w)) in cells.into_iter().zip(columns) {
                 let cell = r.start + s..r.start + s + len;
                 let inner = (w - 2.0 * inset.0).max(1.0);
-                let (spans, styles) = spans_of(&doc, cell.clone());
+                let (mut spans, mut styles) = spans_of(&doc, cell.clone());
+                editor::fit_cell_pictures(&mut spans, inner);
+                for (span, style) in spans.iter().zip(&mut styles) {
+                    if let (Some(size), Some(pic)) = (span.picture, &mut style.picture) {
+                        (pic.width, pic.height) = size;
+                    }
+                }
                 let params = Params { wrap: Some(inner), width: inner, first: 0.0, align: f.align.unwrap_or_default(), justify: false, tabs: TabStops::default() };
                 let l = editor::lay_out(sh, &input.text[cell.clone()], &spans, &params);
                 laid.push((x, w, l, cell, styles));

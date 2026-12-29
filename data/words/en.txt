@@ -12553,6 +12553,23 @@ The picture “{}” can’t be read. Put its file back or remove it from the do
 The header and footer weren’t saved
 This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+Header & Footer
+Page Header
+Page Footer
+Left:
+Center:
+Right:
+Header Left
+Header Center
+Header Right
+Footer Left
+Footer Center
+Footer Right
+{page} shows the page number. {pages} shows the total.
+“{}” couldn’t be printed.
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+The document changed while the Print panel was open. Check the document and print again.
+The document closed before it could be printed.
 The picture couldn’t be pasted.
 StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.
 StyledEdit couldn’t store the picture. {}.

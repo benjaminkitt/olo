@@ -421,7 +421,7 @@ fn long_document() -> (tempfile::TempDir, PathBuf, WindowHandle<DocView>) {
 
 fn print_panel(window: &WindowHandle<DocView>, paper: olo_print::Paper, range: (u32, u32)) -> WindowHandle<file_panel::PanelView> {
     on(window, move |d, cx| {
-        d.print_chosen(Some(olo_print::panel::Choice { printer: None, copies: 1, pages: Some(range), paper }), cx);
+        d.print_chosen(d.print_for(), Some(olo_print::panel::Choice { printer: None, copies: 1, pages: Some(range), paper }), cx);
         file_panel(d)
     })
 }
@@ -450,6 +450,43 @@ fn write_pdf(window: &WindowHandle<DocView>, panel: &WindowHandle<file_panel::Pa
             (media[2].as_float().unwrap() - media[0].as_float().unwrap(), media[3].as_float().unwrap() - media[1].as_float().unwrap())
         })
         .collect()
+}
+
+#[test]
+fn print_refuses_a_document_being_read() {
+    let Some(_lint) = panel_lint() else { return };
+    let (_dir, path, window) = markdown();
+    let release = hold_next(&window);
+    let waiting = on(&window, move |d, cx| {
+        let choice = olo_print::panel::Choice { printer: None, copies: 1, pages: None, paper: olo_print::PAPERS[3] };
+        let target = d.print_for();
+        d.load(path, cx);
+        d.print_chosen(target, Some(choice), cx);
+        (d.may_run("print"), d.panels.len())
+    });
+    released(&window, release, "the file read while Print answered");
+    assert_eq!(waiting, (false, 0), "Print was available or asked for a PDF name while reading");
+    assert!(on(&window, |d, _| d.may_run("print")));
+    assert!(says(tr("StyledEdit is still reading this document. Wait for it to finish, then print again.")), "{:?}", said());
+    close_what_is_left();
+}
+
+#[test]
+fn a_pdf_chosen_after_a_reread_does_not_print_the_new_document() {
+    let Some(_lint) = panel_lint() else { return };
+    let (_dir, path, window) = markdown();
+    let pdf = path.with_extension("pdf");
+    let panel = print_panel(&window, olo_print::PAPERS[3], (1, 1));
+    std::fs::write(&path, "Revised agenda").unwrap();
+    on(&window, move |d, cx| d.load(path, cx));
+    settled(&window, "the reread with the PDF panel open");
+    panel.messenger().send(file_panel::PanelMsg::Save);
+    ended(&panel, "choosing the PDF name after the reread");
+    settled(&window, "the stale Print answer");
+    assert!(!pdf.exists(), "the PDF contains a different document");
+    assert!(says(tr("The document changed while the Print panel was open. Check the document and print again.")), "{:?}", said());
+    assert!(!on(&window, |d, _| d.shared.upgrade_pending(false)), "the refused PDF still holds the upgrade");
+    close_what_is_left();
 }
 
 #[test]

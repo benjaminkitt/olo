@@ -38003,6 +38003,57 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 इसके चित्र रखे नहीं जा सके। अपने होम फ़ोल्डर में जगह खाली करें, फिर इसे दोबारा खोलें।
 
+Header & Footer
+शीर्षलेख और पादलेख
+
+Page Header
+शीर्षलेख
+
+Page Footer
+पादलेख
+
+Left:
+बाएँ:
+
+Center:
+बीच में:
+
+Right:
+दाएँ:
+
+Header Left
+शीर्षलेख का बायाँ भाग
+
+Header Center
+शीर्षलेख का बीच का भाग
+
+Header Right
+शीर्षलेख का दायाँ भाग
+
+Footer Left
+पादलेख का बायाँ भाग
+
+Footer Center
+पादलेख का बीच का भाग
+
+Footer Right
+पादलेख का दायाँ भाग
+
+{page} shows the page number. {pages} shows the total.
+{page} से पेज नंबर और {pages} से पेजों की कुल संख्या दिखती है।
+
+“{}” couldn’t be printed.
+“{}” प्रिंट नहीं कर सके।
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit अभी यह दस्तावेज़ पढ़ रहा है। पढ़ने के बाद फिर से प्रिंट करें।
+
+The document changed while the Print panel was open. Check the document and print again.
+प्रिंट पैनल खुले रहने के दौरान दस्तावेज़ बदल गया। दस्तावेज़ जाँचें और फिर से प्रिंट करें।
+
+The document closed before it could be printed.
+प्रिंट होने से पहले दस्तावेज़ बंद हो गया।
+
 The picture couldn’t be pasted.
 चित्र पेस्ट नहीं किया जा सका।
 

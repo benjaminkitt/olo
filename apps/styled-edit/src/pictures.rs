@@ -73,28 +73,34 @@ pub type Decoded = Option<(Arc<RenderImage>, ImageSize)>;
 /// The pictures pasted in a window, each decoded once, on the worker of
 /// the paste that first asks for it. A paste of the same picture while it
 /// decodes waits for that decode; one after it is given it. A held
-/// picture's name is its bytes' hash, so a path is one picture. One that
-/// couldn't be read isn't kept: the next paste reads its file again, which
-/// may be whole by then. What it keeps is what the window's slots keep to
-/// draw, for as long.
+/// picture's name is its bytes' hash, so a path is one picture. Only a
+/// picture that decoded and could be stored stays in this window's cache.
 #[derive(Clone, Default)]
 pub struct Pasted(Arc<Mutex<HashMap<PathBuf, Arc<OnceLock<Decoded>>>>>);
 
 impl Pasted {
-    /// The picture held at `path`, decoded (once, if it can be read). On a
-    /// worker.
-    pub fn decoded(&self, path: &Path) -> Decoded {
-        let once = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(path.to_owned()).or_default().clone();
-        let decoded = once.get_or_init(|| decode_sized(path).ok()).clone();
-        if decoded.is_none() {
+    /// Decode the offered bytes on the paste worker before writing them.
+    /// A second paste can reuse the pixels but still has to check the file.
+    pub fn hold(&self, data: &[u8]) -> std::io::Result<(PathBuf, Decoded)> {
+        let path = held_path(data);
+        let once = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(path.clone()).or_default().clone();
+        let decoded = once
+            .get_or_init(|| {
+                let (img, format) = olo_images::open_bytes(data, &path).ok()?;
+                let header = if format == "PNG" { olo_xdg::png_size(std::io::Cursor::new(data)) } else { None };
+                Some(render_picture(img, header))
+            })
+            .clone();
+        let stored = if decoded.is_some() { write_held(&path, data) } else { Ok(()) };
+        if decoded.is_none() || stored.is_err() {
             // (Its decode, and no later one: a paste that waited on it
             // takes out only what it waited on.)
             let mut pasted = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            if pasted.get(path).is_some_and(|now| Arc::ptr_eq(now, &once)) {
-                pasted.remove(path);
+            if pasted.get(&path).is_some_and(|now| Arc::ptr_eq(now, &once)) {
+                pasted.remove(&path);
             }
         }
-        decoded
+        stored.map(|_| (path, decoded))
     }
 }
 
@@ -232,16 +238,18 @@ fn fetch(url: &str, to: &Path) -> Result<(), String> {
 
 /// Decode the picture and read its density from the same file on a worker.
 pub fn decode_sized(path: &Path) -> Result<(Arc<RenderImage>, ImageSize), String> {
-    #[cfg(test)]
-    tests::DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut file = olo_images::open_regular(path).map_err(|e| e.to_string())?;
     let (img, format) = olo_images::open_file(&file, path)?;
+    let header = if format == "PNG" && file.rewind().is_ok() { olo_xdg::png_size(BufReader::new(file.take(MOST_LOCAL_BYTES))) } else { None };
+    Ok(render_picture(img, header))
+}
+
+fn render_picture(img: image::DynamicImage, header: Option<olo_xdg::PngSize>) -> (Arc<RenderImage>, ImageSize) {
+    #[cfg(test)]
+    tests::DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let pixels = (img.width(), img.height());
     let mut size = ImageSize::from(pixels);
-    if format == "PNG"
-        && file.rewind().is_ok()
-        && let Some(header) = olo_xdg::png_size(BufReader::new(file.take(MOST_LOCAL_BYTES)))
-    {
+    if let Some(header) = header {
         // The decoder may have turned the picture to match its orientation.
         size = ImageSize::new(pixels, header.per_metre.map(|(x, y)| if header.pixels == pixels { (x, y) } else { (y, x) }));
     }
@@ -251,7 +259,7 @@ pub fn decode_sized(path: &Path) -> Result<(Arc<RenderImage>, ImageSize), String
     for p in bgra.pixels_mut() {
         p.0.swap(0, 2);
     }
-    Ok((Arc::new(RenderImage::new([image::Frame::new(bgra)])), size))
+    (Arc::new(RenderImage::new([image::Frame::new(bgra)])), size)
 }
 
 /// Fit the picture's size on paper into the available points. Use 96
@@ -509,21 +517,29 @@ pub fn kind(data: &[u8]) -> Option<&'static str> {
 /// another program may have changed it or cut it short since, and the
 /// document would show and save that.
 pub fn hold(data: &[u8]) -> std::io::Result<PathBuf> {
-    static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let path = held_path(data);
+    write_held(&path, data)?;
+    Ok(path)
+}
+
+fn held_path(data: &[u8]) -> PathBuf {
     let ext = kind(data).unwrap_or("png");
-    let dir = holding();
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{HELD}{}.{ext}", sha256_hex(data)));
-    if !holds(&path, data) {
+    holding().join(format!("{HELD}{}.{ext}", sha256_hex(data)))
+}
+
+fn write_held(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::fs::create_dir_all(path.parent().expect("the picture cache"))?;
+    if !holds(path, data) {
         let writer = WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = path.with_extension(format!("{ext}.{}-{writer}.saving", std::process::id()));
-        if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &path)) {
+        let tmp = path.with_added_extension(format!("{}-{writer}.saving", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, path)) {
             let _ = std::fs::remove_file(&tmp);
             tracing::warn!("holding a picture: {e}");
             return Err(e);
         }
     }
-    Ok(path)
+    Ok(())
 }
 
 /// A document read in whose pictures couldn't be kept in `holding`
@@ -1072,7 +1088,7 @@ pub(crate) mod tests {
         std::fs::read_dir(dir.path().join("cache/olo/styled-edit/pictures")).map_or(0, |d| d.count())
     }
 
-    /// How many times a picture has been decoded (`decode_sized`).
+    /// How many times the workers decoded a picture for display.
     pub(crate) static DECODED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     /// The same picture pasted twice at once (two windows, or a paste

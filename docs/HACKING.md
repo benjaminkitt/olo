@@ -25194,26 +25194,24 @@ chosen paper and page range. That setup travels with the panel's answer
 and is dropped on cancellation. Export to PDF from the menu uses the
 local paper size and the whole document. A closing window tells the app
 it has closed (`ToHub::Closed`), then marks each box, then closes the
-panel. An answer
-that was waiting, or one that arrives afterwards, is handled once
-without the window (`Asked::left_behind`): a file to open or import goes
-to the app, a name chosen in Save As gets an alert that says the
-document closed before the copy could be saved, and a name chosen in
-Export gets “The document closed before it could be exported.” A
-picture or a print job is dropped. The app has forgotten the document
-by then, so a file chosen in Open that is
-the closing document's own opens in a new window, and one that another
-document shows brings that document forward.
+panel. The app handles a late answer once (`Asked::left_behind`).
+It opens or imports the chosen file. Save As, Export and Print
+report that the document closed before they could finish. A cancelled
+panel or a picture chosen for a closed document needs no further work.
+Open brings forward a window that already shows the file. If that
+window has closed, Open creates a new one.
 
-An import reads its file on a worker, and the document, or the alert
-that the file couldn't be read, opens when the worker answers. The app
-expects that window from the moment it starts the read (`Hub::import`,
-`olo_kit::expect_window`), and gives it up once the document or the
-alert is asked for. StyledEdit ends with its last window, so without
-this an import chosen as the last document closed ended it with nothing
-opened. Quit while an import is still being read closes the open
-documents as Quit does (below), and the imported document opens
-afterwards.
+StyledEdit refuses Print while it reads or reverts the document. It
+checks the document and its revision when you choose Print and
+again when you choose a PDF name. If the
+document changed, StyledEdit asks you to check it and print again.
+
+An import reads its file on a worker. The app holds an expected window
+(`olo_kit::expect_window`) for each pending import in `Hub::imports`.
+Closing the last document leaves that window pending so the imported
+document or a read error can still appear. Cancelling Quit keeps the
+same imports. Completing Quit releases their windows and the app
+ignores any late replies.
 
 **Quit and Close All are one act each** (`save_all.rs`, `HubSaveAll`).
 File ▸ Quit, ⌘Q from any window (Find and an alert too, through

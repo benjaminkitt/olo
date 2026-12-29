@@ -38677,6 +38677,57 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Не удалось сохранить его изображения. Освободите место в домашней папке и откройте его снова.
 
+Header & Footer
+Колонтитулы
+
+Page Header
+Верхний колонтитул
+
+Page Footer
+Нижний колонтитул
+
+Left:
+Слева:
+
+Center:
+По центру:
+
+Right:
+Справа:
+
+Header Left
+Верхний колонтитул слева
+
+Header Center
+Верхний колонтитул по центру
+
+Header Right
+Верхний колонтитул справа
+
+Footer Left
+Нижний колонтитул слева
+
+Footer Center
+Нижний колонтитул по центру
+
+Footer Right
+Нижний колонтитул справа
+
+{page} shows the page number. {pages} shows the total.
+Укажите {page} для номера страницы и {pages} для числа страниц.
+
+“{}” couldn’t be printed.
+Не удалось напечатать «{}».
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit ещё читает этот документ. Дождитесь окончания чтения и повторите печать.
+
+The document changed while the Print panel was open. Check the document and print again.
+Документ изменился, пока была открыта панель печати. Проверьте документ и повторите печать.
+
+The document closed before it could be printed.
+Документ закрыли до того, как его удалось напечатать.
+
 The picture couldn’t be pasted.
 Не удалось вставить изображение.
 

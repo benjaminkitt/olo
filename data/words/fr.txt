@@ -38006,6 +38006,57 @@ Ce disque ne peut pas les conserver avec « {} ». Le texte a été enregistr�
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Ses images n’ont pas pu être stockées. Libérez de l’espace dans votre dossier personnel, puis ouvrez-le à nouveau.
 
+Header & Footer
+En-tête et pied de page
+
+Page Header
+En-tête
+
+Page Footer
+Pied de page
+
+Left:
+Gauche :
+
+Center:
+Centre :
+
+Right:
+Droite :
+
+Header Left
+En-tête à gauche
+
+Header Center
+En-tête au centre
+
+Header Right
+En-tête à droite
+
+Footer Left
+Pied de page à gauche
+
+Footer Center
+Pied de page au centre
+
+Footer Right
+Pied de page à droite
+
+{page} shows the page number. {pages} shows the total.
+{page} indique la page en cours et {pages} le nombre de pages.
+
+“{}” couldn’t be printed.
+« {} » n’a pas pu être imprimé.
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit lit encore ce document. Attendez la fin de la lecture, puis relancez l’impression.
+
+The document changed while the Print panel was open. Check the document and print again.
+Le document a changé pendant que le panneau d’impression était ouvert. Vérifiez le document et relancez l’impression.
+
+The document closed before it could be printed.
+Le document a été fermé avant de pouvoir être imprimé.
+
 The picture couldn’t be pasted.
 Impossible de coller l’image.
 

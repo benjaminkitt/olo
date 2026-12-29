@@ -37666,6 +37666,57 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 그림을 저장할 수 없습니다. 홈 폴더의 공간을 확보한 다음 다시 여세요.
 
+Header & Footer
+머리글 및 바닥글
+
+Page Header
+머리글
+
+Page Footer
+바닥글
+
+Left:
+왼쪽:
+
+Center:
+가운데:
+
+Right:
+오른쪽:
+
+Header Left
+머리글 왼쪽
+
+Header Center
+머리글 가운데
+
+Header Right
+머리글 오른쪽
+
+Footer Left
+바닥글 왼쪽
+
+Footer Center
+바닥글 가운데
+
+Footer Right
+바닥글 오른쪽
+
+{page} shows the page number. {pages} shows the total.
+{page}는 현재 페이지 번호를, {pages}는 전체 페이지 수를 표시합니다.
+
+“{}” couldn’t be printed.
+‘{}’ 항목을 인쇄할 수 없습니다.
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEdit이 아직 이 문서를 읽고 있습니다. 다 읽은 후 다시 인쇄하세요.
+
+The document changed while the Print panel was open. Check the document and print again.
+인쇄 패널이 열려 있는 동안 문서가 변경되었습니다. 문서를 확인하고 다시 인쇄하세요.
+
+The document closed before it could be printed.
+인쇄하기 전에 문서가 닫혔습니다.
+
 The picture couldn’t be pasted.
 그림을 붙여넣을 수 없습니다.
 

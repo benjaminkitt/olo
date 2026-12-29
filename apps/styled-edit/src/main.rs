@@ -27,6 +27,7 @@ mod test_dir;
 
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     ffi::{OsStr, OsString},
     ops::Range,
     path::{Path, PathBuf},
@@ -101,18 +102,17 @@ enum ToHub {
     /// A new, untitled Rich Text document (File ▸ New Rich Text).
     NewRich,
     /// A formatted document to read in as a new one, and what was read.
-    /// The answer carries the window StyledEdit has expected since it
-    /// started the read (`Hub::import`).
+    /// The answer identifies the window the app expects (`Hub::import`).
     Import(PathBuf),
     /// A file read in on a worker: its path as given, the file its bytes
     /// were read from (its links followed, as that read found them), and
     /// what was read.
-    Imported(PathBuf, Option<PathBuf>, Box<Result<Imported, String>>, olo_kit::ExpectedWindow),
+    Imported(PathBuf, Option<PathBuf>, Box<Result<Imported, String>>, u64),
     /// A Rich Text file opened, read as itself: one StyledEdit wrote and
     /// nothing changed since (its mark stands), or an old document at a
     /// Rich Text name. It is shown in a window of its own, as read, with
     /// its stamp from before the read.
-    ReadAsItself(PathBuf, Stamp, std::io::Result<Box<doc::Loaded>>, olo_kit::ExpectedWindow),
+    ReadAsItself(PathBuf, Stamp, std::io::Result<Box<doc::Loaded>>, u64),
     /// A window's document is this file now (saved under another name).
     Showing(u64, Option<PathBuf>),
     /// A window couldn't read its file: it goes, and this is said.
@@ -645,9 +645,8 @@ struct DocView {
     /// Its Find and Replace windows, and its Header & Footer one.
     finds: [Option<LocalWindow<FindView>>; 2],
     margins: Option<LocalWindow<MarginsView>>,
-    /// A picture pasted (its bytes, and the text that came with it), to
-    /// put in once kept.
-    pasted: Option<(ClipboardEntry, Option<String>)>,
+    /// A picture to put in once its paste worker has stored it.
+    pasted: Option<PicturePaste>,
     /// Styled, source code or Markdown.
     mode: Mode,
     /// The link right-clicked in a Markdown document (Open Link).
@@ -658,6 +657,12 @@ struct DocView {
     guide: Option<f32>,
 }
 
+struct PicturePaste {
+    offered: Option<ClipboardEntry>,
+    file: Option<olo_kit::clipboard::CopiedPicture>,
+    text: Option<String>,
+}
+
 /// The document as the editor sees it: its text, styles in the fonts
 /// they use, and edits that keep both (and undo) in step.
 struct Styled<'a> {
@@ -666,7 +671,7 @@ struct Styled<'a> {
     /// document's).
     pictures: &'a RefCell<pictures::Pictures>,
     folder: Option<&'a Path>,
-    pasted: &'a mut Option<(ClipboardEntry, Option<String>)>,
+    pasted: &'a mut Option<PicturePaste>,
     editable: bool,
     mode: &'a mut Mode,
     palette: &'a olo_theme::Palette,
@@ -852,11 +857,18 @@ impl editor::Document for Styled<'_> {
 
     fn paste_owned(&mut self, item: ClipboardItem, _: Range<usize>) -> Option<String> {
         let text = item.text();
-        if self.mode.is_styled()
-            && let Some(picture) = item.into_entries().find(|entry| picture_bytes(entry).and_then(pictures::kind).is_some())
-        {
-            *self.pasted = Some((picture, text));
-            return None;
+        if self.mode.is_styled() {
+            let file = olo_kit::clipboard::CopiedPicture::from_item(&item);
+            let offered = item.into_entries().find(|entry| picture_bytes(entry).and_then(pictures::kind).is_some());
+            if offered.is_some() || file.is_some() {
+                *self.pasted = Some(PicturePaste { offered, file, text });
+                return None;
+            }
+        }
+        // The editor inserts nonempty text next. While the clipboard was
+        // still reading, another keystroke could have taken this name.
+        if text.as_deref().is_some_and(|s| !s.is_empty()) {
+            self.doc.name_next(Some("Paste"));
         }
         text
     }
@@ -916,24 +928,29 @@ impl EditorHost for DocView {
         // (Typed over: the misspelled word's place is no longer its.)
         self.spell = None;
         // A picture pasted: kept as a file (on a worker), then put in.
-        if let Some((entry, text)) = self.pasted.take() {
+        if let Some(PicturePaste { offered, file, text }) = self.pasted.take() {
             let to = cx.messenger();
             let document = self.documents;
             let pasted = self.pictures.borrow().pasted();
             std::thread::spawn(move || {
-                let Some(data) = picture_bytes(&entry) else { return };
-                let path = match pictures::hold(data) {
-                    Ok(path) => path,
-                    Err(e) => {
-                        to.send(DocMsg::PicturePasteFailed(document, e));
-                        return;
+                // Try the file only when its offered picture can't be read.
+                // A storage error leaves the selection intact.
+                let fallback = file.into_iter().filter_map(|file| file.read()).filter(|item| picture_bytes(item).and_then(pictures::kind).is_some());
+                for entry in offered.into_iter().chain(fallback) {
+                    let Some(data) = picture_bytes(&entry) else { continue };
+                    match pasted.hold(data) {
+                        Ok((path, Some((image, size)))) => {
+                            to.send(DocMsg::Picture(document, path, Some(size), None, Some(image)));
+                            return;
+                        }
+                        Ok((_, None)) => {}
+                        Err(e) => {
+                            to.send(DocMsg::PicturePasteFailed(document, e));
+                            return;
+                        }
                     }
-                };
-                // Only a picture that fails to decode can fall back to
-                // its text. A storage error leaves the selection intact.
-                let decoded = pasted.decoded(&path);
-                let size = decoded.as_ref().map(|d| d.1);
-                to.send(DocMsg::Picture(document, path, size, Some(text.unwrap_or_default()), decoded.map(|d| d.0)));
+                }
+                to.send(DocMsg::Picture(document, PathBuf::new(), None, Some(text.unwrap_or_default()), None));
             });
         }
         cx.invalidate();
@@ -1473,13 +1490,11 @@ impl DocView {
         if !self.mode.is_styled() && style_command {
             return;
         }
-        // The step it makes, named for it (Edit ▸ Undo Bold); a paste's
-        // name is taken by the paste, which comes after.
+        // A command names the step it makes here (Edit ▸ Undo Bold).
+        // A paste names its step when it arrives.
         self.doc.name_next(step_name(command));
         self.doc_command(command, cx);
-        if command != "paste" {
-            self.doc.name_next(None);
-        }
+        self.doc.name_next(None);
     }
 
     /// The document's part of `command`: undo, the clipboard, styles.
@@ -1495,6 +1510,19 @@ impl DocView {
                 let to = if command == "undo" { self.doc.undo(selection) } else { self.doc.redo(selection) };
                 if let Some((to, change)) = to {
                     self.changed(change, to);
+                    // Undo can reach the blank page File ▸ New started with.
+                    // An import or restored draft has already gone through reset.
+                    if command == "undo"
+                        && self.documents == 0
+                        && self.path.is_none()
+                        && self.doc.undo_name().is_none()
+                        && self.doc.text().is_empty()
+                        && self.doc.is_plain()
+                        && self.doc.wrap
+                        && self.doc.page.is_none()
+                    {
+                        self.doc.saved_generation = self.doc.generation;
+                    }
                 }
             }
             "copy" | "cut" => {
@@ -1646,7 +1674,6 @@ fn step_name(command: &str) -> Option<&'static str> {
     Some(match command {
         "cut" => "Cut",
         "clear" => "Delete",
-        "paste" => "Paste",
         "bold" => "Bold",
         "italic" => "Italic",
         "underline" => "Underline",
@@ -2698,7 +2725,12 @@ enum Asked {
     /// The Save panel (None if it was cancelled).
     Save(Option<Chose>),
     /// The Print panel (None if it was cancelled).
-    Print(Option<olo_print::panel::Choice>),
+    Print(PrintFor, Option<olo_print::panel::Choice>),
+}
+
+struct PrintFor {
+    name: String,
+    revision: (u64, u64),
 }
 
 impl Asked {
@@ -2706,9 +2738,9 @@ impl Asked {
     /// import goes to the app, which needs no document for it. A name
     /// chosen in Save As or Export gets an alert from the app that says
     /// the document closed, so the person who pressed Save knows that
-    /// nothing was written. A picture has no document to go into, a
-    /// closed document is not printed, and a cancelled panel chose
-    /// nothing.
+    /// nothing was written. An accepted Print gets the same warning.
+    /// A picture has no document to go into and a cancelled panel
+    /// chose nothing.
     fn left_behind(self) {
         let said = match self {
             Asked::File(Purpose::Open, Some(path)) => return to_hub(ToHub::Open(path)),
@@ -2716,7 +2748,8 @@ impl Asked {
             Asked::File(Purpose::SaveAs(_), Some(path)) => not_saved_closed_said(&file_name(&path)),
             Asked::Save(Some(chose)) => not_saved_closed_said(&file_name(&chose.path)),
             Asked::File(Purpose::Export(_), Some(path)) | Asked::Export(_, path, _, _) => not_exported_closed_said(&file_name(&path)),
-            Asked::File(Purpose::Picture, _) | Asked::File(_, None) | Asked::Save(None) | Asked::Print(_) => return,
+            Asked::Print(target, Some(_)) => print_alert(&target.name, olo_kit::words::tr("The document closed before it could be printed.")),
+            Asked::File(Purpose::Picture, _) | Asked::File(_, None) | Asked::Save(None) | Asked::Print(_, None) => return,
         };
         // The document or its panel still counts as a window on this
         // looper. Keep the app alive until the Hub has opened the alert.
@@ -2825,6 +2858,7 @@ enum Format {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PdfSetup {
+    revision: (u64, u64),
     paper: olo_print::Paper,
     pages: Option<(u32, u32)>,
 }
@@ -2991,6 +3025,9 @@ struct Hub {
     /// by another program is read again if it has no unsaved changes here.
     watch: Option<olo_kit::watch::Watch>,
     next: u64,
+    /// Quit can release these windows even if a worker never answers.
+    imports: BTreeMap<u64, olo_kit::ExpectedWindow>,
+    next_import: u64,
     /// The tests' hold on the next import: its worker waits for their
     /// word before it reads the file, and tells them once its answer is
     /// on its way to the app.
@@ -3267,6 +3304,8 @@ impl Hub {
             save_all: save_all::HubSaveAll::default(),
             watch: None,
             next: 0,
+            imports: BTreeMap::new(),
+            next_import: 0,
             #[cfg(test)]
             held: None,
         }
@@ -3356,7 +3395,9 @@ impl Hub {
     /// at a Rich Text name, opens as itself under its own name, and any
     /// other comes in as a copy. File ▸ Import always makes a copy.
     fn import(&mut self, path: PathBuf, opened: bool) {
-        let expected = olo_kit::expect_window();
+        self.next_import += 1;
+        let id = self.next_import;
+        self.imports.insert(id, olo_kit::expect_window());
         #[cfg(test)]
         let held = self.held.take();
         std::thread::spawn(move || {
@@ -3377,7 +3418,7 @@ impl Hub {
             let mut entry = None;
             let r = match (read, olo_richtext::format_of(&path)) {
                 (Some(Ok((read_at, l))), _) if opened && (l.marked == Some(true) || l.legacy || l.styles_unreadable) => {
-                    to_hub(ToHub::ReadAsItself(path, read_at, Ok(Box::new(l)), expected));
+                    to_hub(ToHub::ReadAsItself(path, read_at, Ok(Box::new(l)), id));
                     #[cfg(test)]
                     if let Some(told) = told {
                         let _ = told.send(());
@@ -3397,7 +3438,7 @@ impl Hub {
                 (Some(Err(e)), _) if opened && e.kind() == std::io::ErrorKind::NotFound => {
                     // An absent .rtf name starts a new file, as .md does.
                     // Recheck the name in the window before accepting edits.
-                    to_hub(ToHub::ReadAsItself(path, Stamp::Missing, Err(e), expected));
+                    to_hub(ToHub::ReadAsItself(path, Stamp::Missing, Err(e), id));
                     #[cfg(test)]
                     if let Some(told) = told {
                         let _ = told.send(());
@@ -3430,7 +3471,7 @@ impl Hub {
                 let title = if opened { olo_kit::tr!("“{}” couldn’t be opened.", style::one_line(&name)) } else { olo_kit::tr!("“{}” couldn’t be imported.", style::one_line(&name)) };
                 format!("{title}\n\n{why}")
             });
-            to_hub(ToHub::Imported(path, entry, Box::new(r), expected));
+            to_hub(ToHub::Imported(path, entry, Box::new(r), id));
             #[cfg(test)]
             if let Some(told) = told {
                 let _ = told.send(());
@@ -3502,7 +3543,8 @@ impl Hub {
             ToHub::New => self.new_doc(),
             ToHub::NewRich => self.new_rich(),
             ToHub::Import(path) => self.import(path, false),
-            ToHub::ReadAsItself(path, read_at, loaded, expected) => {
+            ToHub::ReadAsItself(path, read_at, loaded, id) => {
+                let Some(expected) = self.imports.remove(&id) else { return };
                 // (Opened twice before the first read answered: one
                 // window, brought forward.)
                 self.docs.retain(|d| d.window.is_open());
@@ -3513,7 +3555,8 @@ impl Hub {
                 }
                 drop(expected);
             }
-            ToHub::Imported(path, entry, result, expected) => {
+            ToHub::Imported(path, entry, result, id) => {
+                let Some(expected) = self.imports.remove(&id) else { return };
                 match *result {
                     Ok((text, runs, paras, page, wrap)) => {
                         let n = self.next_number();
@@ -3706,34 +3749,21 @@ struct Misspelled {
 }
 
 /// The commands a document takes whether or not it can be changed:
-/// they open, print or leave it, look in it or copy from it. (With
-/// `export:`, and Save and Save As, which `DocView::may_run` knows by
+/// they open or leave it, look in it or copy from it. (With Print,
+/// `export:`, Save and Save As, which `DocView::may_run` knows by
 /// name.) Every other command needs a document that can be changed:
 /// what changes it, and how it is laid out and shown (Wrap Lines, Page
 /// View, the ruler), which a read-only document keeps as its file has
 /// them.
-const ANY_DOCUMENT: [&str; 17] = [
-    "new",
-    "new-rich",
-    "open",
-    "import",
-    "print",
-    "close",
-    "quit",
-    "revert",
-    olo_kit::tracker::COMMAND,
-    "find",
-    "find-again",
-    "find-previous",
-    "find-selection",
-    "spelling",
-    "copy",
-    "select-all",
-    "open-link",
-];
+const ANY_DOCUMENT: [&str; 16] =
+    ["new", "new-rich", "open", "import", "close", "quit", "revert", olo_kit::tracker::COMMAND, "find", "find-again", "find-previous", "find-selection", "spelling", "copy", "select-all", "open-link"];
 
 fn save_alert(name: &str, why: &str) -> String {
     format!("{}\n\n{why}", olo_kit::tr!("“{}” couldn’t be saved.", style::one_line(name)))
+}
+
+fn print_alert(name: &str, why: &str) -> String {
+    format!("{}\n\n{why}", olo_kit::tr!("“{}” couldn’t be printed.", style::one_line(name)))
 }
 
 fn export_alert(name: &str, why: &str) -> String {
@@ -3993,6 +4023,7 @@ impl DocView {
                 };
                 if let Some(image) = decoded {
                     self.pictures.borrow_mut().loaded(pictures::Loaded(path.clone(), Ok((image, size))));
+                    self.doc.name_next(Some("Paste"));
                 }
                 let (width, height) = pictures::fit(size, PICTURE_ROOM.0, PICTURE_ROOM.1);
                 let alt = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -4011,7 +4042,7 @@ impl DocView {
             DocMsg::Exported(path, result, _guard) => self.exported(path, result, cx),
             DocMsg::Printed(title, result) => {
                 if let Err(e) = result {
-                    self.error(olo_kit::tr!("“{}” couldn't be printed. {}", title, e), cx);
+                    self.file_work_error(print_alert(&title, &e), Some(cx));
                 }
             }
             DocMsg::Answered(id) => {
@@ -4022,7 +4053,7 @@ impl DocView {
                     Some(Asked::File(purpose, path)) => self.chosen(purpose, path, cx),
                     Some(Asked::Export(format, path, replacing, hold)) => self.export(path, format, replacing, hold, cx),
                     Some(Asked::Save(chose)) => self.save_answered(chose, cx),
-                    Some(Asked::Print(choice)) => self.print_chosen(choice, cx),
+                    Some(Asked::Print(target, choice)) => self.print_chosen(target, choice, cx),
                     None => {}
                 }
             }
@@ -5685,13 +5716,32 @@ impl DocView {
         self.panels.push(Panel { id, window: PanelWindow::File(window), answer });
     }
 
+    fn print_for(&self) -> PrintFor {
+        PrintFor { name: self.title(), revision: (self.documents, self.doc.generation) }
+    }
+
+    /// The page range belongs to the document as it was when Print opened.
+    /// A reread can replace the whole document without changing its name.
+    fn print_refusal(&self, revision: (u64, u64)) -> Option<&'static str> {
+        use olo_kit::words::tr;
+        match self.work {
+            Work::Reading(_) => Some(tr("StyledEdit is still reading this document. Wait for it to finish, then print again.")),
+            Work::Closing => Some(tr("The document closed before it could be printed.")),
+            _ if revision != (self.documents, self.doc.generation) => Some(tr("The document changed while the Print panel was open. Check the document and print again.")),
+            _ => None,
+        }
+    }
+
     /// What the Print panel chose (None: cancelled).
-    fn print_chosen(&mut self, choice: Option<olo_print::panel::Choice>, cx: &mut Cx<Self>) {
+    fn print_chosen(&mut self, target: PrintFor, choice: Option<olo_print::panel::Choice>, cx: &mut Cx<Self>) {
         let Some(choice) = choice else { return };
+        if let Some(why) = self.print_refusal(target.revision) {
+            return self.file_work_error(print_alert(&target.name, why), None);
+        }
         match choice.printer.clone() {
             // A PDF: where to, first.
             None => {
-                let setup = PdfSetup { paper: choice.paper, pages: choice.pages };
+                let setup = PdfSetup { revision: target.revision, paper: choice.paper, pages: choice.pages };
                 self.ask_panel(Purpose::Export(Format::Pdf(Some(setup))), cx);
             }
             Some(printer) => self.print(printer, choice, cx),
@@ -5764,6 +5814,11 @@ impl DocView {
     /// A copy of the document in `format` at `to` (on a worker); the
     /// document stays as it is, and where.
     fn export(&mut self, to: PathBuf, format: Format, replacing: Option<olo_kit::files::Identity>, hold: ExportHold, cx: &mut Cx<Self>) {
+        if let Format::Pdf(Some(setup)) = format
+            && let Some(why) = self.print_refusal(setup.revision)
+        {
+            return self.writer_error(export_alert(&file_name(&to), why), None);
+        }
         if self.work != Work::Idle {
             let said = if matches!(self.work, Work::Closing) { not_exported_unread_said } else { not_exported_said };
             return self.writer_error(said(&file_name(&to)), None);
@@ -5785,7 +5840,7 @@ impl DocView {
         #[cfg(test)]
         let held = self.held.take();
         if let Format::Pdf(setup) = format {
-            let PdfSetup { paper, pages: range } = setup.unwrap_or_else(|| PdfSetup { paper: olo_print::local_paper(), pages: None });
+            let (paper, range) = setup.map_or_else(|| (olo_print::local_paper(), None), |s| (s.paper, s.pages));
             let (input, title) = self.page_input();
             std::thread::spawn(move || {
                 #[cfg(test)]
@@ -6043,6 +6098,7 @@ impl DocView {
             // none of a file yet.)
             "save" => self.can_write() && (self.doc.edited() || self.path.is_none()),
             "save-as" => self.can_write(),
+            "print" => !matches!(self.work, Work::Reading(_) | Work::Closing),
             "insert-picture" => self.editable() && self.mode.is_styled(),
             // The spelling menu's commands are about the word last
             // right-clicked, while it is still the text at its place.
@@ -6093,8 +6149,9 @@ impl DocView {
             "export:rtf" => self.ask_panel(Purpose::Export(Format::Rtf), cx),
             "insert-picture" => self.ask_panel(Purpose::Picture, cx),
             "print" => {
+                let target = self.print_for();
                 let (id, answer, answered) = self.panel_answer(cx);
-                let window = olo_print::panel::kit::show(olo_print::panel::kit::window_options("Print"), None, move |choice| answered(Asked::Print(choice)));
+                let window = olo_print::panel::kit::show(olo_print::panel::kit::window_options("Print"), None, move |choice| answered(Asked::Print(target, choice)));
                 self.panels.push(Panel { id, window: PanelWindow::Print(window), answer });
             }
             "margins" => self.open_margins(cx),
@@ -6386,10 +6443,12 @@ impl View for MarginsView {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
+        let labels = ["Left:", "Center:", "Right:"].map(olo_kit::words::of);
+        let divider = labels.iter().map(|label| TextControl::label_room(label)).fold(MARGINS_DIVIDER, f32::max);
         let group = |title: &'static str, fields: &[Child<TextField>]| {
-            let mut g = div().flex().flex_col().gap(px(m::TIGHT)).child(heading(title));
-            for (f, label) in fields.iter().zip(["Left:", "Center:", "Right:"]) {
-                g = g.child(TextControl::new(cx, f).label(label).divider(MARGINS_DIVIDER));
+            let mut g = div().flex().flex_col().gap(px(m::TIGHT)).child(heading(olo_kit::SharedString::new(title)));
+            for (f, label) in fields.iter().zip(&labels) {
+                g = g.child(TextControl::new(cx, f).label(label.clone()).divider(divider));
             }
             g
         };
@@ -6405,10 +6464,10 @@ impl View for MarginsView {
                     cx.stop_propagation();
                 }
             }))
-            .child(group("Header", &self.fields[..3]))
+            .child(group(olo_kit::words::tr_keyed("Page Header", "Header"), &self.fields[..3]))
             // (Two sections of one form: a section's gap between them.)
-            .child(group("Footer", &self.fields[3..]).mt(px(m::SECTION - m::SPACING)))
-            .child(div().text_size(px(style::SMALL_SIZE)).text_color(style::secondary_text(&p)).child("{page} is each page’s number, {pages} how many there are."))
+            .child(group(olo_kit::words::tr_keyed("Page Footer", "Footer"), &self.fields[3..]).mt(px(m::SECTION - m::SPACING)))
+            .child(div().text_size(px(style::SMALL_SIZE)).text_color(style::secondary_text(&p)).child(olo_kit::words::tr("{page} shows the page number. {pages} shows the total.")))
             .child(
                 button_row()
                     .child(Button::new("Cancel").on_click(cx.listener(|v: &mut MarginsView, _: &ClickEvent, cx| v.done(false, cx))))
@@ -9631,6 +9690,76 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_picture_offer_falls_back_to_the_copied_file() {
+        if crate::pictures::tests::own_cache("tests::a_broken_picture_offer_falls_back_to_the_copied_file").is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("pasted-file-");
+        let source = dir.path().join("Copied picture.png");
+        let file = std::fs::read(PRINTER).unwrap();
+        std::fs::write(&source, &file).unwrap();
+        let mut png = Vec::new();
+        olo_xdg::write_screenshot_png(&mut png, (2, 1), &[255; 8], 1.0).unwrap();
+        let paste = |bytes: &[u8]| {
+            let window = open(None);
+            let picture = olo_kit::Image::from_bytes(olo_kit::ImageFormat::Png, bytes.to_vec());
+            let text = ClipboardEntry::String(olo_kit::ClipboardString::new("caption".into()));
+            let item = ClipboardItem::from_entries(vec![ClipboardEntry::Image(picture), text]).and_data("text/uri-list", olo_kit::files::file_uri(&source).into_bytes());
+            on(&window, move |d, cx| olo_kit::editor::paste_read(d, 0, item, cx));
+            olo_kit::lint::until_drawn(&window, "the paste", |d, _| !d.doc.text().is_empty());
+            let result = on(&window, |d, _| (d.doc.text().to_owned(), d.doc.pictures_in(0..d.doc.text().len()).first().map(|p| p.1.path.clone())));
+            window.close();
+            (result.0, result.1.map(|p| std::fs::read(p).unwrap()))
+        };
+        for (offered, wanted) in [(b"invalid".as_slice(), &file), (&png[..16], &file), (png.as_slice(), &png)] {
+            let (text, picture) = paste(offered);
+            assert_eq!(text, "\u{fffc}");
+            assert!(picture.as_ref() == Some(wanted), "the wrong picture was pasted");
+        }
+        std::fs::remove_file(&source).unwrap();
+        assert_eq!(paste(&png[..16]), ("caption".into(), None));
+    }
+
+    #[test]
+    fn a_table_picture_fits_its_column_on_screen_and_on_paper() {
+        if crate::pictures::tests::own_cache("tests::a_table_picture_fits_its_column_on_screen_and_on_paper").is_some() {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        let mut png = Vec::new();
+        olo_xdg::write_screenshot_png(&mut png, (480, 240), &vec![255; 480 * 240 * 4], 1.0).unwrap();
+        on(&window, move |d, cx| {
+            let row = doc::Row { columns: vec![1.0, 3.0], header: false };
+            d.reset(doc::Doc::with_paras("\tOwner".into(), None, Some(vec![doc::Para { row: Some(row), ..Default::default() }])), 0..0);
+            let picture = olo_kit::Image::from_bytes(olo_kit::ImageFormat::Png, png);
+            olo_kit::editor::paste_read(d, 0, ClipboardItem::from_entries(vec![ClipboardEntry::Image(picture)]), cx);
+        });
+        olo_kit::lint::until_drawn(&window, "the picture in the first cell", |d, _| d.doc.text() == "\u{fffc}\tOwner");
+        let (input, (left, width)) = on(&window, |d, cx| {
+            d.editor.select(d.doc.text(), 0..3);
+            cx.invalidate();
+            (d.page_input().0, d.editor.text_span().unwrap())
+        });
+        let inset = olo_kit::editor::CELL_INSET.0;
+        let room = |width: f32| (width / 4.0).round() - 2.0 * inset;
+        // The selection tints the exact rectangle of the painted picture.
+        let fills = olo_kit::lint::drawn(&window, olo_kit::review::drawn_fills);
+        let fits = fills.iter().any(|f| (f.rect.min.x - left - inset).abs() <= 1.0 && (f.rect.width() - room(width)).abs() <= 1.0 && (f.rect.height() - room(width) / 2.0).abs() <= 1.0);
+        let paper = olo_print::PAPERS[0];
+        let pages = super::pages::pages(input, paper);
+        let image = pages[0].items.iter().find_map(|item| match item {
+            olo_print::Item::Image { w, h, .. } => Some((*w, *h)),
+            _ => None,
+        });
+        let printed = room(paper.width - 2.0 * super::pages::MARGIN);
+        let saved = on(&window, |d, _| d.doc.pictures_in(0..3)[0].1.width);
+        window.close();
+        assert_eq!((fits, image, saved), (true, Some((printed, printed / 2.0)), 360.0));
+    }
+
+    #[test]
     fn pasting_a_screenshot_keeps_its_size_across_display_scales() {
         if crate::pictures::tests::own_cache("tests::pasting_a_screenshot_keeps_its_size_across_display_scales").is_some() {
             return;
@@ -9757,7 +9886,7 @@ mod tests {
         // (The paste's worker keeps the picture in the cache: this runs in
         // a cache of its own.)
         if let Some(dir) = crate::pictures::tests::own_cache("tests::a_picture_styled_edit_cant_read_pastes_the_text_that_came_with_it") {
-            assert_eq!(crate::pictures::tests::held_in(&dir), 3, "the three pictures pasted, kept in their own cache");
+            assert_eq!(crate::pictures::tests::held_in(&dir), 2, "only the two decodable pictures belong in the cache");
             return;
         }
         use olo_kit::{ClipboardData, ClipboardString, Image, ImageFormat};
@@ -9772,7 +9901,7 @@ mod tests {
             on(&window, move |d, cx| {
                 let mut text = None;
                 d.editor(0, cx, &mut |_, doc, _| text = doc.paste(&item, 0..0));
-                (text, d.pasted.take())
+                (text, d.pasted.take().map(|paste| (paste.offered, paste.text)))
             })
         };
         let empty = ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, Vec::new()));
@@ -9781,7 +9910,7 @@ mod tests {
         assert_eq!(paste(drawing), (cells(), None), "a drawing");
         let png = b"\x89PNG\r\n\x1a\nthe rest".to_vec();
         let picture = ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, png));
-        assert_eq!(paste(picture.clone()), (None, Some((picture, cells()))), "a picture");
+        assert_eq!(paste(picture.clone()), (None, Some((Some(picture), cells()))), "a picture");
 
         // A BMP whose header reads (4 × 4) and whose pixels aren't there,
         // given to the paste's worker as a Paste does: its text goes in.

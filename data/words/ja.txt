@@ -37666,6 +37666,57 @@ This disk can’t keep them with “{}”. The text was saved, and the header an
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 画像を保存できませんでした。ホームフォルダーの空き容量を増やしてから、もう一度開いてください。
 
+Header & Footer
+ヘッダーとフッター
+
+Page Header
+ヘッダー
+
+Page Footer
+フッター
+
+Left:
+左：
+
+Center:
+中央：
+
+Right:
+右：
+
+Header Left
+ヘッダー左
+
+Header Center
+ヘッダー中央
+
+Header Right
+ヘッダー右
+
+Footer Left
+フッター左
+
+Footer Center
+フッター中央
+
+Footer Right
+フッター右
+
+{page} shows the page number. {pages} shows the total.
+{page} はページ番号、{pages} は総ページ数を表示します。
+
+“{}” couldn’t be printed.
+「{}」を印刷できませんでした。
+
+StyledEdit is still reading this document. Wait for it to finish, then print again.
+StyledEditはこの書類を読み込んでいます。読み込みが終わってからもう一度プリントしてください。
+
+The document changed while the Print panel was open. Check the document and print again.
+プリントパネルを開いている間に書類が変更されました。書類を確認してからもう一度プリントしてください。
+
+The document closed before it could be printed.
+プリントする前に書類が閉じられました。
+
 The picture couldn’t be pasted.
 画像を貼り付けられませんでした。
 
