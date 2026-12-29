@@ -2017,6 +2017,9 @@ Armada не может прочитать свои настройки
 Armada Couldn’t Save Its Settings
 Armada не смогла сохранить свои настройки
 
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+Armada не может найти ключи узлов SSH, так как в HOME не указан абсолютный путь.
+
 Armada Started Fresh
 Armada начала заново
 

@@ -661,6 +661,7 @@ Archived Conversations
 Armada
 Armada Can’t Read Its Settings
 Armada Couldn’t Save Its Settings
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
 Armada Started Fresh
 Armada can’t save its settings: this host is kept until it quits, or for good once you start fresh.
 Armada couldn’t confirm which conversation {} is in.

@@ -1999,6 +1999,9 @@ Armada अपनी सेटिंग नहीं पढ़ पा रहा
 Armada Couldn’t Save Its Settings
 Armada अपनी सेटिंग नहीं सहेज सका
 
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+HOME में पूरा पथ नहीं है, इसलिए Armada को आपकी SSH होस्ट कुंजियाँ नहीं मिल रही हैं।
+
 Armada Started Fresh
 Armada ने नए सिरे से शुरू किया
 

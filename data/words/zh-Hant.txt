@@ -1990,6 +1990,9 @@ Armada 無法讀取其設定
 Armada Couldn’t Save Its Settings
 Armada 無法儲存其設定
 
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+HOME 未指定絕對路徑，Armada 找不到 SSH 主機金鑰。
+
 Armada Started Fresh
 Armada 已重新開始
 

@@ -1990,6 +1990,9 @@ Armada가 설정을 읽을 수 없음
 Armada Couldn’t Save Its Settings
 Armada가 설정을 저장하지 못함
 
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+HOME에 절대 경로가 지정되지 않아 Armada가 SSH 호스트 키를 찾을 수 없습니다.
+
 Armada Started Fresh
 Armada가 처음부터 다시 시작했습니다
 

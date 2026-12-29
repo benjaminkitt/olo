@@ -2702,7 +2702,7 @@ impl HostKey {
     /// and says the refusal. (Before, the key was appended whatever the file had come to
     /// say, and `ssh`, which takes any line that matches, then knew a host by both keys.)
     pub fn trust(&self) -> Result<(), String> {
-        self.trust_in(&known_hosts_file())
+        self.trust_in(&known_hosts_file()?)
     }
 
     fn trust_in(&self, file: &std::path::Path) -> Result<(), String> {
@@ -2721,12 +2721,13 @@ impl HostKey {
 }
 
 /// Where host keys are known: the person's own `~/.ssh/known_hosts`.
-fn known_hosts_file() -> PathBuf {
+fn known_hosts_file() -> Result<PathBuf, String> {
     #[cfg(test)]
     if let Some(dir) = TEST_KNOWN_HOSTS.lock().unwrap().upgrade() {
-        return dir.join("known_hosts");
+        return Ok(dir.join("known_hosts"));
     }
-    crate::config::account_file(PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".ssh/known_hosts"))
+    let home = olo_xdg::home_dir().ok_or_else(|| olo_kit::en!("Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.").to_string())?;
+    Ok(crate::config::account_file(home.join(".ssh/known_hosts")))
 }
 
 /// A known-hosts file of the tests' own: a test never writes in the person's.
@@ -2887,9 +2888,9 @@ enum Unverified {
     Unknown(HostKey),
     /// Another key than the one known for the host: its fingerprint, and the line of the
     /// known-hosts file that has the old one.
-    Changed(String, usize),
+    Changed(String, usize, PathBuf),
     /// The fingerprint presented and the line that revokes it or its signer.
-    Revoked(String, usize),
+    Revoked(String, usize, PathBuf),
     Unreadable(String),
 }
 
@@ -2939,7 +2940,14 @@ impl russh::client::Handler for SshClientHandler {
         if self.accept_fingerprint.as_deref() == Some(fingerprint.as_str()) {
             return Ok(true);
         }
-        let found = match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, identity, known_hosts_file()) {
+        let path = match known_hosts_file() {
+            Ok(path) => path,
+            Err(why) => {
+                *self.unverified.lock().unwrap_or_else(|e| e.into_inner()) = Some(Unverified::Unreadable(why));
+                return Ok(false);
+            }
+        };
+        let found = match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, identity, &path) {
             Ok(true) => return Ok(true),
             Ok(false) => match pubkey_openssh_line(&key) {
                 Some(openssh) => {
@@ -2947,8 +2955,8 @@ impl russh::client::Handler for SshClientHandler {
                 }
                 None => Unverified::Unreadable(olo_kit::en!("its key couldn’t be read").into()),
             },
-            Err(russh::keys::Error::KeyChanged { line }) => Unverified::Changed(fingerprint, line),
-            Err(russh::keys::Error::KeyRevoked { line }) => Unverified::Revoked(fingerprint, line),
+            Err(russh::keys::Error::KeyChanged { line }) => Unverified::Changed(fingerprint, line, path),
+            Err(russh::keys::Error::KeyRevoked { line }) => Unverified::Revoked(fingerprint, line, path),
             Err(e) => Unverified::Unreadable(e.to_string()),
         };
         *self.unverified.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
@@ -3033,20 +3041,20 @@ async fn connect_and_auth_ssh_timed(
             }
             match refused {
                 Some(Unverified::Unknown(key)) => key.to_error(),
-                Some(Unverified::Changed(fingerprint, line)) => olo_kit::en!(
+                Some(Unverified::Changed(fingerprint, line, path)) => olo_kit::en!(
                     "{} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}",
                     ssh_host,
                     fingerprint,
                     line,
-                    known_hosts_file().display(),
+                    path.display(),
                     if ssh_port == 22 { ssh_host.to_owned() } else { format!("'[{ssh_host}]:{ssh_port}'") }
                 ),
-                Some(Unverified::Revoked(fingerprint, line)) => olo_kit::en!(
+                Some(Unverified::Revoked(fingerprint, line, path)) => olo_kit::en!(
                     "{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.",
                     ssh_host,
                     fingerprint,
                     line,
-                    known_hosts_file().display()
+                    path.display()
                 ),
                 Some(Unverified::Unreadable(why)) => olo_kit::en!("{}’s identity couldn’t be checked ({}). Nothing was sent to it.", ssh_host, why),
                 None => olo_kit::en!("SSH connect {}:{}: {}", ssh_host, ssh_port, e),
@@ -4596,6 +4604,77 @@ mod tests {
         tokio::time::timeout(wait, driver).await.expect("the SSH cleanup left both queues blocked").unwrap();
     }
 
+    fn test_host_key() -> HostKey {
+        HostKey {
+            host: "ssh.example".into(),
+            port: 22,
+            kind: "ED25519".into(),
+            fingerprint: String::new(),
+            openssh: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_home_never_uses_a_projects_host_keys() {
+        const TEST: &str = "transport::tests::an_unavailable_home_never_uses_a_projects_host_keys";
+        for value in [None, Some(""), Some("relative")] {
+            let mut folder = None;
+            if olo_kit::lint::own_program_with(TEST, |child| {
+                let dir = folder.insert(crate::test_dir::TestDir::new("no-ssh-home"));
+                child.env_clear().current_dir(&**dir).env("TMPDIR", &**dir);
+                if let Some(home) = value {
+                    child.env("HOME", home);
+                }
+            })
+            .is_some()
+            {
+                continue;
+            }
+            let key = test_host_key();
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            assert!(home.is_empty() || home == "relative");
+            let path = std::env::current_dir().unwrap().join(home).join(".ssh/known_hosts");
+            assert!(crate::test_dir::is_a_tests(&path));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("{} {}\n", key.host, key.openssh)).unwrap();
+            let identity = russh::keys::PublicKey::from_openssh(&key.openssh).unwrap().into();
+            let mut handler =
+                SshClientHandler { host: key.host.clone(), port: key.port, unverified: Default::default(), round_trip: None, came: (std::time::Instant::now(), 0), accept_fingerprint: None };
+            assert!(!russh::client::Handler::check_server_key(&mut handler, &identity).await.unwrap());
+            assert!(matches!(handler.unverified.lock().unwrap().take(), Some(Unverified::Unreadable(_))));
+            std::fs::remove_file(&path).unwrap();
+            assert!(key.trust().is_err());
+            assert!(!path.exists());
+            return;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unsaved_host_key_is_not_reported_as_remembered() {
+        const TEST: &str = "transport::tests::an_unsaved_host_key_is_not_reported_as_remembered";
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(TEST, |child| {
+            let dir = folder.insert(crate::test_dir::TestDir::new("ssh-full"));
+            child.env_clear().current_dir(&**dir).env("HOME", &**dir).env("TMPDIR", &**dir);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let file = std::env::current_dir().unwrap().join("known_hosts");
+        assert!(crate::test_dir::is_a_tests(&file));
+        std::fs::write(&file, "").unwrap();
+        // SAFETY: this child runs this one test. Opening the file succeeds,
+        // but flushing the buffered key fails with EFBIG.
+        unsafe {
+            assert_ne!(libc::signal(libc::SIGXFSZ, libc::SIG_IGN), libc::SIG_ERR);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 }), 0);
+        }
+        assert!(test_host_key().trust_in(&file).is_err());
+        assert_eq!(std::fs::metadata(file).unwrap().len(), 0);
+    }
+
     #[tokio::test]
     async fn revoked_or_unreadable_host_keys_need_no_trust_decision() {
         use russh::keys::{
@@ -4614,7 +4693,7 @@ mod tests {
             return;
         }
         let home = std::env::current_dir().unwrap();
-        let path = known_hosts_file();
+        let path = known_hosts_file().unwrap();
         assert_eq!(path, home.join(".ssh/known_hosts"));
         std::fs::create_dir(path.parent().unwrap()).unwrap();
         let host = "ssh.example";
@@ -4633,7 +4712,7 @@ mod tests {
             assert!(!russh::client::Handler::check_server_key(&mut handler, identity).await.unwrap());
             let why = handler.unverified.lock().unwrap().take();
             let fingerprint = identity.public_key().fingerprint(HashAlg::Sha256).to_string();
-            assert!(matches!(why, Some(Unverified::Revoked(ref fp, at)) if *fp == fingerprint && at == line), "{why:?}");
+            assert!(matches!(why, Some(Unverified::Revoked(ref fp, at, ref file)) if *fp == fingerprint && at == line && file == &path), "{why:?}");
         }
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink("known_hosts", &path).unwrap();

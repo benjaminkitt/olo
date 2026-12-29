@@ -1999,6 +1999,9 @@ Armada ne peut pas lire ses réglages
 Armada Couldn’t Save Its Settings
 Armada n’a pas pu enregistrer ses réglages
 
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+Armada ne trouve pas les clés d’hôte SSH, car HOME n’indique pas de chemin absolu.
+
 Armada Started Fresh
 Armada est reparti de zéro
 

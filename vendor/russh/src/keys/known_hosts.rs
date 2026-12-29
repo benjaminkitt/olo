@@ -312,6 +312,7 @@ pub fn learn_known_hosts_path<P: AsRef<Path>>(
     }
     file.write_all(pubkey.to_openssh()?.as_bytes())?;
     file.write_all(b"\n")?;
+    file.flush()?;
     Ok(())
 }
 

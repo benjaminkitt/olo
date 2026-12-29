@@ -1990,6 +1990,9 @@ Armadaが設定を読み込めません
 Armada Couldn’t Save Its Settings
 Armadaが設定を保存できませんでした
 
+Armada can’t find your SSH host keys because HOME doesn’t name an absolute path.
+HOME が絶対パスではないため、Armada は SSH ホスト鍵を見つけられません。
+
 Armada Started Fresh
 Armadaは最初からやり直しました
 
