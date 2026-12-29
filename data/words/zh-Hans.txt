@@ -1942,6 +1942,9 @@ Approved by you
 Approving without asking: {} left (until {})
 正在自动批准：剩余 {}（至 {}）
 
+Apps Allowed
+已获准的应用
+
 Apps Allowed…
 已获准的应用…
 
@@ -18352,6 +18355,24 @@ Stop Process
 Stop Recording
 停止录制
 
+Sharing your screen
+正在共享你的屏幕
+
+Sharing your screen with {}
+正在与 {} 共享你的屏幕
+
+Sharing {}
+正在共享 {}
+
+Sharing {} with {}
+正在与 {1} 共享 {0}
+
+{} sees {} and controls your {}
+{} 正在查看 {} 并控制你的{}
+
+{} is controlling your {}
+{} 正在控制你的{}
+
 Stop Remote Control
 停止远程控制
 
@@ -21961,6 +21982,114 @@ VT 引擎：
 Valid until
 有效期至
 
+Add Folder
+添加文件夹
+
+Remove Folder
+移除文件夹
+
+Back Up a Folder
+备份文件夹
+
+Leave Out
+排除
+
+Patterns
+模式
+
+Back Up Automatically
+自动备份
+
+Back Up Only When Asked
+仅在请求时备份
+
+Back Up Every
+备份间隔
+
+Also on Battery
+使用电池时也备份
+
+Only on Ethernet
+仅通过以太网
+
+Show in Deskbar
+在 Deskbar 中显示
+
+Validate
+验证
+
+Validate {}
+验证 {} 个
+
+Restore to:
+恢复到：
+
+Start Service
+启动服务
+
+Update Service
+更新服务
+
+Back up {}
+备份 {}
+
+Google account:
+Google 账号：
+
+Backup Service
+备份服务
+
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+服务直接在 {} 上运行（olo-backup.service）。即使这台电脑已关机，备份仍会继续。
+
+Running on {}. An updated backup service is ready to install.
+备份服务正在 {} 上运行。可以安装服务更新了。
+
+The backup service on {} is stopped.
+{} 上的备份服务已停止。
+
+This build of Olo doesn’t carry the backup service for Linux hosts.
+此版本的 Olo 不含 Linux 主机备份服务。
+
+Start the backup service on {} to resume scheduled backups.
+请启动 {} 上的备份服务，以恢复定时备份。
+
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+请先在“偏好设置 ▸ 服务集成 ▸ Google”中关联 Google 账号，并允许访问 Google Drive。账号会自动显示在这里。
+
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+一个已关联的 Google 账号尚未允许访问 Google Drive。请在“服务集成”中重新登录并允许访问。
+
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+已关联的 Google 账号尚未允许访问 Google Drive。请在“服务集成”中重新登录并允许访问。
+
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+即使这台电脑已关机，{} 也会将加密备份直接上传到 Google Drive 的“{}”文件夹。
+
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+DiskBackup 将 {} 上的文件压缩并加密，直接复制到你的云存储空间，还会保留旧版本，以便恢复任意文件。
+
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+每小时备份一次 {} 上的主文件夹，跳过可以重新下载或构建的文件。设置完成后可随时更改这些选项。
+
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+备份在从 {} 发出前会先加密。密钥尚未存入 Passwords。请将其保存在那里，以便在任意电脑上恢复备份。
+
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+备份在从 {} 发出前会先加密。使用保存在 Passwords 中的“DiskBackup Key”，可在任意电脑上恢复备份。
+
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+要断开 {} 与 Google Drive（{}）的连接吗？备份将停止，并删除 {} 上的登录信息。Drive 中的备份会保留。重新连接后可继续备份或恢复文件。
+
+Backup service isn’t running
+备份服务未运行
+
+Restore To
+恢复到
+
+Connect Google Drive
+连接 Google Drive
+
 Validate Fully…
 完整验证…
 
@@ -22884,6 +23013,54 @@ Writes {}/.config/systemd/user/olo-armadad.service alongside (never touching) Ol
 
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
 写入 {}/.local/bin/olo-armadad，它设置 OLO_ARMADA_QUIC_BIND="{}:0"（绝不是 0.0.0.0；主机自身环境设置的绑定地址会被保留）并执行 {}。
+
+{}, more than the last backup’s {}
+{}，超过上次备份的 {}
+
+{} of about {}
+约 {1} 中的 {0}
+
+{} gone through, more than the last backup’s {}
+已检查 {}，超过上次备份的 {}
+
+{} of about {} gone through
+已检查 {0}，共约 {1}
+
+{} of {} gone through
+已检查 {0}，共 {1}
+
+Waiting for the network: it goes on by itself once it’s back
+正在等待网络，连接恢复后将自动继续备份
+
+Getting ready to back up {}: counting what’s there
+正在统计 {} 中的文件以准备备份
+
+{} and {} found so far
+目前找到 {}，共 {}
+
+Finishing the backup: writing its lists
+正在写入列表以完成备份
+
+Validating the backup just made
+正在验证刚创建的备份
+
+Stopping: finishing sending a pack, {} of {}
+当前数据包发送完后停止，已发送 {}，共 {}
+
+Then what’s done is kept, so the next backup goes on from there
+将保存进度，下次备份时从这里继续
+
+Stopping: keeping what’s done, so the next goes on from there
+正在停止并保存进度，下次备份时从这里继续
+
+Resuming the backup of {}
+正在继续备份 {}
+
+{} new to the backup · {} sent
+新增备份 {} · 已发送 {}
+
+{} ({}) done so far: Back Up Now goes on
+已备份 {}（{}）。选择“立即备份”即可继续
 
 Writing the backup’s lists…
 正在写入备份清单…

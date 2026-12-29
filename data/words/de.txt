@@ -1951,6 +1951,9 @@ Von Ihnen genehmigt
 Approving without asking: {} left (until {})
 Genehmigt ohne Nachfrage: noch {} (bis {})
 
+Apps Allowed
+Erlaubte Apps
+
 Apps Allowed…
 Erlaubte Apps …
 
@@ -18443,6 +18446,24 @@ Prozess stoppen
 Stop Recording
 Aufnahme beenden
 
+Sharing your screen
+Ihr Bildschirm wird geteilt
+
+Sharing your screen with {}
+Ihr Bildschirm wird mit {} geteilt
+
+Sharing {}
+Freigegeben: {}
+
+Sharing {} with {}
+{} mit {} geteilt
+
+{} sees {} and controls your {}
+{} sieht {} und steuert {}
+
+{} is controlling your {}
+{} steuert {}
+
 Stop Remote Control
 Fernsteuerung beenden
 
@@ -22071,6 +22092,114 @@ VT-Engine:
 Valid until
 Gültig bis
 
+Add Folder
+Ordner hinzufügen
+
+Remove Folder
+Ordner entfernen
+
+Back Up a Folder
+Ordner sichern
+
+Leave Out
+Ausschließen
+
+Patterns
+Muster
+
+Back Up Automatically
+Automatisch sichern
+
+Back Up Only When Asked
+Nur auf Anforderung sichern
+
+Back Up Every
+Sicherungsintervall
+
+Also on Battery
+Auch im Akkubetrieb
+
+Only on Ethernet
+Nur über Ethernet
+
+Show in Deskbar
+In Deskbar anzeigen
+
+Validate
+Prüfen
+
+Validate {}
+{} prüfen
+
+Restore to:
+Wiederherstellen nach:
+
+Start Service
+Dienst starten
+
+Update Service
+Dienst aktualisieren
+
+Back up {}
+{} sichern
+
+Google account:
+Google-Konto:
+
+Backup Service
+Sicherungsdienst
+
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+Der Dienst läuft direkt auf {} (olo-backup.service). Sicherungen laufen auch dann, wenn dieser Computer ausgeschaltet ist.
+
+Running on {}. An updated backup service is ready to install.
+Der Dienst läuft auf {}. Eine Aktualisierung für den Sicherungsdienst steht zur Installation bereit.
+
+The backup service on {} is stopped.
+Der Sicherungsdienst auf {} ist gestoppt.
+
+This build of Olo doesn’t carry the backup service for Linux hosts.
+Diese Olo-Version enthält keinen Sicherungsdienst für Linux-Hosts.
+
+Start the backup service on {} to resume scheduled backups.
+Starten Sie den Sicherungsdienst auf {}, damit die geplanten Sicherungen weiterlaufen.
+
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+Verbinden Sie zuerst unter Einstellungen ▸ Integrationen ▸ Google ein Google-Konto und erlauben Sie den Zugriff auf Google Drive. Das Konto erscheint dann automatisch hier.
+
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+Für ein verbundenes Google-Konto fehlt der Zugriff auf Google Drive. Melden Sie sich unter „Integrationen“ erneut an und erlauben Sie den Zugriff.
+
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+Für Ihre verbundenen Google-Konten fehlt der Zugriff auf Google Drive. Melden Sie sich unter „Integrationen“ erneut an und erlauben Sie den Zugriff.
+
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+{} lädt verschlüsselte Sicherungen direkt in den Ordner „{}“ in Ihrem Google Drive hoch, auch wenn dieser Computer ausgeschaltet ist.
+
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+DiskBackup komprimiert und verschlüsselt die Dateien von {} und kopiert sie direkt in Ihren Cloudspeicher. Ältere Versionen bleiben zum Wiederherstellen erhalten.
+
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+Ihr Benutzerordner auf {} wird stündlich gesichert. Dateien, die Sie erneut herunterladen oder erstellen können, bleiben außen vor. Nach der Einrichtung können Sie das ändern.
+
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Die Sicherungen werden vor der Übertragung von {} verschlüsselt. Speichern Sie den Schlüssel noch in Passwords, damit Sie die Sicherungen auf jedem Computer wiederherstellen können.
+
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+Die Sicherungen werden vor der Übertragung von {} verschlüsselt. Mit dem Schlüssel „DiskBackup Key“ in Passwords können Sie sie auf jedem Computer wiederherstellen.
+
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+{} von Google Drive ({}) trennen? Die Sicherungen stoppen und die Anmeldung auf {} wird gelöscht. Die Sicherungen in Google Drive bleiben erhalten. Verbinden Sie sich erneut, um sie fortzusetzen oder wiederherzustellen.
+
+Backup service isn’t running
+Der Sicherungsdienst läuft nicht
+
+Restore To
+Wiederherstellen nach
+
+Connect Google Drive
+Google Drive verbinden
+
 Validate Fully…
 Vollständig prüfen …
 
@@ -22995,6 +23124,54 @@ Schreibt {}/.config/systemd/user/olo-armadad.service neben Olo Rex (ohne es je 
 
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
 Schreibt {}/.local/bin/olo-armadad, das OLO_ARMADA_QUIC_BIND="{}:0" setzt (nie 0.0.0.0; eine Bindung, die die Umgebung des Hosts selbst setzt, bleibt) und {} ausführt.
+
+{}, more than the last backup’s {}
+{}, mehr als bei der letzten Sicherung ({})
+
+{} of about {}
+{} von etwa {}
+
+{} gone through, more than the last backup’s {}
+{} durchgesehen, mehr als bei der letzten Sicherung ({})
+
+{} of about {} gone through
+{} von etwa {} durchgesehen
+
+{} of {} gone through
+{} von {} durchgesehen
+
+Waiting for the network: it goes on by itself once it’s back
+Wartet auf das Netzwerk. Die Sicherung läuft danach automatisch weiter
+
+Getting ready to back up {}: counting what’s there
+Sicherung von {} wird vorbereitet. Dateien werden gezählt
+
+{} and {} found so far
+Bisher gefunden: {}, {}
+
+Finishing the backup: writing its lists
+Sicherung wird abgeschlossen. Listen werden geschrieben
+
+Validating the backup just made
+Die neue Sicherung wird geprüft
+
+Stopping: finishing sending a pack, {} of {}
+Wird gestoppt. Noch ein Paket wird gesendet, {} von {}
+
+Then what’s done is kept, so the next backup goes on from there
+Die nächste Sicherung macht an dieser Stelle weiter
+
+Stopping: keeping what’s done, so the next goes on from there
+Wird gestoppt. Der Fortschritt wird für die nächste Sicherung gespeichert
+
+Resuming the backup of {}
+Sicherung von {} wird fortgesetzt
+
+{} new to the backup · {} sent
+{} neu in der Sicherung · {} gesendet
+
+{} ({}) done so far: Back Up Now goes on
+Bisher gesichert: {} ({}). „Jetzt sichern“ setzt die Sicherung fort
 
 Writing the backup’s lists…
 Die Listen der Sicherung werden geschrieben …

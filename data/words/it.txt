@@ -1951,6 +1951,9 @@ Approvato da te
 Approving without asking: {} left (until {})
 Approvazione automatica: ancora {} (fino alle {})
 
+Apps Allowed
+App autorizzate
+
 Apps Allowed…
 App autorizzate…
 
@@ -18443,6 +18446,24 @@ Ferma processo
 Stop Recording
 Interrompi registrazione
 
+Sharing your screen
+Il tuo schermo è condiviso
+
+Sharing your screen with {}
+Stai condividendo lo schermo con {}
+
+Sharing {}
+Condivisione di {}
+
+Sharing {} with {}
+Condivisione di {} con {}
+
+{} sees {} and controls your {}
+{} vede {} e controlla i tuoi dispositivi: {}
+
+{} is controlling your {}
+{} controlla i tuoi dispositivi: {}
+
 Stop Remote Control
 Interrompi controllo remoto
 
@@ -22071,6 +22092,114 @@ Motore VT:
 Valid until
 Valido fino al
 
+Add Folder
+Aggiungi cartella
+
+Remove Folder
+Rimuovi cartella
+
+Back Up a Folder
+Esegui il backup di una cartella
+
+Leave Out
+Escludi
+
+Patterns
+Modelli
+
+Back Up Automatically
+Backup automatico
+
+Back Up Only When Asked
+Backup solo su richiesta
+
+Back Up Every
+Frequenza del backup
+
+Also on Battery
+Anche a batteria
+
+Only on Ethernet
+Solo su Ethernet
+
+Show in Deskbar
+Mostra in Deskbar
+
+Validate
+Verifica
+
+Validate {}
+Verifica {}
+
+Restore to:
+Ripristina in:
+
+Start Service
+Avvia servizio
+
+Update Service
+Aggiorna servizio
+
+Back up {}
+Esegui il backup di {}
+
+Google account:
+Account Google:
+
+Backup Service
+Servizio di backup
+
+Running directly on {} (olo-backup.service). Backups run even while this computer is off.
+Il servizio è in esecuzione su {} (olo-backup.service). I backup continuano anche a computer spento.
+
+Running on {}. An updated backup service is ready to install.
+Il servizio di backup è in esecuzione su {}. Un aggiornamento è pronto per l’installazione.
+
+The backup service on {} is stopped.
+Il servizio di backup su {} è fermo.
+
+This build of Olo doesn’t carry the backup service for Linux hosts.
+Questa versione di Olo non include il servizio di backup per host Linux.
+
+Start the backup service on {} to resume scheduled backups.
+Avvia il servizio di backup su {} per riprendere i backup pianificati.
+
+Connect a Google account in Preferences ▸ Integrations ▸ Google first, allowing Google Drive access. It will appear here automatically.
+Collega prima un account Google in Preferenze ▸ Integrazioni ▸ Google e autorizza l’accesso a Google Drive. L’account comparirà qui automaticamente.
+
+One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
+Un account Google collegato non ha autorizzato l’accesso a Google Drive. Accedi di nuovo in Integrazioni e consenti l’accesso.
+
+Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
+Gli account Google collegati non hanno autorizzato l’accesso a Google Drive. Accedi di nuovo in Integrazioni e consenti l’accesso.
+
+{} uploads encrypted backups directly to the “{}” folder in your Google Drive, even when this computer is off.
+{} carica i backup cifrati direttamente nella cartella “{}” di Google Drive, anche a computer spento.
+
+Copies {}’s files, compressed and encrypted, straight to your cloud storage and keeps older versions so any file can be restored.
+DiskBackup comprime e cifra i file di {}, li copia direttamente nel cloud e conserva le versioni precedenti per consentire il ripristino di ogni file.
+
+Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
+Ogni ora viene eseguito il backup della cartella personale su {}, escluso ciò che puoi scaricare o generare di nuovo. Dopo la configurazione puoi cambiare queste impostazioni.
+
+Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+I backup vengono cifrati prima di lasciare {}. La chiave non è ancora in Passwords. Salvala lì per ripristinare i backup su qualsiasi computer.
+
+Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
+I backup vengono cifrati prima di lasciare {}. La chiave “DiskBackup Key” salvata in Passwords consente di ripristinarli su qualsiasi computer.
+
+Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
+Disconnettere {} da Google Drive ({})? I backup si fermeranno e i dati di accesso verranno rimossi da {}. I backup su Drive resteranno intatti. Riconnettiti per riprenderli o ripristinarli.
+
+Backup service isn’t running
+Il servizio di backup non è in esecuzione
+
+Restore To
+Ripristina in
+
+Connect Google Drive
+Collega Google Drive
+
 Validate Fully…
 Verifica integrale…
 
@@ -22995,6 +23124,54 @@ Scrive {}/.config/systemd/user/olo-armadad.service accanto a Olo Rex (senza mai
 
 Writes {}/.local/bin/olo-armadad setting OLO_ARMADA_QUIC_BIND="{}:0" (never 0.0.0.0; a bind the host’s own environment sets is kept) and execing {}.
 Scrive {}/.local/bin/olo-armadad, che imposta OLO_ARMADA_QUIC_BIND="{}:0" (mai 0.0.0.0; un bind impostato dall’ambiente dell’host viene mantenuto) ed esegue {} con exec.
+
+{}, more than the last backup’s {}
+{}, più dell’ultimo backup ({})
+
+{} of about {}
+{} di circa {}
+
+{} gone through, more than the last backup’s {}
+{} esaminati, più dell’ultimo backup ({})
+
+{} of about {} gone through
+{} di circa {} esaminati
+
+{} of {} gone through
+{} di {} esaminati
+
+Waiting for the network: it goes on by itself once it’s back
+Il backup riprenderà automaticamente quando la rete sarà disponibile
+
+Getting ready to back up {}: counting what’s there
+Preparazione del backup di {}. Conteggio dei file in corso
+
+{} and {} found so far
+Trovati finora: {}, {}
+
+Finishing the backup: writing its lists
+Completamento del backup. Scrittura degli elenchi in corso
+
+Validating the backup just made
+Verifica del backup appena creato
+
+Stopping: finishing sending a pack, {} of {}
+Arresto in corso. Invio dell’ultimo pacchetto, {} di {}
+
+Then what’s done is kept, so the next backup goes on from there
+Il lavoro verrà salvato e il prossimo backup riprenderà da qui
+
+Stopping: keeping what’s done, so the next goes on from there
+Arresto in corso. Salvataggio dei progressi per il prossimo backup
+
+Resuming the backup of {}
+Ripresa del backup di {}
+
+{} new to the backup · {} sent
+{} aggiunti al backup · {} inviati
+
+{} ({}) done so far: Back Up Now goes on
+Già salvati: {} ({}). “Esegui backup ora” riprende da qui
 
 Writing the backup’s lists…
 Scrittura degli elenchi del backup…

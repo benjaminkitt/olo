@@ -40124,6 +40124,12 @@ the test's processes.
 
 ## DiskBackup (crates/diskbackup, `olo-diskbackup`)
 
+The desktop and host backup windows use `olo_kit::diskbackup` to show
+file counts, decimal sizes and remaining time. Deskbar's menu calls
+`progress_lines` on the same `Progress` and `Settings`. Both preserve
+paths and format figures in the desktop language. Service messages
+and command output stay in English.
+
 Backups of the disk to the cloud (Google Drive first), continuous, in the
 background, versioned, deduplicated, compressed and encrypted. Being built
 in layers; done so far, **the engine** (crates/diskbackup):

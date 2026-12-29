@@ -32,6 +32,7 @@ pub mod chosen;
 pub mod code;
 pub mod copy;
 pub mod cut;
+pub mod diskbackup;
 pub mod dnd;
 pub mod due;
 pub mod editor;

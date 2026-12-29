@@ -214,7 +214,7 @@ pub(crate) fn keep_in_passwords() -> Result<(), String> {
 }
 
 // (Said as Deskbar says them.)
-pub(crate) use olo_protocol::diskbackup::words::size;
+pub(crate) use olo_kit::diskbackup::size;
 
 #[cfg(test)]
 mod undo_tests {

@@ -5,7 +5,11 @@ use chrono::{Local, TimeZone};
 use olo_kit::when::{calendar, clock_time, twenty_four_hour, with_time};
 use olo_protocol::diskbackup::{Check, Doing, Keep, Progress, Settings, Stage, State, Target, Unfinished};
 
-pub use olo_protocol::diskbackup::words::{count, size};
+pub use olo_kit::diskbackup::size;
+
+pub fn count(n: u64) -> String {
+    olo_kit::style::integer(n)
+}
 
 /// The five DiskBackup tabs, in order.
 pub const TABS: [&str; 5] = ["Schedule", "Files", "Backups", "Speed & Resources", "Destination"];
@@ -150,10 +154,8 @@ pub fn beside(name: &str, time: i64) -> String {
 /// File size formatting for Restore file tables (includes exact byte counts under 1 KB).
 pub fn restore_size(b: u64) -> String {
     match b {
-        0..1000 => format!("{b} bytes"),
-        1000..1_000_000 => format!("{} KB", b.div_ceil(1000)),
-        1_000_000..1_000_000_000 => format!("{:.1} MB", b as f64 / 1e6),
-        _ => format!("{:.2} GB", b as f64 / 1e9),
+        0..1000 => olo_kit::files::byte_count(b),
+        _ => size(b),
     }
 }
 
@@ -168,7 +170,7 @@ pub fn speed_label(kbs: u64) -> String {
 
 /// Localized counted noun with grouped numerals ("312,004 files").
 pub fn counted(n: u64, one: &'static str, other: &'static str) -> String {
-    olo_kit::words::count(n, one, other).replacen(&n.to_string(), &count(n), 1)
+    olo_kit::words::grouped_count(n, one, other)
 }
 
 fn minutes(n: i64) -> String {
@@ -378,11 +380,7 @@ pub fn headline(st: &State, s: &Settings, home: &str, host: Option<&str>) -> (St
 }
 
 pub fn reading_headline(p: &Progress, s: &Settings, home: &str) -> (String, String, bool) {
-    let title = match s.paths.as_slice() {
-        [p] if p == "~" => olo_kit::words::tr("Backing up your home folder").to_owned(),
-        [p] => olo_kit::tr!("Backing up {}", p),
-        ps => olo_kit::words::count(ps.len() as u64, "Backing up 1 folder", "Backing up {n} folders"),
-    };
+    let title = olo_kit::diskbackup::backing_up(s);
     if p.current.is_empty() {
         return (title, olo_kit::tr!("To {}.", s.target.describe()), false);
     }
