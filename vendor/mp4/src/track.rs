@@ -183,13 +183,24 @@ pub struct Mp4Track {
     pub(crate) default_sample_flags: u32,
     fragment_count: u32,
     fragments: std::result::Result<FragmentIndex, &'static str>,
+    valid_composition: bool,
 }
 
 impl Mp4Track {
     pub(crate) fn from(trak: &TrakBox) -> Self {
+        // Olo: a flat composition table has one offset per sample.
+        // Check once, before a short table can turn missing offsets into
+        // zero or a version 0 offset can be mistaken for a negative one.
+        let table = &trak.mdia.minf.stbl;
+        let valid_composition = table.ctts.as_ref().is_none_or(|ctts| {
+            ctts.version <= 1
+                && ctts.entries.iter().all(|e| ctts.version == 1 || e.sample_offset >= 0)
+                && ctts.entries.iter().map(|e| u64::from(e.sample_count)).sum::<u64>() == u64::from(table.stsz.sample_count)
+        });
         let trak = trak.clone();
         Self {
             trak,
+            valid_composition,
             trafs: Vec::new(),
             default_sample_duration: 0,
             default_sample_description_index: 1,
@@ -412,6 +423,9 @@ impl Mp4Track {
     /// Olo: the same duration runs for sample reads and time-based cuts.
     pub fn sample_durations(&self) -> Result<&[SttsEntry]> {
         if self.trafs.is_empty() {
+            if !self.valid_composition {
+                return Err(Error::InvalidData("invalid composition time table"));
+            }
             Ok(&self.trak.mdia.minf.stbl.stts.entries)
         } else {
             Ok(&self.fragment_index()?.durations)
@@ -796,12 +810,15 @@ impl Mp4Track {
         let index = sample_id
             .checked_sub(1)
             .ok_or(Error::InvalidData("sample ids start at one"))?;
-        let (sample_offset, sample_size, rendering_offset, is_sync) = if self.trafs.is_empty() {
-            // Olo: only a request beyond the last sample is EOF. A
-            // missing chunk or size inside the track is a broken table.
-            if sample_id > self.sample_count() {
-                return Ok(None);
+        // Olo: EOF has the same meaning on both kinds of track. A broken
+        // fragment index can leave a partial count, so check it first.
+        if sample_id > self.sample_count() {
+            if !self.trafs.is_empty() {
+                self.fragment_index()?;
             }
+            return Ok(None);
+        }
+        let (sample_offset, sample_size, rendering_offset, is_sync) = if self.trafs.is_empty() {
             (
                 self.sample_offset(sample_id)?,
                 self.sample_size(sample_id)?,

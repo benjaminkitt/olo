@@ -32,6 +32,9 @@ impl MoovBox {
         for trak in self.traks.iter() {
             size += trak.box_size();
         }
+        if let Some(mvex) = &self.mvex {
+            size += mvex.box_size();
+        }
         if let Some(meta) = &self.meta {
             size += meta.box_size();
         }
@@ -134,6 +137,9 @@ impl<W: Write> WriteBox<&mut W> for MoovBox {
         for trak in self.traks.iter() {
             trak.write_box(writer)?;
         }
+        if let Some(mvex) = &self.mvex {
+            mvex.write_box(writer)?;
+        }
         if let Some(meta) = &self.meta {
             meta.write_box(writer)?;
         }
@@ -152,13 +158,7 @@ mod tests {
 
     #[test]
     fn test_moov() {
-        let src_box = MoovBox {
-            mvhd: MvhdBox::default(),
-            mvex: None, // XXX mvex is not written currently
-            traks: vec![],
-            meta: Some(MetaBox::default()),
-            udta: Some(UdtaBox::default()),
-        };
+        let src_box = MoovBox { mvhd: MvhdBox::default(), mvex: None, traks: vec![], meta: Some(MetaBox::default()), udta: Some(UdtaBox::default()) };
 
         let mut buf = Vec::new();
         src_box.write_box(&mut buf).unwrap();

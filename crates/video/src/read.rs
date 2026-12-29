@@ -210,13 +210,31 @@ impl Video {
         Ok(())
     }
 
+    pub(crate) fn playback(&self) -> Result<crate::trim::Playback, String> {
+        self.with_tracks(|reader, track| crate::trim::Playback::for_export(track, reader.timescale())).map_err(str::to_owned)
+    }
+
+    // Decode the pictures before a trim for reference, but never hand
+    // them to the GIF writer or display them on the editor's timeline.
+    fn visible_pictures(&self, play: &crate::trim::Playback, cancel: &AtomicBool, f: &mut dyn FnMut(f64, f64, &[u8]) -> Result<(), String>) -> Result<(), String> {
+        let lead = play.offset as f64 / f64::from(self.timescale);
+        self.each_picture(cancel, &mut |from, to, rgb| {
+            let start = (from - lead).max(0.0);
+            let end = (to - lead).min(play.end);
+            if start < end {
+                f(start, end, rgb)?;
+            }
+            Ok(())
+        })
+    }
+
     /// The picture showing at each of `times` (seconds, in order), made
     /// `w` × `h` (RGBA, area averages) and given with its index as it
     /// comes: an editor's pictures along its timeline, in one pass.
     pub fn pictures_near(&self, times: &[f64], w: u32, h: u32, cancel: &AtomicBool, f: &mut dyn FnMut(usize, &[u8]) -> Result<(), String>) -> Result<(), String> {
         let mut small = vec![0u8; w as usize * h as usize * 4];
         let mut k = 0usize;
-        self.each_picture(cancel, &mut |a, b, rgb| {
+        self.visible_pictures(&self.playback()?, cancel, &mut |a, b, rgb| {
             let mut made = false;
             while k < times.len() && times[k] < b {
                 if times[k] + 1e-9 >= a || k == 0 || !made {
@@ -237,10 +255,11 @@ impl Video {
     /// moment it's on screen.
     pub fn each_shown(&self, fps: u32, ow: u32, oh: u32, cancel: &AtomicBool, f: &mut dyn FnMut(usize, &[u8]) -> Result<(), String>) -> Result<(), String> {
         let fps = f64::from(fps.max(1));
-        let shown = ((self.seconds() * fps).ceil() as usize).max(1);
+        let play = self.playback()?;
+        let shown = ((play.end * fps).ceil() as usize).max(1);
         let mut small = vec![0u8; ow as usize * oh as usize * 4];
         let mut k = 0usize;
-        self.each_picture(cancel, &mut |_, end, rgb| {
+        self.visible_pictures(&play, cancel, &mut |_, end, rgb| {
             if k >= shown || k as f64 / fps >= end {
                 return Ok(());
             }

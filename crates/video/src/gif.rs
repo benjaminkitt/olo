@@ -72,7 +72,7 @@ fn encode(src: &Path, opts: &Options, cancel: &AtomicBool, progress: &dyn Fn(f32
     let (vw, vh) = (video.width, video.height);
     let (ow, oh) = if opts.width > 0 && vw > opts.width { (opts.width, ((u64::from(vh) * u64::from(opts.width) / u64::from(vw)) as u32).max(1)) } else { (vw, vh) };
     let fps = opts.fps.clamp(1, 50);
-    let seconds = video.seconds();
+    let seconds = video.playback()?.end;
     let shown = ((seconds * f64::from(fps)).ceil() as usize).max(1);
     // Pass one: pictures from across it, for the palette.
     let every = shown.div_ceil(TRAIN).max(1);

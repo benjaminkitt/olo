@@ -48,6 +48,7 @@ impl<R: Read + Seek> ReadBox<&mut R> for MvexBox {
 
         let mut mehd = None;
         let mut trex = Vec::new();
+        let mut tracks = std::collections::HashSet::new();
 
         let mut current = reader.stream_position()?;
         let end = start + size;
@@ -66,7 +67,11 @@ impl<R: Read + Seek> ReadBox<&mut R> for MvexBox {
                     mehd = Some(MehdBox::read_box(reader, s)?);
                 }
                 BoxType::TrexBox => {
-                    trex.push(TrexBox::read_box(reader, s)?);
+                    let defaults = TrexBox::read_box(reader, s)?;
+                    if !tracks.insert(defaults.track_id) {
+                        return Err(Error::InvalidData("duplicate trex for one track"));
+                    }
+                    trex.push(defaults);
                 }
                 _ => {
                     // XXX warn!()
