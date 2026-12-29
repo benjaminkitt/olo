@@ -8,6 +8,11 @@
 /.claude/*
 # (The repository's own skills are kept: .claude/skills/NAME/SKILL.md.)
 !/.claude/skills/
+# Coedit installs these for the local checkout.
+/.claude/skills/coedit-lead/
+/.claude/skills/coedit-worker/
+/.codex/hooks.json
+/coedit.toml
 docs/journal/.cache/
 # The journal as one page: built when wanted (tools/journal_html.py), 69 MB.
 docs/journal/journal.html
