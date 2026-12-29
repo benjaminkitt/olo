@@ -415,6 +415,37 @@ fn previewed_sync_excludes_files_checks_for_races_and_keeps_replaced_content() {
 }
 
 #[test]
+fn reverse_sync_leaves_backups_in_place_and_copies_user_files_with_similar_names() {
+    use super::write::Plan;
+    let (_dir, paths) = pair();
+    for root in &paths {
+        fs::create_dir(root).unwrap();
+    }
+    fs::write(paths[0].join("notes"), "new").unwrap();
+    fs::write(paths[1].join("notes"), "old").unwrap();
+    let personal = ".compare-1782345000000000000-notes.bak";
+    fs::write(paths[1].join(personal), "mine").unwrap();
+    let stop = AtomicBool::new(false);
+    let sync = |source| {
+        let Report::Folders(rows) = report(&paths) else { panic!() };
+        Plan::sync(paths.clone(), &rows, source, &stop).unwrap().commit(&stop, |_, _| {}).unwrap()
+    };
+    let backup = sync(0).backup.unwrap();
+    let name = backup.file_name().unwrap();
+    assert_eq!(sync(1).count, 1);
+    assert_eq!(fs::read_to_string(paths[0].join(personal)).unwrap(), "mine");
+    assert!(!paths[0].join(name).exists());
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "old");
+
+    // Reusing the exact name for a new file must not suppress that file.
+    fs::rename(&backup, paths[1].join("restored")).unwrap();
+    fs::write(&backup, "new file").unwrap();
+    assert_eq!(sync(1).count, 2);
+    assert_eq!(fs::read_to_string(paths[0].join("restored")).unwrap(), "old");
+    assert_eq!(fs::read_to_string(paths[0].join(name)).unwrap(), "new file");
+}
+
+#[test]
 fn stopping_a_copy_after_renaming_the_destination_keeps_both_folders_intact() {
     use super::write::Plan;
     use std::sync::atomic::Ordering;

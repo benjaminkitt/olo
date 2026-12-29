@@ -28,6 +28,7 @@ pub(crate) enum Report {
 pub(crate) enum Status {
     Unreadable,
     SkippedLink,
+    Backup,
     Special,
     TypeChanged,
     Left,
@@ -224,6 +225,8 @@ impl Tree {
                         Status::SkippedLink
                     } else if kinds.iter().flatten().any(|kind| !kind.is_file() && !kind.is_dir()) {
                         Status::Special
+                    } else if pair.iter().flatten().any(|(_, m)| crate::write::is_backup(&name, m)) {
+                        Status::Backup
                     } else {
                         match pair {
                             [Some((l, a)), Some((r, b))] if a.is_file() && b.is_file() => {

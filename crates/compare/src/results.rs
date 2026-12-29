@@ -351,6 +351,7 @@ fn paint_entry(entry: &Entry, cell: &mut Cell, g: &mut Painter) {
                 Status::Right => (tr!("Right only"), None),
                 Status::Unreadable => (tr!("Couldn’t read"), Some(p.failure)),
                 Status::SkippedLink => (tr!("Skipped link"), Some(p.warning)),
+                Status::Backup => (tr!("Backup"), None),
                 Status::Special => (tr!("Special file"), Some(p.warning)),
             };
             let color = match accent {

@@ -8685,6 +8685,7 @@ dependencies = [
 name = "olo-compare"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "git2",
  "globset",
  "image",

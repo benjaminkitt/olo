@@ -114,20 +114,49 @@ fn parent(path: &Path) -> Result<&Path, String> {
     Err(tr!("Choose a file with an absolute path.").into())
 }
 
-fn stage_for(path: &Path) -> PathBuf {
+// The exchange preserves the old file's identity and mtime but changes
+// ctime. Bind the name to that version so a fresh scan can distinguish
+// an untouched backup from a user's .bak file without reading its data.
+const TAG_LEN: usize = 32;
+
+fn backup_tag(suffix: &[u8], version: Version) -> blake3::Hash {
+    let mut tag = blake3::Hasher::new();
+    tag.update(&version.id.0.to_le_bytes());
+    tag.update(&version.id.1.to_le_bytes());
+    tag.update(&version.size.to_le_bytes());
+    tag.update(&version.modified.0.to_le_bytes());
+    tag.update(&version.modified.1.to_le_bytes());
+    tag.update(&version.mode.to_le_bytes());
+    tag.update(suffix);
+    tag.finalize()
+}
+
+pub(super) fn is_backup(name: &std::ffi::OsStr, info: &std::fs::Metadata) -> bool {
+    let Some(rest) = name.as_encoded_bytes().strip_prefix(b".compare-") else { return false };
+    let Some((tag, suffix)) = rest.split_at_checked(TAG_LEN) else { return false };
+    info.is_file() && info.nlink() == 1 && suffix.starts_with(b"-") && suffix.ends_with(b".bak") && tag == &backup_tag(suffix, Version::of(info)).to_hex().as_bytes()[..TAG_LEN]
+}
+
+fn stage_for(path: &Path, previous: Option<Version>) -> PathBuf {
     let serial = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let mut name = OsString::from(format!(".compare-{serial}-"));
-    if let Some(file) = path.file_name().filter(|name| name.len() < 185) {
-        name.push(file);
+    let mut suffix = OsString::from(format!("-{serial}-"));
+    if let Some(file) = path.file_name().filter(|file| file.len() + suffix.len() + ".compare-.bak".len() + TAG_LEN <= 255) {
+        suffix.push(file);
     }
-    name.push(".bak");
+    suffix.push(".bak");
+    let mut name = OsString::from(".compare");
+    if let Some(version) = previous {
+        name.push("-");
+        name.push(&backup_tag(suffix.as_encoded_bytes(), version).to_hex()[..TAG_LEN]);
+    }
+    name.push(suffix);
     path.with_file_name(name)
 }
 
 impl Operation {
     fn new(to: PathBuf, input: Input, previous: Option<Version>) -> Result<Self, String> {
         let parent = folder_id(parent(&to)?)?;
-        let backup = previous.map(|_| stage_for(&to));
+        let backup = previous.map(|old| stage_for(&to, Some(old)));
         Ok(Self { input, to, previous, backup, parent })
     }
 
@@ -189,7 +218,7 @@ impl Operation {
             sync.sync_all().map_err(|e| e.to_string())?;
             return Ok(None);
         }
-        let temp = self.backup.clone().unwrap_or_else(|| stage_for(&self.to));
+        let temp = self.backup.clone().unwrap_or_else(|| stage_for(&self.to, None));
         let scratch = temp.file_name().unwrap();
         let flags = OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         let mut f = File::from(fs::openat(&dir, scratch, flags, Mode::from_raw_mode(0o600)).map_err(|e| e.to_string())?);
