@@ -222,6 +222,9 @@ A program from a closed tab is still running.
 A program is given your words alone: files go with a message to an agent.
 A program that asks for more may have as many as this host’s own settings give.
 A project needs a folder on the host.
+A project needs a name.
+A project’s name can’t hold a control character.
+A project’s name is at most {} letters.
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 A red dot beside a window’s or a tab’s name says something there is unread.
 A red dot beside a window’s or a tab’s name says something there is unread. It goes the moment you look.

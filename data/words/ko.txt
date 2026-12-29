@@ -673,6 +673,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 프로젝트에는 호스트의 폴더가 필요합니다.
 
+A project needs a name.
+프로젝트 이름을 입력하세요.
+
+A project’s name can’t hold a control character.
+프로젝트 이름에 제어 문자를 사용할 수 없습니다.
+
+A project’s name is at most {} letters.
+프로젝트 이름은 {}자 이내로 입력하세요.
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 이미 녹화 중입니다.\n\nOlo는 한 번에 하나만 녹화합니다. 다른 녹화를 시작하려면 먼저 ‘녹화…’ 메뉴에서 ‘녹음·녹화 중지’를 선택하세요.
 

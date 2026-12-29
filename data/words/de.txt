@@ -676,6 +676,15 @@ Ein Programm, das mehr anfordert, darf so viele haben, wie die eigenen Einstellu
 A project needs a folder on the host.
 Ein Projekt braucht einen Ordner auf dem Host.
 
+A project needs a name.
+Ein Projekt braucht einen Namen.
+
+A project’s name can’t hold a control character.
+Ein Projektname darf keine Steuerzeichen enthalten.
+
+A project’s name is at most {} letters.
+Ein Projektname darf höchstens {} Zeichen enthalten.
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 Es läuft bereits eine Aufnahme.\n\nOlo macht immer nur eine Aufnahme gleichzeitig. Um eine weitere zu starten, wählen Sie zuerst „Aufnahme beenden“ im Menü „Aufnehmen …“.
 

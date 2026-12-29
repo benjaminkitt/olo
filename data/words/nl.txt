@@ -676,6 +676,15 @@ Een programma dat om meer vraagt, mag er zoveel hebben als de eigen instellingen
 A project needs a folder on the host.
 Een project heeft een map op de host nodig.
 
+A project needs a name.
+Een project heeft een naam nodig.
+
+A project’s name can’t hold a control character.
+Een projectnaam mag geen besturingstekens bevatten.
+
+A project’s name is at most {} letters.
+Een projectnaam mag maximaal {} tekens bevatten.
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 Er is al een opname bezig.\n\nOlo maakt één opname tegelijk. Om een andere te starten, opent u eerst het menu Opnemen… en kiest u Opname stoppen.
 

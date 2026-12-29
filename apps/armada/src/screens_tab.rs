@@ -3109,6 +3109,8 @@ impl ArmadaApp {
                 },
             )
         });
+        let picked = self.screens_pane.picked.len();
+        let mut deletable = usize::from(selected.as_ref().is_some_and(|s| s.state != HostScreenState::Running));
         let shown: Element = match (&self.screens_pane.pane, &selected) {
             (Some(pane), Some(_)) => {
                 pane.update(cx, |p, cx| {
@@ -3118,7 +3120,11 @@ impl ArmadaApp {
                 });
                 pane.element()
             }
-            _ if self.screens_pane.picked.len() > 1 => self.build_screens_picked(cx, compact),
+            _ if picked > 1 => {
+                let (stop, held, delete) = self.screens_pane.fits();
+                deletable = delete.len();
+                self.build_screens_picked(cx, compact, stop.len(), held.len(), deletable)
+            }
             _ if self.screens_pane.screens.is_empty() && query_active => {
                 let mut acts = vec![Button::new("Clear Filter").on_click(cx.msg(Msg::Screens(ScreensMsg::Filtered(String::new())))).into_element()];
                 if self.screens_pane.hidden_stopped > 0 {
@@ -3227,9 +3233,7 @@ impl ArmadaApp {
                 .into_element()
         };
 
-        // The footer: a screen started by name; a shared password typed into the selected
-        // one; a stopped one deleted. (Starting, stopping, renaming and taking control of
-        // the selected screen are the pane's own, in its header.)
+        // The footer and the selection pane offer to delete the same stopped screens.
         let typed = !self.screen_name_field.read(cx).text().trim().is_empty();
         let idle = self.screens_pane.busy.is_none() && self.conn.is_some();
         let is_running = selected.as_ref().is_some_and(|s| s.state == HostScreenState::Running);
@@ -3240,14 +3244,25 @@ impl ArmadaApp {
             && is_running
             && kept.as_ref().is_some_and(|s| if s.tree_id.is_some() && self.screen_in_active_tree(s) { !self.vault_items_for_screen(s).is_empty() } else { s.assigned_agent.is_some() });
         let confirming = matches!(self.pending_confirm, Some(ConfirmAction::DeleteScreens { .. }));
-        // Keep the short name field and drop trailing buttons whose
-        // translated labels would push them past the edge of the list.
+        // Reserve the notice before adding optional buttons. The name field takes
+        // the rest, so it can't squeeze even a short error down to an ellipsis.
         const SHORT_NAME: f32 = 104.0;
         let new = Button::new("New Screen").enabled(typed && idle).on_click(cx.msg(Msg::Screens(ScreensMsg::New)));
         let mut room = page_w - SHORT_NAME - new.natural_width() - m::TIGHT;
-        if self.screens_pane.busy.is_some() || self.screens_pane.failed.is_some() {
-            room -= m::TIGHT;
+        let notice = match (&self.screens_pane.busy, &self.screens_pane.failed) {
+            (Some(doing), _) => Some((doing_said(doing).to_owned(), false)),
+            (None, Some(why)) => Some((failure_said(why), true)),
+            _ => None,
         }
+        .map(|(said, failed)| {
+            let width = f32::from(style::text_width(said.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0;
+            let width = width.min((room - m::TIGHT).max(0.0));
+            room -= width + m::TIGHT;
+            let p = theme::palette();
+            let line = StringView::new(said).small(true).beside(style::PLAIN_SIZE).cut(true).height(m::LABEL_ROW);
+            let line = if failed { line.color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))) } else { line.dim(true) };
+            div().w(px(width)).flex_shrink_0().child(line)
+        });
         let mut fits = |button: &Button| {
             room -= button.natural_width() + m::TIGHT;
             room >= 0.0
@@ -3272,20 +3287,11 @@ impl ArmadaApp {
             }
             footer = footer.child(fill);
         }
-        if let Some(delete) = (page_w >= 584.0).then(|| Button::new("Delete Screen…")).filter(fits) {
-            footer = footer.child(delete.enabled(selected.is_some() && !is_running && idle && !confirming).on_click(cx.msg(Msg::Screens(ScreensMsg::Delete))));
+        if let Some(delete) = (page_w >= 584.0).then(|| Button::new(delete_label(deletable, picked))).filter(fits) {
+            let enabled = deletable > 0 && idle && self.screens_pane.feed.opener.is_some() && !confirming;
+            footer = footer.child(delete.enabled(enabled).on_click(cx.msg(Msg::Screens(ScreensMsg::Delete))));
         }
-        let said = match (&self.screens_pane.busy, &self.screens_pane.failed) {
-            (Some(doing), _) => Some((doing_said(doing).to_owned(), false)),
-            (None, Some(why)) => Some((failure_said(why), true)),
-            _ => None,
-        };
-        if let Some((said, failed)) = said {
-            let p = theme::palette();
-            let mut line = StringView::new(said).small(true).beside(style::PLAIN_SIZE).cut(true).height(m::LABEL_ROW);
-            line = if failed { line.color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))) } else { line.dim(true) };
-            footer = footer.child(div().flex_shrink().min_w_0().child(line));
-        }
+        let footer = footer.children(notice);
         let body: Element = if let Some(prompt) = update_prompt {
             let card = self.build_screens_update_card(&prompt, page_w, idle, cx);
             div().flex().flex_col().gap(px(m::SPACING)).size_full().overflow_hidden().child(card).child(div().flex_1().min_h_0().w_full().overflow_hidden().child(body)).into_element()
@@ -3595,14 +3601,12 @@ impl ArmadaApp {
 
     /// Several screens selected, said in a screen's place: how many, and their commands,
     /// each naming how many it acts on (as the Jobs view says several jobs).
-    fn build_screens_picked(&self, cx: &mut Cx<Self>, compact: bool) -> Element {
+    fn build_screens_picked(&self, cx: &mut Cx<Self>, compact: bool, stop: usize, held: usize, delete: usize) -> Element {
         let pane = &self.screens_pane;
         let n = pane.picked.len();
         let title = olo_kit::words::count(n as u64, "1 Screen Selected", "{n} Screens Selected");
-        let (stop, held, delete) = pane.fits();
         // (Who controls them unnamed: with several selected the pane shows none, so none is
         // this window's.)
-        let (stop, held, delete) = (stop.len(), held.len(), delete.len());
         let mut detail = olo_kit::words::tr("Each command acts on every screen selected that it can. Choose one alone to watch it.").to_owned();
         if held > 0 {
             detail.push(' ');
@@ -5539,21 +5543,47 @@ mod tests {
         window.close();
     }
 
+    #[test]
+    fn a_stopped_installation_is_readable_in_the_screen_footer() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_on_a_host(|_| (true, String::new()));
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.failed = Some("Stopped.".into());
+            cx.invalidate();
+        });
+        let (lines, nodes) = olo_kit::lint::drawn(&window, |cx| (olo_kit::review::drawn_lines(cx), olo_kit::agent::tree(cx).nodes));
+        let new = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("New Screen"))).expect("New Screen");
+        let footer: Vec<_> = lines.into_iter().filter(|(_, y, _)| *y >= new.y && *y < new.y + new.height).map(|(label, _, _)| label).collect();
+        assert!(footer.iter().any(|line| line == olo_kit::words::tr("Stopped.")), "at 1060 × 680 the footer drew {footer:?}");
+        window.close();
+    }
+
     /// Delete, confirmed once the screens chosen changed on the host: one started again
     /// meanwhile and one gone from the host are each refused, by name and why, and the host is
     /// asked nothing of either. (Faults: a screen running again deleted, session and all,
     /// though Delete was asked of it stopped; one gone meanwhile said nothing.)
     #[test]
     fn delete_refuses_a_screen_started_again_or_gone_since_it_was_asked() {
-        use crate::projects::test_host::ask;
+        use crate::projects::test_host::{WAIT, ask};
         let _lint = olo_kit::lint::Lint::new();
         let (window, asked, _dir) = screens_on_a_host(|_| (true, String::new()));
         // This test deletes stopped screens (api, scratch); turn Show Stopped on.
-        ask(&window, |app, cx| app.screens_message(ScreensMsg::ShowStopped(true), cx));
+        ask(&window, |app, cx| {
+            let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.screens_message(ScreensMsg::ShowStopped(true), cx);
+        });
         let (plain, shift) = (olo_kit::Modifiers::default(), olo_kit::Modifiers { shift: true, ..Default::default() });
         press_row(&window, "api", olo_kit::MouseButton::Left, plain);
         press_row(&window, "scratch", olo_kit::MouseButton::Left, shift);
-        ask(&window, |app, cx| app.screens_message(ScreensMsg::Delete, cx));
+        let nodes = olo_kit::lint::nodes(&window);
+        let new = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("New Screen")).expect("New Screen");
+        let delete = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref().is_some_and(|s| s.starts_with("Delete")) && (n.y - new.y).abs() < 1.0).expect("Delete in the footer");
+        assert!(delete.enabled && delete.name.as_deref() == Some("Delete 2 Screens…"), "{delete:?}");
+        let at = point(px(delete.x + delete.width / 2.0), px(delete.y + delete.height / 2.0));
+        for down in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button_with(at, olo_kit::MouseButton::Left, down, plain)).recv_timeout(WAIT).expect("the display takes the click");
+        }
         assert!(says(&window, "Delete 2 screens?"), "Delete asked nothing");
         ask(&window, |app, cx| {
             for s in app.screens.iter_mut().filter(|s| s.name == "api") {

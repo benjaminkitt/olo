@@ -673,6 +673,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 專案需要主機上的一個資料夾。
 
+A project needs a name.
+請輸入專案名稱。
+
+A project’s name can’t hold a control character.
+專案名稱不能包含控制字元。
+
+A project’s name is at most {} letters.
+專案名稱最多可包含 {} 個字元。
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 已有錄製正在進行。\n\nOlo 一次只進行一項錄製。若要開始另一項，請先在「錄製…」選單中選擇「停止錄製」。
 

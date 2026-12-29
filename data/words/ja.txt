@@ -673,6 +673,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 プロジェクトにはホスト上のフォルダーが必要です。
 
+A project needs a name.
+プロジェクト名を入力してください。
+
+A project’s name can’t hold a control character.
+プロジェクト名に制御文字は使えません。
+
+A project’s name is at most {} letters.
+プロジェクト名は {} 文字以内で入力してください。
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 すでに録画中です。\n\nOloが一度に行う録画は1つだけです。別の録画を始めるには、まず「録画…」メニューで「録画を停止」を選んでください。
 

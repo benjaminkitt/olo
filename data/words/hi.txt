@@ -676,6 +676,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 प्रोजेक्ट के लिए होस्ट पर एक फ़ोल्डर चाहिए।
 
+A project needs a name.
+प्रोजेक्ट का नाम ज़रूरी है।
+
+A project’s name can’t hold a control character.
+प्रोजेक्ट के नाम में कंट्रोल कैरेक्टर नहीं हो सकते।
+
+A project’s name is at most {} letters.
+प्रोजेक्ट के नाम में ज़्यादा से ज़्यादा {} अक्षर हो सकते हैं।
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 एक रिकॉर्डिंग पहले से चल रही है।\n\nOlo एक समय में एक ही रिकॉर्डिंग करता है। दूसरी शुरू करने के लिए पहले “रिकॉर्ड करें…” मेनू में “रिकॉर्डिंग बंद करें” चुनें।
 

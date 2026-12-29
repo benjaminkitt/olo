@@ -682,6 +682,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 Проекту нужна папка на хосте.
 
+A project needs a name.
+Введите название проекта.
+
+A project’s name can’t hold a control character.
+Название проекта не может содержать управляющие символы.
+
+A project’s name is at most {} letters.
+Название проекта не должно превышать {} символов.
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 Запись уже идёт.\n\nOlo делает только одну запись за раз. Чтобы начать другую, сначала выберите «Остановить запись» в меню «Записать…».
 

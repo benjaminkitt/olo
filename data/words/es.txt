@@ -676,6 +676,15 @@ Un programa que pida más puede tener tantos como permitan los ajustes propios d
 A project needs a folder on the host.
 Un proyecto necesita una carpeta en el host.
 
+A project needs a name.
+El proyecto necesita un nombre.
+
+A project’s name can’t hold a control character.
+El nombre del proyecto no puede contener caracteres de control.
+
+A project’s name is at most {} letters.
+El nombre del proyecto puede tener como máximo {} caracteres.
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 Ya hay una grabación en curso.\n\nOlo hace una sola grabación a la vez. Para empezar otra, abre primero el menú Grabar… y elige Detener la grabación.
 
