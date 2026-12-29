@@ -1511,47 +1511,7 @@ pub(crate) fn in_private_config(cases: &[&str], run: impl FnOnce(&str, &Path)) {
 
 #[cfg(test)]
 pub(crate) fn in_private_config_with(cases: &[&str], config: impl Fn(&str, &Path) -> PathBuf, run: impl FnOnce(&str, &Path)) {
-    const CASE: &str = "OLO_TEST_XDG_CONFIG_READ";
-    if let Ok(case) = std::env::var(CASE) {
-        let root = std::env::current_dir().unwrap();
-        assert_eq!(std::env::var_os("HOME").map(PathBuf::from), Some(root.join("home")));
-        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), Some(config(&case, &root)));
-        assert_eq!(std::env::var_os("OLO_DATA").map(PathBuf::from), Some(root.join("data")));
-        run(&case, &root);
-        return;
-    }
-
-    for case in cases {
-        let scratch = crate::test_dir::new("xdg-config-");
-        let root = scratch.path();
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .current_dir(root)
-            .env_clear()
-            .env(CASE, case)
-            .env("HOME", root.join("home"))
-            .env("XDG_CONFIG_HOME", config(case, root))
-            .env("OLO_DATA", root.join("data"))
-            .env("TMPDIR", root);
-        let mut child = {
-            let _spawning = TEST_CHILD_SPAWN.lock().unwrap();
-            command.spawn().unwrap()
-        };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(status.success(), "{case}: {status}");
-                break;
-            }
-            if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                child.wait().unwrap();
-                panic!("{case}: the test did not return");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
+    in_environment(cases, |case, root| config_env(root, config(case, root)), run);
 }
 
 /// Run `run` in a child of this test for each of `cases`, with only the
@@ -1635,7 +1595,12 @@ pub(crate) fn in_environment(cases: &[&str], env: impl Fn(&str, &Path) -> Vec<(&
 /// folder of its own under `root`.
 #[cfg(test)]
 pub(crate) fn private_env(root: &Path) -> Vec<(&'static str, std::ffi::OsString)> {
-    vec![("HOME", root.join("home").into()), ("XDG_CONFIG_HOME", root.join("config").into()), ("OLO_DATA", root.join("data").into())]
+    config_env(root, root.join("config"))
+}
+
+#[cfg(test)]
+fn config_env(root: &Path, config: PathBuf) -> Vec<(&'static str, std::ffi::OsString)> {
+    vec![("HOME", root.join("home").into()), ("XDG_CONFIG_HOME", config.into()), ("OLO_DATA", root.join("data").into())]
 }
 
 /// Put `bytes` in `path`'s place as a new file with the old one's

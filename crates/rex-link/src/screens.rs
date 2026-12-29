@@ -4387,8 +4387,17 @@ impl Linked {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    const HANG_GUARD: Duration = Duration::from_secs(75);
 
     struct HistoryFixtureChild {
         child: std::process::Child,
@@ -5102,8 +5111,10 @@ wait
     /// namespace; where one can't be made, it says so and passes.)
     #[test]
     fn scratch_is_made_in_a_sandbox_whose_namespace_maps_only_its_user() {
-        let base = PathBuf::from(format!("/var/tmp/olo-rex-link-userns-{}", std::process::id()));
-        if std::env::var_os(IN_SANDBOX).is_some() {
+        let test = "screens::tests::scratch_is_made_in_a_sandbox_whose_namespace_maps_only_its_user";
+        let invocation = test_invocation::Invocation { marker: IN_SANDBOX, test, args: &["--exact", test, "--nocapture", "--test-threads", "1"] };
+        if invocation.is_child() {
+            let base = std::env::current_dir().unwrap();
             assert!(root_unmapped_owner(Path::new("/var"), std::fs::metadata("/var").unwrap().uid()), "/var isn't the overflow user's here");
             // (Only the system's own folders: another user's has that owner here too.)
             assert!(!root_unmapped_owner(Path::new("/var/lib/someone"), std::fs::metadata("/var").unwrap().uid()), "any folder of the overflow user's was trusted");
@@ -5119,7 +5130,8 @@ wait
         let uid = unsafe { libc::getuid() };
         let uid_map = format!("{uid} {uid} 1");
         let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "screens::tests::scratch_is_made_in_a_sandbox_whose_namespace_maps_only_its_user", "--nocapture", "--test-threads", "1"]).env(IN_SANDBOX, "1");
+        let (_scratch, base) = crate::scratch::new("userns");
+        invocation.prepare(cmd.env_clear().current_dir(&base));
         // SAFETY: only system calls on memory made before the fork.
         unsafe {
             cmd.pre_exec(move || {
@@ -5135,7 +5147,6 @@ wait
             });
         }
         let out = cmd.output();
-        let _ = std::fs::remove_dir_all(&base);
         match out {
             Ok(out) => {
                 let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -5171,8 +5182,7 @@ wait
     #[test]
     fn chromes_installer_isnt_run_where_olos_programs_cant_start() {
         use std::os::unix::fs::PermissionsExt;
-        let prefix = PathBuf::from("/var/tmp").join(format!("olo-put-chrome-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&prefix);
+        let (_scratch, prefix) = crate::scratch::new("chrome");
         std::fs::create_dir_all(prefix.join("bin")).unwrap();
         let (launcher, ran) = (prefix.join("bin/olo-chrome"), prefix.join("ran"));
         std::fs::write(&launcher, format!("#!/bin/sh\ntouch {}\nexit 127\n", ran.display())).unwrap();
@@ -5184,7 +5194,6 @@ wait
         let said = put_chrome(&prefix, &[]).expect("a launcher the loader stopped is said");
         assert!(ran.exists());
         assert!(said.contains("couldn't start") && !said.contains("127"), "{said}");
-        let _ = std::fs::remove_dir_all(&prefix);
     }
 
     /// A host that has every library Olo's programs are linked to, and not the ones its
@@ -5193,8 +5202,7 @@ wait
     /// this test's own, and a folder of libraries holding only what it is linked to.)
     #[test]
     fn a_host_without_what_the_session_opens_as_it_starts_is_not_ready() {
-        let dir = std::env::temp_dir().join(format!("olo-screens-opened-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let (_scratch, dir) = crate::scratch::new("opened");
         let (bin, libs) = (dir.join("olo/bin"), dir.join("lib"));
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&libs).unwrap();
@@ -5212,7 +5220,6 @@ wait
             std::fs::write(libs.join(library), b"").unwrap();
         }
         assert!(host_readiness_in(&dir.join("olo"), Some("1.0"), std::slice::from_ref(&libs)).missing.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// This test's own program asks for the C library, at versions of
@@ -5346,8 +5353,7 @@ wait
         use std::os::unix::fs::PermissionsExt as _;
 
         let uid = unsafe { libc::geteuid() };
-        let base = PathBuf::from(format!("/var/tmp/olo-r2-w3-rt-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_scratch, base) = crate::scratch::new("runtime");
         let good_run = base.join("good-run");
         let wide_run = base.join("wide-run");
         let missing_run = base.join("missing-run");
@@ -5365,9 +5371,8 @@ wait
         let fb2 = fallback_runtime_dir_in(uid, &missing_run, &var_tmp).unwrap();
         assert_eq!(fb2, fb1);
 
-        let real_fb = fallback_runtime_dir_checked().unwrap();
-        assert!(!real_fb.starts_with("/tmp"), "fallback runtime dir must never be under /tmp: {}", real_fb.display());
-        let _ = std::fs::remove_dir_all(&base);
+        std::os::unix::fs::symlink(&good_run, &missing_run).unwrap();
+        assert_eq!(fallback_runtime_dir_in(uid, &missing_run, &var_tmp).unwrap(), fb1);
     }
 
     /// Round 3 Req 1 (hardened in Round 3b): deterministic zero-window proof
@@ -5377,8 +5382,7 @@ wait
     fn round3_req1_zero_window_lifecycle_lock_hook() {
         use std::sync::mpsc;
 
-        let base = PathBuf::from(format!("/var/tmp/olo-r3-hook-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_scratch, base) = crate::scratch::new("hook");
         let rt_dir = base.join("run/olo-screens");
         let state_root = base.join("state/olo/screens");
         let trash_root = base.join("data/Trash");
@@ -5386,20 +5390,6 @@ wait
         std::fs::create_dir_all(&state_root).unwrap();
         std::fs::create_dir_all(&trash_root).unwrap();
 
-        let spawn_session = |name: &str| {
-            let mut session = Command::new("/bin/sleep")
-                .arg0("olo-session")
-                .arg("60")
-                .env_clear()
-                .env("OLO_SCREEN", name)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
-            past_exec(&mut session, name);
-            session
-        };
         let write_rt = |rt: &Path, name: &str, pid: i32, started: u64| {
             std::fs::write(
                 rt.join(format!("{name}.json")),
@@ -5422,12 +5412,12 @@ wait
         let paths = GuardedPaths { rt_dirs: std::slice::from_ref(&rt_dir), state_root: &state_root, trash_root: &trash_root };
 
         // --- 1. Guarded STOP holds NAME.lifecycle.lock across look -> act ---
-        let mut s_old = spawn_session("s1");
-        write_rt(&rt_dir, "s1", s_old.id() as i32, 1000);
+        let mut s_old = StandIn::start(Path::new("/bin/sleep"), "s1");
+        write_rt(&rt_dir, "s1", s_old.pid(), 1000);
         let rt_for_thread = rt_dir.clone();
         let (nb_tx, nb_rx) = mpsc::channel::<bool>();
         let mut nb_tx = Some(nb_tx);
-        let mut contender: Option<std::thread::JoinHandle<std::process::Child>> = None;
+        let mut contender: Option<std::thread::JoinHandle<StandIn>> = None;
 
         let res = run_guarded_action_with_hook(&paths, GuardedVerb::Stop, "s1", ExpectedScreen { expected_started: Some(1000), expected_last_used: None }, || {
             let rt_c = rt_for_thread.clone();
@@ -5438,25 +5428,15 @@ wait
                 let blocked = nb_rc != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
                 drop(f);
                 tx.send(blocked).unwrap();
-                let _guard = acquire_runtime_locks(std::slice::from_ref(&rt_c), "s1", Duration::from_secs(5), true).unwrap();
-                let mut s_new = Command::new("/bin/sleep")
-                    .arg0("olo-session")
-                    .arg("60")
-                    .env_clear()
-                    .env("OLO_SCREEN", "s1")
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-                    .unwrap();
-                past_exec(&mut s_new, "s1");
+                let _guard = acquire_runtime_locks(std::slice::from_ref(&rt_c), "s1", HANG_GUARD, true).unwrap();
+                let s_new = StandIn::start(Path::new("/bin/sleep"), "s1");
                 std::fs::write(
                     rt_c.join("s1.json"),
                     serde_json::to_vec(&json!({
                         "name": "s1",
                         "wayland_display": "w-s1",
                         "olo_socket": rt_c.join("s1.sock"),
-                        "pid": s_new.id() as i32,
+                        "pid": s_new.pid(),
                         "width": 800,
                         "height": 600,
                         "scale": 1.0,
@@ -5468,19 +5448,18 @@ wait
                 .unwrap();
                 s_new
             }));
-            assert!(nb_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "NAME.lifecycle.lock must be held between look and act");
+            assert!(nb_rx.recv_timeout(HANG_GUARD).unwrap(), "NAME.lifecycle.lock must be held between look and act");
         });
         assert_eq!(res, Ok(None));
-        let _ = s_old.wait();
-        let mut s_new = contender.unwrap().join().unwrap();
+        let _ = test_child::wait(&mut s_old.0, Instant::now() + HANG_GUARD);
+        let s_new = contender.unwrap().join().unwrap();
         let cur = read_runtime_screen(&rt_dir.join("s1.json")).expect("replacement s1.json must survive");
         assert_eq!(cur.started, Some(2000));
-        assert!(screen_pid_running("s1", s_new.id() as i32).unwrap());
+        assert!(screen_pid_running("s1", s_new.pid()).unwrap());
         let stale =
             run_guarded_action_with_hook(&paths, GuardedVerb::Stop, "s1", ExpectedScreen { expected_started: Some(1000), expected_last_used: None }, || panic!("hook must not run when check fails"));
         assert_eq!(stale, Err(GuardedError::Stale("s1 was started again since you asked".into())));
-        let _ = s_new.kill();
-        let _ = s_new.wait();
+        drop(s_new);
         let _ = std::fs::remove_file(rt_dir.join("s1.json"));
 
         // --- 2. Guarded CLEAR HISTORY holds NAME.lifecycle.lock across look -> act ---
@@ -5500,10 +5479,10 @@ wait
                 let blocked = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
                 drop(f);
                 tx.send(blocked).unwrap();
-                let _guard = acquire_runtime_locks(std::slice::from_ref(&rt_c2), "s2", Duration::from_secs(5), true).unwrap();
+                let _guard = acquire_runtime_locks(std::slice::from_ref(&rt_c2), "s2", HANG_GUARD, true).unwrap();
                 std::fs::write(st_c2.join("actions.jsonl"), "{\"at\":9999,\"ms\":1,\"kind\":\"start\"}\n").unwrap();
             }));
-            assert!(nb_rx2.recv_timeout(Duration::from_secs(5)).unwrap(), "clear must hold NAME.lifecycle.lock across look -> act");
+            assert!(nb_rx2.recv_timeout(HANG_GUARD).unwrap(), "clear must hold NAME.lifecycle.lock across look -> act");
         });
         assert_eq!(res2, Ok(None));
         contender2.unwrap().join().unwrap();
@@ -5528,11 +5507,11 @@ wait
                 let blocked = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK);
                 drop(f);
                 tx.send(blocked).unwrap();
-                let _guard = acquire_runtime_locks(std::slice::from_ref(&rt_c3), "s2", Duration::from_secs(5), true).unwrap();
+                let _guard = acquire_runtime_locks(std::slice::from_ref(&rt_c3), "s2", HANG_GUARD, true).unwrap();
                 std::fs::create_dir_all(&st_c3).unwrap();
                 std::fs::write(st_c3.join("title"), "Reborn\n").unwrap();
             }));
-            assert!(nb_rx3.recv_timeout(Duration::from_secs(5)).unwrap(), "delete must hold NAME.lifecycle.lock across look -> act");
+            assert!(nb_rx3.recv_timeout(HANG_GUARD).unwrap(), "delete must hold NAME.lifecycle.lock across look -> act");
         });
         assert_eq!(res3, Ok(None));
         contender3.unwrap().join().unwrap();
@@ -5542,8 +5521,6 @@ wait
             assert!(!trashed.join(path).exists(), "{path} reached Trash");
         }
         assert_eq!(std::fs::read_to_string(s2_dir.join("title")).unwrap().trim(), "Reborn");
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Round 3b Findings 2, 3, 9, 11, 14 (hardened for Final Items 1, 8, T1):
@@ -5558,8 +5535,7 @@ wait
     ///   staged inode mismatch and restores the replacement via `RENAME_NOREPLACE` (retaining both if occupied!).
     #[test]
     fn round3b_f2_f3_f9_f11_f14_trash_exdev_tracker_race_dual_rt_and_dir_swap() {
-        let base = PathBuf::from(format!("/var/tmp/olo-r3b-unit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_scratch, base) = crate::scratch::new("dual");
         let rt_new = base.join("run/olo-screens");
         let rt_old = base.join("run/tabula-screens");
         let state_root = base.join("state/olo/screens");
@@ -5612,9 +5588,9 @@ wait
         assert!(trash_root.join("info/race_s.2.trashinfo").is_file());
 
         // --- F9 & F11 / Item 1: Dual runtime lock ordering + runtime-bound session identity ---
-        let mut s_mig = Command::new("/bin/sleep")
+        let mut s_mig = StandIn(Command::new("/bin/sleep")
             .arg0("olo-session")
-            .arg("60")
+            .arg("300")
             .env_clear()
             .env("OLO_SCREEN", "mig")
             .env("OLO_APP_SERVER_SETTINGS", rt_old.join("mig-settings.json"))
@@ -5622,13 +5598,13 @@ wait
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .unwrap();
-        past_exec(&mut s_mig, "mig");
+            .unwrap());
+        past_exec(&mut s_mig.0, "mig");
         // Item 1 / F11: Putting `s_mig`'s PID into `rt_new/mig.json` (WRONG runtime dir!) MUST fail closed
         // with `RunningProbe::Unverifiable` (NEVER aliasing `s_mig` as `Running` AND NEVER classifying as `Stopped`!).
         let desc = json!({
             "name": "mig", "wayland_display": "w-mig", "olo_socket": rt_old.join("mig.sock"),
-            "pid": s_mig.id() as i32, "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 7000
+            "pid": s_mig.pid(), "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 7000
         });
         std::fs::write(rt_new.join("mig.json"), serde_json::to_vec(&desc).unwrap()).unwrap();
         let locked_new_only = acquire_runtime_locks(std::slice::from_ref(&rt_new), "mig", Duration::from_secs(2), false).unwrap();
@@ -5655,7 +5631,7 @@ wait
         // Now stop `mig`: removes `rt_old/mig.owner.json`, leaves `rt_new/mig.owner.json` untouched!
         let paths_dual = GuardedPaths { rt_dirs: &dual_rts, state_root: &state_root, trash_root: &trash_root };
         run_guarded_action_with_hook(&paths_dual, GuardedVerb::Stop, "mig", ExpectedScreen { expected_started: Some(7000), expected_last_used: None }, || {}).unwrap();
-        let _ = s_mig.wait();
+        let _ = test_child::wait(&mut s_mig.0, Instant::now() + HANG_GUARD);
         assert!(!rt_old.join("mig.owner.json").exists(), "F9: target runtime owner must be removed");
         assert!(rt_new.join("mig.owner.json").exists(), "F9: other runtime's owner.json must NOT be touched");
 
@@ -5729,8 +5705,6 @@ wait
             .find(|e| e.file_name().to_string_lossy().starts_with(".delete-stage-occ_del-"))
             .expect("Item 8 / T1: original staged dir must be retained when name is occupied!");
         assert_eq!(std::fs::read(kept_stage.path().join("orig.txt")).unwrap(), b"original-data");
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -5798,8 +5772,7 @@ wait
         use std::os::unix::fs::PermissionsExt as _;
         use std::os::unix::net::UnixListener;
 
-        let base = PathBuf::from(format!("/var/tmp/olo-final-unit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_scratch, base) = crate::scratch::new("private");
         std::fs::create_dir_all(&base).unwrap();
 
         // 1. Item 8 + agy-r1 F1: pre-existing 0755 fallback dir tightened to 0700;
@@ -5884,22 +5857,12 @@ wait
         std::fs::create_dir_all(&pdir).unwrap();
         std::fs::write(pdir.join("screen.json"), r#"{"width":800,"height":600,"scale":1.0,"sound":false}"#).unwrap();
         std::fs::write(pdir.join("actions.jsonl"), r#"{"at":3000,"ms":5,"kind":"click"}"#).unwrap();
-        let mut s_pin = Command::new("/bin/sleep")
-            .arg0("olo-session")
-            .arg("60")
-            .env_clear()
-            .env("OLO_SCREEN", "pin_stop")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        past_exec(&mut s_pin, "pin_stop");
+        let mut s_pin = StandIn::start(Path::new("/bin/sleep"), "pin_stop");
         std::fs::write(
             rt_dir.join("pin_stop.json"),
             serde_json::to_vec(&json!({
                 "name": "pin_stop", "wayland_display": "w-pin", "olo_socket": base.join("run/pin.sock"),
-                "pid": s_pin.id() as i32, "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 7777
+                "pid": s_pin.pid(), "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 7777
             }))
             .unwrap(),
         )
@@ -5919,7 +5882,7 @@ wait
             std::fs::create_dir_all(&pdir_c).unwrap();
             std::fs::write(pdir_c.join("actions.jsonl"), "{\"at\":99999,\"ms\":1,\"kind\":\"start\"}\n").unwrap();
         });
-        let _ = s_pin.wait();
+        let _ = test_child::wait(&mut s_pin.0, Instant::now() + HANG_GUARD);
         assert_eq!(stop_res, Ok(None));
         assert!(ctl_was_locked, "Item 5: control.lock must remain held through mutation!");
         let orig_log = std::fs::read_to_string(pdir_aside.join("actions.jsonl")).unwrap();
@@ -5970,8 +5933,6 @@ wait
         let t_ld = Instant::now();
         let _dirs = library_dirs_from(&base.join("ld.so.conf"), &conf_d);
         assert!(t_ld.elapsed() < Duration::from_secs(1), "Item 10: library_dirs_from blocked on FIFO .conf!");
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Round 1 agy-review Finding 1 + Round 2 confirming Finding 3: UPG `0775`
@@ -6071,8 +6032,7 @@ wait
     /// remaining budget after the 8 KiB & 64 KiB windows.
     #[test]
     fn agy_r1_f3_budgeted_tail_probe_reaches_large_record_within_512k_budget() {
-        let base = PathBuf::from(format!("/var/tmp/olo-agy-r1-f3-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_scratch, base) = crate::scratch::new("probe");
         std::fs::create_dir_all(&base).unwrap();
         let act = base.join("actions.jsonl");
         {
@@ -6087,7 +6047,6 @@ wait
         let mut budget = 512 * 1024u64;
         let mut read_bytes = 0u64;
         let res = probe_last_used_from_file_budgeted(&f, len, &mut budget, &mut read_bytes);
-        let _ = std::fs::remove_dir_all(&base);
         assert_eq!(res, BudgetedTailProbe::Value(88900), "agy-r1 F3: 80 KiB tail record must succeed within 512 KiB budget");
         assert!(read_bytes <= 512 * 1024, "agy-r1 F3: exceeded 512 KiB budget (read {read_bytes})");
     }
@@ -6203,8 +6162,7 @@ wait
     /// `probe_last_used_at` or `probe_last_used_from_file_budgeted`.
     #[test]
     fn agy_r1_f4_oversized_placeholder_absent_and_expands_window() {
-        let base = PathBuf::from(format!("/var/tmp/olo-agy-r1-f4-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let (_scratch, base) = crate::scratch::new("oversize");
         let sdir = base.join("s_over");
         std::fs::create_dir_all(&sdir).unwrap();
         let act = sdir.join("actions.jsonl");
@@ -6253,8 +6211,6 @@ wait
             f.write_all(b"{\"at\":2000,\"ms\":0,\"kind\":}\n").unwrap();
         }
         assert!(matches!(probe_last_used_at(&dfd), LastUsedProbe::Unreadable(_)));
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Round 1 agy-review Finding 5: forced stop MUST resume (`SIGCONT`) a

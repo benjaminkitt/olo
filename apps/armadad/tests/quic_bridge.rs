@@ -4,6 +4,7 @@
 //! presence channel is the SSH account's person whatever the app says.
 
 use std::io::{BufRead as _, BufReader, Write as _};
+use std::os::unix::process::CommandExt as _;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -189,7 +190,7 @@ fn the_largest_copy_a_terminal_keeps_reaches_an_app_over_the_socket_and_quic() {
     };
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_olo-armadad"));
     ours(daemon.arg("daemon").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()));
-    let mut daemon = daemon.spawn().unwrap();
+    let daemon = daemon.process_group(0).spawn().unwrap();
     let mut bridge: Option<std::process::Child> = None;
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let began = Instant::now();
@@ -296,32 +297,49 @@ fn the_largest_copy_a_terminal_keeps_reaches_an_app_over_the_socket_and_quic() {
         let _ = child.kill();
         let _ = child.wait();
     }
-    // (Its program too, by this test's own hand, however it ended: a `sleep 600` left
-    // where it failed before `agent_stop`.)
-    for pid in descendants(daemon.id()) {
-        // SAFETY: a signal to a process of this test's own daemon, by its PID.
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-    }
-    let _ = daemon.kill();
-    let _ = daemon.wait();
+    stop_daemon(daemon);
     if let Err(e) = outcome {
         std::panic::resume_unwind(e);
     }
 }
 
-/// Every process under `pid`, its children's and theirs, as /proc has them.
-fn descendants(pid: u32) -> Vec<u32> {
-    let (mut found, mut todo) = (Vec::new(), vec![pid]);
+/// A PTY starts a new session. Stop its program even if the test failed
+/// before agent_stop, then stop the daemon's private process group.
+fn stop_daemon(mut daemon: std::process::Child) {
+    use olo_armada_pty::tree::{Below, below};
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    let root = daemon.id() as i32;
+    let (mut found, mut todo) = (Vec::new(), vec![root]);
+    let mut seen = std::collections::HashSet::from([root]);
     while let Some(p) = todo.pop() {
         let Ok(tasks) = std::fs::read_dir(format!("/proc/{p}/task")) else { continue };
         for task in tasks.flatten() {
-            for kid in std::fs::read_to_string(task.path().join("children")).unwrap_or_default().split_whitespace().filter_map(|k| k.parse().ok()) {
-                found.push(kid);
+            for kid in std::fs::read_to_string(task.path().join("children")).unwrap_or_default().split_whitespace().filter_map(|k| k.parse::<i32>().ok()) {
+                if !seen.insert(kid) {
+                    continue;
+                }
+                // SAFETY: pidfd_open returns a new descriptor or -1. Check
+                // ancestry after opening it in case the PID has been reused.
+                let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, kid, 0) } as i32;
+                if raw < 0 {
+                    continue;
+                }
+                let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+                if !matches!(below(kid, root), Below::At(_)) {
+                    continue;
+                }
+                found.push(fd);
                 todo.push(kid);
             }
         }
     }
-    found
+    for fd in found.into_iter().rev() {
+        // SAFETY: each descriptor still identifies the child checked above.
+        unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), libc::SIGKILL, std::ptr::null::<libc::siginfo_t>(), 0) };
+    }
+    // SAFETY: both tests give this child a private group. It has not been reaped.
+    unsafe { libc::kill(-root, libc::SIGKILL) };
+    test_child::wait(&mut daemon, Instant::now() + HUNG);
 }
 
 /// The bridge's own certificate, known by the digest its handshake line gave (as the app
@@ -1124,8 +1142,9 @@ fn bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggli
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).unwrap();
     }
     let sock = state.join("armadad.sock");
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+    let daemon = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
         .arg("daemon")
+        .process_group(0)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
@@ -1138,10 +1157,9 @@ fn bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggli
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let daemon_pid = daemon.id();
 
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let by = Instant::now() + Duration::from_secs(20);
+        let by = Instant::now() + HUNG;
         while !sock.exists() {
             assert!(Instant::now() < by, "daemon socket did not appear");
             std::thread::sleep(Duration::from_millis(50));
@@ -1170,7 +1188,7 @@ fn bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggli
         ];
         for bad in &bad_identities {
             let mut s = UnixStream::connect(&sock).unwrap();
-            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            s.set_read_timeout(Some(HUNG)).unwrap();
             writeln!(s, "BRIDGE_RPC {}", serde_json::to_string(bad).unwrap()).unwrap();
             let mut resp = String::new();
             BufReader::new(s).read_line(&mut resp).unwrap();
@@ -1180,7 +1198,7 @@ fn bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggli
             let valid_sam =
                 UserIdentity { handle: "sam".into(), email: "sam@example.com".into(), display_name: "Sam".into(), auth_level: AuthLevel::VerifiedKey { fingerprint: "SHA256:samkey".into() } };
             let mut s = UnixStream::connect(&sock).unwrap();
-            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            s.set_read_timeout(Some(HUNG)).unwrap();
             let mut r = BufReader::new(s.try_clone().unwrap());
             let first = RpcEnvelope { id: 1, caller: CallerContext { user: Some(local_user.clone()), ..Default::default() }, request: Request::DaemonStatus }.line().unwrap();
             writeln!(s, "{first}").unwrap();
@@ -1199,7 +1217,7 @@ fn bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggli
             let sam = UserIdentity { handle: "sam".into(), email: "sam@example.com".into(), display_name: "Sam".into(), auth_level: AuthLevel::VerifiedKey { fingerprint: "SHA256:samkey".into() } };
             let evil = UserIdentity { handle: "evil".into(), email: "evil@example.com".into(), display_name: "Evil".into(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
             let mut s = UnixStream::connect(&sock).unwrap();
-            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            s.set_read_timeout(Some(HUNG)).unwrap();
             let mut r = BufReader::new(s.try_clone().unwrap());
             writeln!(s, "BRIDGE_RPC {}", serde_json::to_string(&sam).unwrap()).unwrap();
             let mut ack = String::new();
@@ -1264,7 +1282,7 @@ fn bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggli
                 "import os, socket, sys\n",
                 "def probe(path, follow_rpc):\n",
                 "    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n",
-                "    s.settimeout(5)\n",
+                "    s.settimeout(int(sys.argv[4]))\n",
                 "    s.connect(path)\n",
                 "    s.sendall((sys.argv[1] + '\\n').encode())\n",
                 "    if follow_rpc:\n",
@@ -1282,14 +1300,14 @@ fn bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggli
             )
             .to_owned();
             let mut m = AgentManifest::minimal(&tree_id, "worker", CliKind::Command, &fixture_cwd);
-            m.flags = vec!["python3".into(), "-c".into(), probe_py, format!("BRIDGE_RPC {sam_json}"), hex_bytes(&sock), hex_bytes(&probe_out)];
+            m.flags = vec!["python3".into(), "-c".into(), probe_py, format!("BRIDGE_RPC {sam_json}"), hex_bytes(&sock), hex_bytes(&probe_out), HUNG.as_secs().to_string()];
             let upsert = RpcEnvelope { id: 12, caller: CallerContext::default(), request: Request::AgentUpsert { manifest: m, start_now: true } }.line().unwrap();
             writeln!(s, "{upsert}").unwrap();
             let mut up_ans = String::new();
             r.read_line(&mut up_ans).unwrap();
             assert!(up_ans.contains("\"ok\":true"), "AgentUpsert failed: {up_ans}");
 
-            let by = Instant::now() + Duration::from_secs(10);
+            let by = Instant::now() + HUNG;
             let probe_lines = loop {
                 if let Ok(text) = std::fs::read_to_string(&probe_out) {
                     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
@@ -1310,11 +1328,7 @@ fn bridge_rpc_enforces_identity_stamping_and_refuses_untrusted_peers_and_smuggli
         }
     }));
 
-    for pid in descendants(daemon_pid) {
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-    }
-    let _ = daemon.kill();
-    let _ = daemon.wait();
+    stop_daemon(daemon);
     if let Err(e) = outcome {
         std::panic::resume_unwind(e);
     }

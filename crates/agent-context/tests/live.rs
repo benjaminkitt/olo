@@ -382,8 +382,26 @@ fn live_agy() {
     eprintln!("live_agy: after remove -> nonce absent (exit 0)");
 }
 
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
 mod isolation {
     use super::*;
+    use std::os::unix::process::CommandExt as _;
+
+    // The stand-ins report through files in the test home. Wait for the
+    // process even if a descendant keeps its output open.
+    fn run_fixture(mut command: Command) -> Option<i32> {
+        let mut child = command.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(75);
+        if let Some(status) = test_child::wait_until(&mut child, deadline) {
+            return status.code();
+        }
+        // SAFETY: the child leads a private group and has not been reaped.
+        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+        let _ = test_child::wait(&mut child, Instant::now() + Duration::from_secs(5));
+        panic!("the sign-in fixture did not finish");
+    }
 
     const CLAUDE: &str = ".claude/.credentials.json";
     const CODEX: &str = ".codex/auth.json";
@@ -515,16 +533,11 @@ fi
                 .env("OPENAI_API_KEY", "fake parent API key")
                 .env("ANTHROPIC_API_KEY", "fake parent API key")
                 .env("HTTPS_PROXY", "http://127.0.0.1:9")
-                .env("NO_PROXY", "fake.parent.test")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+                .env("NO_PROXY", "fake.parent.test");
             if let Some(auth_dir) = auth_dir {
                 cmd.env("OLO_AGENT_CONTEXT_TEST_AUTH_DIR", auth_dir);
             }
-            let (code, _, timed_out) = run_with_timeout(cmd, Duration::from_secs(15));
-            assert!(!timed_out, "{harness} isolation test timed out");
-            code
+            run_fixture(cmd)
         }
     }
 
@@ -575,10 +588,8 @@ fi
         fs::create_dir_all(&config).unwrap();
 
         let mut cmd = Command::new(rig.path("bin/claude"));
-        cmd.env_clear().env("HOME", &home).env("CLAUDE_CONFIG_DIR", &config).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let (code, _, timed_out) = run_with_timeout(cmd, Duration::from_secs(5));
-
-        assert!(!timed_out);
+        cmd.env_clear().env("HOME", &home).env("CLAUDE_CONFIG_DIR", &config);
+        let code = run_fixture(cmd);
         assert!(code.is_some_and(|code| code != 0), "the stand-in must fail without a staged sign-in");
         assert!(!rig.path("first-call").exists(), "auth origin should be recorded only after a read");
         assert!(rig.path("launched").is_file(), "the stand-in launched but left no launch marker");

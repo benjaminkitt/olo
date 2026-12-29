@@ -2643,7 +2643,7 @@ mod tests {
             *gate.0.lock().unwrap() = true;
             gate.1.notify_all();
         });
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + crate::test_wait::HANG_GUARD;
         loop {
             let controlling = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, _| pane.controlling()).unwrap());
             if controlling {
@@ -2656,7 +2656,7 @@ mod tests {
         source.release_control_and_wait(Vec::new()).unwrap();
         let held = screens::try_acquire_control_in(&screens::dir(), &fixture.screen.name).unwrap();
         window.update(|pane, cx| pane.take_control(cx));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::test_wait::HANG_GUARD;
         let alert = olo_kit::tr!("Agent Screens");
         loop {
             let refused = olo_kit::ask_windows(Duration::from_secs(2), move |cx| {
@@ -2698,7 +2698,7 @@ mod tests {
         });
         let controlling = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, _| pane.controlling()).unwrap());
         let wait_for_control = |expected| {
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + crate::test_wait::HANG_GUARD;
             while controlling() != expected {
                 assert!(Instant::now() < deadline, "control did not become {expected}");
                 std::thread::sleep(Duration::from_millis(10));
@@ -2745,7 +2745,7 @@ mod tests {
                 })
                 .unwrap()
             });
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + crate::test_wait::HANG_GUARD;
             let refused = loop {
                 if controlling() {
                     break false;
@@ -2774,7 +2774,7 @@ mod tests {
             refused
         });
         recovered.store(true, Ordering::Release);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + crate::test_wait::HANG_GUARD;
         while !olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| pane.live_has_shot(cx)).unwrap()) {
             assert!(Instant::now() < deadline, "the pane did not show the recovered picture");
             std::thread::sleep(Duration::from_millis(10));

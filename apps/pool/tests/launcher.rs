@@ -8,6 +8,8 @@
 //! is a stand-in shell; nothing here reaches the session (no display, no
 //! bus), and nothing is slept on: what's waited for is waited on.
 
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
@@ -15,8 +17,8 @@ use std::{
     collections::HashMap,
     os::unix::{fs::DirBuilderExt as _, process::ExitStatusExt as _},
     path::{Path, PathBuf},
-    process::Command,
-    time::Duration,
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
 };
 
 /// A sign-in's directory, prepared as the pool prepares one for `spec`:
@@ -77,52 +79,13 @@ fn the_launcher_sets_the_clients_environment_and_follows_it() {
     assert_eq!(said.split_whitespace().count(), 2, "{said}");
 }
 
-/// `child`'s end, waited for 10 s at most; where it hasn't ended by then,
-/// ended through a pidfd opened before its waiter began, never by its
-/// number, which its reaping may have given another since (Astra's second
-/// review, 2026-11-28, #50).
-fn ended(mut child: std::process::Child) -> std::process::ExitStatus {
-    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
-    // SAFETY: pidfd_open on our own unreaped child; the descriptor owned once.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id() as i32, 0) } as i32;
-    assert!(fd >= 0, "no pidfd for the child: {}", std::io::Error::last_os_error());
-    // SAFETY: as above.
-    let pidfd = unsafe { OwnedFd::from_raw_fd(fd) };
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait().unwrap());
-    });
-    rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| {
-        // SAFETY: pidfd_send_signal on our own pidfd, no siginfo.
-        unsafe { libc::syscall(libc::SYS_pidfd_send_signal, pidfd.as_raw_fd(), libc::SIGKILL, std::ptr::null::<libc::siginfo_t>(), 0) };
-        panic!("it didn't end");
-    })
-}
+struct Client(Child);
 
-/// A pipe at `fifo`, for a client to say it's up on ([`heard`]).
-fn pipe(fifo: &Path) {
-    let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: a NUL-ended path, alive for the call.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-}
-
-/// What the client says on the pipe at `fifo` ([`pipe`]), waited on for
-/// 10 s at most: polled, never slept on.
-fn heard(fifo: &Path) -> String {
-    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
-    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(fifo).unwrap();
-    // (What's read before the pipe would block is kept: `read_to_end`.)
-    let mut said = Vec::new();
-    loop {
-        let mut p = libc::pollfd { fd: std::os::fd::AsRawFd::as_raw_fd(&f), events: libc::POLLIN, revents: 0 };
-        // SAFETY: poll on one descriptor of ours.
-        assert!(unsafe { libc::poll(&mut p, 1, 10_000) } > 0, "the client never said it was up");
-        match f.read_to_end(&mut said) {
-            Ok(_) if !said.is_empty() => return String::from_utf8(said).unwrap(),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && !said.is_empty() => return String::from_utf8(said).unwrap(),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-            r => panic!("{r:?}"),
-        }
+impl Drop for Client {
+    fn drop(&mut self) {
+        // The test can fail before the client says it is ready.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -134,18 +97,27 @@ fn heard(fifo: &Path) -> String {
 /// began runs nothing.
 #[test]
 fn the_launcher_becomes_its_client_and_runs_only_a_prepared_sign_in() {
-    let spec = serde_json::json!({"provider": "claude", "program": "/bin/sh", "args": ["-c", "printf up > \"$CLAUDE_CONFIG_DIR/up\"; exec /bin/sleep 30"], "pools": []});
+    use std::io::Read as _;
+    // Only the client writes the marker. It then waits on our input so
+    // it is still there when Cancel sends SIGTERM, even on a busy host.
+    let spec = serde_json::json!({"provider": "claude", "program": "/bin/sh", "args": ["-c", "printf +; read -r line"], "pools": []});
     let (_s, dir) = prepared("end", spec);
-    // (The pipe made before the client could write a file there.)
-    pipe(&dir.join("up"));
-    let running = launcher(&dir).spawn().unwrap();
-    let pid = running.id();
-    assert_eq!(heard(&dir.join("up")), "up");
+    let mut running = Client(launcher(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    let pid = running.0.id();
+    let deadline = Instant::now() + Duration::from_secs(75);
+    let mut out = running.0.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut marker = [0];
+        let _ = tx.send(out.read_exact(&mut marker).map(|()| marker));
+    });
+    let up = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("the client never said it was up").unwrap();
+    assert_eq!(up, *b"+");
     let said = std::fs::read_to_string(dir.join(".launched")).unwrap();
     assert_eq!(said.split_whitespace().next(), Some(pid.to_string().as_str()), "the pid it said isn't its client's");
-    // SAFETY: a signal to the process this test started.
-    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-    assert_eq!(ended(running).signal(), Some(libc::SIGTERM), "its client wasn't what was asked to end");
+    // SAFETY: this is our own child and has not been reaped.
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGTERM) }, 0);
+    assert_eq!(test_child::wait(&mut running.0, deadline).signal(), Some(libc::SIGTERM), "its client wasn't what was asked to end");
     // Its client can't begin: why, in Terminal and in its directory.
     let spec = serde_json::json!({"provider": "claude", "program": "/nonexistent/claude", "args": [], "pools": []});
     let (_n, dir) = prepared("never", spec);
