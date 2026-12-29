@@ -5351,7 +5351,7 @@ impl PoolWindow {
             let claude_count = match (running.is_some(), claude_procs.len()) {
                 (false, _) => String::new(),
                 (true, 0) => olo_kit::words::tr("Idle").to_string(),
-                (true, n) => olo_kit::tr!("{} running", n).to_string(),
+                (true, n) => olo_kit::words::count(n as u64, "1 running", "{n} running"),
             };
             let codex_count = match daemon {
                 None if running.is_none() => String::new(),
@@ -5361,7 +5361,7 @@ impl PoolWindow {
                 // look, 2026-11-28, #8.)
                 Some(d) => match d.connections.pool + d.connections.direct {
                     0 => olo_kit::words::tr("No sessions").to_string(),
-                    n => olo_kit::tr!("{} running", n).to_string(),
+                    n => olo_kit::words::count(n as u64, "1 running", "{n} running"),
                 },
             };
             let row = |check: CheckBox, said: String, ink: Hsla| {
@@ -5468,7 +5468,7 @@ impl PoolWindow {
         }
         let count = match (running.is_some(), sessions.len()) {
             (false, _) | (true, 0) => String::new(),
-            (true, n) => olo_kit::tr!("{} running", n).to_string(),
+            (true, n) => olo_kit::words::count(n as u64, "1 running", "{n} running"),
         };
         let mut list = div().w_full().flex().flex_col();
         if sessions.is_empty() {
@@ -6917,6 +6917,26 @@ mod tests {
         assert_eq!(Note::signed_in("Pat", true, false).text, "Pat is signed in again.");
         let plain: Note = ("Syncing 1 remote host…".to_owned(), false).into();
         assert_eq!(plain.name_len, 0);
+    }
+
+    #[test]
+    fn the_service_tab_counts_each_running_client_and_the_sessions_in_german() {
+        crate::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let shared = Shared::new(olo_token_pool::store::Saved::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+            let window = olo_kit::open_window(WindowOptions::new("Token Manager", 780., 720.), move |cx| {
+                let of = Of { host: Some("Studio".into()), act: Rc::new(|_| {}) };
+                let told = Told { clients: Some([true, true]), service: Service { stands: Stands::Running, ..Default::default() }, ..Default::default() };
+                let mut view = PoolWindow::new(shared, of, told, Tab::Service, cx);
+                let mut running = demo_data().running;
+                running.daemon.as_mut().unwrap().connections.pool = 1;
+                view.message(WinMsg::FoundRunning(Box::new(running)), cx);
+                view
+            });
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            window.close();
+            assert_eq!(lines.iter().filter(|(text, _, _)| text == "1 läuft").count(), 3, "{lines:?}");
+        });
     }
 
     /// The footer's notes come from the catalogue: a sign-in's with the

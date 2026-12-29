@@ -285,6 +285,36 @@ fn send(stream: &mut UnixStream, frame: Frame) {
 }
 
 #[test]
+fn helm_lines_up_a_pin_without_an_agent_with_the_latest_activity_heading() {
+    use olo_armada_proto::helm::{Milestone, What};
+    use olo_kit::words::tr;
+
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("helm-activity");
+    let host = HostFixture::new("Office", "a", &dir.join("office.sock"));
+    let window = window_of(vec![host.entry.clone()]);
+    let mut watch = host.listing("office", "a", "First");
+    assert!(comes_saying(&window, "a", "Office", || ()));
+    ask(&window, |app, cx| app.command("helm", cx));
+    let project = Project {
+        tree: "t".into(),
+        name: "Shop".into(),
+        working: 1,
+        latest: Some(Milestone { seq: 1, at: 1, what: What::Pinned, by: String::new(), text: "Plan".into() }),
+        highlight: "Reading every landing".into(),
+        ..Default::default()
+    };
+    send(&mut watch, Frame { epoch: "office".into(), cursor: 1, host: None, projects: vec![project], removed: vec![] });
+    assert!(comes_to_show(&window, "Reading every landing"));
+    let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+    window.close();
+    let left = |words: &str| lines.iter().find(|line| line.label == words).unwrap_or_else(|| panic!("missing {words:?} in {lines:?}")).left;
+    let heading = left(tr("Latest activity"));
+    assert_eq!(left(&olo_kit::tr!("{} pinned “{}”", tr("Someone"), "Plan")), heading);
+    assert_eq!(left("Reading every landing"), heading);
+}
+
+#[test]
 fn helm_keeps_a_disconnected_host_but_releases_a_removed_host() {
     let _lint = olo_kit::lint::Lint::new();
     let dir = crate::test_dir::TestDir::new("helm");

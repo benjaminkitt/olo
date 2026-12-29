@@ -210,7 +210,9 @@ impl Row {
         row.highlight.clone_from(&p.highlight);
         if let Some(m) = &p.latest {
             use olo_armada_proto::helm::What;
-            let (who, object) = (&m.by, &m.text);
+            // A person's milestone carries no agent handle.
+            let who = if m.by.is_empty() { tr("Someone") } else { &m.by };
+            let object = &m.text;
             row.detail = match m.what {
                 What::Pinned => olo_kit::tr!("{} pinned “{}”", who, object),
                 What::Unpinned => olo_kit::tr!("{} removed the pin “{}”", who, object),
