@@ -6943,6 +6943,7 @@ Token Manager is on.
 Token Manager is running on “{}”, with 1 account. Click to open it.
 Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
+Token Manager is stopping.
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager isn’t on “{}”. Click to set it up.
 Token Manager isn’t running on this computer

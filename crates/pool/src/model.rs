@@ -622,6 +622,17 @@ pub struct PendingRemoteClaim {
     pub asked_ms: i64,
 }
 
+/// The limits a pending grant can reset. The next quota report can
+/// omit a used grant before Token Manager gets the answer to its claim.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PendingGrant {
+    pub request: String,
+    pub id: String,
+    pub asked_ms: i64,
+    pub clears: Vec<String>,
+    pub gives_back_weekly: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     /// Random, stable.
@@ -702,6 +713,8 @@ pub struct Account {
     /// a retry after an unclear outcome can't redeem twice.
     #[serde(default)]
     pub redeeming: Option<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_grant: Option<PendingGrant>,
     /// The last time a credit was redeemed for it automatically, or tried.
     #[serde(default)]
     pub redeem_tried: Option<i64>,
@@ -747,6 +760,24 @@ pub fn next_login(was: i64) -> i64 {
 }
 
 impl Account {
+    pub(crate) fn start_claim(&mut self, credit: &ResetCredit, request: &str) {
+        if self.pending_grant.as_ref().is_none_or(|g| g.id != credit.id || g.request != request) {
+            self.pending_grant = Some(PendingGrant {
+                request: request.into(),
+                id: credit.id.clone(),
+                asked_ms: now_ms(),
+                clears: credit.clears.clone(),
+                gives_back_weekly: credit.gives_back_weekly,
+            });
+        }
+        self.redeeming = Some((credit.id.clone(), request.into()));
+    }
+
+    pub(crate) fn end_claim(&mut self) {
+        self.redeeming = None;
+        self.pending_grant = None;
+    }
+
     /// Whether `c` can be redeemed manually right now: either already usable
     /// now, or a `needs_limit` credit whose cleared window is currently exhausted.
     pub fn credit_claimable_now(&self, c: &ResetCredit, now: i64) -> bool {
@@ -878,6 +909,7 @@ impl Account {
             org: None,
             credits: Vec::new(),
             redeeming: None,
+            pending_grant: None,
             redeem_tried: None,
             recent: VecDeque::new(),
             kept_on: None,

@@ -20949,6 +20949,9 @@ Token Manager se está ejecutando en «{}», con {} cuentas. Haz clic para abrir
 Token Manager is running on “{}”. Click to open it.
 Token Manager se está ejecutando en «{}». Haz clic para abrirlo.
 
+Token Manager is stopping.
+Token Manager se está cerrando.
+
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager no está en marcha: sus cuotas aparecen cuando lo esté.
 

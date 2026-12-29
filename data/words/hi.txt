@@ -20949,6 +20949,9 @@ Token Manager “{}” पर {} खातों के साथ चल रह�
 Token Manager is running on “{}”. Click to open it.
 Token Manager “{}” पर चल रहा है। खोलने के लिए क्लिक करें।
 
+Token Manager is stopping.
+Token Manager बंद हो रहा है।
+
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager नहीं चल रहा। शुरू होने पर उसके कोटा दिखेंगे।
 

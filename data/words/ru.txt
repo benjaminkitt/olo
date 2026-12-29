@@ -21175,6 +21175,9 @@ Token Manager работает на «{}», учётных записей: {}. �
 Token Manager is running on “{}”. Click to open it.
 Token Manager работает на «{}». Нажмите, чтобы открыть его.
 
+Token Manager is stopping.
+Token Manager завершает работу.
+
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager не запущен. Квоты появятся после его запуска.
 

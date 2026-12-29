@@ -231,6 +231,7 @@ impl Shared {
         for id in order {
             held.push(self.lock_for(id).lock_owned().await);
         }
+        let _edit = self.editing()?;
         let (given, before) = {
             let mut p = self.pool.lock().unwrap();
             let mut given = Vec::new();
@@ -289,6 +290,7 @@ impl Shared {
     /// taken out again.
     pub fn take(self: &Arc<Self>, accounts: Vec<Synced>, from: &str) -> Result<Vec<Taken>, String> {
         let _work = accounts.iter().map(|a| crate::ownership::admit(a.provider)).collect::<Result<Vec<_>, _>>()?;
+        let _edit = self.editing()?;
         let mut taken = Vec::new();
         let mut added: Vec<String> = Vec::new();
         let mut signed_in: Vec<(String, super::Reauthed)> = Vec::new();
@@ -437,7 +439,7 @@ impl Shared {
                 kept_elsewhere += 1;
                 // (A claim asked of its keeper, never answered: the
                 // keeper's own to make now.)
-                a.redeeming = None;
+                a.end_claim();
             }
         }
         kept_elsewhere

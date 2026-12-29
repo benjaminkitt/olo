@@ -20836,6 +20836,9 @@ Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
 「{}」でToken Managerが動作中です。クリックして開きます。
 
+Token Manager is stopping.
+Token Managerを終了しています。
+
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager は停止しています。起動すると利用枠が表示されます。
 

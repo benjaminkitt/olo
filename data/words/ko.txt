@@ -20836,6 +20836,9 @@ Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
 ‘{}’에서 Token Manager가 실행 중입니다. 클릭하여 엽니다.
 
+Token Manager is stopping.
+Token Manager를 종료하는 중입니다.
+
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager가 실행 중이지 않습니다. 시작되면 사용 한도가 표시됩니다.
 

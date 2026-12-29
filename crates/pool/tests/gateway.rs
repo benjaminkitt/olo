@@ -1,5 +1,8 @@
 //! The gateway against a fake provider: never a real account or service.
 
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 use olo_sync::Mutex;
 use std::{net::SocketAddr, sync::Arc};
 
@@ -1116,6 +1119,83 @@ fn claimed_grants(state: &Claims) -> Vec<String> {
 
 fn claims_state() -> Arc<Claims> {
     Arc::new(Claims { reset: Default::default(), made: Default::default(), hosts: Default::default() })
+}
+
+/// The provider used the grant. Its next report shows the refill, but
+/// the claim itself got no usable answer before Token Manager restarted.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_claim_reply_clears_only_the_saved_grants_hold_after_restart() {
+    use olo_token_pool::store::Store;
+    let state = claims_state();
+    let spent = state.clone();
+    let grants = [("a", "ga")];
+    let fake = claims_fake(state.clone(), grants.to_vec(), Duration::ZERO, Arc::new(move |_, _, _| {
+        spent.reset.lock().unwrap().push("a".into());
+        (503, json!({"error": "lost reply"}))
+    }));
+    let (s, _, host) = out_of_quota(&["a"], &grants, fake).await;
+    let until = now() + 3600;
+    {
+        let mut p = s.pool.lock().unwrap();
+        let a = p.account_mut("a").unwrap();
+        a.cooldown_until = Some(until);
+        a.model_cooldowns.insert("fable".into(), until);
+    }
+    let original = s.snapshot().saved;
+    assert!(s.redeem("a").await.is_err());
+    // A later report can change another meter without changing the
+    // scope of the grant that was spent.
+    let mut persisted = s.pool.lock().unwrap().saved.clone();
+    persisted.accounts[0].windows.push(olo_token_pool::model::Window {
+        name: "seven_day".into(), label: "Week".into(), used: 42.0, resets_at: Some(until + 86400), models: Vec::new(),
+    });
+    let dir = test_dir::new("pending-reset");
+    let disk = Store::with_key(dir.path().join("pool.vault"), [7; 32]);
+    disk.save(&persisted).unwrap();
+    assert!(serde_json::to_value(s.snapshot().saved).unwrap()["accounts"][0].get("pending_grant").is_none());
+    let saved = disk.read().unwrap();
+    let row = &saved.accounts[0];
+    assert!(row.redeeming.is_some() && row.credits.is_empty());
+    let request = row.redeeming.clone();
+    let restart = |saved| Shared::new(saved, None, Upstreams::fake(&format!("http://{host}")), || {});
+    let next = restart(saved);
+    next.redeem("a").await.unwrap();
+    let p = next.snapshot();
+    let a = p.account("a").unwrap();
+    assert_eq!(a.cooldown_until, None, "the five-hour reset left its hold in place");
+    assert_eq!(a.model_cooldowns.get("fable"), Some(&until));
+    assert!(a.windows.iter().any(|w| w.name == "five_hour" && w.used == 1.0), "the refill was overwritten");
+    assert!(a.windows.iter().any(|w| w.name == "seven_day" && w.used == 42.0));
+    assert!(a.redeeming.is_none());
+
+    let mut changed = disk.read().unwrap();
+    changed.accounts[0].refuse_all(until + 60);
+    let newer = restart(changed);
+    newer.redeem("a").await.unwrap();
+    assert_eq!(newer.snapshot().account("a").unwrap().cooldown_until, Some(until + 60));
+
+    for pair in [("ga", "different request"), ("another grant", request.as_ref().unwrap().1.as_str())] {
+        let mut changed = disk.read().unwrap();
+        changed.accounts[0].redeeming = Some((pair.0.into(), pair.1.into()));
+        let other = restart(changed);
+        other.redeem("a").await.unwrap();
+        assert_eq!(other.snapshot().account("a").unwrap().cooldown_until, Some(until));
+    }
+
+    // An older file has only the two IDs and no grant left to identify
+    // the affected limit. Leave the unknown holds alone.
+    let mut older = original;
+    older.accounts[0].credits.clear();
+    older.accounts[0].redeeming = request;
+    let old = json!({"accounts":older.accounts, "credentials":older.credentials});
+    let legacy = restart(serde_json::from_value(old).unwrap());
+    legacy.redeem("a").await.unwrap();
+    let p = legacy.snapshot();
+    let a = p.account("a").unwrap();
+    assert_eq!(a.cooldown_until, Some(until));
+    assert_eq!(a.model_cooldowns.get("fable"), Some(&until));
+    assert_eq!(claimed_grants(&state), ["ga"], "spent the reset twice");
 }
 
 /// While a claim is unclear, no credit is claimed by any way in: by hand

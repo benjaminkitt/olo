@@ -20836,6 +20836,9 @@ Token Manager 正在“{}”上运行，有 {} 个账户。点按以打开。
 Token Manager is running on “{}”. Click to open it.
 Token Manager 正在“{}”上运行。点按以打开。
 
+Token Manager is stopping.
+Token Manager 正在停止。
+
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager 未运行，启动后即可查看额度。
 
