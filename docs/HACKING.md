@@ -23613,7 +23613,9 @@ olo-portal doesn't wait for it then.
   windows (not minimized; under Screens and Windows headings when both
   are offered, the windows scrolling past two rows) as `ThumbnailPicker`s
   (radio buttons to agents) of live thumbnails, and Cancel / Share
-  (Enter, Escape, or a double click). Screens' wells take the first
+  buttons. Return and Escape cancel. Share and a double click on the
+  source work only after the picker has had the keyboard for half a
+  second. Screens' wells take the first
   screen's shape (192×108 for 16:9), windows' are 160×100, all whole
   device pixels at every quarter scale; a worker keeps a capture of each,
   asks for a frame now and then (a screen twice a second, a window every
@@ -23733,6 +23735,12 @@ olo-portal doesn't wait for it then.
   screen or workspace by its display's name, a window by its app id and
   its title as it last was (windows come back with new ids, numbered
   from 1 again, so its old id may be another window's).
+  While a share keeps the old portal alive, it still handles bus
+  requests. After the display connection closes, the portal cancels
+  the old dialogs and starts a copy of its own executable for each new
+  question. A private socket carries the request, changes and reply
+  (`apps/portal/src/dialog.rs`). The parent keeps the share and owns
+  cancellation. It allows up to 16 dialogs and 15 seconds to start one.
 - **Olo's own sources**: Olo's own protocol, its first
   (`crates/capture/protocols/olo-image-capture-source-v1.xml`, bound
   with `wayland-scanner` on both sides: `capture::protocol`,
@@ -24030,9 +24038,11 @@ any change to sharing** (apps/portal, crates/capture, app_server's
 capture.rs): in a session, a PipeWire and a bus of its own it shares a
 still window and the screen, each with the pointer apart, drawn in and
 left out, to a reader and then a second one; and through
-xdg-desktop-portal as Chrome asks (the picker answered with Return, the
-same again at once without the picker, then a screen, asked about
-again). Every case has a deadline and says what failed. It draws in
+xdg-desktop-portal as Chrome asks. It checks Return and Escape,
+explicit sharing and repeat requests. During an active share it
+reloads the desktop, cancels a file panel, saves a path and checks
+that the original reader still gets frames. Every case has a deadline
+and says what failed. It draws in
 software, so frames go in memory: the dmabuf path is tried on a computer
 with a GPU (`share-test --dmabuf`).
 
@@ -24048,7 +24058,9 @@ control; all, unless it says), ScreenCast's SelectSources if it also
 wants to see screens, and Start, which asks the person: the picker,
 titled "Share and Control Your Screen", saying what it will control,
 its button Allow; or, for control alone, the permission dialog ("Allow
-Deskflow to control this computer?"). Never remembered, never answered
+Deskflow to control this computer?"). Return and Escape refuse the
+request. Allow stays disabled for the first half second. Never
+remembered, never answered
 by a restore token or an earlier choice: asked every time.
 
 Its input comes one of two ways, as the portal says:

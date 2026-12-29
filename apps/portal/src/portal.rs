@@ -359,6 +359,7 @@ fn control_question(name: &str, devices: u32, request: String, parent: String, r
         body: tr("To stop it, click the sharing icon in Deskbar and choose Stop Remote Control.").into(),
         deny: tr("Don’t Allow").into(),
         grant: tr("Allow").into(),
+        remote_control: true,
         icon: String::new(),
         choices: Vec::new(),
         reply,

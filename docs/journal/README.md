@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Remote control asks each time
+
+*01:21*
+
+The permission dialog opens with Don’t Allow selected. The same rule applies when an app asks to share and control the screen together.
+
+![Remote control asks each time](2026-12-29/012132-remote-control-asks-each-time.png)
+
+### Share Screen now defaults to Cancel
+
+*01:21*
+
+Return and Escape both cancel. The picker waits half a second before it accepts Share or a double click.
+
+![Share Screen now defaults to Cancel](2026-12-29/012132-share-screen-now-defaults-to-cancel.png)
+
+### Share Screen before the fix
+
+*01:21*
+
+The default button shared the screen if Return arrived while the picker was opening.
+
+![Share Screen before the fix](2026-12-29/012132-share-screen-before-the-fix.png)
+
 ### Token Manager keeps the sign-in result visible
 
 *01:13*
