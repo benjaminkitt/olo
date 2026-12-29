@@ -173,9 +173,10 @@ fn own_socket_answered(
             // (Its trees take as long as the extension does: asked on a
             // thread of their own, so a link isn't kept waiting for them.)
             if ask.get("tree").is_some() {
+                let focus_only = ask["focus_only"] == true;
                 let (out, waiting) = (out.clone(), waiting.clone());
                 let _ = std::thread::Builder::new().name("own-trees".into()).spawn(move || {
-                    let trees = own_trees(&out, &waiting);
+                    let trees = own_trees(&out, &waiting, focus_only);
                     if let Ok(answer) = serde_json::to_string(&trees) {
                         let _ = (&s).write_all(format!("{answer}\n").as_bytes());
                     }
@@ -267,7 +268,7 @@ fn own_profile_windows(out: &Mutex<std::io::Stdout>, waiting: &Waiting, windows_
     if p.email.is_empty() {
         return ProfileWindows::default();
     }
-    let windows = own_trees(out, waiting).into_iter().map(|t| ProfileWindow { title: t.title, width: t.width as i32, height: t.height as i32, focused: false }).collect();
+    let windows = own_trees(out, waiting, false).into_iter().map(|t| ProfileWindow { title: t.title, width: t.width as i32, height: t.height as i32, focused: false }).collect();
     ProfileWindows { email: p.email, name: p.name, windows }
 }
 
@@ -276,11 +277,15 @@ static TREE_ASKED: AtomicU64 = AtomicU64::new(1);
 
 /// This profile's windows' widget trees, asked of its extension (none,
 /// if it doesn't answer in `TREE_WAIT_FOR`).
-fn own_trees(out: &Mutex<std::io::Stdout>, waiting: &Waiting) -> Vec<WindowTree> {
+fn own_trees(out: &Mutex<std::io::Stdout>, waiting: &Waiting, focus_only: bool) -> Vec<WindowTree> {
     let n = TREE_ASKED.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     waiting.lock().unwrap_or_else(|e| e.into_inner()).insert(n, tx);
-    send(out, &json!({ "tree": n }));
+    let mut request = json!({ "tree": n });
+    if focus_only {
+        request["focus_only"] = Value::Bool(true);
+    }
+    send(out, &request);
     let got = rx.recv_timeout(commands::TREE_WAIT_FOR).unwrap_or_default();
     waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&n);
     got
@@ -290,7 +295,7 @@ fn own_trees(out: &Mutex<std::io::Stdout>, waiting: &Waiting) -> Vec<WindowTree>
 /// its hosts but `me` asked on its own socket in `dir`, all at once (each
 /// may take as long as its extension does), their answers put together.
 /// A host that has gone, or says nothing in time, adds nothing.
-fn others_trees(dir: &std::path::Path, chrome: u32, me: u32) -> Vec<WindowTree> {
+fn others_trees(dir: &std::path::Path, chrome: u32, me: u32, focus_only: bool) -> Vec<WindowTree> {
     use std::io::BufRead as _;
     let (prefix, mine) = (format!("{chrome}-"), format!("{chrome}-{me}.sock"));
     let mut hosts: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
@@ -304,7 +309,8 @@ fn others_trees(dir: &std::path::Path, chrome: u32, me: u32) -> Vec<WindowTree> 
     let ask = |host: &std::path::Path| -> Vec<WindowTree> {
         let Ok(mut s) = std::os::unix::net::UnixStream::connect(host) else { return Vec::new() };
         let _ = s.set_read_timeout(Some(commands::TREE_WAIT_FOR + Duration::from_millis(300)));
-        if s.write_all(b"{\"tree\":true}\n").is_err() {
+        let request: &[u8] = if focus_only { b"{\"tree\":true,\"focus_only\":true}\n" } else { b"{\"tree\":true}\n" };
+        if s.write_all(request).is_err() {
             return Vec::new();
         }
         let mut answer = String::new();
@@ -548,20 +554,22 @@ fn serve_trees(out: Arc<Mutex<std::io::Stdout>>, waiting: Waiting, slack: Option
     // the others' hosts are asked for theirs. It read only the windows of
     // the profile whose host started last.)
     let alone = slack.is_some();
-    let trees = move || {
+    let read = move |focus_only| {
         if alone {
-            return own_trees(&out, &waiting);
+            return own_trees(&out, &waiting, focus_only);
         }
         std::thread::scope(|scope| {
-            let others = scope.spawn(|| others_trees(&hosts_dir(), chrome, me));
-            let mut all = own_trees(&out, &waiting);
+            let others = scope.spawn(|| others_trees(&hosts_dir(), chrome, me, focus_only));
+            let mut all = own_trees(&out, &waiting, focus_only);
             all.extend(others.join().unwrap_or_default());
             all
         })
     };
+    let full = read.clone();
+    let trees = move || full(false);
     let served = match slack {
         // Slack's channels and people, Jump To… and Search…, for the palette.
-        Some(s) => commands::serve(chrome, commands::Served { app_id: "olo.slack".into(), trees: Box::new(trees), menus: Box::new(s.menus()), invoke: Box::new(s.invoke()) }),
+        Some(s) => commands::Served { app_id: "olo.slack".into(), trees: Box::new(trees), menus: Box::new(s.menus()), invoke: Box::new(s.invoke()) },
         None => {
             let out = out_for_invoke;
             // (`open-in-front {url, title, width, height}`: a web link, in
@@ -579,10 +587,10 @@ fn serve_trees(out: Arc<Mutex<std::io::Stdout>>, waiting: Waiting, slack: Option
                 }
                 web
             };
-            commands::serve(chrome, commands::Served { app_id: "google-chrome".into(), trees: Box::new(trees), menus: Box::new(Vec::new), invoke: Box::new(invoke) })
+            commands::Served { app_id: "google-chrome".into(), trees: Box::new(trees), menus: Box::new(Vec::new), invoke: Box::new(invoke) }
         }
     };
-    match served {
+    match commands::serve_with_focus(chrome, served, Some(Box::new(move || read(true)))) {
         // (What this host answered it with before, when it had it and
         // another took it: ended, not left asleep at each taking.)
         Ok(serving) => {
@@ -763,22 +771,26 @@ mod tests {
             let listener = bind(name);
             let answered = answered.clone();
             std::thread::spawn(move || {
-                let (s, _) = listener.accept().unwrap();
-                let mut line = String::new();
-                std::io::BufReader::new(&s).read_line(&mut line).unwrap();
-                assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({ "tree": true }));
+                for request in [json!({"tree":true}), json!({"tree":true,"focus_only":true})] {
+                    let (s, _) = listener.accept().unwrap();
+                    let mut line = String::new();
+                    std::io::BufReader::new(&s).read_line(&mut line).unwrap();
+                    assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), request);
+                    writeln!(&s, "{answer}").unwrap();
+                }
                 answered.send(listener).unwrap();
-                writeln!(&s, "{answer}").unwrap();
             });
         };
         host("700-2.sock", serde_json::to_string(&vec![tree("Work - Inbox"), tree("Work - Docs")]).unwrap());
         host("700-3.sock", serde_json::to_string(&vec![tree("Home - News")]).unwrap());
         host("700-4.sock", "not trees".into());
         drop(bind("700-5.sock")); // A host that exited and left its socket.
-        let titles: Vec<String> = others_trees(dir, 700, 1).into_iter().map(|t| t.title).collect();
-        assert_eq!(titles, ["Work - Inbox", "Work - Docs", "Home - News"]);
-        assert!(others_trees(dir, 900, 1).is_empty());
-        let asked: Vec<_> = replies.try_iter().collect();
+        for focus_only in [false, true] {
+            let titles: Vec<String> = others_trees(dir, 700, 1, focus_only).into_iter().map(|t| t.title).collect();
+            assert_eq!(titles, ["Work - Inbox", "Work - Docs", "Home - News"]);
+        }
+        assert!(others_trees(dir, 900, 1, false).is_empty());
+        let asked: Vec<_> = (0..3).map(|_| replies.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
         assert_eq!(asked.len(), 3, "each other live profile, including the invalid reply");
         for listener in asked.into_iter().chain([mine, other]) {
             listener.set_nonblocking(true).unwrap();

@@ -268,6 +268,16 @@ same roles and names (a GTK button is a `Button`), so `click --name`,
 `set` and `wait` work on them too; one that gives none needs a picture
 (its open menus are still in `windows` as `popups`).
 
+With `tree --visible-only`, each control you can target shows `index=N`
+(`index` in JSON). The count starts at zero and includes matches outside
+the visible area. Even if only one copy shows, use its index with the
+window ID, role and full name. For example, a link marked `index=3` in
+window 7 takes `olo-screen click agent --window 7 --role Link --name
+"Read more" --index 3` if its name is "Read more". Use the value for
+`--name` if the control has no name. If it has neither, omit `--name`.
+A partial name, `--text` or `--match` can select a different set of
+controls. Read the tree again if the page changes.
+
 ```sh
 olo-screen look agent                             # the whole screen; prints the file's path (--json: {"path": …})
 olo-screen look agent /tmp/win.png --window 3     # one window

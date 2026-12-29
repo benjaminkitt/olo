@@ -36845,7 +36845,13 @@ threads), olo-screen 13 M instructions against 9 M; the answer ~3.8 KB.
 In Chrome, a click on a button whose text changes 300 ms later: 610 ms,
 with the new text; on a link to a page that takes 1.5 s: 1.8 s, with
 the new page. `--quick` (anywhere after the name; for `run`, before the
-program) or `OLO_SCREEN_QUICK=1`: the focus alone, at once, as before.
+program) or `OLO_SCREEN_QUICK=1` asks for the focus alone.
+With `tree --visible-only`, a control’s `index` counts matching
+controls in the whole window, starting at zero. Pass the window,
+role, full name and that index to `click`. A name that looks unique
+can have an earlier match above the visible area. For a control
+without a name, use the value as its name. Omit the name if it has
+neither. Partial matches can have different indexes.
 Popups are in the trees: a kit program
 gives an open menu or dropdown as a window's tree of its own (a menu's
 with no title, a submenu's titled by its item; its nodes placed within
@@ -38378,9 +38384,21 @@ its host when its worker starts and stays connected (reconnecting after
 10 s), so a host runs beside every Chrome. The host answers a kit app's
 `tree` socket for its parent, Chrome's browser process (the Wayland
 client app_server names in `WindowInfo::pid`), with
-`commands::serve_trees`: each question goes to the extension as
-`{tree: n}`, which injects `tree.js` into every frame of each window's
-active tab and answers `{tree: n, windows}` within `TREE_WAIT`.
+`commands::serve_with_focus`. A full request (`{tree: n}`) reads
+each active tab. If Chrome cannot read all frames together, the
+extension checks the tab again before trying the main frame alone.
+A detached control leaves its siblings readable. Links give their
+full HTTP or HTTPS destination as a value. The extension omits
+addresses that include credentials, exceed 4,096 characters or use
+other schemes. The reply stays within
+Chrome’s 1 MiB limit. Visible links get addresses first. The page
+viewport clips controls at the bottom of Chrome’s toolbar.
+
+`commands::focus_tree` allows a shorter reply. The host passes
+`focus_only: true` to its extension and the other profiles. The
+extension follows the focused element through frames and shadow
+roots without enumerating every control. Older programs can still
+return the full tree. Both paths keep password values masked.
 The extension excludes incognito windows and tabs from widget trees,
 window lists, untargeted links and tab activation. It omits incognito
 activity from site visits, automatic Slack updates, Phone code reports
