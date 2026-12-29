@@ -1269,6 +1269,12 @@ impl<B: Backend + 'static> AnvilState<B> {
         o.swallowed.push(key);
         // Swallowed with ⌘ held: letting go of ⌘ is no tap of it.
         self.keymap.command_used();
+        // Only Control modifies a pick. Keep other shortcuts from
+        // choosing a window or reaching the program under the overview.
+        let chord = self.keymap.chord_now(key);
+        if (chord.alt || chord.cmd || chord.shift) && (matches!(key, RETURN | KP_ENTER) || self.keymap.letter(key).is_some()) {
+            return true;
+        }
         let Some(o) = self.overview.as_mut() else { return true };
         match key {
             ESC => self.close_overview(None),

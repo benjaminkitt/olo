@@ -1820,6 +1820,51 @@ fn lock_by_shortcut(rig: &mut Rig, key: u32) {
 }
 
 #[test]
+fn a_shortcut_letter_never_selects_a_keyboard_hint() {
+    isolated("input_handler::touch_input_tests::a_shortcut_letter_never_selects_a_keyboard_hint", || shortcut_over_letters(false));
+}
+
+#[test]
+fn a_shortcut_letter_never_selects_an_overview_window() {
+    isolated("input_handler::touch_input_tests::a_shortcut_letter_never_selects_an_overview_window", || shortcut_over_letters(true));
+}
+
+fn shortcut_over_letters(overview: bool) {
+    let mut rig = Rig::start();
+    let mut amber = Window::framed(&mut rig, 0);
+    let _blue = Window::framed(&mut rig, 1);
+    let front = rig.state.space.elements().find(|w| w.title() == "Amber").unwrap().clone();
+    let other = rig.state.space.elements().find(|w| w.title() == "Blue").unwrap().clone();
+    rig.state.settings.keyboard.hints = true;
+    rig.state.focus_window(&front);
+    const H: u32 = 35;
+    assert!(rig.state.synthetic_input(olo_protocol::SyntheticEvent::Key { key: H, pressed: true }));
+    let letter = if overview {
+        rig.state.open_overview();
+        rig.state.overview_info().windows.into_iter().find(|w| w.id == other.id()).unwrap().letter.unwrap()
+    } else {
+        rig.state.toggle_hints();
+        let deadline = Instant::now() + HANG_GUARD;
+        while rig.state.hints.showing().is_empty() {
+            rig.step();
+            assert!(Instant::now() < deadline, "waiting for the other window's hint");
+        }
+        rig.state.hints.infos().into_iter().find(|h| h.role == "Window" && h.name.as_deref() == Some("Blue")).unwrap().label
+    };
+    assert!(rig.state.synthetic_input(olo_protocol::SyntheticEvent::Key { key: H, pressed: false }));
+    assert_eq!(amber.take_strokes(&mut rig), [(H, true), (H, false)]);
+    let key = olo_protocol::letters::us_key(letter.to_ascii_lowercase().chars().next().unwrap()).unwrap();
+    for chord in [vec![29, 56, 125, key], vec![125, key], vec![56, key], vec![42, key]] {
+        rig.state.press_physical(&chord);
+        assert_eq!(rig.state.focused_window().as_ref(), Some(&front), "the shortcut {chord:?} chose {letter}");
+        assert!(!amber.take_keys(&mut rig).contains(&key), "the shortcut typed into the window");
+    }
+    // Control alone picks a letter and asks to make that window main.
+    rig.state.press_physical(&[29, key]);
+    assert_eq!(rig.state.focused_window(), Some(other));
+}
+
+#[test]
 fn screen_lock_keeps_overview_letters_on_the_lock_surface() {
     isolated("input_handler::touch_input_tests::screen_lock_keeps_overview_letters_on_the_lock_surface", || {
         let mut rig = Rig::start();
