@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Error text on AmigaOS panels and menus
+
+*13:51*
+
+The password message and the Failed status each use the colour of the surface beneath them to keep contrast at 4.5 to 1 or higher.
+
+![Error text on AmigaOS panels and menus](2026-12-29/135126-error-text-on-amigaos-panels-and-menus.png)
+
+### Show opens Calendar on its assigned workspace
+
+*13:51*
+
+A reminder’s activation token switched the private desktop to Workspace 3. A quiet launch left Workspace 1 in view.
+
+![Show opens Calendar on its assigned workspace](2026-12-29/135126-show-opens-calendar-on-its-assigned-workspace.png)
+
+### Terminal finds a newly installed font
+
+*13:51*
+
+This Terminal window picked up Bold after the test installed the font family. The fallback had shown the same sample in Regular.
+
+![Terminal finds a newly installed font](2026-12-29/135126-terminal-finds-a-newly-installed-font.png)
+
+### Search suggestions stay above the table
+
+*13:51*
+
+The list follows the search field as the Albums pane scrolls. Choosing Sequim selects the two photos from that place.
+
+![Search suggestions stay above the table](2026-12-29/135126-search-suggestions-stay-above-the-table.png)
+
 ### Sent messages in Phone
 
 *11:32*
