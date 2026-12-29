@@ -18751,6 +18751,9 @@ Temperatuur ({})
 Terminal
 Terminal
 
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+Als u de sessie beëindigt, stoppen de shells in uw Terminal-tabbladen en de programma’s die daarin draaien. Niet-opgeslagen werk kan verloren gaan.
+
 Terminal Daemon…
 Terminaldienst…
 

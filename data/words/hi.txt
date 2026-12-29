@@ -18751,6 +18751,9 @@ Temperature ({})
 Terminal
 Terminal
 
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+सत्र समाप्त करने पर Terminal के टैब में खुले शेल और उनमें चल रहे प्रोग्राम बंद हो जाएँगे। आपका बिना सहेजा काम खो सकता है।
+
 Terminal Daemon…
 Terminal की पृष्ठभूमि सेवा…
 

@@ -18661,6 +18661,9 @@ Temperature ({})
 Terminal
 Terminal
 
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+セッションを終了すると、Terminalの各タブで開いているシェルと、そこで実行中のプログラムが終了します。保存していない作業が失われることがあります。
+
 Terminal Daemon…
 Terminalサービス…
 

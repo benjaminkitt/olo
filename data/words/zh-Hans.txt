@@ -18661,6 +18661,9 @@ Temperature ({})
 Terminal
 Terminal
 
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+结束会话将停止 Terminal 各标签页中的 shell 和在其中运行的程序。未保存的工作可能会丢失。
+
 Terminal Daemon…
 Terminal 后台服务…
 

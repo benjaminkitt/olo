@@ -18931,6 +18931,9 @@ Temperature ({})
 Terminal
 Terminal
 
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+При завершении сеанса закроются оболочки во вкладках Terminal и запущенные в них программы. Несохранённые изменения могут быть потеряны.
+
 Terminal Daemon…
 Служба Terminal…
 

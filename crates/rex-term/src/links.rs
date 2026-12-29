@@ -324,24 +324,24 @@ pub fn link_finding_in_frame(frame: &crate::frame::Frame, term: &GhosttyTerminal
 /// The link under `at` in a pane (the pointer, where the key that opens a link is held;
 /// `None`: no link is looked for), kept for the pane to underline
 /// ([`PaneVisualState::hover`]). Whether it changed. `find` reads the link at a cell
-/// (its column and row, [`link_at`]), only when the pointer is over another cell than the
-/// link's it was on: a pointer moving along a link or inside the same non-link cell reads
-/// nothing.
+/// (its column and row, [`link_at`]). In the same frame, a pointer moving along
+/// a link or inside the same non-link cell reads nothing.
 pub fn hover_at(vis: &PaneVisualState, metrics: &Metrics, pad: (f32, f32), at: Option<Point<Pixels>>, find: impl FnOnce(u16, u16) -> Option<Hover>) -> bool {
     hover_at_stamped(vis, metrics, pad, at, vis.frame_stamp.get(), find)
 }
 
-/// [`hover_at`] with an explicit `(frame.owner, frame.revision)` stamp for miss caching.
+/// [`hover_at`] with an explicit `(frame.owner, frame.revision)` for the text being read.
 pub fn hover_at_stamped(vis: &PaneVisualState, metrics: &Metrics, pad: (f32, f32), at: Option<Point<Pixels>>, stamp: (u64, u64), find: impl FnOnce(u16, u16) -> Option<Hover>) -> bool {
     let found = match at {
         None => {
-            vis.hover_miss.set(None);
+            vis.clear_hover_cache();
             None
         }
         Some(at) => {
             let (col, row) = metrics.cell_at(vis.bounds.get(), pad, at, vis.shift.get());
             // (Still on the link it was on: nothing to look for.)
-            if let Some(hover) = vis.hover.borrow().as_ref()
+            if vis.hover_hit.get() == Some(stamp)
+                && let Some(hover) = vis.hover.borrow().as_ref()
                 && hover.cells.contains(&(u32::from(row), col))
             {
                 return false;
@@ -351,6 +351,7 @@ pub fn hover_at_stamped(vis: &PaneVisualState, metrics: &Metrics, pad: (f32, f32
                 return false;
             }
             let hit = find(col, row);
+            vis.hover_hit.set(hit.is_some().then_some(stamp));
             if hit.is_none() {
                 vis.hover_miss.set(Some((col, row, stamp.0, stamp.1)));
             } else {

@@ -51,6 +51,16 @@ pub(crate) struct TestInput(mpsc::Receiver<Out>);
 
 #[cfg(test)]
 impl TestInput {
+    pub(crate) fn last_resize(&self) -> Option<Grid> {
+        self.0
+            .try_iter()
+            .filter_map(|out| match out {
+                Out::Frame(f) if f.kind == wire::RESIZE => f.parse(),
+                _ => None,
+            })
+            .last()
+    }
+
     pub(crate) fn drain(&self) -> Vec<u8> {
         self.0
             .try_iter()

@@ -6218,6 +6218,7 @@ Tells of problems it finds, at login and as they happen.
 Temperature
 Temperature ({})
 Terminal
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
 Terminal Daemon…
 Terminal Preferences…
 Terminal Unlocked

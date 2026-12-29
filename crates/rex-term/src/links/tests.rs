@@ -301,6 +301,25 @@ fn a_named_link_uses_the_address_of_the_wide_character_on_either_half() {
 }
 
 #[test]
+fn hover_rechecks_a_link_when_output_changes_at_the_same_cell() {
+    let mut term = GhosttyTerminal::new(60, 4).unwrap();
+    let mut rs = olo_rex_vt::RenderState::new().unwrap();
+    let mut frame = crate::frame::Frame::new();
+    let vis = PaneVisualState::default();
+    let metrics = Metrics::new(1.0, None, 12.0, 1.0, 0.0);
+    vis.bounds.set(Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(400.0))));
+    let at = point(px(12.0), px(12.0));
+    for text in ["https://first.test/path", "https://other.test/path", "plain text"] {
+        term.vt_write(format!("\x1b[H\x1b[2K{text}").as_bytes());
+        frame.capture(&mut rs, &term).unwrap();
+        let stamp = (frame.owner, frame.revision);
+        let find = |col, row| link_finding_in_frame(&frame, &term, col, row, Paths::Named);
+        assert!(hover_at_stamped(&vis, &metrics, (6.0, 6.0), Some(at), stamp, find), "{text}");
+        assert_eq!(vis.hover.borrow().as_ref().map(|h| h.target.clone()), text.starts_with("https:").then(|| LinkTarget::Url(text.into())));
+    }
+}
+
+#[test]
 fn hover_at_caches_misses_per_frame_and_frame_backed_finder_matches_term() {
     let mut term = GhosttyTerminal::new(80, 10).unwrap();
     term.vt_write(b"\x1b[1;1Hplain word  https://example.com/path  src/main.rs:12  \x1b]8;;https://osc8.test\x1b\\named\x1b]8;;\x1b\\");

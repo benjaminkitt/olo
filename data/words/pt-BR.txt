@@ -18751,6 +18751,9 @@ Temperatura ({})
 Terminal
 Terminal
 
+Ending the session will stop the shells in your Terminal tabs and the programs running in them. You may lose unsaved work.
+Ao encerrar a sessão, os shells das abas do Terminal e os programas em execução neles serão encerrados. Você pode perder o trabalho que não salvou.
+
 Terminal Daemon…
 Serviço do Terminal…
 

@@ -14,7 +14,7 @@ use std::{
 
 use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
-    grid::Scroll,
+    grid::{Dimensions, Scroll},
     sync::FairMutex,
     term::{Config, Term, TermMode},
 };
@@ -38,6 +38,10 @@ pub enum TermEvent {
     Title(Option<String>),
     Bell,
     Clipboard(String),
+    Searched {
+        found: bool,
+        selection: Option<(String, String)>,
+    },
     LinkResolved(ResolvedPath),
     Exited(Option<i32>),
 }
@@ -226,6 +230,9 @@ struct Reflow {
     work: olo_sync::Mutex<ReflowWork>,
     smooth: olo_sync::Mutex<Smooth>,
     busy: AtomicBool,
+    /// Copy stays a menu command while the grid is busy. Otherwise its
+    /// shortcut can reach the running program as Ctrl+C.
+    selected: AtomicBool,
 }
 
 #[derive(Default)]
@@ -239,10 +246,20 @@ enum GridEdit {
     Scroll(Scroll),
     Wheel(WheelScroll),
     FinishSelection,
+    SelectAll,
+    Copy(u64, Proxy),
+    Find { id: u64, proxy: Proxy, search: crate::find::Search, selected: bool },
+    ClearHistory,
     Focus(bool),
 }
 
 impl Reflow {
+    fn selection(&self, term: &Term<Listener>) -> bool {
+        let selected = term.selection.as_ref().is_some_and(|s| !s.is_empty());
+        self.selected.store(selected, Ordering::Release);
+        selected
+    }
+
     /// The caller holds the grid. A wheel edit uses its current viewport.
     fn smooth(&self, _term: &Term<Listener>) -> olo_sync::MutexGuard<'_, Smooth> {
         self.smooth.lock().unwrap()
@@ -269,6 +286,42 @@ impl Reflow {
                 if term.selection.as_ref().is_some_and(|sel| sel.is_empty()) {
                     term.selection = None;
                 }
+            }
+            GridEdit::SelectAll => {
+                use alacritty_terminal::{
+                    index::{Column, Line, Point, Side},
+                    selection::{Selection, SelectionType},
+                };
+                let top = Point::new(Line(-(term.history_size() as i32)), Column(0));
+                let bottom = Point::new(Line(term.screen_lines() as i32 - 1), term.last_column());
+                let mut sel = Selection::new(SelectionType::Simple, top, Side::Left);
+                sel.update(bottom, Side::Right);
+                term.selection = Some(sel);
+            }
+            GridEdit::Copy(id, proxy) => {
+                if let Some(text) = term.selection_to_string() {
+                    proxy.send(Message(id, TermEvent::Clipboard(text)));
+                }
+            }
+            GridEdit::Find { id, proxy, mut search, selected } => {
+                let selection = if selected {
+                    let Some(text) = term.selection_to_string() else { return };
+                    let previous = std::mem::replace(&mut search.text, text.lines().next().unwrap_or_default().to_owned());
+                    Some((previous, search.text.clone()))
+                } else {
+                    None
+                };
+                let offset = term.grid().display_offset();
+                let found = crate::find::find(term, &search);
+                if offset != term.grid().display_offset() {
+                    shared.link_generation.fetch_add(1, Ordering::Relaxed);
+                }
+                proxy.send(Message(id, TermEvent::Searched { found, selection }));
+            }
+            GridEdit::ClearHistory => {
+                term.grid_mut().clear_history();
+                term.selection = None;
+                shared.link_generation.fetch_add(1, Ordering::Relaxed);
             }
             GridEdit::Focus(focused) => term.is_focused = focused,
         }
@@ -420,6 +473,11 @@ impl Session {
         {
             let mut work = self.reflow.work.lock().unwrap();
             if self.reflowing() {
+                match edit {
+                    GridEdit::SelectAll => self.reflow.selected.store(true, Ordering::Release),
+                    GridEdit::Typed | GridEdit::ClearHistory => self.reflow.selected.store(false, Ordering::Release),
+                    _ => {}
+                }
                 work.edits.push(edit);
                 return;
             }
@@ -427,6 +485,7 @@ impl Session {
         let mut term = self.term.lock();
         self.drain_grid_edits(&mut term);
         self.reflow.apply(edit, &mut term, &self.shared);
+        self.reflow.selection(&term);
     }
 
     pub fn drain_grid_edits(&self, term: &mut Term<Listener>) {
@@ -443,12 +502,15 @@ impl Session {
         let changed = size != self.size;
         self.size = size;
         self.cell = cell;
-        if !changed {
+        let mut work = self.reflow.work.lock().unwrap();
+        // A cell-only change must follow any grid size the worker has
+        // already taken. Otherwise its older pixels can reach termd last.
+        if !changed && !self.reflowing() {
+            drop(work);
             return self.link.resize(self.id, grid(size, cell));
         }
         // On the worker, which tells olo-termd once the screen has it, so
         // what the shell writes for the new size meets a screen of it.
-        let mut work = self.reflow.work.lock().unwrap();
         work.size = Some((size, grid(size, cell)));
         if self.reflow.busy.swap(true, Ordering::AcqRel) {
             return;
@@ -467,6 +529,7 @@ impl Session {
                             break Some(next);
                         }
                         if work.edits.is_empty() {
+                            reflow.selection(&term);
                             reflow.busy.store(false, Ordering::Release);
                             break None;
                         }
@@ -479,7 +542,9 @@ impl Session {
                     shared.link_generation.fetch_add(1, Ordering::Relaxed);
                     reflow.drain(&mut term, &shared);
                     drop(term);
-                    link.resize(id, grid);
+                    if reflow.work.lock().unwrap().size.is_none() {
+                        link.resize(id, grid);
+                    }
                 }
                 // Draw it.
                 if !pending.swap(true, Ordering::AcqRel) {
@@ -495,29 +560,40 @@ impl Session {
         self.reflow.busy.load(Ordering::Acquire)
     }
 
-    /// Whether some text is selected (false while it's being reflowed).
-    pub fn has_selection(&self) -> bool {
-        let term = if self.reflowing() { self.term.try_lock_unfair() } else { Some(self.term.lock()) };
-        term.is_some_and(|mut t| {
-            self.drain_grid_edits(&mut t);
-            t.selection.as_ref().is_some_and(|s| !s.is_empty())
-        })
+    pub(crate) fn selection_changed(&self, term: &Term<Listener>) {
+        self.reflow.selection(term);
     }
 
+    /// The current selection when available, otherwise the last known
+    /// state with Select All and typing taken into account.
+    pub fn has_selection(&self) -> bool {
+        let Some(mut term) = self.term.try_lock_unfair() else { return self.reflow.selected.load(Ordering::Acquire) };
+        self.drain_grid_edits(&mut term);
+        self.reflow.selection(&term)
+    }
+
+    /// Ask can include only a selection it can read right now.
     pub fn selected_text(&self) -> Option<String> {
-        let mut term = self.term.lock();
+        let mut term = self.term.try_lock_unfair()?;
         self.drain_grid_edits(&mut term);
         term.selection_to_string()
     }
 
+    pub fn select_all(&self) {
+        self.edit_grid(GridEdit::SelectAll);
+    }
+
+    pub fn copy(&self) {
+        self.edit_grid(GridEdit::Copy(self.id, self.proxy.clone()));
+    }
+
+    pub fn find(&self, search: &crate::find::Search, selected: bool) {
+        self.edit_grid(GridEdit::Find { id: self.id, proxy: self.proxy.clone(), search: search.clone(), selected });
+    }
+
     /// Forget the scrollback, here and in olo-termd.
     pub fn clear_history(&self) {
-        let mut term = self.term.lock();
-        self.drain_grid_edits(&mut term);
-        term.grid_mut().clear_history();
-        term.selection = None;
-        self.shared.link_generation.fetch_add(1, Ordering::Relaxed);
-        drop(term);
+        self.edit_grid(GridEdit::ClearHistory);
         self.link.clear(self.id);
     }
 
@@ -554,19 +630,29 @@ impl Session {
     /// requested spawn directory while waiting for `olo-termd` to
     /// attach). Never calls `stat(2)` on user mounts.
     pub fn foreground_cwd(&self) -> Option<PathBuf> {
-        let (fg, shell) = (self.shared.foreground(), self.shared.shell().filter(|&p| p > 0));
+        Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref())
+    }
+
+    fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>) -> Option<PathBuf> {
+        let shell = shared.shell();
         // (Read once each: the shell's folder is wanted by both.)
-        let now = shell.and_then(|_| self.shared.shell_cwd());
-        let at_prompt = shell.is_some() && fg == shell;
-        if at_prompt && let Some(dir) = self.said_cwd(now.as_deref()) {
+        let now = shell.and_then(|_| shared.shell_cwd());
+        if !exited
+            && shell.is_some()
+            && fg == shell
+            && let Some(dir) = shared.said.lock().unwrap().followed(now.as_deref())
+        {
             return Some(dir);
         }
-        resolve_foreground_cwd(fg, shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |pid| if Some(pid) == shell { now.clone() } else { proc_cwd(pid) })
-            .filter(|p| crate::said::representable(p))
+        resolve_foreground_cwd(fg, shell, exited, spawn, |pid| if Some(pid) == shell { now.clone() } else { proc_cwd(pid) }).filter(|p| crate::said::representable(p))
     }
 
     /// Resolve a bare path away from the window and emulator loopers.
     pub(crate) fn resolve_link(&self, lookup: PathLookup) {
+        self.resolve_link_with(lookup, io::Shared::foreground);
+    }
+
+    pub(crate) fn resolve_link_with(&self, lookup: PathLookup, foreground: fn(&io::Shared) -> Option<libc::pid_t>) {
         let shared = self.shared.clone();
         let spawn_cwd = self.spawn_cwd.clone();
         let exited = self.exited.is_some();
@@ -576,7 +662,7 @@ impl Session {
         if std::thread::Builder::new()
             .name("terminal link".into())
             .spawn(move || {
-                let cwd = || resolve_foreground_cwd(shared.foreground(), shared.shell(), exited, spawn_cwd.as_deref(), proc_cwd);
+                let cwd = || Self::active_cwd(&shared, foreground(&shared), exited, spawn_cwd.as_deref());
                 proxy.send(Message(id, TermEvent::LinkResolved(lookup.resolve(cwd, std::path::Path::exists))));
             })
             .is_err()

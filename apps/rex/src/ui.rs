@@ -9363,6 +9363,8 @@ fn render_single_pane(
         // address a program named (OSC 8), one in the text, a path on
         // the host (an address of the host's own is forwarded here).
         if olo_kit::keys::opens_links(&e.modifiers) {
+            // The terminal may have received new output since the last paint.
+            vis_mouse.clear_hover_cache();
             link_hover(&br_mouse, &vis_mouse, &metrics_mouse, pad, Some(e.position));
             let target = vis_mouse.hover.borrow().as_ref().map(|h| h.target.clone());
             if let Some(t) = target {
