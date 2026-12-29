@@ -1397,7 +1397,10 @@ impl Passwords {
         }
         self.sync_asked = Some(Instant::now());
         self.sync_due = None;
-        self.store.send(Job::Sync { accounts });
+        // Account removal must see the request even before the
+        // store worker reports that it has started.
+        self.sync = Some(SyncState::Running);
+        self.store.sync(accounts);
     }
 
     /// Sync now because the person asked: its changes open for review.
@@ -1583,8 +1586,12 @@ impl Passwords {
     }
 
     fn link_accounts(&mut self, removed: Vec<Linked>, keep: Vec<Linked>) {
+        if !removed.is_empty() && self.sync == Some(SyncState::Running) {
+            self.show_error(olo_kit::words::tr("Wait for the sync to finish, then remove the account.").into());
+            return;
+        }
         for l in &removed {
-            self.store.send(Job::RemoveAccount { account: l.id.clone() });
+            self.store.remove_account(l.id.clone());
         }
         let first = self.settings.accounts.is_empty() && !self.settings.local_only;
         self.settings.accounts = keep;
@@ -3382,6 +3389,9 @@ impl Passwords {
     /// The review's Apply or Cancel.
     pub fn answer_review(&mut self, apply: bool) {
         let Some(plan) = self.review.as_ref().map(|r| r.plan) else { return };
+        if apply {
+            self.sync = Some(SyncState::Running);
+        }
         self.store.send(if apply { Job::Approve { plan } } else { Job::Decline });
         self.end_review();
     }

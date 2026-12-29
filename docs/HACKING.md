@@ -42670,13 +42670,21 @@ missing or unreadable while a key is pending, the vault still opens
 and shows a line asking for review at the next sync. A matching edit
 and archive state on both sides count as sent.
 
+**1Password approval.** While Passwords is unlocked, each account
+reuses one desktop client for automatic sync, review and Apply. Lock
+revokes all those clients. Removing an account revokes its client.
+A request already sent can finish, but its reply can’t start another
+request or renew access. If a prompt is still open when you lock,
+the worker releases any approval that arrives later. The desktop app
+can still expire an approval itself.
+
 **Several accounts.** The setup ticks any of the 1Password app's accounts
 (`Settings::accounts`, `Linked { id, label }`; the first takes items made
 here; an id is the UUID, or a name typed by hand, which the app also
 answers to and which is kept). The store keeps which account each vault is
 in (`Data::vault_account`); `Vault::snapshot(account, home)` holds only that
 account's vaults (and, for the first, the local vault), so one account
-never sees another's vaults as gone. `Job::Sync { accounts }` plans each
+never sees another's vaults as gone. `Job::Sync { accounts, access }` plans each
 in turn into one `Plan` of per-account parts, one review: with more than
 one account a vault is named "Personal (Work)" there, in problems, the
 editor and the item's header, and the sidebar lists each account's vaults

@@ -161,6 +161,7 @@ pub enum Job {
     /// (unless a sync is running).
     Sync {
         accounts: Vec<(String, String)>,
+        access: sync::Access,
     },
     /// Stop syncing with an account: its items go from here (never
     /// anything in 1Password).
@@ -386,6 +387,7 @@ pub struct Store {
     tx: mpsc::Sender<(u64, Job)>,
     pub generation: u64,
     current: Arc<AtomicU64>,
+    clients: sync::Clients,
 }
 
 /// The 1Password app's socket, or a stand-in's (`onepassword-fake`) for tests.
@@ -426,7 +428,7 @@ impl Store {
         let live = current.clone();
         let back = tx.clone();
         thread::Builder::new().name("passwords-store".into()).spawn(move || worker(rx, back, proxy, live)).expect("thread");
-        Store { tx, generation: 0, current }
+        Store { tx, generation: 0, current, clients: sync::Clients::default() }
     }
 
     /// Has what it is asked from now on go to `asked` in place of the worker,
@@ -444,11 +446,22 @@ impl Store {
         let _ = self.tx.send((self.generation, job));
     }
 
+    pub fn sync(&mut self, accounts: Vec<(String, String)>) {
+        let access = self.clients.for_sync(&socket(), accounts.iter().map(|(id, _)| id.as_str()));
+        self.send(Job::Sync { accounts, access });
+    }
+
+    pub fn remove_account(&mut self, account: String) {
+        self.clients.remove(&account);
+        self.send(Job::RemoveAccount { account });
+    }
+
     /// Publish the change before queuing it. The worker may still have
     /// client requests ahead of Close in its own queue.
     fn transition(&mut self, job: Job) {
         self.generation += 1;
         self.current.store(self.generation, Ordering::Release);
+        self.clients.clear();
         self.send(job);
     }
 
@@ -985,7 +998,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             Job::Open(_) | Job::End | Job::Cleanup | Job::Carry(_) | Job::Resume(_) | Job::DraftTaken | Job::CheckDraft(_) | Job::Close { .. } | Job::SyncDone(_) | Job::Planned(_) | Job::Reset => {
                 unreachable!()
             }
-            Job::Sync { accounts } => {
+            Job::Sync { accounts, access } => {
                 if syncing {
                     continue;
                 }
@@ -1008,7 +1021,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 thread::Builder::new()
                     .name("onepassword-plan".into())
                     .spawn(move || {
-                        let _ = back.send((gen_of_job, Job::Planned(sync::plan(&snaps, &socket()))));
+                        let _ = back.send((gen_of_job, Job::Planned(sync::plan(&snaps, &access))));
                     })
                     .expect("thread");
             }
