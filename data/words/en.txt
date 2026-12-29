@@ -1976,6 +1976,8 @@ Earlier Message
 Earlier message
 Edge
 Edge to edge
+“{}” couldn’t be saved.
+Edited
 Edit
 Edit Account…
 Edit Comment
@@ -12398,6 +12400,25 @@ StyledEdit was still reading, saving or exporting the document, so the copy wasn
 The document closed before the copy could be saved.
 The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
+Use a name ending in “.{}” for this export.
+{} pictures
+Picture {}
+“{}” couldn’t be read again.
+This isn’t an RTF document.
+You don’t have permission to read this file.
+This is a folder.
+StyledEdit can only open regular files.
+The computer couldn’t read or write the file.
+The temporary file changed during the save. Check “{}” before saving again.
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit is about to restart. Save again after it restarts.
+{} is busy. Try moving its windows again later.
+StyledEdit couldn’t read the picture on the clipboard.
+“{}” couldn’t be opened.
+“{}” couldn’t be imported.
+“{}” couldn’t be written.
+“{}” couldn’t be shown in Tracker.
+“{}” isn’t a picture StyledEdit can read.
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit was still reading, saving or exporting the document, so nothing was exported.
 The document closed before it could be exported.

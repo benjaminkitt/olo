@@ -10,6 +10,76 @@ fn markdown() -> (tempfile::TempDir, PathBuf, WindowHandle<DocView>) {
 }
 
 #[test]
+fn an_export_proposes_its_own_extension_before_writing() {
+    let Some(_lint) = panel_lint() else { return };
+    let (dir, _, window) = markdown();
+    let panel = on(&window, |d, cx| {
+        d.ask_panel(Purpose::Export(Format::Html), cx);
+        file_panel(d)
+    });
+    let wrong = dir.path().join("Minutes.docx");
+    to_panel(&window, &panel, file_panel::PanelMsg::GoTo(wrong.clone()));
+    to_panel(&window, &panel, file_panel::PanelMsg::Save);
+    settled(&window, "the export name check");
+    assert!(!wrong.exists(), "HTML was written under a Word name");
+    assert!(shows_value("Minutes.html"), "{:?}", values());
+    to_panel(&window, &panel, file_panel::PanelMsg::Save);
+    settled(&window, "the export with the corrected extension");
+    assert!(text_in(&dir.path().join("Minutes.html")).contains("<p>Agenda</p>"));
+    close_what_is_left();
+}
+
+#[test]
+fn an_export_rechecks_the_file_after_another_window_saves() {
+    let Some(_lint) = panel_lint() else { return };
+    let (_dir, path, window) = markdown();
+    let other = open(Some(&path));
+    settled(&other, "the document in the second window");
+    let release = hold_next(&window);
+    let panel = on(&window, |d, cx| {
+        d.ask_panel(Purpose::Export(Format::Markdown), cx);
+        file_panel(d)
+    });
+    choose(&panel);
+    ended(&panel, "the name accepted for replacement");
+    assert!(on(&window, |d, _| matches!(d.work, Work::Exporting { .. })));
+    on(&other, |d, cx| {
+        typed(d, " revised");
+        assert!(d.command("save", cx));
+    });
+    settled(&other, "Save in the other window");
+    assert_eq!(text_in(&path), "Agenda revised");
+    released(&window, release, "the export after the other window saved");
+    assert_eq!(text_in(&path), "Agenda revised");
+    assert!(says(&olo_kit::tr!("“{}” changed outside this window.", "Agenda.md")), "{:?}", said());
+    close_what_is_left();
+}
+
+#[test]
+fn an_upgrade_waits_for_export_errors_while_the_writer_finishes() {
+    let Some(_lint) = panel_lint() else { return };
+    let (dir, _, window) = markdown();
+    let release = hold_next(&window);
+    let failed = dir.path().join("absent").join("First.md");
+    let busy = dir.path().join("Second.md");
+    let shared = on(&window, move |d, cx| {
+        d.chosen(Purpose::Export(Format::Markdown), Some(failed), cx);
+        d.shared.set_upgrading(true);
+        d.chosen(Purpose::Export(Format::Markdown), Some(busy), cx);
+        d.shared.clone()
+    });
+    released(&window, release, "the export to a missing folder");
+    on(&window, |_, _| {});
+    assert!(!shared.upgrade_pending(true), "the writer hasn't finished");
+    assert!(shared.upgrade_pending(false), "an upgrade could hide both errors");
+    super::save_all_acts::press_in_alert_saying("First.md".into(), tr("OK"));
+    assert!(shared.upgrade_pending(false), "an upgrade could hide the busy refusal");
+    super::save_all_acts::press_in_alert_saying("Second.md".into(), tr("OK"));
+    wait_for_upgrade(&shared, "acknowledged errors still hold the upgrade");
+    close_what_is_left();
+}
+
+#[test]
 fn an_export_panel_cannot_write_while_this_window_is_saving() {
     let _lint = olo_kit::lint::Lint::new();
     let (_dir, path, window) = markdown();
@@ -112,6 +182,28 @@ fn an_export_holds_close_and_upgrade_until_the_file_is_written() {
     ended(&window, "the window closing after Export");
     assert_eq!(std::fs::read_to_string(copy).unwrap(), "Agenda");
     assert!(!busy(), "the upgrade was still held after Export");
+}
+
+#[test]
+fn an_upgrade_admits_no_new_saves_and_a_failed_restart_restores_save() {
+    let Some(_lint) = panel_lint() else { return };
+    let (_dir, path, window) = markdown();
+    on(&window, |d, cx| {
+        typed(d, " revised");
+        d.shared.set_upgrading(true);
+        d.save(None, After::Nothing, cx);
+    });
+    settled(&window, "a save requested after the upgrade checked for writers");
+    assert_eq!(text_in(&path), "Agenda");
+    assert!(on(&window, |d, _| d.doc.edited() && !d.may_run("save") && !d.may_run("save-as")));
+    super::save_all_acts::press_in_alert_saying(tr("StyledEdit is about to restart. Save again after it restarts.").into(), tr("OK"));
+    on(&window, |d, cx| {
+        d.shared.set_upgrading(false);
+        assert!(d.command("save", cx));
+    });
+    settled(&window, "Save after a refused restart");
+    assert_eq!(text_in(&path), "Agenda revised");
+    close_what_is_left();
 }
 
 #[test]
@@ -248,7 +340,7 @@ fn a_rich_export_keeps_the_previous_copy_when_a_picture_is_unreadable() {
         settled(&window, "export with a missing picture in a table");
         assert!(std::fs::read(&path).unwrap() == b"Previous copy", "{name} was replaced without its logo");
         let reason = olo_kit::tr!("The picture “{}” can’t be read.", "Logo.png");
-        assert!(says(&olo_kit::tr!("“{}” couldn't be written. {}", name, reason)), "{:?}", said());
+        assert!(says(&olo_kit::tr!("“{}” couldn’t be written.", name)) && says(&reason), "{:?}", said());
         window.close();
     }
     close_what_is_left();
@@ -308,7 +400,8 @@ fn an_export_to_a_pipe_fails_without_waiting_for_a_reader() {
     std::fs::write(&regular, "A longer previous copy").unwrap();
     symlink(&regular, &alias).unwrap();
     let destination = alias.clone();
-    on(&window, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    let replacing = file_panel::replacing(&alias);
+    on(&window, move |d, cx| d.export(destination, Format::Markdown, replacing, d.shared.reserve_export(), cx));
     settled(&window, "overwriting a regular file through its link");
     assert!(std::fs::symlink_metadata(alias).unwrap().is_symlink());
     assert_eq!(std::fs::read_to_string(regular).unwrap(), "Agenda");

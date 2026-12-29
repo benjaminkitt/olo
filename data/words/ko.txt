@@ -5935,6 +5935,12 @@ Edge
 Edge to edge
 가장자리까지
 
+“{}” couldn’t be saved.
+“{}”을(를) 저장할 수 없습니다.
+
+Edited
+편집됨
+
 Edit
 편집
 
@@ -37200,6 +37206,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 문서 파일을 읽을 수 없어 아무것도 내보내지 않았습니다.
+
+Use a name ending in “.{}” for this export.
+내보낼 파일의 이름은 ‘.{}’로 끝나야 합니다.
+
+{} pictures
+{} 그림
+
+Picture {}
+그림 {}
+
+“{}” couldn’t be read again.
+‘{}’ 파일을 다시 읽을 수 없습니다.
+
+This isn’t an RTF document.
+RTF 문서가 아닙니다.
+
+You don’t have permission to read this file.
+이 파일을 읽을 권한이 없습니다.
+
+This is a folder.
+폴더입니다.
+
+StyledEdit can only open regular files.
+StyledEdit은 일반 파일만 열 수 있습니다.
+
+The computer couldn’t read or write the file.
+컴퓨터가 파일을 읽거나 쓰지 못했습니다.
+
+The temporary file changed during the save. Check “{}” before saving again.
+저장하는 동안 임시 파일이 변경되었습니다. 다시 저장하기 전에 ‘{}’ 파일을 확인하세요.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit이 아직 이 파일을 확인하고 있습니다. 확인이 끝나면 다시 시도하세요.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit이 곧 다시 시작됩니다. 다시 시작한 후 다시 저장하세요.
+
+{} is busy. Try moving its windows again later.
+{} 앱이 작업 중입니다. 나중에 창을 다시 이동해 보세요.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit이 클립보드의 그림을 읽지 못했습니다.
+
+“{}” couldn’t be opened.
+‘{}’ 항목을 열 수 없습니다.
+
+“{}” couldn’t be imported.
+‘{}’ 항목을 가져오지 못했습니다.
+
+“{}” couldn’t be written.
+‘{}’ 항목을 쓸 수 없습니다.
+
+“{}” couldn’t be shown in Tracker.
+Tracker에서 ‘{}’ 항목을 표시할 수 없습니다.
+
+“{}” isn’t a picture StyledEdit can read.
+‘{}’ 파일은 StyledEdit에서 읽을 수 있는 그림이 아닙니다.
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit가 업그레이드를 위해 곧 재시작하므로 아무것도 내보내지 않았습니다. 재시작한 후 다시 내보내세요.

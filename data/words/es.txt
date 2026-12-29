@@ -5972,6 +5972,12 @@ Borde
 Edge to edge
 De borde a borde
 
+“{}” couldn’t be saved.
+No se pudo guardar “{}”.
+
+Edited
+Editado
+
 Edit
 Edición
 
@@ -37538,6 +37544,63 @@ No se pudo leer el archivo del documento, así que la copia no se guardó.
 
 The document’s file couldn’t be read, so nothing was exported.
 No se pudo leer el archivo del documento, así que no se exportó nada.
+
+Use a name ending in “.{}” for this export.
+Use un nombre que termine en «.{}» para esta exportación.
+
+{} pictures
+Imágenes de {}
+
+Picture {}
+Imagen {}
+
+“{}” couldn’t be read again.
+No se pudo volver a leer «{}».
+
+This isn’t an RTF document.
+Este no es un documento RTF.
+
+You don’t have permission to read this file.
+No tiene permiso para leer este archivo.
+
+This is a folder.
+Esto es una carpeta.
+
+StyledEdit can only open regular files.
+StyledEdit solo puede abrir archivos normales.
+
+The computer couldn’t read or write the file.
+El equipo no pudo leer ni escribir el archivo.
+
+The temporary file changed during the save. Check “{}” before saving again.
+El archivo temporal cambió al guardar. Revise «{}» antes de volver a guardar.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit aún está comprobando este archivo. Espere a que termine y vuelva a intentarlo.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit está a punto de reiniciarse. Vuelva a guardar después del reinicio.
+
+{} is busy. Try moving its windows again later.
+{} está ocupado. Vuelva a intentar mover sus ventanas más tarde.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit no pudo leer la imagen del portapapeles.
+
+“{}” couldn’t be opened.
+No se pudo abrir «{}».
+
+“{}” couldn’t be imported.
+No se pudo importar «{}».
+
+“{}” couldn’t be written.
+No se pudo escribir «{}».
+
+“{}” couldn’t be shown in Tracker.
+No se pudo mostrar «{}» en Tracker.
+
+“{}” isn’t a picture StyledEdit can read.
+«{}» no es una imagen que StyledEdit pueda leer.
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit está a punto de reiniciarse para una actualización, así que no se exportó nada. Vuelva a exportar cuando se reinicie.

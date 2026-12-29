@@ -5972,6 +5972,12 @@ Bordo
 Edge to edge
 Da bordo a bordo
 
+“{}” couldn’t be saved.
+Impossibile salvare “{}”.
+
+Edited
+Modificato
+
 Edit
 Modifica
 
@@ -37538,6 +37544,63 @@ Non è stato possibile leggere il file del documento, quindi la copia non è sta
 
 The document’s file couldn’t be read, so nothing was exported.
 Non è stato possibile leggere il file del documento, quindi non è stato esportato nulla.
+
+Use a name ending in “.{}” for this export.
+Per questa esportazione usa un nome che termini con “.{}”.
+
+{} pictures
+Immagini di {}
+
+Picture {}
+Immagine {}
+
+“{}” couldn’t be read again.
+Impossibile rileggere “{}”.
+
+This isn’t an RTF document.
+Questo non è un documento RTF.
+
+You don’t have permission to read this file.
+Non hai il permesso di leggere questo file.
+
+This is a folder.
+Questa è una cartella.
+
+StyledEdit can only open regular files.
+StyledEdit può aprire solo file normali.
+
+The computer couldn’t read or write the file.
+Il computer non ha potuto leggere o scrivere il file.
+
+The temporary file changed during the save. Check “{}” before saving again.
+Il file temporaneo è cambiato durante il salvataggio. Controlla “{}” prima di salvare di nuovo.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit sta ancora verificando questo file. Attendi che la verifica sia terminata e riprova.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit sta per riavviarsi. Salva di nuovo dopo il riavvio.
+
+{} is busy. Try moving its windows again later.
+{} è occupato. Riprova a spostare le sue finestre più tardi.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit non ha potuto leggere l’immagine negli appunti.
+
+“{}” couldn’t be opened.
+Impossibile aprire “{}”.
+
+“{}” couldn’t be imported.
+Impossibile importare “{}”.
+
+“{}” couldn’t be written.
+Impossibile scrivere “{}”.
+
+“{}” couldn’t be shown in Tracker.
+Impossibile mostrare “{}” in Tracker.
+
+“{}” isn’t a picture StyledEdit can read.
+StyledEdit non può leggere l’immagine “{}”.
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit sta per riavviarsi per un aggiornamento, quindi non è stato esportato nulla. Esporta di nuovo dopo il riavvio.

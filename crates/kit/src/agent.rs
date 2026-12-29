@@ -938,6 +938,11 @@ mod tests {
         let _listener = commands::listen(answer).unwrap();
         let pid = std::process::id();
         assert_eq!(ask(pid, &MoveTo { surface: Some(42), ..Default::default() }), Moved::failed("Token Manager konnte dieses Fenster nicht finden."));
+        // Even if the busy check regresses, this process must never exec.
+        crate::on_upgrade_check(|_| Err(std::io::Error::other("unexpected restart")), || {});
+        crate::upgrade_waits_while(|| true);
+        assert_eq!(ask(pid, &MoveTo::default()), Moved::failed("Token Manager ist beschäftigt. Versuchen Sie später erneut, die Fenster zu verschieben."));
+        crate::upgrade_waits_while(|| false);
         for (error, suffix) in [("  Permission denied.\n", " Permission denied."), ("  ", "")] {
             crate::on_upgrade_check(move |_| Err(std::io::Error::other(error)), || {});
             assert_eq!(ask(pid, &MoveTo::default()), Moved::failed(format!("Token Manager konnte auf dem anderen Bildschirm nicht neu gestartet werden.{suffix}")));

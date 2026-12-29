@@ -5972,6 +5972,12 @@ Rand
 Edge to edge
 Van rand tot rand
 
+“{}” couldn’t be saved.
+‘{}’ kon niet worden bewaard.
+
+Edited
+Bewerkt
+
 Edit
 Bewerken
 
@@ -37533,6 +37539,63 @@ Het bestand van het document kon niet worden gelezen, dus de kopie is niet opges
 
 The document’s file couldn’t be read, so nothing was exported.
 Het bestand van het document kon niet worden gelezen, dus er is niets geëxporteerd.
+
+Use a name ending in “.{}” for this export.
+Gebruik voor deze export een naam die eindigt op ‘.{}’.
+
+{} pictures
+Afbeeldingen van {}
+
+Picture {}
+Afbeelding {}
+
+“{}” couldn’t be read again.
+‘{}’ kon niet opnieuw worden gelezen.
+
+This isn’t an RTF document.
+Dit is geen RTF-document.
+
+You don’t have permission to read this file.
+Je hebt geen toestemming om dit bestand te lezen.
+
+This is a folder.
+Dit is een map.
+
+StyledEdit can only open regular files.
+StyledEdit kan alleen gewone bestanden openen.
+
+The computer couldn’t read or write the file.
+De computer kon het bestand niet lezen of schrijven.
+
+The temporary file changed during the save. Check “{}” before saving again.
+Het tijdelijke bestand is tijdens het bewaren gewijzigd. Controleer ‘{}’ voordat je opnieuw bewaart.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit controleert dit bestand nog. Wacht tot de controle klaar is en probeer het opnieuw.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit start zo opnieuw op. Bewaar het document daarna opnieuw.
+
+{} is busy. Try moving its windows again later.
+{} is bezig. Probeer de vensters later opnieuw te verplaatsen.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit kon de afbeelding op het klembord niet lezen.
+
+“{}” couldn’t be opened.
+‘{}’ openen is mislukt.
+
+“{}” couldn’t be imported.
+‘{}’ importeren is mislukt.
+
+“{}” couldn’t be written.
+‘{}’ schrijven is mislukt.
+
+“{}” couldn’t be shown in Tracker.
+‘{}’ tonen in Tracker is mislukt.
+
+“{}” isn’t a picture StyledEdit can read.
+StyledEdit kan de afbeelding ‘{}’ niet lezen.
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit staat op het punt te herstarten voor een upgrade, dus er is niets geëxporteerd. Exporteer opnieuw na de herstart.

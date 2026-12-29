@@ -4026,7 +4026,10 @@ its own, while the report stays with the window, takes
 `report.stop_check()` (the same answer, `Send`) and `report.words()`, a
 `FailureWords` that words a failure there as `failed` would
 (`words.io(at, &error)`, `words.because(reason)`) and hands the sentence
-back for `failed_as`. A row that isn't a file (`Goes::To`, Mail's
+back for `failed_as`. For a write outside Save All, a worker can call
+`FailureWords::file_error(to, at, &error)` with the destination and the
+path where the write failed. It can look up the folder and mount.
+A row that isn't a file (`Goes::To`, Mail's
 draft) is named in its words: no room, no permission to change it, a
 read-only disk or changed outside its window, said of the row's name,
 and otherwise "It couldn’t be written (…)", so a store's own path is
@@ -6958,7 +6961,10 @@ it.
   8 s at most, for as long as it says yes; an app whose work may have
   ended (a copy done, a share stopped) calls
   `olo_kit::upgrade_may_be_free()` to have it asked again at once, as
-  the kit does when the compositor goes.
+  the kit does when the compositor goes. A whole-app move checks
+  the same work before it starts. If a save or export is running,
+  the caller gets a refusal and can ask again when it finishes.
+  After a GPU reset the kit waits for writers before saving state.
   `olo_kit::on_upgrade_failed(f)` lets an app
   resume work after a failed binary replacement without registering
   `on_upgrade_check`. Use `olo_kit::compositor_lost()` to release
@@ -8483,16 +8489,19 @@ it.
   the text system, placed in rows: wrapping at spaces and hyphens,
   tab stops left, centre, right and decimal, alignment and
   justification, pictures as characters, emoji). The app keeps an
-  `Editor` and its text behind the `Document` trait (`text`, `spans`
-  each paragraph's styles, `paragraph` its format: indents, spacing,
-  alignment, a list's marker, a table's row, pictures, a shade, bar or
-  rule; `replace`, `copied`/`paste` for styles on the clipboard,
-  `takes_pictures` for a document whose Paste takes a picture, which
-  is then read with `clipboard::paste_with_picture`, `key`
-  for Return, Tab and Backspace it has its own meaning for, as a list's
-  or a table's, `types` for what Return and Tab type instead,
-  `link_at` for a link under the pointer)
-  and is its `EditorHost` (`editor(key, cx, f)` hands both over;
+  `Editor` and implements `Document`. It supplies `text`, the styles
+  for each paragraph in `spans`, and its format in `paragraph`,
+  including indents, spacing, alignment, list markers, table rows,
+  pictures, shading, bars and rules. It edits with `replace` and
+  carries styles on the clipboard with `copied` and `paste`.
+  When `takes_pictures` is true the editor reads the clipboard
+  with `clipboard::paste_with_picture`. It passes the item to
+  `Document::paste_owned`. The default calls `paste`. StyledEdit
+  moves the picture bytes to a worker.
+  A list or table can handle Return, Tab and Backspace in `key`.
+  `types` says what Return and Tab insert. `link_at` finds the link
+  under the pointer. The app is the `EditorHost` for both document
+  and editor (`editor(key, cx, f)` hands both over;
   `edited`, `context_menu`, `text_moved`, `open_link`: the command key
   and a click on a link opens it, the caret left where it was, and with
   the command key held the pointer over a link is a hand, drawn again

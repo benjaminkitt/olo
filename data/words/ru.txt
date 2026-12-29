@@ -6046,6 +6046,12 @@ Edge
 Edge to edge
 От края до края
 
+“{}” couldn’t be saved.
+Не удалось сохранить «{}».
+
+Edited
+Изменено
+
 Edit
 Правка
 
@@ -38202,6 +38208,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 Не удалось прочитать файл документа, поэтому ничего не экспортировано.
+
+Use a name ending in “.{}” for this export.
+Для экспорта укажите имя с расширением «.{}».
+
+{} pictures
+Изображения для {}
+
+Picture {}
+Изображение {}
+
+“{}” couldn’t be read again.
+Не удалось повторно прочитать «{}».
+
+This isn’t an RTF document.
+Это не документ RTF.
+
+You don’t have permission to read this file.
+У вас нет разрешения на чтение этого файла.
+
+This is a folder.
+Это папка.
+
+StyledEdit can only open regular files.
+StyledEdit может открывать только обычные файлы.
+
+The computer couldn’t read or write the file.
+Компьютеру не удалось прочитать или записать файл.
+
+The temporary file changed during the save. Check “{}” before saving again.
+Временный файл изменился во время сохранения. Проверьте «{}» перед повторным сохранением.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit ещё проверяет этот файл. Дождитесь окончания проверки и повторите попытку.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit сейчас перезапустится. Сохраните документ ещё раз после перезапуска.
+
+{} is busy. Try moving its windows again later.
+Приложение {} занято. Попробуйте переместить его окна позже.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit не удалось прочитать изображение из буфера обмена.
+
+“{}” couldn’t be opened.
+Не удалось открыть «{}».
+
+“{}” couldn’t be imported.
+Не удалось импортировать «{}».
+
+“{}” couldn’t be written.
+Не удалось записать «{}».
+
+“{}” couldn’t be shown in Tracker.
+Не удалось показать «{}» в Tracker.
+
+“{}” isn’t a picture StyledEdit can read.
+StyledEdit не может прочитать изображение «{}».
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit скоро перезапустится для обновления, поэтому ничего не экспортировано. Повторите экспорт после перезапуска.

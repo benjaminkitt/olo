@@ -728,7 +728,7 @@ fn quit_holds_save_as_errors_from_clean_documents_until_ok() {
     let app = App::start();
     // Hold each writer's reply until Quit has asked for the count.
     let failures = [
-        ("Copy.md", Outcome::Failed(std::io::ErrorKind::PermissionDenied.into())),
+        ("Copy.md", Outcome::Failed(crate::saving::failure(&app.dir.join("Copy.md"), &std::io::ErrorKind::PermissionDenied.into(), None))),
         ("Pictures.rtf", Outcome::Unreadable(vec!["Photo.png".into()])),
         ("Draft.md", Outcome::Refused(Refused::Failed { error: std::io::ErrorKind::ReadOnlyFilesystem.into(), kept: None, put: None }, None, Default::default())),
         ("Exchange.md", Outcome::Refused(Refused::Unfinished { displaced: ".displaced".into(), back: false, kept: None }, None, Default::default())),
@@ -754,6 +754,7 @@ fn quit_holds_save_as_errors_from_clean_documents_until_ok() {
     assert_eq!(app.act_ended(), "closed");
     let names = ["Copy.md", "Pictures.rtf", "Draft.md", ".displaced"];
     assert_eq!(names.map(says), [true; 4], "{:?}", said());
+    assert!(says("You don’t have permission to change"), "{:?}", said());
     for name in names {
         press_in_alert_saying(name.to_owned(), "OK");
     }
@@ -818,6 +819,11 @@ fn save_as_behind_an_export(panel_message: file_panel::PanelMsg) {
     }
     press_in_own_question("Save");
     let refused = matches!(panel_message, file_panel::PanelMsg::Save);
+    if !refused {
+        on(&window, |d, cx| {
+            assert!(d.command("close", cx));
+        });
+    }
     to_panel(&window, &save, panel_message);
     ended(&save, "Save As answered while Export was held");
     if refused {
@@ -2491,10 +2497,9 @@ fn reloaded(window: WindowHandle<DocView>, meanwhile: impl FnOnce()) -> WindowHa
     documents().last().unwrap().1.clone()
 }
 
-/// The start of what a window says when its file `name` couldn't be
-/// opened.
+/// The title reported when an open window can't read its file again.
 fn cant_open_said(name: &str) -> String {
-    olo_kit::tr!("“{}” couldn't be opened. {}", name, "").trim_end().to_owned()
+    olo_kit::tr!("“{}” couldn’t be read again.", name)
 }
 
 /// Plan.md (`path`) moved aside and a folder put at its name, so that a
@@ -3126,7 +3131,7 @@ fn a_pdf_export_started_after_agreeing_to_log_out_withdraws_the_agreement() {
     on(&window, move |d, cx| {
         d.held = Some(held);
         let hold = d.shared.reserve_export();
-        d.export(to, Format::Pdf(None), hold, cx);
+        d.export(to, Format::Pdf(None), None, hold, cx);
     });
     assert_eq!(app.act_ended(), "withdrew", "an export started after agreeing left the agreement standing");
     drop(release);

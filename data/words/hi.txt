@@ -5972,6 +5972,12 @@ EDGE
 Edge to edge
 किनारे से किनारे तक
 
+“{}” couldn’t be saved.
+“{}” सहेजा नहीं जा सका।
+
+Edited
+संपादित
+
 Edit
 संपादित करें
 
@@ -37534,6 +37540,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 दस्तावेज़ की फ़ाइल पढ़ी नहीं जा सकी, इसलिए कुछ भी निर्यात नहीं हुआ।
+
+Use a name ending in “.{}” for this export.
+इस निर्यात के लिए ऐसा नाम चुनें जिसके अंत में “.{}” हो।
+
+{} pictures
+{} की तस्वीरें
+
+Picture {}
+तस्वीर {}
+
+“{}” couldn’t be read again.
+“{}” को फिर से नहीं पढ़ सके।
+
+This isn’t an RTF document.
+यह RTF दस्तावेज़ नहीं है।
+
+You don’t have permission to read this file.
+आपको यह फ़ाइल पढ़ने की अनुमति नहीं है।
+
+This is a folder.
+यह एक फ़ोल्डर है।
+
+StyledEdit can only open regular files.
+StyledEdit केवल सामान्य फ़ाइलें खोल सकता है।
+
+The computer couldn’t read or write the file.
+कंप्यूटर फ़ाइल को पढ़ या लिख नहीं सका।
+
+The temporary file changed during the save. Check “{}” before saving again.
+सहेजते समय अस्थायी फ़ाइल बदल गई। फिर से सहेजने से पहले “{}” जाँचें।
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit अभी इस फ़ाइल की जाँच कर रहा है। जाँच पूरी होने के बाद फिर से कोशिश करें।
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit फिर से शुरू होने वाला है। इसके शुरू होने के बाद फिर से सहेजें।
+
+{} is busy. Try moving its windows again later.
+{} व्यस्त है। इसकी विंडो को बाद में फिर से खिसकाने की कोशिश करें।
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit क्लिपबोर्ड की तस्वीर नहीं पढ़ सका।
+
+“{}” couldn’t be opened.
+“{}” खोल नहीं सके।
+
+“{}” couldn’t be imported.
+“{}” आयात नहीं कर सके।
+
+“{}” couldn’t be written.
+“{}” नहीं लिख सके।
+
+“{}” couldn’t be shown in Tracker.
+“{}” को Tracker में नहीं दिखा सके।
+
+“{}” isn’t a picture StyledEdit can read.
+“{}” ऐसी तस्वीर नहीं है जिसे StyledEdit पढ़ सके।
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit अपग्रेड के लिए रीस्टार्ट होने वाला है, इसलिए कुछ भी निर्यात नहीं हुआ। रीस्टार्ट होने के बाद फिर से निर्यात करें।

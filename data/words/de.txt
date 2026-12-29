@@ -5972,6 +5972,12 @@ Rand
 Edge to edge
 Randlos
 
+“{}” couldn’t be saved.
+„{}“ konnte nicht gesichert werden.
+
+Edited
+Bearbeitet
+
 Edit
 Bearbeiten
 
@@ -37533,6 +37539,63 @@ Die Datei des Dokuments konnte nicht gelesen werden, daher wurde die Kopie nicht
 
 The document’s file couldn’t be read, so nothing was exported.
 Die Datei des Dokuments konnte nicht gelesen werden, daher wurde nichts exportiert.
+
+Use a name ending in “.{}” for this export.
+Verwenden Sie für diesen Export einen Namen mit der Endung „.{}“.
+
+{} pictures
+Bilder zu {}
+
+Picture {}
+Bild {}
+
+“{}” couldn’t be read again.
+„{}“ konnte nicht erneut gelesen werden.
+
+This isn’t an RTF document.
+Dies ist kein RTF-Dokument.
+
+You don’t have permission to read this file.
+Sie dürfen diese Datei nicht lesen.
+
+This is a folder.
+Dies ist ein Ordner.
+
+StyledEdit can only open regular files.
+StyledEdit kann nur reguläre Dateien öffnen.
+
+The computer couldn’t read or write the file.
+Der Computer konnte die Datei nicht lesen oder schreiben.
+
+The temporary file changed during the save. Check “{}” before saving again.
+Die temporäre Datei wurde beim Sichern geändert. Prüfen Sie „{}“, bevor Sie erneut sichern.
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit prüft diese Datei noch. Warten Sie, bis die Prüfung abgeschlossen ist, und versuchen Sie es erneut.
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit startet gleich neu. Sichern Sie danach erneut.
+
+{} is busy. Try moving its windows again later.
+{} ist beschäftigt. Versuchen Sie später erneut, die Fenster zu verschieben.
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit konnte das Bild in der Zwischenablage nicht lesen.
+
+“{}” couldn’t be opened.
+„{}“ konnte nicht geöffnet werden.
+
+“{}” couldn’t be imported.
+„{}“ konnte nicht importiert werden.
+
+“{}” couldn’t be written.
+„{}“ konnte nicht geschrieben werden.
+
+“{}” couldn’t be shown in Tracker.
+„{}“ konnte nicht in Tracker gezeigt werden.
+
+“{}” isn’t a picture StyledEdit can read.
+„{}“ ist kein Bild, das StyledEdit lesen kann.
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit wird für ein Upgrade gleich neu gestartet, daher wurde nichts exportiert. Exportieren Sie das Dokument nach dem Neustart erneut.

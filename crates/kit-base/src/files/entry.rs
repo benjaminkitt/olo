@@ -994,6 +994,12 @@ pub struct Draft<'e> {
 }
 
 impl Draft<'_> {
+    /// The draft's initial name. A caller reporting a leftover file
+    /// must still check that the name refers to the same file.
+    pub fn path(&self) -> PathBuf {
+        self.entry.folder.join(&self.name)
+    }
+
     pub fn file(&self) -> &File {
         &self.file
     }

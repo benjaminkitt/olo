@@ -144,7 +144,8 @@ pub fn on_upgrade_failed(f: impl Fn() + Send + Sync + 'static) {
 /// says no. It's asked at once, then a quarter of a second later, then
 /// after twice as long each time, every 8 seconds at most
 /// ([`FREE_FIRST`], [`FREE_LONGEST`]), and at once again whenever the app
-/// says it may be free ([`upgrade_may_be_free`]).
+/// says it may be free ([`upgrade_may_be_free`]). A whole-app move
+/// checks the same work and refuses the move while it is pending.
 pub fn upgrade_waits_while(busy: impl Fn() -> bool + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).busy = Some(Arc::new(busy));
 }
@@ -286,6 +287,13 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
         let _ = reply.send(Moved::failed(crate::tr!("{} stays on this desktop. Move its windows one at a time.", app_name())));
         return;
     }
+    // An interactive move has a caller waiting for its answer. Refuse
+    // while work is pending, without starting an upgrade handoff.
+    let busy = hooks().lock().unwrap_or_else(|e| e.into_inner()).busy.clone();
+    if busy.is_some_and(|busy| busy()) {
+        let _ = reply.send(Moved::failed(crate::tr!("{} is busy. Try moving its windows again later.", app_name())));
+        return;
+    }
     // The whole app: said first (it is under way), then re-executed there
     // with its state, once the answer has gone.
     let binary = match Binary::current().for_exec() {
@@ -297,6 +305,9 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
     };
     if let Err(e) = reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) }) {
         tracing::warn!("staying on this display because the move reply failed: {e}");
+        if let Some((_, _, check)) = &binary.checked {
+            (check.failed)();
+        }
         return;
     }
     tracing::info!("moving to another display");
@@ -423,17 +434,14 @@ fn lost_compositor(binary: &Binary) {
     }
     if gpu {
         tracing::warn!("the GPU device is lost: re-executing to start anew, with the state saved");
+    } else if errors.is_none() && olo_protocol::services::reload::in_progress() {
+        tracing::info!("the session is reloading app_server. Saving state and reconnecting");
     } else {
-        if errors.is_none() && olo_protocol::services::reload::in_progress() {
-            tracing::info!("the session is reloading app_server. Saving state and reconnecting");
-        } else {
-            tracing::warn!("the compositor is gone: re-executing to reconnect, with the state saved");
-        }
-        // An app that hands its work over (`on_upgrade_due`: Token Manager's
-        // gateway, whose connections aren't the compositor's) does so now
-        // as for an upgrade, and what is under way finishes first.
-        wait_until_free();
+        tracing::warn!("the compositor is gone: re-executing to reconnect, with the state saved");
     }
+    // A GPU reset also replaces this process. Let writers finish before
+    // taking the snapshot in either case.
+    wait_until_free();
     let Ok(binary) = binary.for_exec() else { return };
     let state = saved_state();
     // The person's app on an agent screen that has gone goes back to

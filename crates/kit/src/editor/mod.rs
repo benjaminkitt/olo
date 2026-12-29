@@ -101,7 +101,13 @@ pub trait Document {
     fn paste(&mut self, item: &ClipboardItem, _selection: Range<usize>) -> Option<String> {
         item.text()
     }
-    /// Whether a Paste here takes a picture (its [`Self::paste`] is
+    /// The editor passes ownership of the item here. A document that
+    /// handles pictures can move the bytes to a worker without copying
+    /// them. Other documents use [`Self::paste`] as before.
+    fn paste_owned(&mut self, item: ClipboardItem, selection: Range<usize>) -> Option<String> {
+        self.paste(&item, selection)
+    }
+    /// Whether a Paste here takes a picture (its [`Self::paste_owned`] is
     /// given the picture on the clipboard first, then its text; a copied
     /// picture file read as the picture). No by default: text alone.
     fn takes_pictures(&self) -> bool {
@@ -1951,7 +1957,7 @@ impl Editor {
             }
             Cmd::Paste if o.editable => {
                 let Some(item) = self.pasted.take() else { return false };
-                return match doc.paste(&item, sel.clone()) {
+                return match doc.paste_owned(item, sel.clone()) {
                     Some(t) if !t.is_empty() => {
                         self.edit(doc, sel, &t.replace("\r\n", "\n").replace('\r', "\n"));
                         true
@@ -2411,7 +2417,7 @@ fn cmd_for(k: &Keystroke) -> Option<Cmd> {
 
 /// The editor's own edits an app's menu (or its keys) may ask for: they
 /// go through the [`Document`] as typing does (a paste through
-/// [`Document::paste`]).
+/// [`Document::paste_owned`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     Cut,
@@ -2432,7 +2438,7 @@ pub fn edit<V: EditorHost>(host: &mut V, key: usize, edit: Edit, cx: &mut Cx<V>)
 }
 
 /// Pastes `item`, already read, in editor `key` of `host`, as Paste does
-/// once the clipboard has been read: through [`Document::paste`], and by
+/// once the clipboard has been read: through [`Document::paste_owned`], and by
 /// the editor's own rules (empty text changes nothing, text put in a
 /// table's cell keeps its cells). StyledEdit pastes the text that came
 /// with a picture it couldn't read this way.

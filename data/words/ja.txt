@@ -5935,6 +5935,12 @@ Edge
 Edge to edge
 端から端まで
 
+“{}” couldn’t be saved.
+「{}」を保存できませんでした。
+
+Edited
+編集済み
+
 Edit
 編集
 
@@ -37200,6 +37206,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 ドキュメントのファイルを読み込めなかったため、何もエクスポートされませんでした。
+
+Use a name ending in “.{}” for this export.
+書き出すファイルの名前は「.{}」で終わるようにしてください。
+
+{} pictures
+{}の画像
+
+Picture {}
+画像 {}
+
+“{}” couldn’t be read again.
+「{}」を再度読み込めませんでした。
+
+This isn’t an RTF document.
+これはRTF書類ではありません。
+
+You don’t have permission to read this file.
+このファイルを読み込む権限がありません。
+
+This is a folder.
+これはフォルダです。
+
+StyledEdit can only open regular files.
+StyledEditで開けるのは通常のファイルだけです。
+
+The computer couldn’t read or write the file.
+ファイルの読み書きができませんでした。
+
+The temporary file changed during the save. Check “{}” before saving again.
+保存中に一時ファイルが変更されました。もう一度保存する前に「{}」を確認してください。
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEditはこのファイルを確認中です。確認が終わってからやり直してください。
+
+StyledEdit is about to restart. Save again after it restarts.
+まもなくStyledEditが再起動します。再起動後にもう一度保存してください。
+
+{} is busy. Try moving its windows again later.
+{}は処理中です。しばらくしてからもう一度ウインドウを移動してください。
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEditはクリップボードの画像を読み込めませんでした。
+
+“{}” couldn’t be opened.
+「{}」を開けませんでした。
+
+“{}” couldn’t be imported.
+「{}」をインポートできませんでした。
+
+“{}” couldn’t be written.
+「{}」に書き込めませんでした。
+
+“{}” couldn’t be shown in Tracker.
+「{}」をTrackerで表示できませんでした。
+
+“{}” isn’t a picture StyledEdit can read.
+「{}」はStyledEditで読み込める画像ではありません。
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEditはアップグレードのため間もなく再起動するため、何もエクスポートされませんでした。再起動後にもう一度エクスポートしてください。

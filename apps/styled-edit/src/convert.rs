@@ -544,6 +544,11 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
                         let picture = rt::Picture { data, width: pic.width, height: pic.height, alt: pic.alt.clone() };
                         out.push(rt::Span { picture: Some(picture), ..rich_span("", s) });
                     }
+                    None if file.starts_with(crate::pictures::holding()) => {
+                        let stem = file.file_stem().and_then(std::ffi::OsStr::to_str);
+                        let alt = pic.alt.trim();
+                        unread.push(if Some(alt) == stem { String::new() } else { olo_kit::style::one_line(alt).to_string() });
+                    }
                     None => unread.push(crate::file_name(file)),
                 }
             }

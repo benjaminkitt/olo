@@ -784,8 +784,6 @@ impl Doc {
     /// the pending typing style, the style of what it replaces, or the
     /// style of the character before it.
     fn splice(&mut self, removed: Range<usize>, inserted: &str) {
-        // (Where its lines were, before they move.)
-        self.note_edit(&removed, inserted);
         let p = removed.start;
         let added = match &self.clip {
             Some((text, runs)) if text == inserted => runs.clone(),
@@ -802,6 +800,12 @@ impl Doc {
                 vec![Run { len: inserted.len(), style }]
             }
         };
+        self.splice_runs(removed, inserted, added);
+    }
+
+    fn splice_runs(&mut self, removed: Range<usize>, inserted: &str, added: Vec<Run>) {
+        self.note_edit(&removed, inserted);
+        let p = removed.start;
         let start = split_at(&mut self.runs, removed.start);
         let end = split_at(&mut self.runs, removed.end);
         self.runs.splice(start..end, added);
@@ -1072,20 +1076,46 @@ impl Doc {
     /// Put picture `pic` in place of bytes `range`: its character in the
     /// style around it, as one step to undo.
     pub fn insert_picture(&mut self, range: Range<usize>, pic: Picture, selection: Range<usize>) -> Change {
-        let mut style = self.style_at(range.start);
-        style.picture = Some(pic);
-        style.link = None;
-        let ch = PICTURE.to_string();
-        self.push_undo(range.clone(), ch.len(), selection, "Insert Picture", range.clone());
+        self.replace_selection(range, Some(pic), selection)
+    }
+
+    pub fn clear_selection(&mut self, selection: Range<usize>) -> Change {
+        self.replace_selection(selection.clone(), None, selection)
+    }
+
+    /// As in the editor, replacing a selection empties cells without
+    /// joining them. Keep each separator's formatting and link too.
+    fn replace_selection(&mut self, range: Range<usize>, picture: Option<Picture>, selection: Range<usize>) -> Change {
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        let step = if let Some(pic) = picture {
+            let mut style = self.style_at(range.start);
+            style.picture = Some(pic);
+            style.link = None;
+            text.push(PICTURE);
+            runs.push(Run { len: PICTURE.len_utf8(), style });
+            "Insert Picture"
+        } else {
+            "Delete"
+        };
+        if self.paras[self.paras_in(range.clone())].iter().any(|para| para.row.is_some()) {
+            for (i, separator) in self.text[range.clone()].match_indices(['\t', '\n']) {
+                let mut style = self.style_at(range.start + i + 1);
+                style.picture = None;
+                text.push_str(separator);
+                runs.push(Run { len: 1, style });
+            }
+        }
+        if text == self.text[range.clone()] && !text.contains(PICTURE) {
+            return Change { removed: range.start..range.start, inserted: 0 };
+        }
+        self.push_undo(range.clone(), text.len(), selection, step, range.clone());
         self.last_edit = None;
-        let clip = self.clip.take();
-        self.typing = Some((range.start, style));
-        self.splice(range.clone(), &ch);
         self.typing = None;
-        self.clip = clip;
+        self.splice_runs(range.clone(), &text, runs);
         self.redo.clear();
         self.generation += 1;
-        Change { removed: range, inserted: ch.len() }
+        Change { removed: range, inserted: text.len() }
     }
 
     /// The pictures in bytes `range` (a paragraph): each one's character's
@@ -1610,11 +1640,13 @@ pub fn save_text(
     wrap: bool,
     page: Option<&Page>,
     calls: &dyn crate::entry::Calls,
+    sealed: &mut Option<(PathBuf, Identity)>,
 ) -> Result<Written, crate::entry::Refused> {
     let replacing = replacing(entry, known)?;
     let mode = entry.mode()?;
     let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 })?;
     let (kept, identity) = write_draft(&mut draft, text.as_bytes(), wrap, page, mode)?;
+    *sealed = Some((draft.path(), identity));
     match replacing {
         None => entry.put_new(draft, calls),
         Some(there) => entry.replace(draft, &there, calls),
@@ -1626,7 +1658,7 @@ pub fn save_text(
 pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
     let entry = crate::entry::Entry::open(path)?.unwrap();
     let known = Identity::at(path)?.map(|id| (id, entry.path()));
-    save_text(&entry, known.as_ref(), text, wrap, page, &crate::entry::System)
+    save_text(&entry, known.as_ref(), text, wrap, page, &crate::entry::System, &mut None)
 }
 
 /// Read a file's identity as it was read (`Loaded::identity`).

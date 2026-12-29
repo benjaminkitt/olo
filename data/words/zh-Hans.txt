@@ -5935,6 +5935,12 @@ EDGE
 Edge to edge
 铺满边缘
 
+“{}” couldn’t be saved.
+无法保存“{}”。
+
+Edited
+已编辑
+
 Edit
 编辑
 
@@ -37200,6 +37206,63 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 
 The document’s file couldn’t be read, so nothing was exported.
 未能读取文档文件，因此未导出任何内容。
+
+Use a name ending in “.{}” for this export.
+导出时请使用以“.{}”结尾的文件名。
+
+{} pictures
+{} 的图片
+
+Picture {}
+图片 {}
+
+“{}” couldn’t be read again.
+未能重新读取“{}”。
+
+This isn’t an RTF document.
+这不是 RTF 文稿。
+
+You don’t have permission to read this file.
+你没有读取此文件的权限。
+
+This is a folder.
+这是一个文件夹。
+
+StyledEdit can only open regular files.
+StyledEdit 只能打开普通文件。
+
+The computer couldn’t read or write the file.
+电脑无法读取或写入该文件。
+
+The temporary file changed during the save. Check “{}” before saving again.
+保存期间临时文件发生了变化。请先检查“{}”，再重新保存。
+
+StyledEdit is still checking this file. Wait for the check to finish, then try again.
+StyledEdit 仍在检查此文件。请等检查结束后再试。
+
+StyledEdit is about to restart. Save again after it restarts.
+StyledEdit 即将重新启动。请在重新启动后再次保存。
+
+{} is busy. Try moving its windows again later.
+{} 正忙。请稍后再尝试移动其窗口。
+
+StyledEdit couldn’t read the picture on the clipboard.
+StyledEdit 未能读取剪贴板中的图片。
+
+“{}” couldn’t be opened.
+未能打开“{}”。
+
+“{}” couldn’t be imported.
+未能导入“{}”。
+
+“{}” couldn’t be written.
+未能写入“{}”。
+
+“{}” couldn’t be shown in Tracker.
+未能在 Tracker 中显示“{}”。
+
+“{}” isn’t a picture StyledEdit can read.
+“{}”不是 StyledEdit 可读取的图片。
 
 StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
 StyledEdit 即将重启以完成升级，因此未导出任何内容。重启后再重新导出。

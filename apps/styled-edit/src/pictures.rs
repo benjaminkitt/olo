@@ -547,12 +547,20 @@ pub fn hold_read(data: &[u8]) -> std::io::Result<PathBuf> {
     hold(data).map_err(|e| std::io::Error::other(NotStored(e)))
 }
 
-/// The folder a saved document's held pictures go in, beside it:
-/// "Report pictures" for "Report.txt".
-pub fn folder_for(doc: &Path) -> PathBuf {
-    let mut name = doc.file_stem().unwrap_or_else(|| std::ffi::OsStr::new("Document")).to_owned();
-    name.push(" pictures");
-    doc.with_file_name(name)
+/// Keep the file stem byte for byte. A translation must still produce
+/// one name in the document's folder.
+fn picture_name(template: &str, value: &std::ffi::OsStr, fallback: (&str, &str)) -> std::ffi::OsString {
+    let (before, after) =
+        template.split_once("{}").filter(|(_, after)| template != "{}" && !template.contains('/') && !template.contains(char::is_control) && !after.contains("{}")).unwrap_or(fallback);
+    let mut name = std::ffi::OsString::from(before);
+    name.push(value);
+    name.push(after);
+    name
+}
+
+fn folder_for(doc: &Path, template: &str) -> PathBuf {
+    let stem = doc.file_stem().unwrap_or_else(|| std::ffi::OsStr::new(olo_kit::words::tr("Document")));
+    doc.with_file_name(picture_name(template, stem, ("", " pictures")))
 }
 
 /// Whether a picture's file is one StyledEdit holds for a document,
@@ -576,7 +584,7 @@ fn in_text<'a>(text: &'a str, runs: &'a [crate::doc::Run]) -> impl Iterator<Item
 }
 
 /// A Markdown file's pictures, put in the folder beside it (“NAME
-/// pictures”, `folder`) as files a person can see: each picture's link,
+/// pictures”) as files a person can see: each picture's link,
 /// by its path in the document, relative to the document's folder, or
 /// None for one whose file can't be read (lost, as the Save panel's note
 /// said). In the order they are in `runs`, the top of the document down:
@@ -595,7 +603,9 @@ fn in_text<'a>(text: &'a str, runs: &'a [crate::doc::Run]) -> impl Iterator<Item
 ///
 /// Only the pictures whose characters are in `text` go there: a run an
 /// older build left with a picture's style and text alone holds none.
-pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::io::Result<HashMap<PathBuf, Option<PathBuf>>> {
+pub fn into_folder(doc: &Path, text: &str, runs: &[crate::doc::Run]) -> std::io::Result<HashMap<PathBuf, Option<PathBuf>>> {
+    let (_, [folder_name, numbered]) = olo_kit::words::tr_together(["{} pictures", "Picture {}"]);
+    let folder = &folder_for(doc, folder_name);
     let mut links = HashMap::new();
     let real = std::fs::canonicalize(folder).ok();
     let shown = Path::new(folder.file_name().unwrap_or_default());
@@ -622,16 +632,22 @@ pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::
             links.insert(pic.path.clone(), None);
             continue;
         };
-        let held = held(path);
-        let (stem, ext) = match (held, path.file_stem()) {
-            (false, Some(stem)) => (stem, path.extension()),
-            _ => (std::ffi::OsStr::new("Picture"), Some(std::ffi::OsStr::new(kind(&data).map_or("png", |k| if k == "jpeg" { "jpg" } else { k })))),
+        let stem = path.file_stem().filter(|_| !held(path));
+        let ext = match stem {
+            Some(_) => path.extension(),
+            None => Some(std::ffi::OsStr::new(kind(&data).map_or("png", |k| if k == "jpeg" { "jpg" } else { k }))),
         };
         let name = |n: u32| {
-            let mut name = stem.to_owned();
-            if held || n != 1 {
-                name.push(format!(" {n}"));
-            }
+            let mut name = match stem {
+                Some(stem) => {
+                    let mut name = stem.to_owned();
+                    if n != 1 {
+                        name.push(format!(" {n}"));
+                    }
+                    name
+                }
+                None => picture_name(numbered, std::ffi::OsStr::new(&n.to_string()), ("Picture ", "")),
+            };
             if let Some(ext) = ext {
                 name.push(".");
                 name.push(ext);
@@ -688,8 +704,9 @@ pub fn settle(runs: &[crate::doc::Run], doc: &Path) -> Vec<crate::doc::Run> {
         if abs.starts_with(&held)
             && let Some(name) = abs.file_name()
         {
-            let to = folder_for(doc).join(name);
-            if to.exists() || std::fs::create_dir_all(folder_for(doc)).and_then(|_| std::fs::copy(&abs, &to)).is_ok() {
+            let folder = folder_for(doc, "{} pictures");
+            let to = folder.join(name);
+            if to.exists() || std::fs::create_dir_all(folder).and_then(|_| std::fs::copy(&abs, &to)).is_ok() {
                 abs = to;
             }
         }
@@ -776,10 +793,14 @@ pub(crate) mod tests {
         let dir = crate::test_dir::new("se-cache-");
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", dir.path()).env("XDG_CACHE_HOME", dir.path().join("cache")).env("TMPDIR", dir.path());
+        command.env("XDG_RUNTIME_DIR", dir.path()).env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        if let Some(language) = std::env::var_os("OLO_LANGUAGE") {
+            command.env("OLO_LANGUAGE", language);
+        }
         configure(&mut command, dir.path());
         invocation.prepare(&mut command);
-        let (ran, log, _) = finish_child(command, test);
-        assert!(ran.success() && log.contains("1 passed"), "{test} in its own cache: {log}");
+        let (ran, log, errors) = finish_child(command, test);
+        assert!(ran.success() && log.contains("1 passed"), "{test} in its own cache: {log}\n{errors}");
         Some(dir)
     }
 
@@ -1114,10 +1135,6 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    fn folders_beside_documents() {
-        assert_eq!(folder_for(Path::new("/x/Report.txt")), Path::new("/x/Report pictures"));
-    }
 }
 
 #[cfg(test)]

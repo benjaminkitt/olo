@@ -1573,7 +1573,9 @@ impl DocView {
         let document = self.document();
         let generation = document.generation;
         let own = self.own_file();
-        self.start_writing(path.clone(), generation, crate::After::Row(act, round), cx);
+        if !self.start_writing(path.clone(), generation, crate::After::Row(act, round), cx) {
+            return report.left();
+        }
         let to = cx.messenger();
         #[cfg(test)]
         let held = self.held.take();

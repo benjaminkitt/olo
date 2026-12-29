@@ -360,13 +360,20 @@ pub struct FailureWords {
 }
 
 impl FailureWords {
+    /// The same explanation for a save outside Save All. `to` is the
+    /// destination, `at` the file or folder the operation failed on.
+    /// Call this on a worker. It can read folder names and mount information.
+    pub fn file_error(to: &Path, at: &Path, error: &io::Error) -> String {
+        Fault::of(at, error).said(to, at)
+    }
+
     /// The line under the row when the system said `error` of `at` (the
     /// file itself, or the folder a new file couldn't be made in). Reads
     /// the usual folders' names and the system's table of mounts: call it
     /// from a worker.
     pub fn io(&self, at: &Path, error: &io::Error) -> String {
         match &self.goes {
-            Some(goes) => Fault::of(at, error).said(goes, at),
+            Some(goes) => Self::file_error(goes, at, error),
             None => self.of_message(error),
         }
     }

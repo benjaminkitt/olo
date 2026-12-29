@@ -112,7 +112,7 @@ enum ToHub {
     /// nothing changed since (its mark stands), or an old document at a
     /// Rich Text name. It is shown in a window of its own, as read, with
     /// its stamp from before the read.
-    ReadAsItself(PathBuf, Stamp, Box<doc::Loaded>, olo_kit::ExpectedWindow),
+    ReadAsItself(PathBuf, Stamp, std::io::Result<Box<doc::Loaded>>, olo_kit::ExpectedWindow),
     /// A window's document is this file now (saved under another name).
     Showing(u64, Option<PathBuf>),
     /// A window couldn't read its file: it goes, and this is said.
@@ -186,12 +186,10 @@ enum DocMsg {
     Styles(PathBuf, Stamp, std::io::Result<doc::Seen>),
     /// A check of the file on a worker, numbered by `DocView::stamps`.
     Stamped(PathBuf, u64, StampFor, std::io::Result<Stamp>),
-    /// A picture to put in at the selection: its file, its size in
-    /// points (none: it can't be read), the text pasted with it, which
-    /// goes in instead when it can't, and the picture decoded, when its
-    /// worker decoded it (a paste's), so it isn't decoded again.
-    Picture(PathBuf, Option<pictures::ImageSize>, Option<String>, Option<Arc<olo_kit::RenderImage>>),
-    PicturePasteFailed(std::io::Error),
+    /// A picture for this document, its size if readable, any text that
+    /// came with a paste, and the image if its worker already decoded it.
+    Picture(u64, PathBuf, Option<pictures::ImageSize>, Option<String>, Option<Arc<olo_kit::RenderImage>>),
+    PicturePasteFailed(u64, std::io::Error),
     /// One of its pictures decoded: drawn from now on.
     PictureLoaded(pictures::Loaded),
     /// A copy written in another format, with its upgrade guard.
@@ -649,7 +647,7 @@ struct DocView {
     margins: Option<LocalWindow<MarginsView>>,
     /// A picture pasted (its bytes, and the text that came with it), to
     /// put in once kept.
-    pasted: Option<(Vec<u8>, Option<String>)>,
+    pasted: Option<(ClipboardEntry, Option<String>)>,
     /// Styled, source code or Markdown.
     mode: Mode,
     /// The link right-clicked in a Markdown document (Open Link).
@@ -668,12 +666,20 @@ struct Styled<'a> {
     /// document's).
     pictures: &'a RefCell<pictures::Pictures>,
     folder: Option<&'a Path>,
-    pasted: &'a mut Option<(Vec<u8>, Option<String>)>,
+    pasted: &'a mut Option<(ClipboardEntry, Option<String>)>,
     editable: bool,
     mode: &'a mut Mode,
     palette: &'a olo_theme::Palette,
     /// The text's width, for a Markdown picture's.
     width: f32,
+}
+
+fn picture_bytes(entry: &ClipboardEntry) -> Option<&[u8]> {
+    match entry {
+        ClipboardEntry::Image(img) => Some(&img.bytes),
+        ClipboardEntry::Data(d) if d.mime.starts_with("image/") => Some(&d.bytes),
+        _ => None,
+    }
 }
 
 impl Styled<'_> {
@@ -840,26 +846,19 @@ impl editor::Document for Styled<'_> {
         self.editable && self.mode.is_styled()
     }
 
-    fn paste(&mut self, item: &ClipboardItem, _: Range<usize>) -> Option<String> {
-        // Source code and Markdown take text alone.
-        if !self.mode.is_styled() {
-            return item.text();
+    fn paste(&mut self, item: &ClipboardItem, selection: Range<usize>) -> Option<String> {
+        self.paste_owned(item.clone(), selection)
+    }
+
+    fn paste_owned(&mut self, item: ClipboardItem, _: Range<usize>) -> Option<String> {
+        let text = item.text();
+        if self.mode.is_styled()
+            && let Some(picture) = item.into_entries().find(|entry| picture_bytes(entry).and_then(pictures::kind).is_some())
+        {
+            *self.pasted = Some((picture, text));
+            return None;
         }
-        // A picture on the clipboard goes in as one, when it's one
-        // StyledEdit reads (not an empty one, nor a drawing in SVG); else
-        // its text.
-        for e in item.entries() {
-            let bytes: &[u8] = match e {
-                ClipboardEntry::Image(img) => &img.bytes,
-                ClipboardEntry::Data(d) if d.mime.starts_with("image/") => &d.bytes,
-                _ => continue,
-            };
-            if pictures::kind(bytes).is_some() {
-                *self.pasted = Some((bytes.to_vec(), item.text()));
-                return None;
-            }
-        }
-        item.text()
+        text
     }
 
     /// Keys a list item takes before the editor: Return in an empty one
@@ -917,14 +916,16 @@ impl EditorHost for DocView {
         // (Typed over: the misspelled word's place is no longer its.)
         self.spell = None;
         // A picture pasted: kept as a file (on a worker), then put in.
-        if let Some((data, text)) = self.pasted.take() {
+        if let Some((entry, text)) = self.pasted.take() {
             let to = cx.messenger();
+            let document = self.documents;
             let pasted = self.pictures.borrow().pasted();
             std::thread::spawn(move || {
-                let path = match pictures::hold(&data) {
+                let Some(data) = picture_bytes(&entry) else { return };
+                let path = match pictures::hold(data) {
                     Ok(path) => path,
                     Err(e) => {
-                        to.send(DocMsg::PicturePasteFailed(e));
+                        to.send(DocMsg::PicturePasteFailed(document, e));
                         return;
                     }
                 };
@@ -932,7 +933,7 @@ impl EditorHost for DocView {
                 // its text. A storage error leaves the selection intact.
                 let decoded = pasted.decoded(&path);
                 let size = decoded.as_ref().map(|d| d.1);
-                to.send(DocMsg::Picture(path, size, text, decoded.map(|d| d.0)));
+                to.send(DocMsg::Picture(document, path, size, Some(text.unwrap_or_default()), decoded.map(|d| d.0)));
             });
         }
         cx.invalidate();
@@ -1500,7 +1501,7 @@ impl DocView {
                 self.doc.copied(bytes.clone());
                 olo_kit::clipboard::write(ClipboardItem::new_string(self.selected_text().to_owned()));
                 if command == "cut" && self.editable() {
-                    let change = self.doc.replace(bytes, "", selection.clone());
+                    let change = self.doc.clear_selection(selection.clone());
                     self.changed(change, selection.start..selection.start);
                 }
             }
@@ -1508,7 +1509,7 @@ impl DocView {
                 editor::edit(self, 0, editor::Edit::Paste, cx);
             }
             "clear" => {
-                let change = self.doc.replace(bytes, "", selection.clone());
+                let change = self.doc.clear_selection(selection.clone());
                 self.changed(change, selection.start..selection.start);
             }
             "select-all" => {
@@ -1608,8 +1609,11 @@ impl DocView {
             "tool-bars" => self.tool_bars = !self.tool_bars,
             "page-view" => {
                 self.page_view = !self.page_view;
-                // (Set on pages, lines wrap.)
-                self.doc.wrap |= self.page_view;
+                // Page View itself is temporary. Wrap Lines is saved.
+                if self.page_view && !self.doc.wrap {
+                    self.doc.wrap = true;
+                    self.doc.generation += 1;
+                }
             }
             c if c.starts_with("kind:") => {
                 let Some((kind, ..)) = doc::Kind::ALL.into_iter().find(|(_, _, id)| Some(*id) == c.strip_prefix("kind:")) else { return };
@@ -1976,7 +1980,7 @@ fn doc_menus(app: &Common, d: &DocView, ink: olo_kit::Hsla) -> Vec<Menu> {
             .key("i")
             .item("Strikeout", "strikeout")
             .item("Code", "md:code")
-            .key("e")
+            .shift_key("e")
             .separator()
             .item("Link", "md:link")
             .key("k");
@@ -2690,7 +2694,7 @@ enum Asked {
     /// cancelled).
     File(Purpose, Option<PathBuf>),
     /// An accepted export name holds the upgrade while the answer waits.
-    Export(Format, PathBuf, ExportHold),
+    Export(Format, PathBuf, Option<olo_kit::files::Identity>, ExportHold),
     /// The Save panel (None if it was cancelled).
     Save(Option<Chose>),
     /// The Print panel (None if it was cancelled).
@@ -2711,7 +2715,7 @@ impl Asked {
             Asked::File(Purpose::Import, Some(path)) => return to_hub(ToHub::Import(path)),
             Asked::File(Purpose::SaveAs(_), Some(path)) => not_saved_closed_said(&file_name(&path)),
             Asked::Save(Some(chose)) => not_saved_closed_said(&file_name(&chose.path)),
-            Asked::File(Purpose::Export(_), Some(path)) | Asked::Export(_, path, _) => not_exported_closed_said(&file_name(&path)),
+            Asked::File(Purpose::Export(_), Some(path)) | Asked::Export(_, path, _, _) => not_exported_closed_said(&file_name(&path)),
             Asked::File(Purpose::Picture, _) | Asked::File(_, None) | Asked::Save(None) | Asked::Print(_) => return,
         };
         // The document or its panel still counts as a window on this
@@ -2836,6 +2840,26 @@ impl Format {
             Format::Pdf(_) => "pdf",
         }
     }
+
+    /// Export has a fixed format. Offer a corrected name before asking
+    /// about replacing anything under it.
+    fn check_name(self, path: &Path) -> file_panel::Verdict {
+        let ext = path.extension().and_then(OsStr::to_str).unwrap_or_default().to_ascii_lowercase();
+        let saved = keeps::Saved::of_name(path);
+        if ext == self.extension() || (self == Self::Markdown && saved == Some(keeps::Saved::Markdown)) || (self == Self::Html && ext == "htm") {
+            return file_panel::Verdict::Go;
+        }
+        let name = path.file_name().unwrap_or_default();
+        let proposed = if saved.is_some() || olo_richtext::format_of(path).is_some() || matches!(ext.as_str(), "html" | "htm" | "pdf" | "") {
+            Path::new(name).with_extension(self.extension()).into_os_string()
+        } else {
+            let mut proposed = name.to_owned();
+            proposed.push(".");
+            proposed.push(self.extension());
+            proposed
+        };
+        file_panel::Verdict::RefuseAs(olo_kit::tr!("Use a name ending in “.{}” for this export.", self.extension()).into(), proposed)
+    }
 }
 
 /// The Find and Replace windows' settings, shared by every document.
@@ -2867,7 +2891,7 @@ struct Shared {
     tool_bars: AtomicBool,
     /// Active saves and exports that an upgrade waits for.
     saving: Mutex<Vec<Weak<AtomicBool>>>,
-    /// The upgrade thread has stopped admitting exports.
+    /// The app is about to restart and has stopped accepting writers.
     upgrading: AtomicBool,
     /// Queued Export answers and upgrade refusals still open.
     export_holds: AtomicUsize,
@@ -2886,7 +2910,23 @@ impl Shared {
 
     fn upgrade_pending(&self, compositor_lost: bool) -> bool {
         let writers = lock(&self.saving);
+        self.pending(&writers, compositor_lost)
+    }
+
+    fn pending(&self, writers: &[Weak<AtomicBool>], compositor_lost: bool) -> bool {
         writers.iter().any(|writer| writer.upgrade().is_some_and(|busy| busy.load(Ordering::Relaxed))) || (!compositor_lost && self.export_holds.load(Ordering::Acquire) != 0)
+    }
+
+    /// A move checks for pending work before it opens the executable.
+    /// Close the gap between that check and the snapshot. An upgrade
+    /// or a lost compositor has already stopped new writers.
+    fn before_restart(&self) -> std::io::Result<Option<std::fs::File>> {
+        let writers = lock(&self.saving);
+        if !self.upgrading.load(Ordering::Relaxed) && self.pending(&writers, false) {
+            return Err(std::io::Error::other(olo_kit::tr!("{} is busy. Try moving its windows again later.", "StyledEdit")));
+        }
+        self.upgrading.store(true, Ordering::Relaxed);
+        Ok(None)
     }
 
     fn set_upgrading(&self, upgrading: bool) {
@@ -3337,7 +3377,7 @@ impl Hub {
             let mut entry = None;
             let r = match (read, olo_richtext::format_of(&path)) {
                 (Some(Ok((read_at, l))), _) if opened && (l.marked == Some(true) || l.legacy || l.styles_unreadable) => {
-                    to_hub(ToHub::ReadAsItself(path, read_at, Box::new(l), expected));
+                    to_hub(ToHub::ReadAsItself(path, read_at, Ok(Box::new(l)), expected));
                     #[cfg(test)]
                     if let Some(told) = told {
                         let _ = told.send(());
@@ -3354,9 +3394,19 @@ impl Hub {
                 // (A file at a Rich Text name that isn't Rich Text, or
                 // couldn't be read, is said so from that one read. A
                 // second read could wait for ever on a pipe.)
-                (Some(Ok(_)), _) => Err(olo_richtext::NOT_RTF.to_owned()),
+                (Some(Err(e)), _) if opened && e.kind() == std::io::ErrorKind::NotFound => {
+                    // An absent .rtf name starts a new file, as .md does.
+                    // Recheck the name in the window before accepting edits.
+                    to_hub(ToHub::ReadAsItself(path, Stamp::Missing, Err(e), expected));
+                    #[cfg(test)]
+                    if let Some(told) = told {
+                        let _ = told.send(());
+                    }
+                    return;
+                }
+                (Some(Ok(_)), _) => Err(olo_kit::words::tr("This isn’t an RTF document.").to_owned()),
                 (Some(Err(e)), _) => Err(reason(&e)),
-                (None, format) => doc::read_through(&path).map_err(|e| e.to_string()).and_then(|(bytes, at)| {
+                (None, format) => doc::read_through(&path).map_err(|e| reason(&e)).and_then(|(bytes, at)| {
                     let read = match format {
                         Some(_) => olo_richtext::read_bytes(&path, &bytes).and_then(|doc| {
                             let page = convert::page_of(&doc);
@@ -3375,6 +3425,11 @@ impl Hub {
                     read
                 }),
             };
+            let r = r.map_err(|why| {
+                let name = file_name(&path);
+                let title = if opened { olo_kit::tr!("“{}” couldn’t be opened.", style::one_line(&name)) } else { olo_kit::tr!("“{}” couldn’t be imported.", style::one_line(&name)) };
+                format!("{title}\n\n{why}")
+            });
             to_hub(ToHub::Imported(path, entry, Box::new(r), expected));
             #[cfg(test)]
             if let Some(told) = told {
@@ -3484,7 +3539,7 @@ impl Hub {
                             d.reset(doc, 0..0);
                         });
                     }
-                    Err(e) => self.report_file_error(&olo_kit::tr!("“{}” couldn't be imported. {}", file_name(&path), e)),
+                    Err(e) => self.report_file_error(&e),
                 }
                 // The document or the alert is asked for, and counts
                 // itself from here.
@@ -3677,20 +3732,28 @@ const ANY_DOCUMENT: [&str; 17] = [
     "open-link",
 ];
 
+fn save_alert(name: &str, why: &str) -> String {
+    format!("{}\n\n{why}", olo_kit::tr!("“{}” couldn’t be saved.", style::one_line(name)))
+}
+
+fn export_alert(name: &str, why: &str) -> String {
+    format!("{}\n\n{why}", olo_kit::tr!("“{}” couldn’t be written.", style::one_line(name)))
+}
+
 /// Alert text shown when a name chosen in Save As couldn't be written
 /// because the window was busy with the document's file. It names
 /// nothing to do in the window, which a Close that followed the writer
 /// can have closed before the alert is read.
 fn not_saved_while_busy_said(name: &str) -> String {
     let why = olo_kit::words::tr("StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.");
-    olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
+    save_alert(name, why)
 }
 
 /// Alert text shown when a name chosen in Save As reached a document
 /// whose window had closed.
 fn not_saved_closed_said(name: &str) -> String {
     let why = olo_kit::words::tr("The document closed before the copy could be saved.");
-    olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
+    save_alert(name, why)
 }
 
 /// Alert text shown when a name chosen in Save As reached a window
@@ -3700,23 +3763,23 @@ fn not_saved_closed_said(name: &str) -> String {
 /// still in it. The sentence is true of both.
 fn not_saved_unread_said(name: &str) -> String {
     let why = olo_kit::words::tr("The document’s file couldn’t be read, so the copy wasn’t saved.");
-    olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
+    save_alert(name, why)
 }
 
 /// What an Export panel says when its document's window is busy.
 fn not_exported_said(name: &str) -> String {
     let why = olo_kit::words::tr("StyledEdit was still reading, saving or exporting the document, so nothing was exported.");
-    olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+    export_alert(name, why)
 }
 
 fn not_exported_during_upgrade_said(name: &str) -> String {
     let why = olo_kit::words::tr("StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.");
-    olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+    export_alert(name, why)
 }
 
 fn not_exported_closed_said(name: &str) -> String {
     let why = olo_kit::words::tr("The document closed before it could be exported.");
-    olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+    export_alert(name, why)
 }
 
 /// Alert text shown when a name chosen in an Export panel reached a
@@ -3724,23 +3787,46 @@ fn not_exported_closed_said(name: &str) -> String {
 /// one. That window can still be open.
 fn not_exported_unread_said(name: &str) -> String {
     let why = olo_kit::words::tr("The document’s file couldn’t be read, so nothing was exported.");
-    olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+    export_alert(name, why)
 }
 
-fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::{fs::File, io::Write as _, os::unix::fs::OpenOptionsExt as _};
-
-    let not_regular = || olo_kit::words::tr("not a regular file").to_string();
-    if path.metadata().is_ok_and(|info| !info.is_file()) {
-        return Err(not_regular());
-    }
-    // Follow an existing symlink as before. Check the opened file before
-    // truncating it, since the name can change after the panel's check.
-    let mut file = File::options().write(true).create(true).truncate(false).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path).map_err(|e| e.to_string())?;
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err(not_regular());
-    }
-    file.set_len(0).and_then(|()| file.write_all(bytes)).map_err(|e| e.to_string())
+/// Publish a complete export under the name the panel checked. A new
+/// file needs a free name, and Replace applies only to the file shown.
+fn write_export(path: &Path, replacing: Option<olo_kit::files::Identity>, bytes: &[u8]) -> Result<(), String> {
+    use entry::Refused;
+    let name = file_name(path);
+    let failed = |e| saving::failure(path, &e, None);
+    let Some(entry) = entry::Entry::open(path).map_err(failed)? else { return Err(dangling_said(&name)) };
+    let mut sealed = None;
+    let mut write = || -> Result<entry::Saved, Refused> {
+        let mode = if let Some(asked) = replacing {
+            if entry.look()? != entry::Held::File(asked) {
+                return Err(Refused::Changed { kept: None });
+            }
+            if !entry.writable() {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
+            }
+            entry.mode()?
+        } else {
+            None
+        };
+        let mut draft = entry.draft(if replacing.is_some() { 0o600 } else { 0o666 })?;
+        draft.write(bytes)?;
+        sealed = Some((draft.path(), draft.seal(mode)?));
+        match replacing {
+            Some(asked) => entry.replace(draft, &asked, &entry::System),
+            None => entry.put_new(draft, &entry::System),
+        }
+    };
+    write().map(|_| ()).map_err(|why| match why {
+        Refused::Failed { error, .. } => saving::failure(path, &error, sealed),
+        Refused::NoSafeNew => olo_kit::tr!("New files can’t be saved in “{}” without the risk of replacing another file.", file_name(entry.folder())),
+        Refused::Unfinished { displaced, back, .. } => {
+            let elsewhere = saving::elsewhere(&entry, path.parent().unwrap_or(path));
+            unfinished_said(&name, &displaced.to_string_lossy(), back, elsewhere.as_deref())
+        }
+        _ => olo_kit::tr!("“{}” changed outside this window.", name),
+    })
 }
 
 /// A worker the tests hold before it touches the file waits for their
@@ -3774,7 +3860,7 @@ fn page_not_kept_said(name: &str, too_long: bool) -> String {
 /// be read.
 fn pictures_unread_said(unread: &[String]) -> String {
     match unread {
-        [one] => olo_kit::tr!("The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.", one),
+        [one] if !one.is_empty() => olo_kit::tr!("The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.", one),
         many => olo_kit::words::count(
             many.len() as u64,
             "1 picture in this document can’t be read. Put its file back or remove it from the document, then save again.",
@@ -3783,14 +3869,35 @@ fn pictures_unread_said(unread: &[String]) -> String {
     }
 }
 
-/// Why a document couldn't be opened or read in, after the sentence that
-/// says so: in StyledEdit's words when its pictures couldn't be stored
-/// (`pictures::NotStored`), else the system's.
+/// Explain common read failures in the document's language. Keep a
+/// format reader's own explanation for errors specific to that format.
 fn reason(e: &std::io::Error) -> String {
-    let Some(pictures::NotStored(e)) = e.get_ref().and_then(|e| e.downcast_ref::<pictures::NotStored>()) else { return e.to_string() };
+    use olo_kit::words::tr;
+    use std::io::ErrorKind;
+    if let Some(pictures::NotStored(e)) = e.get_ref().and_then(|e| e.downcast_ref::<pictures::NotStored>()) {
+        return match e.kind() {
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => tr("Its pictures couldn’t be stored. Free some space in your home folder, then open it again.").to_owned(),
+            ErrorKind::PermissionDenied => olo_kit::tr!("Its pictures couldn’t be stored. {}", tr("The folder can’t be written to.")),
+            _ => olo_kit::tr!("Its pictures couldn’t be stored. {}", system_reason(e)),
+        };
+    }
     match e.kind() {
-        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => olo_kit::tr!("Its pictures couldn’t be stored. Free some space in your home folder, then open it again.").to_owned(),
-        _ => olo_kit::tr!("Its pictures couldn’t be stored. {}", e),
+        ErrorKind::PermissionDenied => tr("You don’t have permission to read this file.").to_owned(),
+        ErrorKind::NotFound => tr("The file is no longer in that folder.").to_owned(),
+        ErrorKind::IsADirectory => tr("This is a folder.").to_owned(),
+        ErrorKind::FileTooLarge => tr("The file is too large.").to_owned(),
+        _ if e.raw_os_error() == Some(libc::ENXIO) => tr("StyledEdit can only open regular files.").to_owned(),
+        _ if e.raw_os_error() == Some(libc::EIO) => tr("The computer couldn’t read or write the file.").to_owned(),
+        _ if e.to_string() == olo_richtext::NOT_RTF => tr("This isn’t an RTF document.").to_owned(),
+        _ => system_reason(e),
+    }
+}
+
+fn system_reason(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    match error.raw_os_error() {
+        Some(code) => text.trim_end_matches(&format!(" (os error {code})")[..]).to_owned(),
+        None => text,
     }
 }
 
@@ -3852,7 +3959,10 @@ impl DocView {
                     self.read_again_if_changed(cx);
                 }
             }
-            DocMsg::PicturePasteFailed(e) => {
+            DocMsg::PicturePasteFailed(document, e) => {
+                if document != self.documents || !self.mode.is_styled() {
+                    return;
+                }
                 let why = match e.kind() {
                     std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => {
                         olo_kit::words::tr("StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.").to_owned()
@@ -3865,20 +3975,21 @@ impl DocView {
                 };
                 self.error(format!("{}\n\n{why}", olo_kit::words::tr("The picture couldn’t be pasted.")), cx);
             }
-            DocMsg::Picture(path, size, text, decoded) => {
-                // (Chosen while the document could be changed. It can't
-                // be now: the picture is left out.)
-                if !self.editable() {
+            DocMsg::Picture(document, path, size, text, decoded) => {
+                if !self.editable() || !self.mode.is_styled() || document != self.documents {
                     return;
                 }
                 let Some(size) = size else {
                     // (Pasted with its text: the text goes in instead, as
                     // a Paste of it would put it. An empty text is none,
                     // and the alert says why nothing went in.)
-                    if let Some(text) = text.filter(|t| !t.is_empty()) {
-                        return editor::paste_read(self, 0, ClipboardItem::new_string(text), cx);
+                    if let Some(text) = text {
+                        if !text.is_empty() {
+                            return editor::paste_read(self, 0, ClipboardItem::new_string(text), cx);
+                        }
+                        return self.error(olo_kit::words::tr("StyledEdit couldn’t read the picture on the clipboard.").to_owned(), cx);
                     }
-                    return self.error(olo_kit::tr!("“{}” isn't a picture StyledEdit can read.", file_name(&path)), cx);
+                    return self.error(olo_kit::tr!("“{}” isn’t a picture StyledEdit can read.", file_name(&path)), cx);
                 };
                 if let Some(image) = decoded {
                     self.pictures.borrow_mut().loaded(pictures::Loaded(path.clone(), Ok((image, size))));
@@ -3888,7 +3999,7 @@ impl DocView {
                 let sel = self.bytes();
                 let pic = doc::Picture { path, width, height, alt };
                 let change = self.doc.insert_picture(sel.clone(), pic, sel.clone());
-                let after = sel.start + change.inserted;
+                let after = sel.start + editor::PICTURE.len_utf8();
                 self.changed(change, after..after);
                 cx.invalidate();
             }
@@ -3909,7 +4020,7 @@ impl DocView {
                 let Some(at) = self.panels.iter().position(|panel| panel.id == id) else { return };
                 match self.panels.remove(at).answer.take() {
                     Some(Asked::File(purpose, path)) => self.chosen(purpose, path, cx),
-                    Some(Asked::Export(format, path, hold)) => self.export(path, format, hold, cx),
+                    Some(Asked::Export(format, path, replacing, hold)) => self.export(path, format, replacing, hold, cx),
                     Some(Asked::Save(chose)) => self.save_answered(chose, cx),
                     Some(Asked::Print(choice)) => self.print_chosen(choice, cx),
                     None => {}
@@ -3955,11 +4066,14 @@ impl DocView {
 
     /// `path` as the app read it for this window before it opened it
     /// (`Hub::import`): shown as this window's own read would show it.
-    fn read_as_itself(&mut self, path: PathBuf, read_at: Stamp, loaded: Box<doc::Loaded>, cx: &mut Cx<Self>) {
+    fn read_as_itself(&mut self, path: PathBuf, read_at: Stamp, loaded: std::io::Result<Box<doc::Loaded>>, cx: &mut Cx<Self>) {
         self.stamps += 1;
         self.work = Work::Reading(path.clone());
         self.check_watch();
-        self.loaded(path, read_at, Ok(loaded), cx);
+        if loaded.is_err() {
+            self.rich = true;
+        }
+        self.loaded(path, read_at, loaded, cx);
     }
 
     /// Reads `path` (on a worker) as this window's document.
@@ -4228,7 +4342,8 @@ impl DocView {
         cx.invalidate();
         // (One already up says this too.)
         if !self.read_error_up {
-            self.read_error_waits = Some(olo_kit::tr!("“{}” couldn't be opened. {}", file_name(path), reason(e)));
+            let title = olo_kit::tr!("“{}” couldn’t be read again.", style::one_line(&file_name(path)));
+            self.read_error_waits = Some(format!("{title}\n\n{}", reason(e)));
         }
         if std::mem::take(&mut self.say_page_when_read) {
             self.page_alert_waits = true;
@@ -4283,7 +4398,8 @@ impl DocView {
         // couldn't be read.
         self.work = Work::Closing;
         self.read_only = true;
-        to_hub(ToHub::Failed(self.id, olo_kit::tr!("“{}” couldn't be opened. {}", file_name(path), reason(e))));
+        let title = olo_kit::tr!("“{}” couldn’t be opened.", style::one_line(&file_name(path)));
+        to_hub(ToHub::Failed(self.id, format!("{title}\n\n{}", reason(e))));
     }
 
     /// The file's stored styles can't be read (or, false, can): the
@@ -4485,7 +4601,7 @@ impl DocView {
                 path: path.clone(),
                 dir,
                 format: keeps::Saved::Rich,
-                road: saving::Road::Current(self.known.clone()),
+                road: if self.on_disk == Stamp::Missing && !self.has_document && self.known.is_none() { saving::Road::New } else { saving::Road::Current(self.known.clone()) },
                 own: None,
                 mine,
                 styled: true,
@@ -4516,7 +4632,9 @@ impl DocView {
         }
         // Source code, Markdown and words alone: their text, in place.
         let (text, wrap, page, generation) = (self.doc.text().to_owned(), self.doc.wrap, self.doc.page.clone(), self.doc.generation);
-        self.start_writing(path.clone(), generation, after, cx);
+        if !self.start_writing(path.clone(), generation, after, cx) {
+            return;
+        }
         let to = cx.messenger();
         let known = self.known.clone();
         #[cfg(test)]
@@ -4532,15 +4650,25 @@ impl DocView {
         });
     }
 
-    fn start_writing(&mut self, to: PathBuf, generation: u64, after: After, cx: &mut Cx<Self>) {
-        self.work = Work::Writing { to, generation, after };
-        self.check_watch();
+    fn start_writing(&mut self, to: PathBuf, generation: u64, after: After, cx: &mut Cx<Self>) -> bool {
+        // Register the writer under the same lock that closes admission.
         {
-            // An export can hand off to this save. The upgrade check must see one writer or the other.
-            let _writers = lock(&self.shared.saving);
+            let writers = lock(&self.shared.saving);
+            if self.shared.upgrading.load(Ordering::Relaxed) {
+                drop(writers);
+                if !matches!(after, After::Row(..)) {
+                    let why = olo_kit::words::tr("StyledEdit is about to restart. Save again after it restarts.");
+                    self.writer_error(save_alert(&file_name(&to), why), None);
+                    self.save_ended(cx);
+                }
+                return false;
+            }
             self.saving_said.store(true, Ordering::Relaxed);
         }
+        self.work = Work::Writing { to, generation, after };
+        self.check_watch();
         cx.invalidate();
+        true
     }
 
     /// Its own file written whole by this window: a look that failed, or
@@ -5101,7 +5229,9 @@ impl DocView {
     fn write(&mut self, path: PathBuf, job: saving::Job, after: After, cx: &mut Cx<Self>) {
         let document = self.document();
         let generation = document.generation;
-        self.start_writing(path.clone(), generation, after, cx);
+        if !self.start_writing(path.clone(), generation, after, cx) {
+            return;
+        }
         let to = cx.messenger();
         #[cfg(test)]
         let held = self.held.take();
@@ -5280,11 +5410,11 @@ impl DocView {
             },
             saving::Outcome::Refused(refused, next, found) => self.refused(&path, refused, next, found, after, cx),
             saving::Outcome::Unreadable(unread) => {
-                self.file_work_error(olo_kit::tr!("“{}” couldn't be saved. {}", name, pictures_unread_said(&unread)), Some(cx));
+                self.writer_error(save_alert(&name, &pictures_unread_said(&unread)), Some(cx));
                 self.save_ended(cx);
             }
             saving::Outcome::Failed(e) => {
-                self.file_work_error(olo_kit::tr!("“{}” couldn't be saved. {}", name, e), Some(cx));
+                self.writer_error(save_alert(&name, &e), Some(cx));
                 self.save_ended(cx);
             }
         }
@@ -5328,6 +5458,7 @@ impl DocView {
                     (Some(k), None) => olo_kit::tr!("“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.", name, k),
                     // (A question up when the look at the file failed: no
                     // file was known, and none changed.)
+                    (None, _) if self.checking_styles => olo_kit::words::tr("StyledEdit is still checking this file. Wait for the check to finish, then try again.").to_owned(),
                     (None, _) if self.look_failed => unread_said(&name),
                     (None, _) => olo_kit::tr!("“{}” wasn’t replaced. The file changed outside this window. Save it under another name.", name),
                 };
@@ -5379,11 +5510,12 @@ impl DocView {
                     self.doc.saved_generation = 0;
                     cx.invalidate();
                 }
-                let mut said = olo_kit::tr!("“{}” couldn't be saved. {}", name, error);
+                let reason = found.reason.unwrap_or_else(|| system_reason(&error));
+                let mut said = save_alert(&name, &reason);
                 if let Some(k) = &kept {
                     said = format!("{said} {}", kept_said(k, found.elsewhere.as_deref()));
                 }
-                self.file_work_error(said, Some(cx));
+                self.writer_error(said, Some(cx));
                 self.save_ended(cx);
             }
         }
@@ -5398,6 +5530,16 @@ impl DocView {
 
     /// Close or revert, asking about unsaved changes.
     fn leave(&mut self, after: After, cx: &mut Cx<Self>) {
+        // The Save As panel already owns this Close. Its Cancel must
+        // cancel the request even when an export is also under way.
+        if after == After::Close
+            && !self.saving()
+            && let Some(save) = &self.saving
+            && save.after == After::Close
+        {
+            olo_kit::raise(save.window.as_ref());
+            return;
+        }
         // While a writer is out the window waits for its answer, asked
         // or not: the writer takes what was to follow, and `saved` comes
         // back here when it has written.
@@ -5472,17 +5614,10 @@ impl DocView {
         self.last_panel += 1;
         let (id, answer, to) = (self.last_panel, AnswerBox::default(), cx.messenger());
         let boxed = answer.clone();
-        let shared = self.shared.clone();
-        (id, answer, move |asked| {
-            let asked = match asked {
-                Asked::File(Purpose::Export(format), Some(path)) => Asked::Export(format, path, shared.reserve_export()),
-                asked => asked,
-            };
-            match boxed.put(asked) {
-                Some(asked) => asked.left_behind(),
-                None => {
-                    to.send(DocMsg::Answered(id));
-                }
+        (id, answer, move |asked| match boxed.put(asked) {
+            Some(asked) => asked.left_behind(),
+            None => {
+                to.send(DocMsg::Answered(id));
             }
         })
     }
@@ -5535,18 +5670,17 @@ impl DocView {
             Purpose::Export(f) => {
                 // The document's name, in the format's extension.
                 let name = self.path.as_deref().and_then(Path::file_name).unwrap_or_else(|| OsStr::new(&self.untitled_name));
-                ("Export", FilePanel::save(dir, Path::new(name).with_extension(f.extension()).into_os_string()))
+                ("Export", FilePanel::save(dir, Path::new(name).with_extension(f.extension()).into_os_string()).check(move |path, _| f.check_name(path)))
             }
         };
         let (id, answer, answered) = self.panel_answer(cx);
+        let shared = self.shared.clone();
         let window = file_panel::show(name, panel, move |chose| {
-            answered(Asked::File(
-                purpose,
-                match chose.result {
-                    PanelResult::Chosen(path) => Some(path),
-                    _ => None,
-                },
-            ));
+            answered(match (purpose, chose.result) {
+                (Purpose::Export(format), PanelResult::Chosen(path)) => Asked::Export(format, path, chose.replacing, shared.reserve_export()),
+                (_, PanelResult::Chosen(path)) => Asked::File(purpose, Some(path)),
+                _ => Asked::File(purpose, None),
+            });
         });
         self.panels.push(Panel { id, window: PanelWindow::File(window), answer });
     }
@@ -5574,7 +5708,7 @@ impl DocView {
             Purpose::SaveAs(after) => self.save(Some(path), after, cx),
             Purpose::Picture => self.put_picture(path, cx),
             Purpose::Import => to_hub(ToHub::Import(path)),
-            Purpose::Export(f) => self.export(path, f, self.shared.reserve_export(), cx),
+            Purpose::Export(f) => self.export(path, f, None, self.shared.reserve_export(), cx),
         }
     }
 
@@ -5610,27 +5744,33 @@ impl DocView {
     }
 
     /// Export and the other operations on this window's file take turns.
-    fn can_export(&self) -> bool {
+    fn can_write(&self) -> bool {
         self.work == Work::Idle && !self.shared.upgrading.load(Ordering::Relaxed)
+    }
+
+    /// An upgrade waiting for an export must also wait for the person
+    /// to acknowledge a failure or refusal that arrives during the wait.
+    fn writer_error(&self, message: String, owner: Option<&mut Cx<Self>>) {
+        if !self.shared.upgrading.load(Ordering::Relaxed) {
+            return self.file_work_error(message, owner);
+        }
+        let quit = self.shared.quitting.load(Ordering::Acquire);
+        let hold = Mutex::new(Some(self.shared.reserve_export()));
+        file_alert(quit, &message, move || {
+            drop(lock(&hold).take());
+        });
     }
 
     /// A copy of the document in `format` at `to` (on a worker); the
     /// document stays as it is, and where.
-    fn export(&mut self, to: PathBuf, format: Format, hold: ExportHold, cx: &mut Cx<Self>) {
+    fn export(&mut self, to: PathBuf, format: Format, replacing: Option<olo_kit::files::Identity>, hold: ExportHold, cx: &mut Cx<Self>) {
         if self.work != Work::Idle {
             let said = if matches!(self.work, Work::Closing) { not_exported_unread_said } else { not_exported_said };
-            return self.file_work_error(said(&file_name(&to)), None);
+            return self.writer_error(said(&file_name(&to)), None);
         }
         let guard = match self.shared.export_guard(hold) {
             Ok(guard) => guard,
-            Err(hold) => {
-                let quit = self.shared.quitting.load(Ordering::Acquire);
-                let hold = Mutex::new(Some(hold));
-                file_alert(quit, &not_exported_during_upgrade_said(&file_name(&to)), move || {
-                    drop(lock(&hold).take());
-                });
-                return;
-            }
+            Err(_hold) => return self.writer_error(not_exported_during_upgrade_said(&file_name(&to)), None),
         };
         self.work = Work::Exporting { to: to.clone(), follow: ExportFollow { after: After::Nothing, confirmed: None, save: None, close: None } };
         self.check_watch();
@@ -5651,7 +5791,7 @@ impl DocView {
                 #[cfg(test)]
                 wait_for_test(held);
                 let pages = chosen(pages::pages(input, paper), range);
-                let r = olo_print::pdf(&pages, &title).and_then(|pdf| write_export(&to, &pdf));
+                let r = olo_print::pdf(&pages, &title).and_then(|pdf| write_export(&to, replacing, &pdf));
                 done(to, r);
             });
             return;
@@ -5686,7 +5826,7 @@ impl DocView {
                 Format::Rtf => rich(olo_richtext::write_rtf),
                 Format::Pdf(_) => unreachable!("made above"),
             };
-            let r = out.and_then(|bytes| write_export(&to, &bytes));
+            let r = out.and_then(|bytes| write_export(&to, replacing, &bytes));
             done(to, r);
         });
     }
@@ -5700,9 +5840,9 @@ impl DocView {
         self.work = Work::Idle;
         cx.invalidate();
         if let Err(error) = result {
-            let said = olo_kit::tr!("“{}” couldn't be written. {}", file_name(&path), error);
+            let said = export_alert(&file_name(&path), &error);
             let will_close = follow.close.is_some() || follow.after == After::Close || self.act_turn.is_some() || self.pending_count.is_some();
-            self.file_work_error(said, (!will_close).then_some(&mut *cx));
+            self.writer_error(said, (!will_close).then_some(&mut *cx));
         }
         if let Some(at) = follow.save {
             if at == self.token() {
@@ -5760,10 +5900,14 @@ impl DocView {
     /// Put the picture at `path` in the document (at its selection), its
     /// size read on a worker.
     fn put_picture(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
+        if !self.editable() || !self.mode.is_styled() {
+            return;
+        }
         let to = cx.messenger();
+        let document = self.documents;
         std::thread::spawn(move || {
             let size = pictures::natural_size(&path);
-            to.send(DocMsg::Picture(path, size, None, None));
+            to.send(DocMsg::Picture(document, path, size, None, None));
         });
         cx.activate_window();
     }
@@ -5897,14 +6041,15 @@ impl DocView {
             // that has been read, with no save under way.
             // (Save, as File ▸ Save has it: a document with changes, or
             // none of a file yet.)
-            "save" => self.work == Work::Idle && (self.doc.edited() || self.path.is_none()),
-            "save-as" => self.work == Work::Idle,
+            "save" => self.can_write() && (self.doc.edited() || self.path.is_none()),
+            "save-as" => self.can_write(),
+            "insert-picture" => self.editable() && self.mode.is_styled(),
             // The spelling menu's commands are about the word last
             // right-clicked, while it is still the text at its place.
             c if c.starts_with("spell:") => self.editable() && self.misspelled().is_some(),
             // A copy in another format is made from a document that has
             // been read.
-            c if c.starts_with("export:") => self.can_export(),
+            c if c.starts_with("export:") => self.can_write(),
             // The document stays the kind its save is writing, from the
             // Save panel's first opening, or a writer's start with no
             // panel, to the save's end (as Revert does).
@@ -5961,7 +6106,8 @@ impl DocView {
                 if let Some(path) = self.path.clone()
                     && let Err(e) = olo_kit::tracker::open(&path)
                 {
-                    self.error(olo_kit::tr!("“{}” couldn't be shown in Tracker. {}", file_name(&path), e), cx);
+                    let title = olo_kit::tr!("“{}” couldn’t be shown in Tracker.", style::one_line(&file_name(&path)));
+                    self.error(format!("{title}\n\n{e}"), cx);
                 }
             }
             "revert" => {
@@ -6262,7 +6408,7 @@ impl View for MarginsView {
             .child(group("Header", &self.fields[..3]))
             // (Two sections of one form: a section's gap between them.)
             .child(group("Footer", &self.fields[3..]).mt(px(m::SECTION - m::SPACING)))
-            .child(div().text_size(px(style::SMALL_SIZE)).text_color(style::disabled_text(&p)).child("{page} is each page’s number, {pages} how many there are."))
+            .child(div().text_size(px(style::SMALL_SIZE)).text_color(style::secondary_text(&p)).child("{page} is each page’s number, {pages} how many there are."))
             .child(
                 button_row()
                     .child(Button::new("Cancel").on_click(cx.listener(|v: &mut MarginsView, _: &ClickEvent, cx| v.done(false, cx))))
@@ -6355,7 +6501,11 @@ fn main() {
             let docs: Vec<serde_json::Value> = windows.iter().filter_map(|s| serde_json::from_str(s).ok()).collect();
             serde_json::to_string(&docs).ok()
         });
-        // Close export admission before the upgrade checks for active writers.
+        // A whole-app move restarts without an upgrade notification.
+        let before = shared.clone();
+        let stayed = shared.clone();
+        olo_kit::on_upgrade_check(move |_| before.before_restart(), move || stayed.set_upgrading(false));
+        // Stop new writes before the upgrade checks for active writers.
         let due = shared.clone();
         olo_kit::on_upgrade_due(move || due.set_upgrading(true));
         let failed = shared.clone();
@@ -6842,13 +6992,17 @@ mod tests {
 
     /// Every sentence the program's windows show, as agents read them:
     /// the document's window and any alert over it.
-    fn said() -> Vec<String> {
+    fn window_words() -> Vec<Vec<String>> {
         let trees = olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
             cx.flush_then(move |cx| {
                 let _ = reply.send(olo_kit::agent::tree(cx));
             });
         });
-        trees.into_iter().flat_map(|tree| tree.nodes).filter_map(|n| n.name).collect()
+        trees.into_iter().map(|tree| tree.nodes.into_iter().filter_map(|n| n.name).collect()).collect()
+    }
+
+    fn said() -> Vec<String> {
+        window_words().into_iter().flatten().collect()
     }
 
     fn says(text: &str) -> bool {
@@ -6857,6 +7011,9 @@ mod tests {
 
     /// How many of the sentences the windows show hold `text`.
     fn said_times(text: &str) -> usize {
+        if let Some((title, reason)) = text.split_once("\n\n") {
+            return window_words().iter().filter(|lines| lines.iter().any(|line| line.contains(title)) && lines.iter().any(|line| line.contains(reason))).count();
+        }
         said().iter().filter(|line| line.contains(text)).count()
     }
 
@@ -7301,7 +7458,7 @@ mod tests {
     /// (and could close) over a file not sure to be on the disk.
     #[test]
     fn a_save_whose_folder_wont_sync_stays_unsaved() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let path = styled(scratch.path(), "Minutes.txt");
         let window = open(Some(&path));
@@ -7318,8 +7475,9 @@ mod tests {
         shown(&window, &olo_kit::tr!("The original file will be kept in this folder as “{}”.", second));
         on(&window, |d, _| d.calls = Some(Box::new(SyncFails)));
         to_panel(&window, &panel, file_panel::PanelMsg::Save);
-        let error = std::io::Error::from_raw_os_error(libc::EIO);
-        shown(&window, &olo_kit::tr!("“{}” couldn't be saved. {}", "Minutes.txt", error));
+        let error = tr("The computer couldn’t read or write the file.");
+        shown(&window, &olo_kit::tr!("“{}” couldn’t be saved.", "Minutes.txt"));
+        assert!(says(error), "{:?}", said());
         assert!(says(&olo_kit::tr!("The original file was kept as “{}”.", second)), "{:?}", said());
         assert!(on(&window, |d, _| d.doc.edited()), "marked saved over a folder that wasn't synced");
         assert_eq!((text_in(&path), doc::load(&scratch.path().join(&second)).unwrap().text), ("Agenda for Monday".into(), "Agenda".into()));
@@ -7340,7 +7498,8 @@ mod tests {
         to_panel(&window, &panel, file_panel::PanelMsg::Save);
         shown(&window, &olo_kit::tr!("The original file will be kept in this folder as “{}”.", second_of("Clean.txt")));
         to_panel(&window, &panel, file_panel::PanelMsg::Save);
-        shown(&window, &olo_kit::tr!("“{}” couldn't be saved. {}", "Clean.txt", error));
+        shown(&window, &olo_kit::tr!("“{}” couldn’t be saved.", "Clean.txt"));
+        assert!(says(error), "{:?}", said());
         assert!(on(&window, |d, _| d.doc.edited() && d.may_run("save")), "marked saved over a folder that wasn't synced, or Save greyed");
         assert_eq!(text_in(&path), "Agenda");
         window.close();
@@ -7361,7 +7520,8 @@ mod tests {
         to_panel(&window, &panel, file_panel::PanelMsg::Save);
         shown(&window, &replace_said("Theirs.rtf"));
         to_panel(&window, &panel, file_panel::PanelMsg::Replace(true));
-        shown(&window, &olo_kit::tr!("“{}” couldn't be saved. {}", "Theirs.rtf", error));
+        shown(&window, &olo_kit::tr!("“{}” couldn’t be saved.", "Theirs.rtf"));
+        assert!(says(error), "{:?}", said());
         on(&window, |d, cx| {
             d.calls = None;
             d.save(None, After::Nothing, cx);
@@ -7381,7 +7541,7 @@ mod tests {
     /// and the window was marked saved.
     #[test]
     fn a_new_file_written_into_before_it_goes_in_is_no_save() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().to_owned();
         let path = styled(&dir, "Minutes.txt");
@@ -7405,7 +7565,10 @@ mod tests {
         };
         on(&window, move |d, _| d.calls = Some(Meanwhile::new(crate::entry::Step::Put, written, false)));
         to_panel(&window, &panel, file_panel::PanelMsg::Save);
-        shown(&window, &olo_kit::tr!("“{}” couldn't be saved. {}", "Minutes.txt", std::io::Error::from_raw_os_error(libc::EAGAIN)));
+        shown(&window, &olo_kit::tr!("“{}” couldn’t be saved.", "Minutes.txt"));
+        let left = draft(&dir).expect("the modified draft disappeared");
+        assert!(says(left.file_name().unwrap().to_str().unwrap()), "no way to find the modified draft: {:?}", said());
+        assert!(!says("(os error"), "{:?}", said());
         assert!(says(&olo_kit::tr!("The original file was kept as “{}”.", second)), "{:?}", said());
         assert!(on(&window, |d, _| d.doc.edited()), "marked saved over a file another program wrote into");
         assert_eq!(text_in(&path), "Agenda");
@@ -7881,7 +8044,8 @@ mod tests {
         back();
         kept_in(Box::new(SyncFails));
         // (One sentence: the alert before says the original's place too.)
-        shown(&window, &format!("{} {kept}", olo_kit::tr!("“{}” couldn't be saved. {}", "Notes.txt", std::io::Error::from_raw_os_error(libc::EIO))));
+        shown(&window, &olo_kit::tr!("“{}” couldn’t be saved.", "Notes.txt"));
+        assert!(says(&format!("{} {kept}", tr("The computer couldn’t read or write the file."))), "{:?}", said());
         window.close();
     }
 
@@ -8360,6 +8524,32 @@ mod tests {
         back.close();
     }
 
+    #[test]
+    fn a_missing_rtf_name_opens_an_empty_rich_text_document() {
+        if !own_program("a_missing_rtf_name_opens_an_empty_rich_text_document") {
+            return;
+        }
+        let program_ended = styled_edit();
+        let dir = crate::test_dir::new("new-rtf-");
+        let path = dir.path().join("Agenda.rtf");
+        let (release, answered) = hold_import();
+        to_hub(ToHub::Open(path.clone()));
+        imported(release, answered);
+        let window = documents().into_iter().find(|(at, _)| at.as_ref() == Some(&path)).expect("no new document").1;
+        settled(&window, "the name checked before typing");
+        assert!(!path.exists());
+        on(&window, |d, cx| {
+            assert!(d.rich && d.doc.text().is_empty());
+            typed(d, "Agenda");
+            assert!(d.command("save", cx));
+        });
+        settled(&window, "the first Save");
+        let read = doc::load(&path).unwrap();
+        assert_eq!((read.text.as_str(), read.marked), ("Agenda", Some(true)));
+        close_what_is_left();
+        program_ended.recv_timeout(HANG_GUARD).expect("the document didn’t close");
+    }
+
     /// A Rich Text file opens as itself, under its own name, only while
     /// its mark stands (part 9 of the file-attributes design): one
     /// StyledEdit wrote, unchanged since, opens there, opened again is
@@ -8462,10 +8652,10 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
         let plain = dir.join("Plain.rtf");
         std::fs::write(&plain, "Minutes").unwrap();
-        for (path, why) in [(&wait, std::io::Error::from_raw_os_error(libc::ENXIO).to_string()), (&plain, olo_richtext::NOT_RTF.to_owned())] {
+        for (path, why) in [(&wait, tr("StyledEdit can only open regular files.")), (&plain, tr("This isn’t an RTF document."))] {
             let name = path.file_name().unwrap().to_str().unwrap();
             read_in(ToHub::Open(path.clone()));
-            assert!(says(&olo_kit::tr!("“{}” couldn't be imported. {}", name, why)), "{name}: {:?}", said());
+            assert!(says(&olo_kit::tr!("“{}” couldn’t be opened.", name)) && says(why), "{name}: {:?}", said());
         }
         // Changed after its mark, or another program's: a copy.
         let changed = dir.join("Changed.rtf");
@@ -8882,7 +9072,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "An older report", "the file there was written over ({reason})");
             assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 5, "something was written beside it ({reason})");
             assert!(on(&window, |d, _| d.doc.edited() && d.path.is_none()), "the document isn’t unsaved and untitled ({reason})");
-            assert!(says(&olo_kit::tr!("“{}” couldn't be saved. {}", "Report.rtf", reason)), "{:?}", said());
+            assert!(says(&olo_kit::tr!("“{}” couldn’t be saved.", "Report.rtf")) && says(&reason), "{:?}", said());
             window.close();
         }
     }
@@ -8918,9 +9108,9 @@ mod tests {
         settled(&window, "refused");
         assert_eq!(std::fs::read(&path).unwrap(), rtf, "the file was written over with another picture");
         assert!(on(&window, |d, _| d.doc.edited()), "the document isn’t unsaved");
-        let name = held.file_name().unwrap().to_string_lossy().into_owned();
-        let reason = olo_kit::tr!("The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.", name);
-        assert!(says(&olo_kit::tr!("“{}” couldn't be saved. {}", "Report.rtf", reason)), "{:?}", said());
+        assert!(says(&olo_kit::tr!("“{}” couldn’t be saved.", "Report.rtf")), "{:?}", said());
+        assert!(says(&olo_kit::tr!("The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.", "A printer")), "{:?}", said());
+        assert!(!says(held.file_name().unwrap().to_str().unwrap()), "the alert named an internal cache file");
         window.close();
         // Held by an older build, under a name of 16 hex digits.
         let older = crate::pictures::holding().join("0123456789abcdef.png");
@@ -9096,9 +9286,8 @@ mod tests {
     /// them, and its first save left them out with nothing said.
     #[test]
     fn a_document_whose_pictures_cant_be_stored_isnt_opened() {
-        const TEST: &str = "a_document_whose_pictures_cant_be_stored_isnt_opened";
-        // (In a cache of its own, whose pictures' folder can't be written.)
-        if crate::pictures::tests::own_cache(&format!("tests::{TEST}")).is_some() || !own_program(TEST) {
+        // own_cache already runs this test in a process of its own.
+        if crate::pictures::tests::own_cache("tests::a_document_whose_pictures_cant_be_stored_isnt_opened").is_some() {
             return;
         }
         let pictures = crate::pictures::holding();
@@ -9113,8 +9302,8 @@ mod tests {
         to_hub(ToHub::Open(source));
         imported(release, answered);
         assert!(documents().is_empty(), "opened without its pictures");
-        let reason = olo_kit::tr!("Its pictures couldn’t be stored. {}", std::io::Error::from_raw_os_error(libc::EACCES));
-        assert!(says(&olo_kit::tr!("“{}” couldn't be imported. {}", "Report.docx", reason)), "{:?}", said());
+        let reason = olo_kit::tr!("Its pictures couldn’t be stored. {}", tr("The folder can’t be written to."));
+        assert!(says(&olo_kit::tr!("“{}” couldn’t be opened.", "Report.docx")) && says(&reason), "{:?}", said());
         close_what_is_left();
         program_ended.recv_timeout(HANG_GUARD).expect("StyledEdit didn’t end with its alert");
     }
@@ -9259,8 +9448,7 @@ mod tests {
         released(&window, release, "closed while a copy that fails was written");
         assert_eq!(answer(&window, |d| d.saving()), Some(false), "the window closed over a copy that couldn’t be written");
         assert!(!guard.load(Ordering::Relaxed));
-        let not_saved = olo_kit::tr!("“{}” couldn't be saved. {}", "Nowhere.txt", "").to_string();
-        assert!(says(not_saved.trim_end()), "{:?}", said());
+        assert!(says(&olo_kit::tr!("“{}” couldn’t be saved.", "Nowhere.txt")), "{:?}", said());
         window.close();
         close_what_is_left();
     }
@@ -9328,7 +9516,8 @@ mod tests {
         // were open about the first file are answered, Revert and Don’t
         // Save: both are about a document this no longer is (Don't Save
         // asks again, E14).
-        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48).into()), None, None));
+        let document = on(&window, |d, _| d.documents);
+        window.messenger().send(DocMsg::Picture(document, dir.join("Photo.png"), Some((64, 48).into()), None, None));
         let with_picture = on(&window, |d, _| (d.doc.text().to_owned(), d.doc.generation, d.doc.edited()));
         assert!(with_picture.2, "the picture didn’t come into the document");
         on(&window, move |d, cx| {
@@ -9464,6 +9653,71 @@ mod tests {
     }
 
     #[test]
+    fn page_view_marks_a_change_to_saved_wrapping() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("page-wrap-");
+        let path = dir.path().join("Notes.txt");
+        doc::save(&path, "Notes", false, None).unwrap();
+        let window = open(Some(&path));
+        settled(&window, "reading unwrapped text");
+        let saved = on(&window, |d, cx| {
+            assert!(!d.doc.wrap && !d.doc.edited());
+            assert!(d.command("page-view", cx));
+            d.command("save", cx)
+        });
+        assert!(saved, "Page View changed Wrap Lines but left Save disabled");
+        settled(&window, "saving the new wrapping");
+        assert!(doc::load(&path).unwrap().wrap);
+        on(&window, |d, cx| {
+            assert!(d.command("page-view", cx));
+            assert!(!d.doc.edited(), "hiding the pages alone changed the document");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn a_late_picture_does_not_enter_source_text_or_a_reloaded_document() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        let (source, reloaded) = on(&window, |d, cx| {
+            let picture = |document| DocMsg::Picture(document, PRINTER.into(), Some((48, 48).into()), None, None);
+            d.reset(doc::Doc::new("Draft".to_owned(), None), 0..5);
+            let late = picture(d.documents);
+            d.choose_language("markdown");
+            d.handle(late, cx);
+            let source = d.doc.text().to_owned();
+            d.choose_language("styled");
+            let late = picture(d.documents);
+            d.reset(doc::Doc::new("Revised".to_owned(), None), 0..7);
+            d.handle(late, cx);
+            (source, d.doc.text().to_owned())
+        });
+        assert_eq!((source.as_str(), reloaded.as_str()), ("Draft", "Revised"));
+        window.close();
+    }
+
+    #[test]
+    fn clear_and_insert_picture_keep_cell_boundaries_and_undo_together() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        let (cleared, inserted, caret, restored) = on(&window, |d, cx| {
+            let row = doc::Para { row: Some(doc::Row::default()), ..Default::default() };
+            d.reset(doc::Doc::with_paras("A\tB\nC\tD".into(), None, Some(vec![row.clone(), row])), 1..6);
+            assert!(d.command("clear", cx));
+            let cleared = d.doc.text().to_owned();
+            assert!(d.command("undo", cx));
+            d.handle(DocMsg::Picture(d.documents, PRINTER.into(), Some((48, 48).into()), None, None), cx);
+            let (inserted, caret) = (d.doc.text().to_owned(), d.bytes());
+            assert!(d.command("undo", cx));
+            (cleared, inserted, caret, d.doc.text().to_owned())
+        });
+        assert_eq!(cleared, "A\t\n\tD");
+        assert_eq!((inserted.as_str(), caret), ("A\u{fffc}\t\n\tD", 4..4));
+        assert_eq!(restored, "A\tB\nC\tD");
+        window.close();
+    }
+
+    #[test]
     fn picture_paste_reports_storage_failure_without_replacing_the_selection() {
         if crate::pictures::tests::own_cache("tests::picture_paste_reports_storage_failure_without_replacing_the_selection").is_some() {
             return;
@@ -9526,7 +9780,8 @@ mod tests {
         let drawing = ClipboardEntry::Data(ClipboardData { mime: "image/svg+xml".into(), bytes: b"<svg xmlns='http://www.w3.org/2000/svg'/>"[..].into() });
         assert_eq!(paste(drawing), (cells(), None), "a drawing");
         let png = b"\x89PNG\r\n\x1a\nthe rest".to_vec();
-        assert_eq!(paste(ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, png.clone()))), (None, Some((png, cells()))), "a picture");
+        let picture = ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, png));
+        assert_eq!(paste(picture.clone()), (None, Some((picture, cells()))), "a picture");
 
         // A BMP whose header reads (4 × 4) and whose pixels aren't there,
         // given to the paste's worker as a Paste does: its text goes in.
@@ -9538,8 +9793,9 @@ mod tests {
         bmp.extend(24u16.to_le_bytes());
         bmp.extend([0u8; 24]);
         let before = on(&window, move |d, cx| {
-            d.pasted = Some((bmp, cells()));
-            d.edited(0, cx);
+            let image = ClipboardEntry::Data(ClipboardData { mime: "image/bmp".into(), bytes: bmp.into() });
+            let text = ClipboardEntry::String(ClipboardString::new("cells as text".into()));
+            olo_kit::editor::paste_read(d, 0, ClipboardItem::from_entries(vec![image, text]), cx);
             d.doc.generation
         });
         let until = Instant::now() + HANG_GUARD;
@@ -9562,8 +9818,9 @@ mod tests {
             let png = png.to_vec();
             on(&window, move |d, cx| {
                 for _ in 0..times {
-                    d.pasted = Some((png.clone(), cells()));
-                    d.edited(0, cx);
+                    let image = ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, png.clone()));
+                    let text = ClipboardEntry::String(ClipboardString::new("cells as text".into()));
+                    olo_kit::editor::paste_read(d, 0, ClipboardItem::from_entries(vec![image, text]), cx);
                 }
             });
         };
@@ -9602,9 +9859,10 @@ mod tests {
         // says why nothing went in.
         let unread = || PathBuf::from("/nonexistent/0123456789abcdef.png");
         on(&window, |d, _| d.editor.select(d.doc.text(), 0..d.doc.text().len()));
-        window.messenger().send(DocMsg::Picture(unread(), None, Some(String::new()), None));
+        let document = on(&window, |d, _| d.documents);
+        window.messenger().send(DocMsg::Picture(document, unread(), None, Some(String::new()), None));
         assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "cells as text", "an empty text took the selection away");
-        assert!(says("isn't a picture StyledEdit can read"), "nothing went in, and nothing said why: {:?}", said());
+        assert!(says(tr("StyledEdit couldn’t read the picture on the clipboard.")), "nothing went in, and nothing said why: {:?}", said());
         window.close();
 
         // Text put across a table's first cell and its tab keeps the
@@ -9627,7 +9885,8 @@ mod tests {
             d.editor.select(d.doc.text(), 0..first + 1);
             counts(d.doc.text())
         });
-        table.messenger().send(DocMsg::Picture(unread(), None, Some("x\ny".into()), None));
+        let document = on(&table, |d, _| d.documents);
+        table.messenger().send(DocMsg::Picture(document, unread(), None, Some("x\ny".into()), None));
         assert_eq!(on(&table, move |d, _| (counts(d.doc.text()), d.doc.text().contains("x y"))), (before, true), "text pasted in a table's cells broke them");
         table.close();
         close_what_is_left();
@@ -9793,8 +10052,8 @@ mod tests {
         chosen_as_it_closed(&window, Purpose::Import, &missing);
         assert_eq!(files(&documents()), [], "the closed documents are still listed");
         imported(release, answered);
-        let why = std::fs::read(&missing).unwrap_err().to_string();
-        let not_imported = olo_kit::tr!("“{}” couldn't be imported. {}", "Missing.md", why).to_string();
+        let not_imported = olo_kit::tr!("“{}” couldn’t be imported.", "Missing.md");
+        assert!(says(tr("The file is no longer in that folder.")), "{:?}", said());
         assert_eq!(said_times(&not_imported), 1, "{:?}", said());
         assert!(!olo_kit::is_quitting() && olo_kit::window_count() == 1, "StyledEdit is ending with the alert unread");
 
@@ -9901,7 +10160,8 @@ mod tests {
         // What was begun before finishes now: the picture chosen in
         // Insert Picture arrives, and OK is pressed in Header & Footer.
         // Neither changes a document that can't be changed any more.
-        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48).into()), None, None));
+        let document = on(&window, |d, _| d.documents);
+        window.messenger().send(DocMsg::Picture(document, dir.join("Photo.png"), Some((64, 48).into()), None, None));
         on(&window, |d, cx| {
             let margins = d.margins.expect("Header & Footer is open");
             margins.update(cx, |m, cx| m.done(true, cx));
@@ -10272,6 +10532,20 @@ mod tests {
             let _ = tx.send((d.command("spell:learn", cx), d.command("spell:0", cx), d.doc.text().to_owned()));
         });
         assert_eq!(rx.recv_timeout(HANG_GUARD).ok(), Some((false, false, "abé".to_owned())), "a spelling command about a word that is gone ran, or took the window down");
+        window.close();
+    }
+
+    #[test]
+    fn markdown_code_and_find_selection_have_distinct_shortcuts() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        let shortcuts = on(&window, |d, _| {
+            d.reset(doc::Doc::new("Draft".to_owned(), None), 0..5);
+            d.choose_language("markdown");
+            let menus = super::doc_menus(&d.shared.common(), d, super::style::c(super::theme::palette().document_text));
+            ["find-selection", "md:code"].map(|command| menus.iter().find_map(|m| m.find_action(command)).and_then(|a| a.shortcut).unwrap())
+        });
+        assert_ne!(shortcuts[0], shortcuts[1]);
         window.close();
     }
 
@@ -10792,6 +11066,7 @@ mod tests {
                 let answered = saved_next(window);
                 to_panel(window, &panel, file_panel::PanelMsg::Save);
                 answered.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the refusal");
+                assert!(says(tr("StyledEdit is still checking this file. Wait for the check to finish, then try again.")), "{name}: {:?}", said());
                 assert_eq!((std::fs::read(path).unwrap(), listed()), (bytes.clone(), names.clone()), "{name}: written before its look was in");
             }
         };
@@ -11397,7 +11672,6 @@ mod tests {
         let dir = scratch.path();
         let rtf = |text: &str| olo_richtext::write_rtf(&super::convert::to_rich(text, &[Run { len: text.len(), style: Style::default() }], &[], Align::Left)).unwrap();
         let changed = olo_kit::tr!("“{}” changed outside this window. Save it under another name, or replace it.", "Report.rtf");
-        let error = std::io::Error::from_raw_os_error(libc::EIO);
         let report = dir.join("Report.rtf");
         std::fs::write(&report, rtf("Report")).unwrap();
         let window = open(Some(&report));
@@ -11407,7 +11681,8 @@ mod tests {
             d.calls = Some(Box::new(SyncFails));
             d.save(None, After::Nothing, cx);
         });
-        shown(&window, &olo_kit::tr!("“{}” couldn't be saved. {}", "Report.rtf", error));
+        shown(&window, &olo_kit::tr!("“{}” couldn’t be saved.", "Report.rtf"));
+        assert!(says(tr("The computer couldn’t read or write the file.")), "{:?}", said());
         assert!(on(&window, |d, _| d.doc.edited() && d.saving.is_none()), "marked saved, or asked where");
         on(&window, |d, cx| {
             d.calls = None;
