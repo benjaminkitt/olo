@@ -21,7 +21,7 @@ use crate::{Msg, PanelMsg};
 pub const OTALK_IN_USE: &str = "Close all OTalk windows before turning off OTalk.";
 
 enum Out {
-    Settings(Box<Settings>, Purpose, u64),
+    Settings { before: Box<Settings>, settings: Box<Settings>, purpose: Purpose, edit: u64 },
     ReadSettings,
     Output(String, OutputConfig, Option<Arc<()>>),
     Caffeinated(bool),
@@ -65,10 +65,13 @@ impl Server {
                 let mut client = None;
                 let mut edit = 0;
                 let mut write = |(out, pane): Change| {
-                    if let Out::Settings(_, _, n) = &out {
+                    if let Out::Settings { edit: n, .. } = &out {
                         edit = *n;
                     }
                     if let Some(refusal) = send(&mut client, out, &proxy, edit) {
+                        if refusal.reason == olo_protocol::settings_edit::CHANGED {
+                            let _ = send(&mut client, Out::ReadSettings, &proxy, edit);
+                        }
                         let warning = Warning { refusal: Some(refusal), proxy: proxy.clone() };
                         if let Some(pane) = pane {
                             pane.send(PanelMsg::Refused(warning));
@@ -78,9 +81,13 @@ impl Server {
                 while let Ok(mut out) = rx.recv() {
                     // Collapse queued settings into the newest, but for
                     // each choice of a keyboard layout.
-                    while let Ok(next) = rx.try_recv() {
+                    while let Ok(mut next) = rx.try_recv() {
                         if !supersedes(&next.0, &out.0) {
                             write(out);
+                        } else if let (Out::Settings { before, .. }, Out::Settings { before: first, .. }) = (&mut next.0, out.0) {
+                            // Compare the final slider position with the
+                            // first one, even if it went all the way back.
+                            *before = first;
                         }
                         out = next;
                     }
@@ -120,7 +127,7 @@ impl Server {
         std::thread::spawn(move || {
             while let Ok((out, _)) = rx.recv() {
                 let _ = match out {
-                    Out::Settings(settings, ..) => sent.send(Some(*settings)),
+                    Out::Settings { settings, .. } => sent.send(Some(*settings)),
                     Out::LoadKeyboardLayout => sent.send(None),
                     _ => Ok(()),
                 };
@@ -129,13 +136,17 @@ impl Server {
         Server { tx, pane: None, recorded: Recorded::default(), edits: Arc::default() }
     }
 
-    pub fn set_settings(&self, settings: Settings) {
-        self.set_settings_for(settings, Purpose::Do);
+    pub fn set_settings(&self, before: Settings, settings: Settings) {
+        self.set_settings_for(before, settings, Purpose::Do);
     }
 
-    pub fn set_settings_for(&self, settings: Settings, purpose: Purpose) {
+    pub fn set_settings_for(&self, mut before: Settings, settings: Settings, purpose: Purpose) {
+        // An import leaves the running desktop's OTalk choice alone.
+        if settings.otalk_enabled.is_none() {
+            before.otalk_enabled = None;
+        }
         let edit = self.edits.fetch_add(1, Ordering::Relaxed) + 1;
-        self.queue(Out::Settings(Box::new(settings), purpose, edit));
+        self.queue(Out::Settings { before: Box::new(before), settings: Box::new(settings), purpose, edit });
     }
 
     pub fn latest_edit(&self) -> u64 {
@@ -202,7 +213,9 @@ impl Server {
 fn supersedes(next: &Out, out: &Out) -> bool {
     let layout = |s: &Settings| (s.keyboard.layout.clone(), s.keyboard.variant.clone(), s.keyboard.options.clone(), s.keyboard.layout_from_computer);
     match (out, next) {
-        (Out::Settings(a, pa, _), Out::Settings(b, pb, _)) => a.otalk_enabled == b.otalk_enabled && pa == pb && layout(a) == layout(b),
+        (Out::Settings { settings: a, purpose: pa, .. }, Out::Settings { before, settings: b, purpose: pb, .. }) => {
+            a == before && a.otalk_enabled == b.otalk_enabled && pa == pb && layout(a) == layout(b)
+        }
         (Out::ReadSettings, Out::ReadSettings) => true,
         (Out::KeyboardBacklight(_), Out::KeyboardBacklight(_)) => true,
         (Out::Brightness(a, _), Out::Brightness(b, _)) => a == b,
@@ -223,6 +236,7 @@ impl Refusal {
         let reason = self.reason.as_str();
         match reason {
             OTALK_IN_USE => return olo_kit::words::tr(OTALK_IN_USE).into(),
+            olo_protocol::settings_edit::CHANGED => return olo_kit::words::tr(olo_protocol::settings_edit::CHANGED).into(),
             "This power mode is unavailable" => return olo_kit::words::tr("This power mode is unavailable.").into(),
             "The power service has stopped" => return olo_kit::words::tr("The power service has stopped.").into(),
             _ => {}
@@ -287,9 +301,9 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
     let mut purpose = Purpose::Do;
     let req = match out {
         Out::ReadSettings => Request::GetSettings,
-        Out::Settings(settings, action, _) => {
+        Out::Settings { before, settings, purpose: action, .. } => {
             purpose = action;
-            Request::SetSettings { settings: *settings }
+            Request::EditSettings { before, settings }
         }
         Out::Output(name, config, token) => {
             preview = token;
@@ -396,7 +410,10 @@ mod test_dir;
 #[cfg(test)]
 #[test]
 fn a_settings_import_cannot_replace_a_queued_otalk_choice() {
-    let request = |otalk_enabled| Out::Settings(Box::new(Settings { otalk_enabled, ..Settings::default() }), Purpose::Do, 1);
+    let request = |otalk_enabled| {
+        let settings = Box::new(Settings { otalk_enabled, ..Settings::default() });
+        Out::Settings { before: settings.clone(), settings, purpose: Purpose::Do, edit: 1 }
+    };
     let import = request(None);
     for enabled in [true, false] {
         assert!(!supersedes(&import, &request(Some(enabled))));
@@ -450,7 +467,7 @@ fn only_a_closed_connection_repeats_a_change() {
                     Request::ConfigureOutput { config, .. } if config.enabled == Some(false) => ("off", Reply::Error { message: "DP-1 couldn't be switched off, so it stays on".into() }),
                     Request::ConfigureOutput { .. } => ("display", Reply::Error { message: "no output named DP-1".into() }),
                     Request::SetPowerMode { .. } => ("power", Reply::Error { message: "This power mode is unavailable".into() }),
-                    Request::SetSettings { settings } if !settings.otalk_enabled() => ("otalk", Reply::Error { message: OTALK_IN_USE.into() }),
+                    Request::EditSettings { settings, .. } if !settings.otalk_enabled() => ("otalk", Reply::Error { message: OTALK_IN_USE.into() }),
                     Request::IdentifyOutputs if !seen.iter().any(|(_, s)| *s == "identify") => {
                         seen.push((connection, "identify"));
                         break;
@@ -486,7 +503,7 @@ fn only_a_closed_connection_repeats_a_change() {
     writer.configure_output("DP-1", OutputConfig::default());
     writer.configure_output("DP-1", OutputConfig { enabled: Some(false), ..Default::default() });
     writer.set_mode(olo_protocol::power_mode::Mode::Performance);
-    writer.set_settings_for(Settings::default(), Purpose::Undo);
+    writer.set_settings_for(Settings { otalk_enabled: Some(true), ..Settings::default() }, Settings::default(), Purpose::Undo);
     writer.identify_outputs();
     writer.start_screen_saver();
     writer.set_caffeinated(true);
@@ -532,7 +549,7 @@ fn every_layout_chosen_is_sent() {
                     tx.send(None).unwrap();
                     answers.recv().unwrap();
                 }
-                Request::SetSettings { settings } => tx.send(Some((settings.keyboard.layout, settings.keyboard.repeat_rate_hz))).unwrap(),
+                Request::EditSettings { before, settings } => tx.send(Some((before.keyboard.layout, before.keyboard.repeat_rate_hz, settings.keyboard.layout, settings.keyboard.repeat_rate_hz))).unwrap(),
                 _ => panic!("unexpected request"),
             }
             writeln!(&stream, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
@@ -541,13 +558,17 @@ fn every_layout_chosen_is_sent() {
     let writer = Server::writer(Proxy::new(|_| {}), Recorded::default());
     writer.identify_outputs();
     assert_eq!(heard.recv_timeout(HANG_GUARD), Ok(None));
+    let mut before = Settings::default();
+    let initial = (before.keyboard.layout.clone(), before.keyboard.repeat_rate_hz);
     for (layout, rate) in [("de", 30), ("fr", 30), ("fr", 40), ("fr", 50)] {
         let keyboard = olo_protocol::KeyboardSettings { layout: layout.into(), repeat_rate_hz: rate, ..Default::default() };
-        writer.set_settings(Settings { keyboard, ..Default::default() });
+        let next = Settings { keyboard, ..Default::default() };
+        writer.set_settings(before, next.clone());
+        before = next;
     }
     answer.send(()).unwrap();
     drop(writer);
-    assert_eq!(heard.iter().collect::<Vec<_>>(), [Some(("de".into(), 30)), Some(("fr".into(), 50))]);
+    assert_eq!(heard.iter().collect::<Vec<_>>(), [Some((initial.0, initial.1, "de".into(), 30)), Some(("de".into(), 30, "fr".into(), 50))]);
 }
 
 #[cfg(test)]
@@ -642,7 +663,7 @@ mod settings_tests {
         p.message(delayed);
         assert_eq!(p.settings.as_ref().unwrap().keyboard.repeat_rate_hz, 50);
         let mut writer = BufReader::new(listener.accept().unwrap().0);
-        assert!(matches!(request(&mut writer), Request::SetSettings { settings } if settings.keyboard.repeat_rate_hz == 50));
+        assert!(matches!(request(&mut writer), Request::EditSettings { before, settings } if before.keyboard.repeat_rate_hz == 40 && settings.keyboard.repeat_rate_hz == 50));
         reply(&writer, Reply::Ok);
         // A delayed echo can also be on the socket. A later change made
         // by a different program still has to reach Preferences.

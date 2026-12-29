@@ -127,6 +127,9 @@ enum Said {
     /// The main check box: a change that couldn't be saved.
     Settings,
     Password,
+    /// Show or Copy found the keyring locked. Unlocking clears this
+    /// message without repeating either request.
+    LockedPassword,
     BeforeSignIn,
 }
 
@@ -158,6 +161,7 @@ trait Io: Send + 'static {
     fn follow(&self, again: Box<dyn Fn() + Send + Sync>);
     fn read(&self) -> Reading;
     fn save(&self, settings: &Settings) -> std::io::Result<()>;
+    fn locked(&self) -> bool;
     fn password(&self) -> Result<Option<Zeroizing<String>>, String>;
     /// A new password, stored in the keyring.
     fn renew(&self) -> Result<Zeroizing<String>, String>;
@@ -172,7 +176,7 @@ impl Io for System {
     fn follow(&self, again: Box<dyn Fn() + Send + Sync>) {
         // The service's files, the certificate, who is enrolled, and
         // olo-login's socket (it comes and goes with the login screen).
-        let followed = [Settings::path(), Published::path(), Recent::path(), cert_path(), olo_greet::remote::enrolled_path(Path::new("/")), PathBuf::from(olo_greet::remote::SOCKET)];
+        let followed = [Settings::path(), Published::path(), Recent::path(), cert_path(), olo_greet::remote::enrolled_path(Path::new("/")), PathBuf::from(olo_greet::remote::SOCKET), olo_xdg::runtime_dir().join("olo-secrets.json")];
         // (The app's for as long as it runs, as the link is.)
         std::mem::forget(olo_kit::watch::watch(followed, move |_| again()));
     }
@@ -183,6 +187,10 @@ impl Io for System {
 
     fn save(&self, settings: &Settings) -> std::io::Result<()> {
         settings.save()
+    }
+
+    fn locked(&self) -> bool {
+        olo_system::secrets::locked()
     }
 
     fn password(&self) -> Result<Option<Zeroizing<String>>, String> {
@@ -502,9 +510,15 @@ fn work(shared: &Mutex<Shared>, proxy: &olo_kit::Proxy, tell: mpsc::Sender<Job>,
     };
     // (A Show or a Copy that worked takes back what the last one said.)
     let unsaid = |s: &mut Shared, what: Said| {
-        if s.said.as_ref().is_some_and(|(w, _)| *w == what) {
+        if s.said.as_ref().is_some_and(|(w, _)| *w == what || *w == Said::LockedPassword && what == Said::Password) {
             s.said = None;
         }
+    };
+    let password = || {
+        if io.locked() {
+            return Err(Said::LockedPassword);
+        }
+        io.password().ok().flatten().ok_or(Said::Password)
     };
     // The service reads its password again; the settings are left as
     // they are. Until it has been told, the panel says so and offers to
@@ -522,9 +536,14 @@ fn work(shared: &Mutex<Shared>, proxy: &olo_kit::Proxy, tell: mpsc::Sender<Job>,
             Job::Read => {
                 reading.store(false, Ordering::Release);
                 let now = io.read();
+                let waiting = matches!(shared.lock().unwrap().said, Some((Said::LockedPassword, _)));
+                let unlocked = waiting && !io.locked();
                 let holds = {
                     let mut s = shared.lock().unwrap();
                     now.apply(&mut s);
+                    if unlocked {
+                        unsaid(&mut s, Said::LockedPassword);
+                    }
                     std::mem::take(&mut s.holds)
                 };
                 proxy.send(Msg::Redraw);
@@ -564,28 +583,28 @@ fn work(shared: &Mutex<Shared>, proxy: &olo_kit::Proxy, tell: mpsc::Sender<Job>,
                 drop(running);
             }
             Job::Show(asked) => {
-                let read = io.password();
+                let read = password();
                 let mut s = shared.lock().unwrap();
                 // (Hidden since, turned off, or its window closed.)
                 if s.shows != asked || !s.settings.enabled {
                     continue;
                 }
                 match read {
-                    Ok(Some(p)) => {
+                    Ok(p) => {
                         s.password = Some(p);
                         unsaid(&mut s, Said::Password);
                     }
-                    _ => s.said = Some((Said::Password, unreadable())),
+                    Err(what) => s.said = Some((what, unreadable())),
                 }
                 drop(s);
                 proxy.send(Msg::Redraw);
             }
-            Job::Copy(seconds) => match io.password() {
-                Ok(Some(p)) => {
+            Job::Copy(seconds) => match password() {
+                Ok(p) => {
                     let told = tell.clone();
                     olo_kit::copy::secret(&p, Duration::from_secs(u64::from(seconds)), move |went| _ = told.send(Job::Copied(went.map_err(|e| e.to_string()))));
                 }
-                _ => said(Said::Password, unreadable()),
+                Err(what) => said(what, unreadable()),
             },
             Job::Copied(Ok(())) => {
                 unsaid(&mut shared.lock().unwrap(), Said::Password);
@@ -1066,7 +1085,7 @@ fn to_connect(
         let user = div().h(px(ROW)).flex().items_center().child(StringView::new(me.to_owned()).color(ink));
         rows.push(connect_row("User name:", label_w, user.into_element(), Vec::new()));
         if never {
-            let made = |t: &str| div().h(px(ROW)).flex().items_center().child(StringView::new(t.to_owned()).color(style::disabled_text(&p))).into_element();
+            let made = |t: &'static str| div().min_h(px(ROW)).flex().items_center().child(StringView::new(t).color(style::disabled_text(&p)).wrap(true)).into_element();
             rows.push(connect_row("Password:", label_w, made("Made when Remote Desktop is first turned on"), Vec::new()));
             rows.push(connect_row("Fingerprint:", label_w, made("Made with the password"), Vec::new()));
         } else {
@@ -1136,7 +1155,7 @@ fn to_connect(
             let words = div().flex_1().min_w_0().min_h(px(ROW)).flex().items_center().child(words);
             ui.add(div().mt(px(m::TIGHT - m::STACK)).flex().flex_row().items_start().gap(px(m::SPACING)).child(words).child(div().flex_shrink_0().child(again)));
         }
-        if let Some((Said::Password, text)) = said {
+        if let Some((Said::Password | Said::LockedPassword, text)) = said {
             ui.problem_note(text.clone());
         }
         ui.note("The app on the other device shows a fingerprint the first time it connects. Check that it matches this one.");
@@ -1406,6 +1425,31 @@ mod tests {
     /// broken test reaches.
     const HANG: Duration = Duration::from_secs(75);
 
+    #[test]
+    fn a_new_remote_desktop_explains_the_password_and_fingerprint_in_german() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            {
+                let mut s = link(olo_kit::Proxy::new(|_| {})).shared.lock().unwrap();
+                s.certificate = false;
+                s.fingerprint = None;
+                s.password = None;
+                s.settings.enabled = false;
+                s.published = Published::default();
+            }
+            let panel = crate::Panel::RemoteDesktop;
+            let (w, h) = panel.design();
+            let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+            let nodes = lint.tree_after(&options, move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx), |_, _| {});
+            for hint in ["Made when Remote Desktop is first turned on", "Made with the password"] {
+                let translated = olo_kit::words::tr(hint);
+                assert_ne!(translated, hint);
+                assert!(nodes.iter().any(|n| n.name.as_deref() == Some(translated)), "missing {translated}");
+            }
+        });
+    }
+
     /// The disk and the keyring for the worker in a test: the settings in
     /// a file of the test's own, and each answer held until the test lets
     /// it through or has it fail.
@@ -1449,6 +1493,10 @@ mod tests {
 
         fn password(&self) -> Result<Option<Zeroizing<String>>, String> {
             if self.hold("password") { Ok(Some(Zeroizing::new("K7QMW-9RTXA-3FHJP-VC4ND".into()))) } else { Err("the keyring is locked".into()) }
+        }
+
+        fn locked(&self) -> bool {
+            self.settings.with_extension("locked").is_file()
         }
 
         fn renew(&self) -> Result<Zeroizing<String>, String> {
@@ -1521,6 +1569,34 @@ mod tests {
         fn on_disk(&self) -> Settings {
             Settings::read_from(&self.settings).unwrap()
         }
+    }
+
+    #[test]
+    fn unlocking_clears_only_the_password_read_error_without_showing_the_password() {
+        let p = Panel::open(Some(&Settings { enabled: true, ..Settings::default() }));
+        let locked = p.settings.with_extension("locked");
+        std::fs::write(&locked, b"").unwrap();
+        p.answered("read", true);
+        p.link.show_or_hide();
+        // The worker must skip the password request while locked.
+        p.link.read_again();
+        p.answered("read", true);
+        let failed = || p.with(|s| s.said.as_ref().map(|(_, text)| text.clone()));
+        assert_eq!(failed(), Some(unreadable()));
+        std::fs::remove_file(&locked).unwrap();
+        p.link.read_again();
+        p.answered("read", true);
+        assert_eq!(failed(), None);
+        assert!(p.with(|s| s.password.is_none()));
+
+        std::fs::write(&locked, b"").unwrap();
+        p.link.jobs.send(Job::Copied(Err("clipboard unavailable".into()))).unwrap();
+        p.link.read_again();
+        p.answered("read", true);
+        std::fs::remove_file(&locked).unwrap();
+        p.link.read_again();
+        p.answered("read", true);
+        assert!(failed().unwrap().contains("clipboard unavailable"));
     }
 
     /// Nothing can be changed before the settings are read, and a change

@@ -80,7 +80,7 @@ use olo_system::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use crate::{Msg, PanelView, form::Ui, panel};
+use crate::{PanelMsg, PanelView, form::Ui, panel};
 
 pub const EXTENSION: &str = "olo-backup";
 /// Backups made before the rename (Tabula), which still import.
@@ -876,15 +876,29 @@ impl Destination {
 ///
 /// The import has the `state` folder locked. If that is the one there by now,
 /// this is an error: it would wait for its own lock, and for good.
-fn hold_config_folder(files: &dyn Files, root: &Path, dest: &Path, state: &File) -> io::Result<Destination> {
+fn hold_config_folder(files: &dyn Files, root: &Path, dest: &Path, state: &File, cancel: &AtomicBool) -> io::Result<Destination> {
     let mut into = Destination::open(root, dest, true)?;
     if folder_id(&into.parent)? == folder_id(state)? {
         return Err(io::Error::from_raw_os_error(libc::EDEADLK));
     }
-    match files.lock_folder(&into.parent, dest) {
-        Ok(()) => into.locked = true,
-        Err(e) if olo_protocol::shortcuts::cannot_lock(&e) => tracing::warn!("backup: the folder of {} can't be locked: {e}", dest.display()),
-        Err(error) => return Err(error),
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match files.lock_folder(&into.parent, dest) {
+            Ok(()) => into.locked = true,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if cancel.load(Ordering::Relaxed) || !into.is_at(root, dest)? {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+            Err(e) if olo_protocol::shortcuts::cannot_lock(&e) => tracing::warn!("backup: the folder of {} can't be locked: {e}", dest.display()),
+            Err(error) => return Err(error),
+        }
+        break;
     }
     Ok(into)
 }
@@ -978,7 +992,11 @@ pub trait Files: Sync {
     }
     /// An `flock` on the open `folder` that `dest` goes into.
     fn lock_folder(&self, folder: &File, _dest: &Path) -> io::Result<()> {
-        folder.lock()
+        match folder.try_lock() {
+            Ok(()) => Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => Err(io::ErrorKind::WouldBlock.into()),
+            Err(std::fs::TryLockError::Error(e)) => Err(e),
+        }
     }
     /// `from` renamed `to`, never over anything there (`rename_new`).
     fn rename_new(&self, from: &Path, to: &Path, _shown: &Path) -> io::Result<()> {
@@ -2558,12 +2576,10 @@ pub fn import(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Option<
     import_only(roots, src, passphrase, here, &Choice::all(), progress, cancel)
 }
 
-/// The settings there are here, as app_server has them. Blocks.
-pub fn settings_here() -> Option<olo_protocol::Settings> {
-    match olo_protocol::Client::connect().ok()?.request(&olo_protocol::Request::GetSettings).ok()? {
-        olo_protocol::Reply::Settings { settings } => Some(settings),
-        _ => None,
-    }
+/// The live settings before a command-line restore. A newer save while
+/// the archive is being read cannot become the basis of an older edit.
+pub fn settings_before(choice: &Choice) -> Option<Settings> {
+    choice.has(&app_of(SETTINGS)).then(olo_kit::settings::current).flatten()
 }
 
 /// A backup's `settings` for this computer, which has `now`: shortcuts from
@@ -2764,6 +2780,34 @@ fn without_commands(settings: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     keyboard.remove("commands")?;
     settings.insert("keyboard".into(), serde_json::value::to_raw_value(&keyboard).ok()?);
     serde_json::to_vec_pretty(&settings).ok().map(Zeroizing::new)
+}
+
+/// A replaced settings file can differ in choices we carry through
+/// from this machine. Compare the rest as raw JSON, including new fields.
+fn only_local_choices_changed(original: Option<(File, FileId)>, path: &Path, incoming: &[u8]) -> bool {
+    use serde_json::value::to_raw_value;
+
+    let Some((before, id)) = original else { return false };
+    let Ok(current) = open_regular(path) else { return false };
+    if !before.metadata().is_ok_and(|m| FileId::from(&m) == id) || !current.metadata().is_ok_and(|m| (m.dev(), m.ino()) != (id.dev, id.ino)) {
+        return false;
+    }
+    let touches = serde_json::from_slice::<Settings>(incoming).is_ok_and(|s| s.security.keys.touches_omitted());
+    let rest = |file: File| -> Option<Zeroizing<Vec<u8>>> {
+        let mut fields: Fields = serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
+        fields.remove("otalk_enabled");
+        if touches
+            && let Some(mut security) = field::<Fields>(&fields, "security")
+            && let Some(mut keys) = field::<Fields>(&security, "keys")
+        {
+            keys.remove("touches");
+            keys.remove("three_touches_type");
+            security.insert("keys".into(), to_raw_value(&keys).ok()?);
+            fields.insert("security".into(), to_raw_value(&security).ok()?);
+        }
+        Some(Zeroizing::new(serde_json::to_vec(&fields).ok()?))
+    };
+    rest(before).is_some_and(|old| rest(current).is_some_and(|new| old == new))
 }
 
 /// Keep the lock delay and security key choice on disk too. With no live
@@ -3009,6 +3053,39 @@ pub fn import_selected(
     } else {
         None
     };
+    // The running desktop takes this same folder lock to save settings.
+    // It can finish a newer save while we're making the undo archive.
+    let desktop_version = |into: &Destination| -> io::Result<_> {
+        let file = match into.path.symlink_metadata() {
+            Ok(m) => Some(version(&m)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        Ok((folder_id(&into.parent)?, file))
+    };
+    // OTalk always stays local. An older backup can also leave the key's
+    // touch count to the file already here. A new save of only those
+    // choices is safe because the locked read below takes the newest ones.
+    let mut original = None;
+    let mut saved_desktop = if targets.contains(&Path::new(SETTINGS)) {
+        let dest = config.join("app_server.json");
+        match Destination::open(config, &dest, false).and_then(|d| {
+            let saved = desktop_version(&d)?;
+            if let Ok(file) = open_regular(&d.path)
+                && let Ok(m) = file.metadata()
+                && Some(version(&m)) == saved.1
+            {
+                original = Some((file, FileId::from(&m)));
+            }
+            Ok(saved)
+        }) {
+            Ok(saved) => Some(saved),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(unreadable(&dest, e).to_string().into()),
+        }
+    } else {
+        None
+    };
     let undo = match backups_dir(roots) {
         Some(dir) if !collect(roots, &protected)?.is_empty() || !changes.is_empty() || targets.contains(&Path::new(GPUS)) => {
             let folder = open_directory_at(&guard.0, OsStr::new("backups"), true).map_err(|e| unreadable(&dir, e).to_string())?;
@@ -3173,15 +3250,31 @@ pub fn import_selected(
         let mut once = || {
             // (Only this file's folder: the state folder is locked already, and
             // waiting for that would never end.)
-            let held = if holds { Some(hold_config_folder(here.files, root, &dest, &guard.0)?) } else { None };
+            let held = if holds { Some(hold_config_folder(here.files, root, &dest, &guard.0, cancel)?) } else { None };
             if desktop && let Some(held) = &held {
+                let now = desktop_version(held)?;
+                let newer = match saved_desktop {
+                    Some((folder, saved)) => folder == now.0 && saved != now.1,
+                    None => now.1.is_some(),
+                };
+                if newer && !only_local_choices_changed(original.take(), &held.path, &bytes) {
+                    return Err(io::Error::other(olo_kit::words::tr(olo_protocol::settings_edit::CHANGED)));
+                }
+                saved_desktop = Some(now);
                 keep_otalk(here.files, &dest, held, &mut bytes)?;
             }
             // (In the file alone: a running app_server knows better than the
             // file what is chosen, and is asked after this.)
             let filled = if desktop { settings_for_disk(&bytes, roots, here.files)? } else { None };
             let bytes = filled.as_ref().unwrap_or(&bytes);
-            if here.files.same(root, &dest, held.as_ref(), bytes, mode) {
+            let same = here.files.same(root, &dest, held.as_ref(), bytes, mode);
+            if desktop
+                && let Some(held) = &held
+                && saved_desktop != Some(desktop_version(held)?)
+            {
+                return Err(io::Error::other(olo_kit::words::tr(olo_protocol::settings_edit::CHANGED)));
+            }
+            if same {
                 let there = held.as_ref().map_or(Ok(true), |held| held.is_at(root, &dest))?;
                 return if there { Ok(None) } else { Err(io::ErrorKind::Interrupted.into()) };
             }
@@ -4902,7 +4995,7 @@ impl Remembered {
 
 impl Report {
     /// Save the report before the window can show it and close.
-    fn finished(state: &Path, src: &Selected, choice: Choice, result: Result<Imported, ImportError>) -> Report {
+    fn finished(state: &Path, src: &Selected, choice: Choice, result: Result<Imported, ImportError>, live: Option<&Settings>) -> Report {
         match result {
             Err(ImportError::Left(mut l)) => {
                 if let Some(undo) = &l.undo {
@@ -4917,7 +5010,7 @@ impl Report {
             Ok(mut imported) => {
                 imported.reload_commands();
                 if let Some(s) = &mut imported.settings {
-                    for_here(s, settings_here().as_ref());
+                    for_here(s, live);
                 }
                 Report::Imported(Ok(Box::new(imported)))
             }
@@ -4929,6 +5022,8 @@ pub struct State {
     tab: usize,
     phase: Phase,
     rx: Option<Receiver<Report>>,
+    /// Tracker can open another file while an export or preview finishes.
+    pending_preview: Option<PathBuf>,
     /// The backup chosen to import, and what it holds.
     chosen: Option<Arc<Selected>>,
     /// How the last export went.
@@ -4941,6 +5036,8 @@ pub struct State {
     remembered: Option<Remembered>,
     /// The settings as they were before the last import.
     before: Option<PathBuf>,
+    /// What the running desktop showed when Import was pressed.
+    live_before: Option<Arc<Settings>>,
     /// Passwords and sign-ins go in the export, sealed with the password
     /// typed twice.
     sealed: bool,
@@ -4948,7 +5045,7 @@ pub struct State {
     again: Child<TextField>,
     /// A sealed backup's password, to import it.
     unlock: Child<TextField>,
-    proxy: olo_kit::Proxy,
+    panel: olo_kit::Messenger<PanelMsg>,
     scroll: ScrollHandle,
     /// What an export holds, part by part (read on a thread as the panel
     /// opens, and after each export and import), and those left out.
@@ -4990,6 +5087,7 @@ impl State {
             tab: 0,
             phase: Phase::Idle,
             rx: None,
+            pending_preview: None,
             chosen: None,
             exported: None,
             imported: None,
@@ -4997,11 +5095,12 @@ impl State {
             remembered: None,
             notes: Vec::new(),
             before: None,
+            live_before: None,
             sealed: true,
             password: field(cx),
             again: field(cx),
             unlock: field(cx),
-            proxy: olo_kit::proxy(),
+            panel: cx.messenger(),
             scroll: ScrollHandle::new(),
             parts: None,
             parts_rx: None,
@@ -5018,19 +5117,19 @@ impl State {
     /// settings' folders).
     fn read_parts(&mut self, load: Option<std::sync::mpsc::Sender<Option<Remembered>>>) {
         let (tx, rx) = channel();
-        let proxy = self.proxy.clone();
+        let panel = self.panel.clone();
         let spawned = std::thread::Builder::new().name("backup parts".into()).spawn(move || {
             let roots = roots();
             if let Some(load) = load {
                 let _ = load.send(Remembered::read(&roots[1].1));
-                proxy.send(Msg::Redraw);
+                panel.send(PanelMsg::Redraw);
             }
             #[cfg(not(test))]
             let system = &Root;
             #[cfg(test)]
             let system = &tests::NoSystem;
             let _ = tx.send(parts_here(&roots, system));
-            proxy.send(Msg::Redraw);
+            panel.send(PanelMsg::Redraw);
         });
         if spawned.is_ok() {
             self.parts_rx = Some(rx);
@@ -5046,7 +5145,7 @@ impl State {
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
-        let proxy = self.proxy.clone();
+        let panel = self.panel.clone();
         std::thread::Builder::new()
             .name("backup".into())
             .spawn(move || {
@@ -5057,7 +5156,7 @@ impl State {
                     let _ = tx.send(r);
                     if !progress || last.get().is_none_or(|t| t.elapsed() > Duration::from_millis(50)) {
                         last.set(Some(std::time::Instant::now()));
-                        proxy.send(Msg::Redraw);
+                        panel.send(PanelMsg::Redraw);
                     }
                 };
                 job(&send, &flag);
@@ -5094,12 +5193,23 @@ impl State {
         });
     }
 
-    /// A backup chosen to import (the file panel, or opened from
-    /// Tracker): read what it holds.
+    /// Keep the latest Open, unless it would hide the result of an import.
     pub fn inspect(&mut self, src: PathBuf) {
-        if matches!(self.phase, Phase::Working { .. }) {
+        if matches!(self.phase, Phase::Working { export: false, cancellable: true, .. }) {
+            let message = olo_kit::words::tr("Another import is already running. Wait for it to finish, then try again.");
+            olo_kit::widgets::open_app_alert("Preferences", "warning", message, &["OK"], |_| {});
             return;
         }
+        self.chosen = None;
+        self.pending_preview = Some(src);
+    }
+
+    fn inspect_pending(&mut self, cx: &mut Cx<PanelView>) {
+        if !matches!(self.phase, Phase::Idle) {
+            return;
+        }
+        let Some(src) = self.pending_preview.take() else { return };
+        self.unlock.update(cx, |field, cx| field.clear_secret(cx));
         self.tab = 1;
         self.chosen = None;
         let restoring = self.restoring.take();
@@ -5125,6 +5235,7 @@ impl State {
     fn import(&mut self, cx: &mut Cx<PanelView>) {
         let forget = self.remembered.is_some();
         let Some((src, choice)) = self.pressed() else { return };
+        let live = self.live_before.clone();
         // (Never kept, whatever comes of it.)
         let words = Zeroizing::new(self.unlock.read(cx).text().to_owned());
         self.unlock.update(cx, |f, cx| f.set_text("", cx));
@@ -5136,7 +5247,7 @@ impl State {
                 Remembered::keep(state, None);
             }
             let r = import_selected(&roots, &src, words, &Here::this(), &choice, &|d, t| send(Report::Progress(d, t)), cancel);
-            send(Report::finished(state, &src, choice, r));
+            send(Report::finished(state, &src, choice, r, live.as_deref()));
         });
     }
 
@@ -5146,6 +5257,7 @@ impl State {
     fn pressed(&mut self) -> Option<(Arc<Selected>, Choice)> {
         let src = self.chosen.clone()?;
         let choice = self.import_choice.clone();
+        self.live_before = if choice.has(&app_of(SETTINGS)) { crate::prefs().settings.clone().map(Arc::new) } else { None };
         self.remembered = None;
         Some((src, choice))
     }
@@ -5232,20 +5344,36 @@ impl State {
                 self.remembered = Some(saved);
             }
             Report::Stopped(saved) => {
+                self.live_before = None;
                 self.phase = Phase::Idle;
                 self.read_parts(None);
                 self.chosen = None;
                 self.remembered = Some(saved);
             }
             Report::Imported(r) => {
+                let live = self.live_before.take();
                 self.phase = Phase::Idle;
                 self.read_parts(None);
                 match r {
                     Ok(i) => {
-                        settings = i.settings;
                         self.chosen = None;
                         self.before = i.before.clone();
                         self.notes = i.notes.clone();
+                        if let Some(mut incoming) = i.settings {
+                            // A SettingsChanged may reach the window between
+                            // the file write and this report. Undo and the
+                            // server must both see only the import's changes.
+                            let prefs = crate::prefs();
+                            let merged = live.zip(prefs.settings.as_ref()).and_then(|(old, now)| {
+                                incoming.otalk_enabled = old.otalk_enabled;
+                                now.with_edit(&old, &incoming).ok()
+                            });
+                            if let Some(changed) = merged {
+                                settings = changed.map(|s| Settings { otalk_enabled: None, ..s });
+                            } else {
+                                self.notes.push(olo_kit::words::tr("The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.").into());
+                            }
+                        }
                         let undo = match &i.before {
                             Some(p) => format!(" {}", olo_kit::tr!("Your settings as they were are in “{}”.", name_of(p))),
                             None => String::new(),
@@ -5479,6 +5607,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         // app_server keeps its own copy: hand it the backup's.
         crate::prefs().edit_as("", "Restore from Backup", |now| *now = s);
     }
+    st.inspect_pending(ui.cx);
     let p = theme::palette();
     let idle = matches!(st.phase, Phase::Idle);
     let (export_it, choose_it) = (ask(ui, true), ask(ui, false));
@@ -6028,6 +6157,30 @@ mod tests {
             assert_eq!(commands[0]["recorded_on"], serde_json::json!([{ "layout": layout.0, "variant": layout.1, "keys": "Cmd+Minus" }]));
             assert_eq!((&commands[0]["category"], &commands[1]), (&"book".into(), &serde_json::from_str(NEWER).unwrap()), "{tag}");
         }
+
+        // Older exports could pair a broken settings file with commands
+        // that say nothing about their layout. Restore the commands as
+        // written even when this computer has a different layout.
+        let (base, ours) = dirs("commands-legacy");
+        let settings = ours[0].1.join("app_server.json");
+        let local = br#"{"keyboard":{"layout":"de"}}"#;
+        write_atomic(&settings, local, 0o600).unwrap();
+        let commands = br#"[{"name":"Read","command":"/bin/true","keys":["Cmd+Minus"]}]"#;
+        let manifest = serde_json::json!({
+            "format": FORMAT, "version": 1, "created": "2026-09-01T09:00:00Z",
+            "files": [{"path": SETTINGS, "size": 1}, {"path": COMMANDS, "size": commands.len()}]
+        });
+        let path = base.path().join("old.olo-backup");
+        let mut archive = tar::Builder::new(zstd::Encoder::new(File::create(&path).unwrap(), 1).unwrap());
+        append(&mut archive, MANIFEST, &serde_json::to_vec(&manifest).unwrap(), 0o600).unwrap();
+        append(&mut archive, SETTINGS, b"{", 0o600).unwrap();
+        append(&mut archive, COMMANDS, commands, 0o600).unwrap();
+        archive.into_inner().unwrap().finish().unwrap();
+        let keys = Memory::default();
+        let me = on(&keys, &self::here("/home/local", "local"));
+        import_only(&ours, &path, None, &me, &alone(), &|_, _| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(std::fs::read(&settings).unwrap(), local);
+        assert_eq!(std::fs::read(ours[0].1.join("commands.json")).unwrap(), commands);
     }
 
     #[test]
@@ -6716,6 +6869,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_import_keeps_desktop_settings_saved_after_the_undo_backup() {
+        let [(home, source), (_dest, target)] = [(); 2].map(|()| dirs("desktop-revision"));
+        let (keys, cancel) = (Memory::default(), AtomicBool::new(false));
+        let me = on(&keys, &here("/home/local", "local"));
+        let archive = home.path().join("source.olo-backup");
+        write_atomic(&source[0].1.join("app_server.json"), br#"{"workspace_count":4}"#, 0o600).unwrap();
+        export(&source, &archive, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+        let file = target[0].1.join("app_server.json");
+        write_atomic(&file, br#"{"workspace_count":2}"#, 0o600).unwrap();
+        let saved = br#"{"workspace_count":7}"#;
+        let files = Steps(Mutex::new(|step: &str, _: Option<&File>| {
+            if step == "the lock" {
+                write_atomic(&file, saved, 0o600)?;
+            }
+            Ok(())
+        }));
+        let result = import(&target, &archive, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
+        assert!(refused(result, "desktop saved during import").contains("app_server.json"));
+        assert_eq!(std::fs::read(file).unwrap(), saved);
+    }
+
+    #[test]
+    fn cancelling_an_import_releases_it_while_the_config_folder_is_busy() {
+        let [(home, source), (_dest, target)] = [(); 2].map(|()| dirs("desktop-cancel"));
+        let (keys, cancel) = (Memory::default(), AtomicBool::new(false));
+        let me = on(&keys, &here("/home/local", "local"));
+        let archive = home.path().join("source.olo-backup");
+        write_atomic(&source[0].1.join("app_server.json"), b"{}", 0o600).unwrap();
+        export(&source, &archive, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+        let folder = &target[0].1;
+        std::fs::create_dir_all(folder).unwrap();
+        let held = File::open(folder).unwrap();
+        held.try_lock().unwrap();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let owner = std::thread::spawn(move || {
+            let signalled = wait.recv_timeout(Duration::from_secs(5)).is_ok();
+            drop(held);
+            signalled
+        });
+        let files = Steps(Mutex::new(|step: &str, _: Option<&File>| {
+            if step == "the lock" {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        }));
+        let result = import(&target, &archive, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
+        let _ = release.send(());
+        assert!(owner.join().unwrap(), "Cancel waited for another program to release the folder");
+        assert_eq!(refused(result, "cancelled waiting for the folder"), cancelled_message());
+        assert!(!folder.join("app_server.json").exists());
+    }
+
     /// Told before a folder is locked (which one), after a file for it was
     /// compared, and before that is written.
     struct Steps<F>(Mutex<F>);
@@ -6909,7 +7115,7 @@ mod tests {
         let config = &roots[0].1;
         let state = open_root(&roots[1].1, true).unwrap();
         let pool = pool_lock(&roots, &files).unwrap();
-        let folder = hold_config_folder(&files, config, &config.join("commands.json"), &state).unwrap();
+        let folder = hold_config_folder(&files, config, &config.join("commands.json"), &state, &AtomicBool::new(false)).unwrap();
         let available = || [config.join("pool.lock"), config.clone()].map(|path| File::open(path).unwrap().try_lock().is_ok());
         assert_eq!(available(), [false, false]);
         drop((pool, folder));
@@ -10975,7 +11181,7 @@ mod tests {
             let files = Faulty::new(vec![("terminal.json", Fault::PermissionDenied)]);
             me.files = &files;
             let result = import_selected(&roots, &selected, Some(password), &me, &choice, &|_, _| {}, &no);
-            let Report::Stopped(_) = Report::finished(state, &selected, choice.clone(), result) else { panic!("expected a stopped import") };
+            let Report::Stopped(_) = Report::finished(state, &selected, choice.clone(), result, None) else { panic!("expected a stopped import") };
             let saved = Remembered::read(state).expect("Backup lost the report on close");
             assert_eq!(saved.again(&selected.manifest), choice);
             let (card, undo) = saved.card.unwrap();
@@ -11190,11 +11396,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn backup_passwords_and_reports_follow_the_selected_operation() {
-        use olo_kit::{WindowOptions, lint};
+    fn private_backup_panel(language: &str) -> bool {
         let mut profile = None;
-        if lint::own_program_with("backup::tests::backup_passwords_and_reports_follow_the_selected_operation", |cmd| {
+        olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
             let root = profile.insert(test_dir::new("backup-panel-")).path();
             cmd.env_clear()
                 .current_dir(root)
@@ -11202,11 +11406,138 @@ mod tests {
                 .env("XDG_RUNTIME_DIR", root)
                 .env("TMPDIR", root)
                 .env("OLO_SOCKET", root.join("no-display"))
-                .env("OLO_LANGUAGE", "de")
+                .env("OLO_LANGUAGE", language)
                 .env("OLO_DATA", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
                 .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
                 .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent");
-        }).is_some() {
+        })
+        .is_some()
+    }
+
+    #[test]
+    fn a_completed_import_respects_settings_changed_while_the_panel_waited() {
+        use olo_kit::{WindowOptions, lint::Lint};
+        if private_backup_panel("en") {
+            return;
+        }
+        let mut lint = Lint::new();
+        let (dir, source) = dirs("backup-window");
+        let path = dir.path().join("settings.olo-backup");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "here"));
+        let cancel = AtomicBool::new(false);
+        let mut saved = Settings::default();
+        saved.keyboard.repeat_rate_hz = 47;
+        write_atomic(&source[0].1.join("app_server.json"), &serde_json::to_vec(&saved).unwrap(), 0o600).unwrap();
+        export(&source, &path, &Seal::Open, &me, &|_, _| {}, &cancel).unwrap();
+        for conflict in [false, true] {
+            let (_target, target) = dirs("backup-window-target");
+            let selected = inspect_found(&path).unwrap();
+            let result = import(&target, &path, None, &me, &|_, _| {}, &cancel);
+            let report = Report::finished(&target[1].1, &selected, Choice::all(), result, Some(&Settings::default()));
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Backup", 548.0, 462.0).fits_content(),
+                |cx| PanelView::new(crate::panel::Panel::Backup, Default::default(), cx),
+                move |v, cx| {
+                    let st = state_of(v).unwrap();
+                    st.tab = 1;
+                    st.take(Report::Inspected(selected.path.clone(), Ok(selected)));
+                    st.pressed().unwrap();
+                    // The desktop tells Preferences about an edit before
+                    // the completed import reaches this window.
+                    {
+                        let mut prefs = crate::prefs();
+                        let live = prefs.settings.as_mut().unwrap();
+                        live.tip_delay_ms = 777;
+                        if conflict {
+                            live.keyboard.repeat_rate_hz = 42;
+                        }
+                    }
+                    let (tx, rx) = channel();
+                    st.rx = Some(rx);
+                    tx.send(report).unwrap();
+                    cx.notify();
+                },
+            );
+            let live = crate::prefs().settings.clone().unwrap();
+            assert_eq!(live.tip_delay_ms, 777);
+            assert_eq!(live.keyboard.repeat_rate_hz, if conflict { 42 } else { 47 });
+            assert_eq!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("the running desktop may save its own settings"))), conflict);
+        }
+    }
+
+    #[test]
+    fn tracker_opens_the_latest_backup_after_export_or_preview_and_preserves_an_import() {
+        use olo_kit::{WindowOptions, lint};
+        if private_backup_panel("en") {
+            return;
+        }
+        let (dir, source) = dirs("pending-choice");
+        write_atomic(&source[0].1.join("terminal.json"), b"terminal", 0o600).unwrap();
+        let first = dir.path().join("first.olo-backup");
+        let latest = dir.path().join("latest.olo-backup");
+        export(&source, &first, &words("fixture"), &on(&Memory::default(), &here("/home/x", "here")), &|_, _| {}, &AtomicBool::new(false)).unwrap();
+        std::fs::copy(&first, &latest).unwrap();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Backup", 548.0, 462.0).fits_content(), |cx| PanelView::new(crate::panel::Panel::Backup, Default::default(), cx));
+        let finish = || {
+            lint::until_drawn(&window, "Backup to finish reading the file", |v, _| {
+                let st = state_of(v).unwrap();
+                st.pending_preview.is_none() && matches!(st.phase, Phase::Idle)
+            });
+            lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes)
+        };
+        for export in [true, false] {
+            let (first, latest) = (first.clone(), latest.clone());
+            window.update(move |v, cx| {
+                let st = state_of(v).unwrap();
+                st.unlock.update(cx, |field, cx| field.set_text("previous password", cx));
+                if export {
+                    st.work(true, true, |send, _| send(Report::Exported("draft".into(), Err("Cancelled".into()))));
+                } else {
+                    let src = first.clone();
+                    st.work(false, false, move |send, _| {
+                        let result = inspect_found(&src);
+                        send(Report::Inspected(src, result));
+                    });
+                }
+                open_later(first);
+                st.take_opened();
+                open_later(latest);
+                st.take_opened();
+                cx.notify();
+            });
+            let nodes = finish();
+            assert!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("latest.olo-backup"))), "export={export}: {nodes:?}");
+            assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Import") && !n.enabled), "the old password unlocked Import");
+        }
+        window.update(move |v, cx| {
+            let st = state_of(v).unwrap();
+            st.work(false, true, |send, _| send(Report::Imported(Err("This import failed.".into()))));
+            open_later(first);
+            st.take_opened();
+            cx.notify();
+        });
+        assert!(finish().iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("This import failed."))));
+        let alerts = olo_kit::ask_windows_with(std::time::Duration::from_secs(10), |cx, reply| {
+            if cx.window_title().as_ref() == "Preferences" {
+                cx.flush_then(move |cx| {
+                    let refused = olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("Another import is already running")));
+                    cx.close_window();
+                    let _ = reply.send(refused);
+                });
+            }
+        });
+        window.close();
+        assert_eq!(alerts, [true]);
+    }
+
+    #[test]
+    fn backup_passwords_and_reports_follow_the_selected_operation() {
+        use olo_kit::{WindowOptions, lint};
+        if private_backup_panel("de") {
             return;
         }
         crate::set_for_tests(crate::lint::fresh_prefs());
@@ -11348,7 +11679,6 @@ mod tests {
                 }
                 write_password(st, cx, original);
             });
-            // Lint does not forward the worker's Redraw message.
             until(
                 &|| {
                     window.update(|_, cx| cx.notify());
@@ -11540,7 +11870,7 @@ mod tests {
                         undo_files: 1,
                         again: true,
                     };
-                    st.take(Report::finished(&state, &src, choice, Err(ImportError::Left(Box::new(left)))));
+                    st.take(Report::finished(&state, &src, choice, Err(ImportError::Left(Box::new(left))), None));
                     // After a close or a reload, only the saved report remains.
                     st.remembered = None;
                     st.tab = 0;

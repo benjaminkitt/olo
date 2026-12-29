@@ -294,7 +294,7 @@ impl Prefs {
                     self.history.done_merging(run, name, change, undo::merge);
                 }
             }
-            self.server.set_settings(Settings { otalk_enabled, ..s.clone() });
+            self.server.set_settings(before, Settings { otalk_enabled, ..s.clone() });
             self.redraw();
         }
     }
@@ -323,11 +323,11 @@ impl Prefs {
                 language::tell_others(&new.language);
             }
             let disabling_otalk = s.otalk_enabled() && !new.otalk_enabled();
-            *s = new;
+            let before = std::mem::replace(s, new);
             if disabling_otalk {
-                self.server.set_settings_for(s.clone(), purpose);
+                self.server.set_settings_for(before, s.clone(), purpose);
             } else {
-                self.server.set_settings(s.clone());
+                self.server.set_settings(before, s.clone());
             }
         }
         self.history.record(purpose, step.name, step.change);
@@ -1317,6 +1317,7 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
             let manifest = &selected.manifest;
             let choice = choose(manifest.parts())?;
             let words = if manifest.needs_passphrase() { Some(passphrase()?) } else { None };
+            let live = backup::settings_before(&choice);
             backup::import_selected(&roots, &selected, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|mut i| {
                 i.reload_commands();
                 show(&i.manifest);
@@ -1328,12 +1329,14 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
                     println!("the settings as they were: {}", p.display());
                 }
                 // app_server keeps its own copy: hand it the backup's.
-                if let Some(mut settings) = i.settings
-                    && let Some(now) = backup::settings_here()
-                    && let Ok(mut c) = olo_protocol::Client::connect()
-                {
-                    backup::for_here(&mut settings, Some(&now));
-                    let _ = c.request(&olo_protocol::Request::SetSettings { settings });
+                if let (Some(mut settings), Some(mut before)) = (i.settings, live) {
+                    backup::for_here(&mut settings, Some(&before));
+                    before.otalk_enabled = None;
+                    let request = olo_protocol::Request::EditSettings { before: Box::new(before), settings: Box::new(settings) };
+                    let answer = olo_protocol::Client::connect_until(std::time::Instant::now() + Duration::from_secs(10)).and_then(|mut c| c.request(&request));
+                    if !matches!(answer, Ok(olo_protocol::Reply::Ok)) {
+                        println!("note: {}", olo_kit::words::tr("The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them."));
+                    }
                 }
             })
         })()
