@@ -134,6 +134,7 @@ pub struct TextField {
     password: bool,
     /// A secret, shown or not ([`TextField::secret`]).
     secret: bool,
+    private_input: bool,
     /// How often its text was written ([`TextField::written`]), and how often
     /// it was cleared as a secret (a paste asked for before isn't taken).
     written: u64,
@@ -192,6 +193,14 @@ struct Text {
     changes: u64,
 }
 
+impl Drop for TextField {
+    fn drop(&mut self) {
+        if self.private_input {
+            drop(SecretText(std::mem::take(&mut self.text.text)));
+        }
+    }
+}
+
 impl std::ops::Deref for Text {
     type Target = String;
     fn deref(&self) -> &String {
@@ -223,6 +232,15 @@ pub enum FieldMessage {
     Cut { number: u64, taken: bool },
     /// The caret's blink.
     Blink,
+}
+
+impl Drop for FieldMessage {
+    fn drop(&mut self) {
+        // A paste can arrive after the field or the window has closed.
+        if let Self::Pasted { text, .. } = self {
+            drop(SecretText(std::mem::take(text)));
+        }
+    }
 }
 
 impl Default for TextField {
@@ -265,6 +283,7 @@ impl TextField {
             blink: None,
             password: false,
             secret: false,
+            private_input: false,
             written: 0,
             cleared: 0,
             enabled: true,
@@ -423,8 +442,16 @@ impl TextField {
     /// clipboard ([`crate::copy::secret_for_chosen_time`]). (For a field of
     /// one line.)
     pub fn secret(mut self, on: bool) -> Self {
-        self.secret = on;
+        self.secret = on || self.private_input;
         self
+    }
+
+    /// Keep even visible text such as a vault entry name out of the
+    /// clipboard, undo history, input method context and agent tree.
+    /// Add `password(true)` to show bullets in place of the text.
+    pub fn private_input(mut self) -> Self {
+        self.private_input = true;
+        self.secret(true)
     }
 
     /// Bullets or the text (PAM asks a password, or a name to echo).
@@ -471,14 +498,10 @@ impl TextField {
     pub fn clear_secret(&mut self, cx: &mut Cx<Self>) {
         self.written += 1;
         self.cleared += 1;
-        // SAFETY: zero bytes keep the strings valid UTF-8.
-        unsafe { self.text.as_bytes_mut().fill(0) };
-        for (t, _) in self.undo.iter_mut().chain(self.redo.iter_mut()) {
-            unsafe { t.as_bytes_mut().fill(0) };
+        drop(SecretText(std::mem::take(&mut *self.text)));
+        for (text, _) in self.undo.drain(..).chain(self.redo.drain(..)) {
+            drop(SecretText(text));
         }
-        self.text.clear();
-        self.undo.clear();
-        self.redo.clear();
         self.selected = 0..0;
         self.marked = None;
         self.before_marked = None;
@@ -593,9 +616,16 @@ impl TextField {
 
     /// Its text to begin with (the caret after it).
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
-        *self.text = text.into();
+        self.assign(text.into());
         self.selected = self.text.len()..self.text.len();
         self
+    }
+
+    fn assign(&mut self, text: String) {
+        let previous = std::mem::replace(&mut *self.text, text);
+        if self.private_input {
+            drop(SecretText(previous));
+        }
     }
 
     pub fn text(&self) -> &str {
@@ -609,9 +639,11 @@ impl TextField {
         if text != *self.text {
             self.replace_next_typed = None;
             self.written += 1;
-            *self.text = text;
+            self.assign(text);
             self.marked = None;
             self.before_marked = None;
+        } else if self.private_input {
+            drop(SecretText(text));
         }
         self.move_to(self.text.len(), cx);
         cx.notify();
@@ -811,7 +843,7 @@ impl TextField {
         let joins = typing && self.typed.is_some_and(|(t, at)| at == range.start && t.elapsed() < std::time::Duration::from_millis(1500));
         self.typed = typing.then(|| (std::time::Instant::now(), range.start + new.len()));
         // (A password keeps no copies to undo to.)
-        if !self.password && !joins {
+        if !self.password && !self.private_input && !joins {
             self.undo.push((self.text.clone(), self.selected.clone()));
             if self.undo.len() > UNDO {
                 self.undo.remove(0);
@@ -820,7 +852,7 @@ impl TextField {
         self.redo.clear();
         self.replace_next_typed = None;
         self.written += 1;
-        self.text.replace_range(range.clone(), new);
+        self.edit_text(range.clone(), new);
         let at = range.start + new.len();
         self.selected = at..at;
         self.reversed = false;
@@ -832,6 +864,21 @@ impl TextField {
         }
         cx.notify();
         true
+    }
+
+    fn edit_text(&mut self, range: Range<usize>, replacement: &str) {
+        // Growing a String can otherwise free a private value before the
+        // field can clear its old allocation.
+        let len = self.text.len() - range.len() + replacement.len();
+        if self.private_input && len > self.text.capacity() {
+            let mut next = String::with_capacity(len.max(self.text.capacity().saturating_mul(2)).max(8));
+            next.push_str(&self.text[..range.start]);
+            next.push_str(replacement);
+            next.push_str(&self.text[range.end..]);
+            self.assign(next);
+        } else {
+            self.text.replace_range(range, replacement);
+        }
     }
 
     fn backspace(&mut self, cx: &mut Cx<Self>) {
@@ -951,7 +998,7 @@ impl TextField {
 
     /// Something is selected, and it isn't shown as bullets.
     fn copyable(&self) -> bool {
-        !self.selected.is_empty() && !self.password
+        !self.selected.is_empty() && !self.password && !self.private_input
     }
 
     /// The selection put on the clipboard, a secret's as a secret.
@@ -1035,8 +1082,14 @@ impl TextField {
     /// Paste `text` over the selection. In a single-line field drop
     /// line breaks at the ends and replace interior breaks with spaces.
     /// Ordinary spaces at either end can belong to a file name.
+    /// A masked private input preserves the exact value, including line
+    /// endings in a multiline credential. The field shows only bullets.
     pub fn insert(&mut self, text: &str, cx: &mut Cx<Self>) {
         self.stop_for_edit(cx);
+        if self.private_input && self.password {
+            self.replace(self.selected.clone(), text, cx);
+            return;
+        }
         let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n").into() } else { crate::style::one_line(text.trim_matches(['\r', '\n', '\u{2028}', '\u{2029}'])) };
         self.replace(self.selected.clone(), &text, cx);
     }
@@ -1459,7 +1512,7 @@ impl TextField {
             let before = self.before_marked.take();
             let selected = before.as_ref().map_or("", |s| s.0.as_str());
             self.selected = marked.start..marked.start + selected.len();
-            self.text.replace_range(marked, selected);
+            self.edit_text(marked, selected);
         }
         self.selected.clone()
     }
@@ -1482,7 +1535,7 @@ impl TextField {
     /// single-line field, as Paste puts it (`one_line`), then cleaned in a
     /// field that keeps no control characters.
     fn input_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        let text = if self.multiline { text.into() } else { crate::style::one_line(text) };
+        let text = if self.multiline || self.private_input && self.password { text.into() } else { crate::style::one_line(text) };
         if self.no_controls && text.chars().any(char::is_control) {
             text.chars().filter_map(|c| if c == '\t' { Some(' ') } else { (!c.is_control()).then_some(c) }).collect::<String>().into()
         } else {
@@ -1505,7 +1558,7 @@ impl TextInput for TextField {
             let range = self.typing_range(self.selected.clone(), text);
             self.replace(range, text, cx);
         }
-        if !text.is_empty() {
+        if !self.private_input && !text.is_empty() {
             cx.emit(TextFieldEvent::Typed(text.to_string().into()));
         }
     }
@@ -1522,7 +1575,7 @@ impl TextInput for TextField {
         }
         let range = self.marked.clone().unwrap_or(self.selected.clone());
         self.written += 1;
-        self.text.replace_range(range.clone(), text);
+        self.edit_text(range.clone(), text);
         self.marked = Some(range.start..range.start + text.len());
         self.selected = range.start + text.len()..range.start + text.len();
         cx.notify();
@@ -1569,7 +1622,7 @@ impl TextInput for TextField {
         let text: &str = &cleaned;
         let range = self.typing_range(start..end, text);
         self.replace(range, text, cx);
-        if !text.is_empty() {
+        if !self.private_input && !text.is_empty() {
             cx.emit(TextFieldEvent::Typed(text.to_string().into()));
         }
     }
@@ -1580,9 +1633,8 @@ impl View for TextField {
 
     fn message(&mut self, message: FieldMessage, cx: &mut Cx<Self>) {
         match message {
-            FieldMessage::Pasted { text, cleared } if cleared == self.cleared => self.insert(&text, cx),
-            // SAFETY: zero bytes keep the string valid UTF-8.
-            FieldMessage::Pasted { mut text, .. } => unsafe { text.as_bytes_mut().fill(0) },
+            FieldMessage::Pasted { ref text, cleared } if cleared == self.cleared => self.insert(text, cx),
+            FieldMessage::Pasted { .. } => {}
             // (An earlier cut's stays: the last is what is on the clipboard.)
             FieldMessage::Cut { number, taken } => {
                 if let Some(cut) = self.cutting.take_if(|c| c.number == number)

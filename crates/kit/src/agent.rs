@@ -66,6 +66,7 @@ pub(crate) struct Privacy {
     owner: std::rc::Rc<std::cell::Cell<bool>>,
     epoch: std::rc::Rc<std::cell::Cell<u64>>,
     inherited: bool,
+    protected_views: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 pub fn protect(cx: &mut WindowCx, protected: bool) {
@@ -75,14 +76,32 @@ pub fn protect(cx: &mut WindowCx, protected: bool) {
     }
 }
 
+/// A private child keeps its window off the commands socket while
+/// mounted. Another child or the window can hold protection independently.
+#[must_use]
+pub struct PrivateView(Privacy);
+
+pub fn private_view(cx: &mut WindowCx) -> PrivateView {
+    let privacy = cx.window_state::<Privacy>();
+    privacy.protected_views.set(privacy.protected_views.get() + 1);
+    privacy.epoch.set(privacy.epoch.get().wrapping_add(1));
+    PrivateView(privacy.clone())
+}
+
+impl Drop for PrivateView {
+    fn drop(&mut self) {
+        self.0.protected_views.set(self.0.protected_views.get() - 1);
+    }
+}
+
 fn protected(cx: &mut WindowCx) -> bool {
     let privacy = cx.window_state::<Privacy>();
-    privacy.inherited || privacy.owner.get()
+    privacy.inherited || privacy.owner.get() || privacy.protected_views.get() != 0
 }
 
 pub(crate) fn popup_privacy(cx: &mut WindowCx) -> Privacy {
     let mut privacy = cx.window_state::<Privacy>().clone();
-    privacy.inherited |= privacy.owner.get();
+    privacy.inherited |= privacy.owner.get() || privacy.protected_views.get() != 0;
     privacy
 }
 
@@ -927,7 +946,14 @@ mod tests {
         assert_eq!(ask("web drop"), None);
 
         let before = on(&window, |cx| {
+            let first = private_view(cx);
+            let second = private_view(cx);
+            let popup = popup_privacy(cx);
+            drop(first);
+            assert!(tree(cx).nodes.is_empty());
             protect(cx, true);
+            drop(second);
+            assert!(popup.inherited);
             cx.window_state::<MenuState>().asked
         })
         .unwrap();

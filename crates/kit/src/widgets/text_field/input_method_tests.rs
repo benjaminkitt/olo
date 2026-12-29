@@ -481,6 +481,35 @@ fn a_shown_secret_stays_out_of_the_input_method_and_leaves_the_clipboard() {
     check("the input method keeps what was shown", hidden.is_none());
     plain.close();
 
+    let private = crate::open_window(crate::WindowOptions::new("Vault", 240., 80.), |cx| {
+        let field = text_field(cx, |f| f.name("Name").private_input());
+        cx.subscribe(&field, |v: &mut Form, event: &TextFieldEvent, _| {
+            if matches!(event, TextFieldEvent::Typed(_)) {
+                v.changes += 1;
+            }
+        });
+        Form { field, changes: 0 }
+    });
+    on(&private, deadline, |form, cx| form.field.focus(cx));
+    on(&private, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert(CUT.into())));
+    for key in ["ctrl-a", "ctrl-c", "ctrl-x", "ctrl-z"] {
+        press(&private, key);
+    }
+    check("a private name appeared on the clipboard", copied() == Some(ClipboardItem::new_string(SECRET.into())));
+    check("a private name was cut or undone", text_of(&private) == CUT);
+    check("typed private text escaped the field", on(&private, deadline, |v, cx| v.changes == 0 && !v.field.read(cx).can_undo()));
+    check("a private name reached the input method", told(&private) == (Some(TextPurpose::Password), None));
+    const MULTILINE: &str = "\nentry\r\nsecond line  \n";
+    on(&private, deadline, |form, cx| {
+        form.field.update(cx, |f, cx| {
+            f.clear_secret(cx);
+            f.set_password(true, cx);
+            f.insert(MULTILINE, cx);
+        });
+    });
+    check("a masked private paste lost line endings", text_of(&private) == MULTILINE);
+    private.close();
+
     let field = open(true);
     let secret = (Some(TextPurpose::Password), None);
     check("a hidden secret is offered to the input method", told(&field) == secret);

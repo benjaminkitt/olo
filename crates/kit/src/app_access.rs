@@ -288,6 +288,12 @@ impl RememberedAccess {
         self.0.as_ref().is_some_and(|s| s.snapshot().is_some())
     }
 
+    /// Bind a native service receipt to this installation. A copy or a
+    /// reinstall must ask again, even if the app and publisher match.
+    pub fn installation(&self) -> Option<[u8; 16]> {
+        self.0.as_ref()?.snapshot().map(|choices| choices.scope.installation)
+    }
+
     pub fn allows(&self, key: &str) -> bool {
         self.0.as_ref().and_then(|s| s.snapshot()).is_some_and(|choices| choices.keys.get(key).is_some_and(|p| p.label.is_some()))
     }
@@ -506,12 +512,14 @@ mod tests {
         let dir = original.path();
         let access = open(dir);
         let key = "capture:preview";
+        let installation = access.installation().unwrap();
         access.remember(key, "Capture a preview").unwrap();
         let file = dir.join(NAME);
         assert_eq!(file.metadata().unwrap().mode() & 0o777, 0o600);
         fs::copy(&file, copy.path().join(NAME)).unwrap();
         let copied = RememberedAccess::open(copy.path(), "office", "reports", "olo");
         assert!(copied.enabled() && !copied.allows(key));
+        assert_ne!(copied.installation().unwrap(), installation);
         copied.remember("agent:inspect", "Read cells").unwrap();
         drop(copied);
         let reopened = RememberedAccess::open(copy.path(), "office", "reports", "olo");
@@ -521,8 +529,11 @@ mod tests {
             assert!(!RememberedAccess::open(dir, profile, app, publisher).allows(key));
         }
         assert!(open(dir).allows(key) && access.allows(key));
+        assert_eq!(open(dir).installation(), Some(installation));
         RememberedAccess::clear(dir).unwrap();
+        assert_eq!(access.installation(), None);
         let replacement = open(dir);
+        assert_ne!(replacement.installation().unwrap(), installation);
         assert!(replacement.enabled() && !replacement.allows(key));
         assert!(!access.allows(key));
         assert!(access.remember_at(key, "Capture a preview", 0).is_err());
