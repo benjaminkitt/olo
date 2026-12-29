@@ -3,6 +3,7 @@
 //! window needs to know.
 
 use std::{
+    os::fd::OwnedFd,
     path::PathBuf,
     sync::{
         Arc, OnceLock,
@@ -217,6 +218,8 @@ pub enum Start {
         command: Option<Vec<String>>,
         cwd: Option<PathBuf>,
     },
+    /// The foreground folder's name ends in the marker for an unlinked directory.
+    Pinned(OwnedFd),
     /// A new shell in place of `from`, gone with the session it ran in:
     /// what it showed first (olo-termd kept it).
     Restore {
@@ -259,6 +262,8 @@ pub struct Session {
     /// Working directory requested when spawning/restoring this shell, kept as
     /// a fallback until `olo-termd` attaches and supplies a live PID/PTY.
     spawn_cwd: Option<PathBuf>,
+    /// A second Cmd+T can arrive before the new shell has a PID.
+    spawn_dir: std::sync::Weak<OwnedFd>,
 }
 
 /// A new size for the screen, made on a worker: a new width reflows the
@@ -385,7 +390,7 @@ impl Session {
     /// later: output, or `Exited`.
     pub fn start(proxy: Proxy, link: &Link, size: Size, cell: (u16, u16), scheme: crate::colors::Scheme, start: Start) -> Session {
         let id = match &start {
-            Start::Spawn { .. } | Start::Restore { .. } | Start::Adopt { .. } => link.new_id(),
+            Start::Spawn { .. } | Start::Pinned(_) | Start::Restore { .. } | Start::Adopt { .. } => link.new_id(),
             Start::Attach { id, .. } => *id,
         };
         let shared = Arc::new(io::Shared::new(cell, size, scheme));
@@ -423,10 +428,15 @@ impl Session {
             move |code| proxy.send(Message(id, TermEvent::Exited(code)))
         };
         let (tx, rx) = mpsc::channel();
-        spawn_feeder(rx, Source { term: term.clone(), shared: shared.clone(), reflow: reflow.clone() }, wake, writer, exited);
+        let pinned = match &start {
+            Start::Pinned(fd) => fd.try_clone().ok().map(Arc::new),
+            _ => None,
+        };
+        let spawn_dir = pinned.as_ref().map(Arc::downgrade).unwrap_or_default();
+        spawn_feeder(rx, Source { term: term.clone(), shared: shared.clone(), reflow: reflow.clone() }, wake, writer, exited, pinned);
         let spawn_cwd = match &start {
             Start::Spawn { cwd, .. } | Start::Restore { cwd, .. } | Start::Attach { cwd, .. } => cwd.clone(),
-            Start::Adopt { .. } => None,
+            Start::Pinned(_) | Start::Adopt { .. } => None,
         };
         if let Start::Attach { pid: Some(pid), .. } = &start
             && *pid > 0
@@ -434,8 +444,9 @@ impl Session {
             shared.pid.store(*pid, Ordering::Relaxed);
         }
         match start {
-            Start::Spawn { command, cwd } => link.spawn(id, tx, wire::Spawn { command, cwd, grid: grid(size, cell), restore: None }),
-            Start::Restore { cwd, from } => link.spawn(id, tx, wire::Spawn { command: None, cwd, grid: grid(size, cell), restore: Some(from) }),
+            Start::Spawn { command, cwd } => link.spawn(id, tx, wire::Spawn { command, cwd, grid: grid(size, cell), restore: None }, None),
+            Start::Pinned(dir) => link.spawn(id, tx, wire::Spawn { command: None, cwd: None, grid: grid(size, cell), restore: None }, Some(dir)),
+            Start::Restore { cwd, from } => link.spawn(id, tx, wire::Spawn { command: None, cwd, grid: grid(size, cell), restore: Some(from) }, None),
             Start::Attach { id, .. } => link.attach(id, tx, grid(size, cell)),
             Start::Adopt { pty, pid, title, replay } => {
                 link.adopt(id, tx, wire::Adopt { pid, grid: grid(size, cell), title, replay }, pty);
@@ -447,7 +458,7 @@ impl Session {
                 });
             }
         }
-        Session { id, term, link: link.clone(), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd }
+        Session { id, term, link: link.clone(), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd, spawn_dir }
     }
 
     /// What drawing the screen takes, to keep in a frame's paint.
@@ -673,6 +684,21 @@ impl Session {
         Self::active_cwd(&self.shared, self.shared.foreground(), self.exited.is_some(), self.spawn_cwd.as_deref())
     }
 
+    pub fn new_shell_here(&self) -> Start {
+        if let Some(dir) = self.spawn_dir.upgrade().and_then(|d| d.try_clone().ok()) {
+            return Start::Pinned(dir);
+        }
+        let fg = self.shared.foreground();
+        let cwd = Self::active_cwd(&self.shared, fg, self.exited.is_some(), self.spawn_cwd.as_deref());
+        if self.exited.is_none()
+            && (cwd.is_none() || fg != self.shared.shell())
+            && let Some(dir) = fg.and_then(|pid| self.shared.pin_ambiguous_cwd(pid))
+        {
+            return Start::Pinned(dir);
+        }
+        Start::Spawn { command: None, cwd }
+    }
+
     fn active_cwd(shared: &io::Shared, fg: Option<libc::pid_t>, exited: bool, spawn: Option<&std::path::Path>) -> Option<PathBuf> {
         let shell = shared.shell();
         // (Read once each: the shell's folder is wanted by both.)
@@ -777,7 +803,7 @@ impl Drop for Session {
 
 /// Feed what olo-termd sends for one shell into its emulator, until
 /// the shell has gone.
-fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static) {
+fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static, mut pinned: Option<Arc<OwnedFd>>) {
     std::thread::Builder::new()
         .name("shell output".into())
         .spawn(move || {
@@ -817,6 +843,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                         shared.pid.store(pid, Ordering::Relaxed);
                         selected(&source.shared, TabChange::Attached);
                         *shared.pty.lock().unwrap() = pty;
+                        drop(pinned.take());
                         *shared.images.lock().unwrap() = Default::default();
                         // (What it says of where it is, said again by
                         // the replay's title and its next prompt.)

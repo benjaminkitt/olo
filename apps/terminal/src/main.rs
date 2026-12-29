@@ -1317,9 +1317,13 @@ impl Terminal {
     }
 
     fn open(&mut self, cx: &mut Cx, cwd: Option<PathBuf>, command: Option<Vec<String>>) {
+        self.open_start(cx, Start::Spawn { command, cwd });
+    }
+
+    fn open_start(&mut self, cx: &mut Cx, start: Start) {
         let (cols, rows) = (self.settings.cols, self.settings.rows);
         let options = self.window_options(cols, rows);
-        self.add(cx, options, Size { cols, rows }, Some((cols, rows)), vec![Start::Spawn { command, cwd }], 0, Default::default(), None);
+        self.add(cx, options, Size { cols, rows }, Some((cols, rows)), vec![start], 0, Default::default(), None);
     }
 
     /// A window on shells olo-termd already has (sized as it was, if
@@ -2024,8 +2028,8 @@ impl Terminal {
             }
             "group-new-tab" => {
                 let Some(g) = g else { return true };
-                let cwd = t.members(g).last().and_then(|&i| t.tabs[i].session.foreground_cwd());
-                self.add_tab_at(cx, win, Start::Spawn { command: None, cwd }, Some(g));
+                let start = t.members(g).last().map(|&i| t.tabs[i].session.new_shell_here()).unwrap_or(Start::Spawn { command: None, cwd: None });
+                self.add_tab_at(cx, win, start, Some(g));
             }
             "save-group" | "group-save" => {
                 let Some(g) = g else { return true };
@@ -3218,12 +3222,12 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&window) else { return };
         match command {
             "new" => {
-                let cwd = t.tab().session.foreground_cwd();
-                self.open(cx, cwd, None);
+                let start = t.tab().session.new_shell_here();
+                self.open_start(cx, start);
             }
             "new-tab" => {
-                let cwd = t.tab().session.foreground_cwd();
-                self.add_tab(cx, window, Start::Spawn { command: None, cwd });
+                let start = t.tab().session.new_shell_here();
+                self.add_tab(cx, window, start);
             }
             "close" => {
                 let shell = t.tab().session.id;

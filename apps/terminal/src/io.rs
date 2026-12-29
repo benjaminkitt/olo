@@ -390,6 +390,25 @@ impl Shared {
         (!path.as_os_str().is_empty() && !path.as_os_str().as_encoded_bytes().ends_with(b" (deleted)")).then_some(path)
     }
 
+    /// Linux spells an unlinked cwd like a real folder with this suffix.
+    /// Pin the foreground program's folder, never a path with the same name.
+    /// Only the new shell checks the link count, since a mount can stall.
+    pub fn pin_ambiguous_cwd(&self, group: libc::pid_t) -> Option<OwnedFd> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let link = format!("/proc/{group}/cwd");
+        let path = std::fs::read_link(&link).ok()?;
+        if !path.as_os_str().as_encoded_bytes().ends_with(b" (deleted)") {
+            return None;
+        }
+        let dir = std::fs::File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(link).ok()?;
+        // A foreground change or a recycled PID must not select another session.
+        // SAFETY: getsid takes only a process ID.
+        if self.foreground() != Some(group) || unsafe { libc::getsid(group) } != self.shell()? || std::fs::read_link(format!("/proc/self/fd/{}", dir.as_raw_fd())).ok()? != path {
+            return None;
+        }
+        Some(dir.into())
+    }
+
     /// Whether the shell itself has the terminal (its process group in
     /// front: at its prompt), what's printed then its own; unknown, not.
     pub fn shell_in_front(&self) -> bool {

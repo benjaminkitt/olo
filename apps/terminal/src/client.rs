@@ -230,9 +230,12 @@ impl Link {
         self.0.shells.lock().unwrap().insert(id, Entry { tx, grid });
     }
 
-    pub fn spawn(&self, id: u64, tx: mpsc::Sender<Chunk>, spawn: wire::Spawn) {
+    pub fn spawn(&self, id: u64, tx: mpsc::Sender<Chunk>, spawn: wire::Spawn, directory: Option<OwnedFd>) {
         self.register(id, tx, spawn.grid);
-        self.send(Frame::json(wire::SPAWN, id, &spawn));
+        // Older daemons consume the frame's descriptor and use the JSON cwd.
+        let mut frame = Frame::json(wire::SPAWN, id, &spawn);
+        frame.fd = directory;
+        self.send(frame);
     }
 
     /// Hand olo-termd a shell we ran ourselves (before there was one).
