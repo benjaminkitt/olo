@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Olo Doctor explains both kernel suggestions in Japanese
+
+*05:13*
+
+The controller and BBRv3 suggestions use the language of the window, including their buttons.
+
+![Olo Doctor explains both kernel suggestions in Japanese](2026-12-29/051346-olo-doctor-explains-both-kernel-suggestions-in-j.png)
+
+### Browser keeps the address of a missing page
+
+*05:13*
+
+After North path.html appears on disk, Reload opens the page at #south with the original query.
+
+![Browser keeps the address of a missing page](2026-12-29/051346-browser-keeps-the-address-of-a-missing-page.png)
+
 ### Each folder keeps its tab in reach
 
 *04:29*
