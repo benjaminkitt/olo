@@ -305,7 +305,7 @@ fn run_case(case: &str) {
         assert!(a.lock.locked && !a.unlocked && !a.lock.cached);
         assert!(a.reload_failed, "a missing private handover left no explanation");
         a.store = Store::new(a.proxy.clone());
-        a.open_verified(olo_login_key::vault_key(b"kim", [3; 16]), OpenSource::Prompt);
+        a.open_verified(test_app::verified_key(), OpenSource::Prompt);
         while a.loading {
             let msg = rx.recv().unwrap();
             if msg.is::<FromStore>() {
@@ -341,9 +341,8 @@ fn run_case(case: &str) {
             let _ = go.lock().unwrap().recv();
         }
     }));
-    let edit_key = || olo_login_key::vault_key(b"ana", [5; 16]);
     if case == "edit" {
-        a.open_verified(edit_key(), OpenSource::Prompt);
+        a.open_verified(test_app::verified_key(), OpenSource::Prompt);
     } else {
         let result = a.lock.checked(LockMsg::Face(olo_system::face::Look::Match));
         a.message(Box::new(result));
@@ -411,7 +410,7 @@ fn run_case(case: &str) {
         a.message(Box::new(ScreenLocked(false)));
         if case == "edit" {
             assert!(a.editor.is_none());
-            a.open_verified(edit_key(), OpenSource::Prompt);
+            a.open_verified(test_app::verified_key(), OpenSource::Prompt);
             while a.loading {
                 a.message(pause.recv().unwrap());
             }
@@ -533,7 +532,7 @@ fn private(a: &mut Passwords, rx: mpsc::Receiver<Box<dyn std::any::Any + Send>>)
         a.private_event(event());
     };
     let mut state = Policy { locked: true, olo: true, unlock_with_screen: true, manual: false };
-    let key = olo_login_key::vault_key(b"kim", [7; 16]);
+    let key = test_app::verified_key();
     let screen = |cycle| Message::Screen(cycle, Method::Password(key.clone()));
     let (store, replies) = mpsc::channel();
     a.store = Store::new(Proxy::new(move |msg| {
@@ -826,7 +825,7 @@ fn reload_open(a: &mut Passwords, rx: mpsc::Receiver<Box<dyn std::any::Any + Sen
     ready(a, &peer, false);
     next(&passwords);
     assert!(matches!(passwords.control(Role::Passwords), Ok(Control::Online(7))));
-    a.open_verified(olo_login_key::vault_key(b"sam", [8; 16]), OpenSource::Prompt);
+    a.open_verified(test_app::verified_key(), OpenSource::Prompt);
     while a.loading {
         event(a, false);
     }

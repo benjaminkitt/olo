@@ -1667,10 +1667,12 @@ jato dev bench -p PKG
 For tests that depend on Cargo's profile settings, use
 `jato dev test --cargo-profile -p PKG TESTNAME`. For example, run
 `jato dev test --cargo-profile -p olo-passwords --bin olo-passwords migration_tests`.
-Passwords migrations and Preferences backups call Argon2 repeatedly.
-Unoptimized dependencies can take those tests past their 75-second
-limit on a busy host. Cargo's dev profile builds dependencies at
-optimization level 3. Use that profile for CPU-heavy codec tests too.
+The Passwords tests that check password recovery and competing vault
+salts run Argon2 with the same settings as a login. Tests that start
+after login use `test_app::verified_key()` and exercise the vault with
+that key. Cargo's dev profile builds dependencies at optimization
+level 3, which helps on a busy host. Use that profile for CPU-heavy
+codec tests too.
 
 Jato can reuse a previous pass. Report skipped runs as skipped.
 For a live run, use `jato dev test -p PKG TESTNAME -- --nocapture`.
@@ -39945,8 +39947,9 @@ in layers; done so far, **the engine** (crates/diskbackup):
   chunk's buffers are pages mapped and zeroed afresh. Measured (a first
   backup of 313 MB to a folder): 0.92–1.02 s as with 16 MiB packs
   (0.98–0.99), 38.6k page faults (36k; 289k before the fixes), 164 MB at
-  most while it runs (72), 33 MB once idle (47). Tests keep 16 MiB packs
-  (`Repo::set_pack_sizes`) to have several. Trees go in packs of their
+  most while it runs (72), 33 MB once idle (47). The pruning tests use
+  `Repo::set_pack_sizes` to fill several packs with small files.
+  Trees go in packs of their
   own, of 16 MiB (`TREE_PACK_TARGET`: small, changing with every backup,
   fetched whole to read one), which the local cache keeps whole (still
   sealed): walking a snapshot
@@ -39956,9 +39959,9 @@ in layers; done so far, **the engine** (crates/diskbackup):
   change) and again when it changed (`Repo::refresh`: new files added, all
   read again if any went). It goes up with each snapshot and every five
   minutes while packs do, so a backup stopped part way (or the computer
-  turned off) loses at most a pack: the next goes on from there (a test:
-  stopped once a pack had gone up, then 40 MiB backed up again from another
-  `Repo`, at most 25 MiB sent).
+  turned off) loses at most a pack. The test stops a backup after the
+  first pack, reopens the repository and checks that the next backup
+  sends only the remaining bytes.
 - **Trees and snapshots** (`tree.rs`, `repo.rs`): a folder is a tree
   (name, kind, mode, modified and changed times, inode, size, a file's
   chunks, a folder's tree, a link's target), itself a blob, so an
@@ -40041,8 +40044,9 @@ in layers; done so far, **the engine** (crates/diskbackup):
   prefix match), found by name if need be. Tested against a Google of
   our own (`tests/support/google.rs`: a 429, a token run out, listings
   two a page, an upload's first piece cut part way): put, replace, get,
-  ranges, list, delete, then a whole repository backed up (a 20 MiB file
-  resumably), restored from another `Repo`, and tidied.
+  ranges, list, delete, then a whole repository backed up, restored from
+  another `Repo` and tidied. Drive accepts 4 MiB before the connection
+  drops. The upload resumes with a full 8 MiB piece and a short final one.
 - **Signing in** (`oauth.rs`, DiskBackup's scopes over `olo-google`,
   crates/google, which Calendar signs in with too): each person's own
   OAuth client (a

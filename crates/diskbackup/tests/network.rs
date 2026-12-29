@@ -9,9 +9,11 @@
 //! (The changes are `olo_net::pretend_change`, which does what a real one
 //! does: olo-net's own test makes real ones, in a network of its own.)
 
+#[path = "support/noise.rs"]
+mod noise;
+mod sources;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
-mod sources;
 
 use std::{
     sync::{
@@ -32,18 +34,7 @@ use olo_diskbackup::{
 #[path = "support/google.rs"]
 mod google;
 use google::{Google, serve};
-
-fn noise(n: usize, seed: u64) -> Vec<u8> {
-    let mut x = seed;
-    (0..n)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            x as u8
-        })
-        .collect()
-}
+use noise::noise;
 
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
@@ -65,7 +56,8 @@ fn a_backup_goes_on_across_network_changes() {
     let src = base.join("home");
     std::fs::create_dir_all(src.join("docs")).unwrap();
     std::fs::write(src.join("docs/note.txt"), "a note").unwrap();
-    let big = noise(40 << 20, 5);
+    // Cut the second full 8 MiB piece, then finish with a short piece.
+    let big = noise(17 << 20, 5);
     std::fs::write(src.join("big.bin"), &big).unwrap();
     let key = Key::generate();
     let mut repo = Repo::init(store.clone(), key.clone(), Some(base.join("cache"))).unwrap();
@@ -97,6 +89,7 @@ fn a_backup_goes_on_across_network_changes() {
     let g = google.lock().unwrap();
     assert!(g.cuts >= 13, "connections cut during upload: {}", g.cuts);
     assert_eq!(g.misplaced, 0, "every piece went on from where Google got to");
+    assert!(matches!(g.pieces.as_slice(), [first, second, last] if first == second && last < second), "bytes accepted per piece: {:?}", g.pieces);
     drop(g);
     // (What a cut piece had sent goes again, nothing before it.)
     assert!(sent < big.len() as u64 + (12 + 2) * (8 << 20), "{sent}");

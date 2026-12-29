@@ -11,15 +11,14 @@ use std::{
 };
 
 use super::*;
+use crate::test_app::verified_key;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
-/// The hang guard of a migration child, fed by [`begin`] as each step
-/// begins: none at all comes past [`HANG_GUARD`] only when a step hangs.
-/// (Each step derives several Argon2 keys, slow on a loaded computer: one
-/// guard for the whole run stalled past it while no step had.)
+/// Each migration step has its own deadline. A slow disk can take the
+/// whole migration past [`HANG_GUARD`] while every step makes progress.
 static GUARD: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
 
 /// Says the migration child begins `name`, feeding its hang guard.
@@ -230,7 +229,7 @@ pub(super) fn checkpoint(point: &str, path: &Path) -> std::io::Result<()> {
 }
 
 fn interruptions(dir: &Path, state: &Mutex<State>, _: &Connection) {
-    let blob = olo_login_key::vault_key(b"sam", [5; 16]);
+    let blob = verified_key();
     let before = ["Decoded", "Marked", "Attachment", "FilesReady", "Written", "Verified"];
     let after = ["Switched", "Reopened", "Removed", "BeforeDelete", "Deleted", "Finished"];
     for step in before.into_iter().chain(after) {
@@ -282,8 +281,9 @@ fn interruptions(dir: &Path, state: &Mutex<State>, _: &Connection) {
 
 fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
     use super::migrate::Problem;
-    let blob = olo_login_key::vault_key(b"sam", [5; 16]);
-    let next = olo_login_key::vault_key(b"ana", [5; 16]);
+    let blob = verified_key();
+    let mut next = blob.clone();
+    next[17] ^= 1; // A new key for the same salt.
     for step in ["Attachment", "Written"] {
         begin(format!("a bad copy at {step}"));
         let file = old_store(&dir.join(format!("corrupt-{step}")), state);
@@ -338,7 +338,8 @@ fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
     assert!(matches!(Vault::confirmed_alone(file.clone(), &blob), Err(Problem::AlreadyOpen)));
     drop(v);
     let original = fs::read(&file).unwrap();
-    let other = olo_login_key::vault_key(b"sam", [6; 16]);
+    let mut other = blob.clone();
+    other[1] ^= 1; // A different salt.
     assert!(matches!(Vault::verified(file.clone(), &other, None), Err(Problem::Changed)));
     assert!(matches!(Vault::verified(file.clone(), &next, Some(&other)), Err(Problem::Previous)));
     assert!(matches!(Vault::verified(file.clone(), &next, Some(&next)), Err(Problem::Previous)));
@@ -351,8 +352,9 @@ fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
 #[test]
 fn a_sealed_vault_opens_while_cleanup_waits() {
     with_service("vault::migration_tests::a_sealed_vault_opens_while_cleanup_waits", |dir, state, service| {
-        let blob = olo_login_key::vault_key(b"kim", [3; 16]);
-        let next = olo_login_key::vault_key(b"ana", [3; 16]);
+        let blob = verified_key();
+        let mut next = blob.clone();
+        next[17] ^= 1; // A new key for the same salt.
         for case in ["missing", "offline", "refused", "unverified", "saving"] {
             begin(format!("a cleanup that waits: {case}"));
             let file = old_store(&dir.join(case), state);
@@ -409,7 +411,7 @@ fn an_older_writer_cannot_replace_a_sealed_vault() {
     with_service("vault::migration_tests::an_older_writer_cannot_replace_a_sealed_vault", |dir, state, _| {
         let file = old_store(dir, state);
         let mut older = Vault::open_at(file.clone(), None).unwrap();
-        let blob = olo_login_key::vault_key(b"kim", [7; 16]);
+        let blob = verified_key();
         state.lock().unwrap().fail_delete = true;
         assert!(Vault::verified(file.clone(), &blob, None).unwrap().cleanup_pending());
         let committed = fs::read(&file).unwrap();
@@ -469,7 +471,7 @@ fn an_opening_that_lost_the_salt_race_cannot_replace_the_new_store() {
 fn a_save_waiting_for_rename_needs_confirmation() {
     with_service("vault::migration_tests::a_save_waiting_for_rename_needs_confirmation", |dir, state, _| {
         use super::migrate::Problem;
-        let blob = olo_login_key::vault_key(b"kim", [6; 16]);
+        let blob = verified_key();
         for case in ["complete", "cut", "older", "interrupted", "rename"] {
             begin(format!("a save waiting for its rename: {case}"));
             let file = old_store(&dir.join(case), state);
@@ -597,7 +599,7 @@ fn a_locked_store_waits_for_a_verified_password() {
 fn keeping_the_committed_vault_preserves_the_other_save() {
     with_service("vault::migration_tests::keeping_the_committed_vault_preserves_the_other_save", |dir, state, _| {
         let file = old_store(dir, state);
-        let blob = olo_login_key::vault_key(b"kim", [6; 16]);
+        let blob = verified_key();
         let mut older = Vault::open_at(file.clone(), None).unwrap();
         older.data.next_rev = 12;
         let bytes = seal(&older.key, &Zeroizing::new(serde_json::to_vec(&older.data).unwrap()));
@@ -627,7 +629,7 @@ fn an_interrupted_first_save_allows_a_fresh_start() {
     with_service("vault::migration_tests::an_interrupted_first_save_allows_a_fresh_start", |dir, state, _| {
         let file = dir.join("passwords.vault");
         state.lock().unwrap().present = true;
-        let blob = olo_login_key::vault_key(b"kim", [6; 16]);
+        let blob = verified_key();
         fs::write(file.with_extension("tmp"), b"incomplete").unwrap();
         assert!(matches!(Vault::confirmed_alone(file.clone(), &blob), Err(migrate::Problem::Damaged)));
         let save = migrate::Kept::inspect(&file).expect("cannot start after an interrupted first save");
@@ -667,7 +669,7 @@ fn a_save_in_progress_needs_a_second_answer_before_it_can_move() {
         let kept = file.with_extension("uncommitted.tmp");
         fs::write(&tmp, &committed).unwrap();
         fs::write(&kept, b"other save").unwrap();
-        let key = olo_login_key::vault_key(b"kim", [7; 16]);
+        let key = verified_key();
         let (mut store, next) = worker();
         for proceed in [false, true] {
             store.open(Open::Verified(key.clone(), OpenSource::Prompt));
@@ -708,7 +710,7 @@ fn a_newer_vault_is_not_reported_as_damaged() {
         let file = super::path();
         assert!(file.starts_with(std::env::var_os("MIGRATION_CHILD").unwrap()));
         let (mut store, next) = worker();
-        let key = olo_login_key::vault_key(b"sam", [7; 16]);
+        let key = verified_key();
         for bytes in [b"TABV\x03".as_slice(), b"cut"] {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, bytes).unwrap();
@@ -728,7 +730,7 @@ fn a_newer_vault_is_not_reported_as_damaged() {
 fn a_lock_protects_a_changed_editor_until_the_next_verified_open() {
     with_service("vault::migration_tests::a_lock_protects_a_changed_editor_until_the_next_verified_open", |_, _, _| {
         use crate::edit::Editor;
-        let blob = olo_login_key::vault_key(b"ana", [3; 16]);
+        let blob = verified_key();
         let mut editor = Editor::new_item(onepassword::ItemCategory::Login, String::new(), None);
         editor.title = "Maps".to_owned();
         editor.fields[1].value = "unfinished".to_owned();
@@ -777,7 +779,7 @@ fn a_lock_protects_a_changed_editor_until_the_next_verified_open() {
 fn a_draft_an_older_passwords_wrote_still_opens() {
     with_service("vault::migration_tests::a_draft_an_older_passwords_wrote_still_opens", |_, _, _| {
         use onepassword::{ItemCategory, ItemField, ItemFieldType, Website};
-        let blob = olo_login_key::vault_key(b"ana", [6; 16]);
+        let blob = verified_key();
         let v = Vault::verified(super::path(), &blob, None).unwrap();
         let base = onepassword::Item {
             websites: vec![Website { url: "https://bank.example".into(), label: "website".into(), autofill_behavior: onepassword::AutofillBehavior::ExactDomain }],
@@ -803,7 +805,7 @@ fn a_draft_an_older_passwords_wrote_still_opens() {
 #[test]
 fn a_draft_kept_over_a_lock_is_in_its_vault_by_the_id_1password_gave_it() {
     with_service("vault::migration_tests::a_draft_kept_over_a_lock_is_in_its_vault_by_the_id_1password_gave_it", |_, _, _| {
-        let blob = olo_login_key::vault_key(b"ana", [7; 16]);
+        let blob = verified_key();
         let work = Vault::verified(super::path(), &blob, None).unwrap().create_vault("Work", "").unwrap();
         let (mut store, next) = worker();
         let open = |store: &mut Store| {
@@ -837,7 +839,7 @@ fn a_draft_kept_over_a_lock_is_in_its_vault_by_the_id_1password_gave_it() {
 #[test]
 fn a_reload_preserves_only_a_verified_open_and_its_draft() {
     with_service("vault::migration_tests::a_reload_preserves_only_a_verified_open_and_its_draft", |_, _, _| {
-        let key = olo_login_key::vault_key(b"ana", [4; 16]);
+        let key = verified_key();
         let (mut store, next) = worker();
         store.open(Open::Verified(key.clone(), OpenSource::Prompt));
         loop {

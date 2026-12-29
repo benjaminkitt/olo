@@ -31,9 +31,17 @@ pub fn start_under_password(test: &str, size: [u32; 2]) -> Option<WindowHandle<v
     start_on(None, test, size, unlock)
 }
 
-/// The store opened with its password.
+/// The version, salt and key a successful login hands to Passwords.
+/// Tests that submit a password or negotiate a salt derive their own keys.
+pub fn verified_key() -> store::PasswordKey {
+    let mut key = zeroize::Zeroizing::new(std::array::from_fn(|i| i as u8));
+    key[0] = 1;
+    key
+}
+
+/// The store opened with the same key after each lock.
 pub fn unlock(a: &mut Passwords) {
-    a.open_verified(olo_login_key::vault_key(b"ana", [5; 16]), OpenSource::Prompt);
+    a.open_verified(verified_key(), OpenSource::Prompt);
 }
 
 /// What tells a test's own program, given no other environment, where the
