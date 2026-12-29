@@ -41,14 +41,39 @@ fn folder(prefix: &str, limit: usize) -> tempfile::TempDir {
 
 struct Notifications {
     bodies: Mutex<mpsc::Sender<String>>,
+    early_unlock: Option<std::path::PathBuf>,
 }
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Notifications {
     #[allow(clippy::too_many_arguments)]
-    fn notify(&self, _app: String, _replaces: u32, _icon: String, _summary: String, body: String, _actions: Vec<String>, _hints: HashMap<String, OwnedValue>, _timeout: i32) -> u32 {
+    async fn notify(
+        &self,
+        _app: String,
+        _replaces: u32,
+        _icon: String,
+        _summary: String,
+        body: String,
+        _actions: Vec<String>,
+        _hints: HashMap<String, OwnedValue>,
+        _timeout: i32,
+        #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
+    ) -> u32 {
+        if let Some(key) = &self.early_unlock {
+            std::fs::write(key, [7u8; 32]).unwrap();
+            Self::action_invoked(&emitter, 1, "unlock").await.unwrap();
+            // Model a notification whose reply is delayed after the click.
+            smol::Timer::after(Duration::from_millis(100)).await;
+        }
         let _ = self.bodies.lock().unwrap().send(body);
         1
+    }
+
+    #[zbus(signal)]
+    async fn action_invoked(emitter: &zbus::object_server::SignalEmitter<'_>, id: u32, key: &str) -> zbus::Result<()>;
+
+    fn close_notification(&self, id: u32) {
+        let _ = self.bodies.lock().unwrap().send(format!("closed {id}"));
     }
 }
 
@@ -78,7 +103,8 @@ fn a_prompt_that_can_t_be_shown_is_said_in_plain_words() {
     std::thread::spawn(move || zbus::block_on(bus.run()));
     let connect = || Builder::address(address.as_str()).unwrap().method_timeout(HANG_GUARD);
     let (tx, bodies) = mpsc::channel();
-    let _notifications = connect().name("org.freedesktop.Notifications").unwrap().serve_at("/org/freedesktop/Notifications", Notifications { bodies: Mutex::new(tx) }).unwrap().build().unwrap();
+    let _notifications =
+        connect().name("org.freedesktop.Notifications").unwrap().serve_at("/org/freedesktop/Notifications", Notifications { bodies: Mutex::new(tx), early_unlock: None }).unwrap().build().unwrap();
     let conn: Connection = connect().build().unwrap();
 
     // A new session keyring: no key of this account's is found or left.
@@ -121,4 +147,43 @@ fn a_prompt_that_can_t_be_shown_is_said_in_plain_words() {
     assert_eq!(body(), "Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.");
     assert!(!secrets.call::<_, _, bool>("Unlock", &(false,)).unwrap());
     assert_eq!(status(&run), "the secrets stay locked: the login password wasn't given");
+}
+
+#[test]
+fn unlock_clicked_before_notify_returns_retries_the_locked_store() {
+    let dir = folder("early-unlock-", 90);
+    let run = dir.path().join("run");
+    std::fs::create_dir(&run).unwrap();
+    let address = format!("unix:path={}", dir.path().join("bus").display());
+    let mut bus = zbus::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
+    std::thread::spawn(move || zbus::block_on(bus.run()));
+    let key = dir.path().join("key");
+    std::fs::write(&key, b"incomplete").unwrap();
+    let (tx, notes) = mpsc::channel();
+    let _notifications = Builder::address(address.as_str())
+        .unwrap()
+        .name("org.freedesktop.Notifications")
+        .unwrap()
+        .serve_at("/org/freedesktop/Notifications", Notifications { bodies: Mutex::new(tx), early_unlock: Some(key.clone()) })
+        .unwrap()
+        .build()
+        .unwrap();
+    // The key file is complete only when the notification is shown.
+    let _secrets = Running(
+        Command::new(env!("CARGO_BIN_EXE_olo-secrets"))
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("XDG_RUNTIME_DIR", &run)
+            .env("DBUS_SESSION_BUS_ADDRESS", &address)
+            .env("OLO_SECRETS_SERVE", "1")
+            .env("OLO_SECRETS_STORE", dir.path().join("secrets.store"))
+            .env("OLO_SECRETS_KEYFILE", key)
+            .env("OLO_SECRETS_TEST_PASSWORD", "never typed")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    notes.recv_timeout(Duration::from_secs(10)).expect("no locked notice");
+    assert_eq!(notes.recv_timeout(Duration::from_secs(5)).as_deref(), Ok("closed 1"), "Unlock was lost");
+    assert!(dir.path().join("secrets.store").is_file());
 }

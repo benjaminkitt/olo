@@ -143,6 +143,8 @@ struct Active {
     props: Props,
     /// Shown and waiting for the user (else waiting for the daemon).
     asking: Option<Kind>,
+    /// Dropping this ends the deadline for the caller's next request.
+    waiting: Option<async_channel::Sender<()>>,
 }
 
 #[derive(Default)]
@@ -156,6 +158,7 @@ struct Shared {
     state: Mutex<State>,
     on: Handler,
     conn: Mutex<Option<Connection>>,
+    answer: std::time::Duration,
 }
 
 impl Shared {
@@ -166,7 +169,7 @@ impl Shared {
     /// Start the next waiting prompt, if none is active: send our half of
     /// the key exchange.
     fn next(self: &Arc<Self>) {
-        let (callback, sent) = {
+        let (id, sent) = {
             let mut st = self.state.lock().unwrap();
             if st.active.is_some() {
                 return;
@@ -175,25 +178,42 @@ impl Shared {
             st.next_id += 1;
             let exchange = if callback.path.starts_with(OLO_CALLBACK_PREFIX) { Exchange::new_with_pq() } else { Exchange::new() };
             let sent = exchange.begin();
-            st.active = Some(Active { id: st.next_id, callback: callback.clone(), exchange, props: Props::default(), asking: None });
-            (callback, sent)
+            st.active = Some(Active { id: st.next_id, callback, exchange, props: Props::default(), asking: None, waiting: None });
+            (st.next_id, sent)
         };
-        self.ready(callback, "", HashMap::new(), sent);
+        self.ready(id, "", HashMap::new(), sent);
     }
 
     /// Call the daemon's `PromptReady`, off the caller's thread. If the
     /// daemon can't take it, that prompting is over.
-    fn ready(self: &Arc<Self>, callback: Callback, reply: &'static str, props: HashMap<&'static str, zvariant::Value<'static>>, exchange: String) {
+    fn ready(self: &Arc<Self>, id: u64, reply: &'static str, props: HashMap<&'static str, zvariant::Value<'static>>, exchange: String) {
         let Some(conn) = self.conn() else { return };
+        let (waiting, advanced) = async_channel::bounded::<()>(1);
+        let callback = {
+            let mut st = self.state.lock().unwrap();
+            let Some(a) = st.active.as_mut().filter(|a| a.id == id && a.asking.is_none()) else { return };
+            a.waiting = Some(waiting);
+            a.callback.clone()
+        };
         let me = self.clone();
         conn.executor()
             .spawn(
                 async move {
                     let Ok(conn) = me.conn().ok_or(()) else { return };
-                    let r = conn.call_method(Some(callback.sender.as_str()), callback.path.as_str(), Some(CALLBACK), "PromptReady", &(reply, props, exchange)).await;
-                    if let Err(e) = r {
-                        tracing::debug!("keyring prompt: the caller didn't take the answer: {e}");
-                        me.stop(&callback, false);
+                    // Acknowledging PromptReady isn't enough. The caller
+                    // must ask for a prompt or release its place in line.
+                    // The person answering the prompt has no deadline.
+                    let ready = async {
+                        conn.call_method(Some(callback.sender.as_str()), callback.path.as_str(), Some(CALLBACK), "PromptReady", &(reply, props, exchange)).await?;
+                        futures_lite::future::pending::<Result<()>>().await
+                    };
+                    let next = async {
+                        let _ = advanced.recv().await;
+                        Ok(())
+                    };
+                    if let Err(e) = within(me.answer, futures_lite::future::or(next, ready)).await {
+                        tracing::debug!("keyring prompt: the caller didn't continue: {e}");
+                        me.stop(&callback, true, Some(&advanced));
                     }
                 },
                 "keyring-prompt-ready",
@@ -203,13 +223,19 @@ impl Shared {
 
     /// End `callback`'s prompting (closing its window), telling the daemon
     /// if `done`; then the next one may start.
-    fn stop(self: &Arc<Self>, callback: &Callback, done: bool) {
+    fn stop(self: &Arc<Self>, callback: &Callback, done: bool, expired: Option<&async_channel::Receiver<()>>) {
         let closed = {
             let mut st = self.state.lock().unwrap();
+            // The same caller and path can already be asking again.
+            if expired.is_some_and(|wait| wait.is_closed()) {
+                return;
+            }
+            let before = st.waiting.len();
             st.waiting.retain(|c| c != callback);
             match &st.active {
                 Some(a) if a.callback == *callback => st.active.take().map(|a| a.id),
-                _ => None,
+                _ if st.waiting.len() != before => None,
+                _ => return,
             }
         };
         if let Some(id) = closed {
@@ -237,7 +263,7 @@ impl Shared {
             st.waiting.iter().chain(st.active.as_ref().map(|a| &a.callback)).filter(|c| c.sender == name).cloned().collect()
         };
         for c in gone {
-            self.stop(&c, false);
+            self.stop(&c, false, None);
         }
     }
 }
@@ -271,6 +297,9 @@ impl Shared {
                 if st.waiting.contains(&c) || st.active.as_ref().is_some_and(|a| a.callback == c) {
                     return failed("Already begun prompting for this prompt callback");
                 }
+                if st.waiting.len() >= 64 {
+                    return failed("Too many prompts are waiting");
+                }
                 st.waiting.push_back(c);
                 (Ok(()), Then::Next)
             }
@@ -295,6 +324,7 @@ impl Shared {
                     return (Err((INVALID, "Invalid secret exchange received".into())), Then::Nothing);
                 }
                 a.props.update(&properties);
+                a.waiting = None;
                 a.asking = Some(kind);
                 (Ok(()), Then::Show(Event::Show { id: a.id, kind, props: a.props.clone() }))
             }
@@ -311,6 +341,17 @@ impl Shared {
         use futures_lite::StreamExt;
         while let Some(Ok(msg)) = calls.next().await {
             let header = msg.header();
+            if header.message_type() == zbus::message::Type::Signal
+                && header.sender().is_some_and(|s| s.as_str() == "org.freedesktop.DBus")
+                && header.interface().is_some_and(|i| i.as_str() == "org.freedesktop.DBus")
+                && header.member().is_some_and(|m| m.as_str() == "NameOwnerChanged")
+                && let Ok((name, _, new)) = msg.body().deserialize::<(String, String, String)>()
+                && new.is_empty()
+                && name.starts_with(':')
+            {
+                self.vanished(&name);
+                continue;
+            }
             if header.message_type() != zbus::message::Type::MethodCall || header.path().is_none_or(|p| p.as_str() != PATH) {
                 continue;
             }
@@ -332,7 +373,7 @@ impl Shared {
                 Then::Nothing => {}
                 Then::Next => self.next(),
                 Then::Show(e) => (self.on)(e),
-                Then::Stop(c) => self.stop(&c, true),
+                Then::Stop(c) => self.stop(&c, true, None),
             }
         }
     }
@@ -348,40 +389,27 @@ impl Prompter {
     /// Serve the keyring's prompts on the session bus. `on` is called from
     /// zbus's thread; hand the event to the UI.
     pub fn serve(on: impl Fn(Event) + Send + Sync + 'static) -> Result<Prompter> {
-        let shared = Arc::new(Shared { state: Mutex::new(State::default()), on: Arc::new(on), conn: Mutex::new(None) });
-        let conn = zbus::blocking::connection::Builder::session()?.build()?;
+        Self::on_bus(zbus::blocking::connection::Builder::session()?.method_timeout(crate::bus::ANSWER).build()?, Arc::new(on), crate::bus::ANSWER)
+    }
+
+    fn on_bus(conn: zbus::blocking::Connection, on: Handler, answer: std::time::Duration) -> Result<Prompter> {
+        let shared = Arc::new(Shared { state: Mutex::new(State::default()), on, conn: Mutex::new(None), answer });
         let inner = conn.inner().clone();
         *shared.conn.lock().unwrap() = Some(inner.clone());
         // Listening before the names are ours, so no call is missed.
         let calls = zbus::MessageStream::from(&inner);
-        inner.executor().spawn(shared.clone().serve(inner.clone(), calls), "keyring-prompt-calls").detach();
-        // Callers that go away take their prompts with them.
-        let watch = shared.clone();
-        let c = inner.clone();
-        inner
-            .executor()
-            .spawn(
-                async move {
-                    use futures_lite::StreamExt;
-                    let Ok(dbus) = zbus::fdo::DBusProxy::new(&c).await else { return };
-                    let Ok(mut changes) = dbus.receive_name_owner_changed().await else { return };
-                    while let Some(change) = changes.next().await {
-                        let Ok(args) = change.args() else { continue };
-                        if args.new_owner().is_none() && matches!(args.name(), BusName::Unique(_)) {
-                            watch.vanished(args.name().as_str());
-                        }
-                    }
-                },
-                "keyring-prompt-watch",
-            )
-            .detach();
+        // Subscribe before either name is public. Read departures on the
+        // same stream as requests so Close can never overtake Show.
+        let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
+        dbus.add_match_rule(
+            zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender("org.freedesktop.DBus")?.interface("org.freedesktop.DBus")?.member("NameOwnerChanged")?.arg(2, "")?.build(),
+        )?;
         // (gcr-prompter gives a name to nobody: where it was started
         // before the session named Olo's for these, they are ours once it
         // ends, 10 s after its last prompt.)
         // (Through the bus directly: zbus's own request_name expects an
         // object server, which this doesn't use, so that calls are answered
         // before anything follows from them.)
-        let dbus = zbus::blocking::fdo::DBusProxy::new(&conn)?;
         for name in [SYSTEM_NAME, PRIVATE_NAME] {
             let name = zbus::names::WellKnownName::try_from(name)?;
             let reply = dbus.request_name(name.clone(), zbus::fdo::RequestNameFlags::ReplaceExisting.into())?;
@@ -389,6 +417,7 @@ impl Prompter {
                 tracing::warn!("keyring prompt: another program has {name}: Olo's prompts wait until it ends");
             }
         }
+        inner.executor().spawn(shared.clone().serve(inner.clone(), calls), "keyring-prompt-calls").detach();
         Ok(Prompter { shared, conn })
     }
 
@@ -424,10 +453,10 @@ impl Prompter {
                 Answer::Continue => ("yes", a.exchange.send(None)),
                 Answer::Cancel => ("no", a.exchange.send(None)),
             };
-            (a.callback.clone(), reply, props, exchange)
+            (reply, props, exchange)
         };
-        let (callback, reply, props, exchange) = sent;
-        self.shared.ready(callback, reply, props, exchange);
+        let (reply, props, exchange) = sent;
+        self.shared.ready(id, reply, props, exchange);
     }
 }
 
@@ -496,31 +525,37 @@ fn while_the_agent_runs() {
 
 /// What the prompter calls back on ([`ask_password`]'s side).
 struct Asking {
-    tx: std::sync::mpsc::Sender<Told>,
+    tx: async_channel::Sender<Told>,
 }
 
 /// What an asker is told while it waits.
 enum Told {
     /// The prompter's reply, and its half of the exchange.
-    Ready(String, String),
-    Done,
-    /// The prompter left the bus, or this asker did.
-    Gone,
+    Ready(String, String, String),
+    Done(String),
 }
 
 #[zbus::interface(name = "org.gnome.keyring.internal.Prompter.Callback")]
 impl Asking {
-    fn prompt_ready(&self, reply: String, _properties: HashMap<String, OwnedValue>, exchange: String) {
-        let _ = self.tx.send(Told::Ready(reply, exchange));
+    fn prompt_ready(&self, reply: String, _properties: HashMap<String, OwnedValue>, exchange: String, #[zbus(header)] header: zbus::message::Header<'_>) {
+        if let Some(sender) = header.sender()
+            && self.tx.try_send(Told::Ready(sender.to_string(), reply, exchange)).is_err()
+        {
+            self.tx.close();
+        }
     }
 
-    fn prompt_done(&self) {
-        let _ = self.tx.send(Told::Done);
+    fn prompt_done(&self, #[zbus(header)] header: zbus::message::Header<'_>) {
+        if let Some(sender) = header.sender()
+            && self.tx.try_send(Told::Done(sender.to_string())).is_err()
+        {
+            self.tx.close();
+        }
     }
 }
 
 /// Say on `tx` when the connection `prompter` leaves the bus, or has by now.
-async fn say_when_gone(conn: &Connection, prompter: &zbus::names::UniqueName<'_>, tx: std::sync::mpsc::Sender<Told>) -> Result<()> {
+async fn say_when_gone(conn: &Connection, prompter: &zbus::names::UniqueName<'_>, tx: async_channel::Sender<Told>) -> Result<()> {
     use futures_lite::StreamExt;
     let dbus = zbus::fdo::DBusProxy::new(conn).await?;
     let mut changes = dbus.receive_name_owner_changed_with_args(&[(0, prompter.as_str())]).await?;
@@ -531,13 +566,13 @@ async fn say_when_gone(conn: &Connection, prompter: &zbus::names::UniqueName<'_>
         .spawn(
             async move {
                 changes.next().await;
-                let _ = gone.send(Told::Gone);
+                gone.close();
             },
             "keyring-prompt-gone",
         )
         .detach();
     if !dbus.name_has_owner(prompter.clone().into()).await? {
-        let _ = tx.send(Told::Gone);
+        tx.close();
     }
     Ok(())
 }
@@ -545,8 +580,12 @@ async fn say_when_gone(conn: &Connection, prompter: &zbus::names::UniqueName<'_>
 /// `call`'s answer, or an error if it takes too long: for what a running
 /// prompter or the bus answers by itself.
 async fn soon<T>(call: impl Future<Output = Result<T>>) -> Result<T> {
+    within(crate::bus::ANSWER, call).await
+}
+
+async fn within<T>(limit: std::time::Duration, call: impl Future<Output = Result<T>>) -> Result<T> {
     let late = async {
-        async_io::Timer::after(crate::bus::ANSWER).await;
+        async_io::Timer::after(limit).await;
         Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into())
     };
     futures_lite::future::or(call, late).await
@@ -613,11 +652,41 @@ impl std::fmt::Display for NoAnswer {
 /// of its own (olo-secrets). `check` says whether an answer is right, or
 /// gives the warning to ask again with. The password, or None if the person
 /// cancelled. Blocks until answered: call it from a worker thread.
-pub fn ask_password(props: &Props, mut check: impl FnMut(&str) -> std::result::Result<(), String>) -> std::result::Result<Option<zeroize::Zeroizing<String>>, NoAnswer> {
+pub fn ask_password(props: &Props, check: impl FnMut(&str) -> std::result::Result<(), String>) -> std::result::Result<Option<zeroize::Zeroizing<String>>, NoAnswer> {
+    ask_password_until(props, &PromptEnd::default(), check)
+}
+
+/// One password question. Dismiss, disconnect and a reply compete to
+/// end it. Closing the channel also wakes a worker waiting for the agent.
+pub struct PromptEnd(async_channel::Sender<()>, async_channel::Receiver<()>);
+
+impl Default for PromptEnd {
+    fn default() -> Self {
+        let (tx, rx) = async_channel::bounded(1);
+        Self(tx, rx)
+    }
+}
+
+impl PromptEnd {
+    /// True only for the first caller to end this question.
+    pub fn end(&self) -> bool {
+        self.0.close()
+    }
+
+    pub fn ended(&self) -> bool {
+        self.0.is_closed()
+    }
+}
+
+/// Like [`ask_password`], but the requester may dismiss its window.
+pub fn ask_password_until(props: &Props, end: &PromptEnd, mut check: impl FnMut(&str) -> std::result::Result<(), String>) -> std::result::Result<Option<zeroize::Zeroizing<String>>, NoAnswer> {
     use zbus::proxy::MethodFlags;
+    if end.ended() {
+        return Ok(None);
+    }
     let path = format!("{OLO_CALLBACK_PREFIX}p{}", std::process::id());
     let callback = zvariant::ObjectPath::try_from(path.as_str()).map_err(zbus::Error::from)?;
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = async_channel::bounded(2);
     // A connection for this prompt alone. The bus holds `BeginPrompting`
     // until the session's agent is there, which at a login can take longer
     // than the 10 s that `bus::session` gives an answer. ([`wait_for_agent`]
@@ -625,18 +694,23 @@ pub fn ask_password(props: &Props, mut check: impl FnMut(&str) -> std::result::R
     // served from the start: zbus doesn't say when an object added later
     // hears its calls, and a `PromptReady` it missed was waited for forever.
     let conn = zbus::blocking::connection::Builder::session()?.serve_at(path.as_str(), Asking { tx: tx.clone() })?.build()?;
-    let prompter = zbus::blocking::Proxy::new(&conn, SYSTEM_NAME, PATH, IFACE)?;
-    let asked = (|| {
-        let taker = zbus::block_on(begin(conn.inner(), &callback))?;
-        zbus::block_on(soon(say_when_gone(conn.inner(), &taker, tx)))?;
-        // (However long the person takes.)
-        let told = || match rx.recv() {
-            Ok(Told::Ready(reply, exchange)) => Ok(Some((reply, exchange))),
-            Ok(Told::Done) => Ok(None),
-            Ok(Told::Gone) | Err(_) => Err(zbus::Error::Failure("the prompter went away".into())),
+    let mut owner = None;
+    let ask = async {
+        let taker = &*owner.insert(begin(conn.inner(), &callback).await?);
+        soon(say_when_gone(conn.inner(), taker, tx)).await?;
+        // Only the connection that took BeginPrompting can answer.
+        let told = || async {
+            loop {
+                match rx.recv().await {
+                    Ok(Told::Ready(from, reply, exchange)) if from == taker.as_str() => return Ok(Some((reply, exchange))),
+                    Ok(Told::Done(from)) if from == taker.as_str() => return Ok(None),
+                    Ok(_) => continue,
+                    Err(_) => return Err(zbus::Error::Failure("the prompter went away".into())),
+                }
+            }
         };
         // Its half of the exchange first.
-        let Some((_, theirs)) = told()? else { return Ok(None) };
+        let Some((_, theirs)) = told().await? else { return Ok(None) };
         let mut exchange = Exchange::new();
         if !exchange.receive(&theirs) {
             return Err(zbus::Error::Failure("the prompter's key exchange made no sense".into()).into());
@@ -658,9 +732,12 @@ pub fn ask_password(props: &Props, mut check: impl FnMut(&str) -> std::result::R
             dict.insert("password-new", wrap(props.password_new.into()));
             // (Only `BeginPrompting` may have a prompter started: another
             // one doesn't know this prompt.)
-            zbus::block_on(soon(prompter.inner().call_with_flags::<_, _, ()>("PerformPrompt", MethodFlags::NoAutoStart.into(), &(&callback, "password", dict, exchange.begin()))))?;
-            let Some((reply, answer)) = told()? else { return Ok(None) };
-            if reply != "yes" {
+            if end.ended() {
+                return Ok(None);
+            }
+            soon(conn.inner().call_method(Some(taker.as_str()), PATH, Some(IFACE), "PerformPrompt", &(&callback, "password", dict, exchange.begin()))).await?;
+            let Some((reply, answer)) = told().await? else { return Ok(None) };
+            if end.ended() || reply != "yes" {
                 return Ok(None);
             }
             let Some(bytes) = exchange.open(&answer) else { return Err(zbus::Error::Failure("the prompter's answer couldn't be read".into()).into()) };
@@ -670,8 +747,17 @@ pub fn ask_password(props: &Props, mut check: impl FnMut(&str) -> std::result::R
                 Err(why) => props.warning = why,
             }
         }
-    })();
-    let _ = prompter.call_with_flags::<_, _, ()>("StopPrompting", MethodFlags::NoAutoStart | MethodFlags::NoReplyExpected, &(&callback,));
+    };
+    let cancelled = async {
+        let _ = end.1.recv().await;
+        Ok(None)
+    };
+    let asked = zbus::block_on(futures_lite::future::or(cancelled, ask));
+    if let Some(owner) = owner
+        && let Ok(prompter) = zbus::blocking::Proxy::new(&conn, owner.as_str(), PATH, IFACE)
+    {
+        let _ = prompter.call_with_flags::<_, _, ()>("StopPrompting", MethodFlags::NoAutoStart | MethodFlags::NoReplyExpected, &(&callback,));
+    }
     let _ = conn.close();
     asked
 }
@@ -886,6 +972,77 @@ fn parse_exchange(text: &str) -> HashMap<String, Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Idle {
+        name: &'static str,
+        notices: std::sync::mpsc::Sender<&'static str>,
+    }
+
+    #[zbus::interface(name = "org.gnome.keyring.internal.Prompter.Callback")]
+    impl Idle {
+        fn prompt_ready(&self, _reply: String, _properties: HashMap<String, OwnedValue>, _exchange: String) {
+            let _ = self.notices.send(self.name);
+        }
+
+        fn prompt_done(&self) {}
+    }
+
+    #[test]
+    fn a_caller_that_accepts_ready_but_never_prompts_cannot_block_the_next_caller() {
+        use std::time::Duration;
+        let dir = crate::test_dir::create(std::path::Path::new("/var/tmp"), "olo-prompter-", 8);
+        let address = format!("unix:path={}", dir.path().join("bus").display());
+        let mut bus = zbus::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
+        std::thread::scope(|scope| {
+            let (stop, stopped) = async_channel::bounded::<()>(1);
+            scope.spawn(move || {
+                zbus::block_on(async {
+                    futures_lite::future::or(bus.run(), async {
+                        let _ = stopped.recv().await;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+                    bus.cleanup().await.unwrap();
+                })
+            });
+            let limit = Duration::from_secs(5);
+            let connect = || zbus::blocking::connection::Builder::address(address.as_str()).unwrap().method_timeout(limit);
+            let (windows, events) = std::sync::mpsc::channel();
+            let _prompter = Prompter::on_bus(
+                connect().build().unwrap(),
+                Arc::new(move |event| {
+                    let _ = windows.send(event);
+                }),
+                Duration::from_secs(1),
+            )
+            .unwrap();
+            let (notices, ready) = std::sync::mpsc::channel();
+            let callback = zvariant::ObjectPath::try_from("/test").unwrap();
+            let exchange = Exchange::new().begin();
+            let begin = |name| {
+                let conn = connect().serve_at("/test", Idle { name, notices: notices.clone() }).unwrap().build().unwrap();
+                conn.call_method(Some(SYSTEM_NAME), PATH, Some(IFACE), "BeginPrompting", &(&callback,)).unwrap();
+                conn
+            };
+            let _stalled = begin("first");
+            assert_eq!(ready.recv_timeout(limit), Ok("first"));
+            let next = begin("second");
+            assert_eq!(ready.recv_timeout(limit), Ok("second"), "the stalled caller kept the prompter");
+            // The next caller disconnects as soon as PerformPrompt returns.
+            // Its window must close after Show, even if the looper has yet
+            // to read either event. All callers use the same callback path.
+            events.try_iter().for_each(drop);
+            let properties = HashMap::<&str, zvariant::Value<'_>>::new();
+            next.call_method(Some(SYSTEM_NAME), PATH, Some(IFACE), "PerformPrompt", &(&callback, "password", properties, exchange)).unwrap();
+            next.close().unwrap();
+            let Event::Show { id, .. } = events.recv_timeout(limit).unwrap() else { panic!("the window closed before Show") };
+            assert_eq!(events.recv_timeout(limit), Ok(Event::Close(id)));
+            let _last = begin("third");
+            assert_eq!(ready.recv_timeout(limit), Ok("third"), "the disconnected caller kept the prompter");
+            drop(stop);
+        });
+    }
 
     #[test]
     fn pq_mlkem1024_prompt_exchange_and_seamless_fallback() {

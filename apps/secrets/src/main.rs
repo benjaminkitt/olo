@@ -412,10 +412,10 @@ fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
         if let Some(id) = ids.get(&f.collection) {
             f.collection.clone_from(id);
         }
-        let identity = store::identity(&f.collection, &f.item.label, &f.item.attributes);
-        if store.data.imported.get(&identity) == Some(&f.item.modified) {
+        if store.data.already_copied(&f.collection, &f.item) {
             continue;
         }
+        let identity = store::import_key(&f.collection, &f.item);
         // An item deleted here from a collection kept from this file's
         // lossy name stays deleted (`Data::repair_ids`).
         if deleted_from(store, &kept, &f.item) {
@@ -428,17 +428,15 @@ fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
                 continue;
             }
             store::LOGIN.clone_into(&mut f.collection);
+            if !f.item.label.contains('\n') {
+                f.item.login_provenance = Some(store::LoginProvenance::Imported);
+            }
         }
         if store.collection(&f.collection).is_none() {
             store.data.collections.push(store::Collection::new(&f.collection, &f.collection_label));
         }
-        let schema = login.then(|| store::effective_schema(&f.item.attributes));
         let ours = store.collection(&f.collection).and_then(|c| {
-            let mut matching = c
-                .items
-                .iter()
-                .filter(|i| (i.label == f.item.label || schema.is_some_and(|schema| schema == store::effective_schema(&i.attributes))) && store::same_core(&i.attributes, &f.item.attributes))
-                .map(|i| i.modified);
+            let mut matching = c.items.iter().filter(|i| (login || i.label == f.item.label) && i.same_attributes(&f.item)).map(|i| i.modified);
             if login { matching.max() } else { matching.next() }
         });
         let modified = f.item.modified;
@@ -466,7 +464,7 @@ fn newest(found: Vec<gnome::Found>) -> Vec<gnome::Found> {
     for (n, f) in found.iter().enumerate() {
         let login = f.collection.eq_ignore_ascii_case(store::LOGIN);
         let (collection, label) = if login { (store::LOGIN, "") } else { (f.collection.as_str(), f.item.label.as_str()) };
-        let schema = login.then(|| store::effective_schema(&f.item.attributes));
+        let schema = store::effective_schema(&f.item.attributes);
         let at = first.entry((collection, label, schema, store::core(&f.item.attributes))).or_insert(n);
         let previous = &found[*at];
         if *at != n && (f.item.modified > previous.item.modified || login && f.item.modified == previous.item.modified && login_tie_break(f) > login_tie_break(previous)) {
@@ -487,9 +485,8 @@ fn login_tie_break(f: &gnome::Found) -> impl Ord + '_ {
 /// Whether one of the `kept` collections recorded a copy of `item` at its
 /// time and none of them holds it now.
 fn deleted_from(store: &Store, kept: &[String], item: &store::Item) -> bool {
-    let wanted = store::core(&item.attributes);
-    let recorded = kept.iter().any(|id| store.data.imported.get(&store::identity(id, &item.label, &item.attributes)) == Some(&item.modified));
-    recorded && !kept.iter().filter_map(|id| store.collection(id)).flat_map(|c| &c.items).any(|i| i.label == item.label && store::core(&i.attributes) == wanted)
+    let recorded = kept.iter().any(|id| store.data.already_copied(id, item));
+    recorded && !kept.iter().filter_map(|id| store.collection(id)).flat_map(|c| &c.items).any(|i| i.same_copy(item))
 }
 
 /// The status of a store.
@@ -678,7 +675,6 @@ fn main() -> std::process::ExitCode {
                 Err(e) => {
                     tracing::warn!("secrets: not answering for the keyring: {e}");
                     not_now = Some(std::time::Instant::now());
-                    note.show(&e);
                     status.error = Some(e);
                     status.locked = true;
                 }
@@ -691,6 +687,11 @@ fn main() -> std::process::ExitCode {
             // showed, and Not Now brought the import's prompt).
             while let Ok(locked::Msg::Unlock { reply, .. }) = rx.try_recv() {
                 replies.extend(reply);
+            }
+            // Unlock on the new notice asks again, even if the click
+            // reaches us before Notify returns. Never drain it above.
+            if let Some(why) = &status.error {
+                note.show(why);
             }
         }
         // (Before the answers: who has one may read it next.)

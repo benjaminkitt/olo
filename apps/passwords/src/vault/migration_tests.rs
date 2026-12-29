@@ -120,17 +120,22 @@ fn passwords_survive_an_interrupted_migration() {
 
 #[test]
 fn a_bad_copy_or_a_failed_retirement_is_retried() {
-    with_service("vault::migration_tests::a_bad_copy_or_a_failed_retirement_is_retried", failures);
+    // Linux's socket name can hold 107 bytes, even in a deeper test home.
+    let home = if cfg!(target_os = "linux") { "private-home-".repeat(9) } else { String::new() };
+    with_service_in("vault::migration_tests::a_bad_copy_or_a_failed_retirement_is_retried", &home, failures);
 }
+
+// The bus and all its clients run in the child's verified working directory.
+// Only the socket name needs to fit in sockaddr_un.
+const BUS_ADDRESS: &str = "unix:path=bus";
 
 /// The whole environment of the child [`with_service`] runs its test in,
 /// in `dir`.
 fn child_env(dir: &Path) -> BTreeMap<OsString, OsString> {
-    let bus = format!("unix:path={}/bus", dir.display());
     let folder = |key: &str| (OsString::from(key), dir.as_os_str().to_owned());
     [folder("MIGRATION_CHILD"), folder("HOME"), folder("TMPDIR"), folder("XDG_RUNTIME_DIR"), folder("XDG_CONFIG_HOME")]
         .into_iter()
-        .chain([("DBUS_SESSION_BUS_ADDRESS", bus.as_str()), ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"), ("WAYLAND_DISPLAY", "test-display")].map(|(k, v)| (k.into(), v.into())))
+        .chain([("DBUS_SESSION_BUS_ADDRESS", BUS_ADDRESS), ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"), ("WAYLAND_DISPLAY", "test-display")].map(|(k, v)| (k.into(), v.into())))
         .collect()
 }
 
@@ -145,10 +150,16 @@ impl Drop for Released {
 }
 
 fn with_service(test: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
+    with_service_in(test, "", run);
+}
+
+fn with_service_in(test: &str, home: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
     let Some(dir) = std::env::var_os("MIGRATION_CHILD") else {
         let scratch = crate::test_dir::TestDir::new("migrate");
+        let home = scratch.join(home);
+        fs::create_dir_all(&home).unwrap();
         // (As the child finds its working folder: through any link.)
-        let dir = scratch.canonicalize().unwrap();
+        let dir = home.canonicalize().unwrap();
         let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).env_clear().envs(child_env(&dir)).current_dir(&dir).status().unwrap();
         assert!(child.success());
         assert!(dir.join("finished").is_file(), "the migration child ran no test");
@@ -176,11 +187,10 @@ fn with_service(test: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
             }
         }
     });
-    let address = format!("unix:path={}/bus", dir.display());
-    let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
+    let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(BUS_ADDRESS))).unwrap();
     let _bus = smol::spawn(async move { bus.run().await.unwrap() });
     let state = Arc::new(Mutex::new(State::default()));
-    let service = zbus::blocking::connection::Builder::address(address.as_str())
+    let service = zbus::blocking::connection::Builder::address(BUS_ADDRESS)
         .unwrap()
         .serve_at(ROOT, Peer(state.clone()))
         .unwrap()
@@ -347,6 +357,48 @@ fn failures(dir: &Path, state: &Mutex<State>, _: &Connection) {
     drop(Vault::verified(file.clone(), &next, Some(&blob)).unwrap());
     assert!(matches!(Vault::verified(file.clone(), &blob, None), Err(Problem::Previous)));
     assert_eq!(Vault::verified(file, &next, None).unwrap().file("ana").unwrap().as_slice(), b"notes");
+}
+
+#[test]
+fn a_child_between_fork_and_exec_cannot_keep_a_closed_vault_locked() {
+    use std::{
+        io::{Read as _, Write as _},
+        os::{
+            fd::AsRawFd as _,
+            unix::{net::UnixStream, process::CommandExt as _},
+        },
+    };
+    let dir = crate::test_dir::TestDir::new("vault-fork");
+    let file = dir.join("sample.vault");
+    let key = verified_key();
+    let vault = Vault::verified(file.clone(), &key, None).unwrap();
+    let (mut parent, child) = UnixStream::pair().unwrap();
+    for socket in [&parent, &child] {
+        socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    }
+    let launch = std::thread::spawn(move || {
+        let mut program = Command::new("/bin/true");
+        program.env_clear();
+        let fd = child.as_raw_fd();
+        // SAFETY: only read and write between fork and exec. The child's
+        // socket stays open until the exec completes.
+        unsafe {
+            program.pre_exec(move || {
+                let mut byte = 1u8;
+                if libc::write(fd, (&byte as *const u8).cast(), 1) != 1 || libc::read(fd, (&mut byte as *mut u8).cast(), 1) != 1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        program.status().unwrap()
+    });
+    parent.read_exact(&mut [0]).unwrap();
+    drop(vault);
+    let reopened = Vault::verified(file, &key, None);
+    parent.write_all(&[1]).unwrap();
+    assert!(launch.join().unwrap().success());
+    reopened.expect("an unrelated child kept the vault locked");
 }
 
 #[test]
