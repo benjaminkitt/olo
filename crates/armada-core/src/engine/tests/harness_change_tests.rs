@@ -657,6 +657,7 @@ fn harness_fix1_codex_handover_requires_the_exact_record_id() {
     let b = "12345678-0000-7000-8000-000000000002";
     codex_record(&eng, &work, a);
     let expected = codex_record(&eng, &work, b);
+    let native = std::fs::read(&expected).unwrap();
     current(&eng, "12345678");
     let (_, preview) = preview_to_claude(&eng);
     assert_eq!(preview.handover.unwrap().readable_id(HandoverChoice::Recorded), None);
@@ -668,6 +669,13 @@ fn harness_fix1_codex_handover_requires_the_exact_record_id() {
     let new = eng.db.get_agent("site", "b-1").unwrap();
     let left = new.lineage.left.iter().find(|left| left.id == b).unwrap();
     assert_eq!(left.transcript_path.as_deref(), expected.to_str());
+    assert_eq!(std::fs::read(expected).unwrap(), native);
+    // This rollout has only a session header. The file the next agent
+    // receives must say why there is no dialogue to read.
+    let inbox = eng.db.list_inbox("site", "b-1", false).unwrap();
+    let message = &inbox.iter().find(|item| item.kind == InboxKind::HarnessHandover).unwrap().body;
+    let copy = message.lines().find_map(|line| line.strip_prefix("Plain-text copy: ")).unwrap();
+    assert_eq!(std::fs::read_to_string(copy).unwrap().trim(), "Armada found no messages or tool activity to include in this copy.");
 }
 
 #[test]

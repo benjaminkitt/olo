@@ -791,8 +791,14 @@ pub(super) fn write_handover_copy(
     let folder = HeldDir::open(&dir)?;
     let name = format!("handover-{}.txt", new_id());
     let bytes = publish_text(&folder, &name, |file| {
+        use std::io::Seek as _;
         let mut out = std::io::BufWriter::new(file);
         let bytes = super::handover_copy::write(cli, source, stamp, &mut out)?;
+        // A verified Codex rollout can contain only its session header.
+        // The handover reports the native length even when no rows printed.
+        if cli == olo_armada_proto::CliKind::Codex && stamp.is_some() && out.stream_position()? == 0 {
+            writeln!(out, "Armada found no messages or tool activity to include in this copy.")?;
+        }
         out.flush()?;
         Ok(bytes)
     })?;
