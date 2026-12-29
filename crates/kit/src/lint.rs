@@ -516,18 +516,17 @@ pub fn follow(mut child: std::process::Child, guard: Duration, mut line: impl Fn
     Ok(Followed { status, errors: errors.unwrap_or_default() })
 }
 
-/// Waits until `done` says so of the window (asked on its looper, a few
-/// milliseconds apart); whether it did by the hang guard.
-fn until<V: View>(window: &WindowHandle<V>, done: impl Fn(&mut WindowCx) -> bool + Send + Sync + Clone + 'static) -> bool {
-    let began = Instant::now();
-    while began.elapsed() < DRAWN_GUARD {
+/// Whether the window met the condition before the deadline. A window
+/// that closes first returns None.
+fn until<V: View>(window: &WindowHandle<V>, deadline: Instant, done: impl Fn(&mut WindowCx) -> bool + Send + Sync + Clone + 'static) -> Option<bool> {
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         let done = done.clone();
-        if on(window, move |cx| done(cx)) == Some(true) {
-            return true;
+        if on_within(window, left, move |cx| done(cx))? {
+            return Some(true);
         }
-        std::thread::sleep(Duration::from_millis(3));
+        std::thread::sleep(Duration::from_millis(3).min(deadline.saturating_duration_since(Instant::now())));
     }
-    false
+    Some(false)
 }
 
 /// The window drawn at the size it has come to rest at: one that sizes
@@ -535,6 +534,11 @@ fn until<V: View>(window: &WindowHandle<V>, done: impl Fn(&mut WindowCx) -> bool
 /// or two later.
 #[track_caller]
 pub fn settle<V: View>(window: &WindowHandle<V>) {
+    let _ = settle_by(window, Instant::now() + DRAWN_GUARD);
+}
+
+#[track_caller]
+fn settle_by<V: View>(window: &WindowHandle<V>, deadline: Instant) -> Option<()> {
     // Laid out at a size that stays, and nothing it asked for still to
     // come: a window that fits what it shows asks for a size once its
     // content says how tall it is (on the looper, before the next `on`),
@@ -546,18 +550,16 @@ pub fn settle<V: View>(window: &WindowHandle<V>) {
     // (`RESIZE_WAIT`). (The hang guard only ends a test whose window never
     // settles.)
     let mut last = None;
-    let since = Instant::now();
-    while since.elapsed() < DRAWN_GUARD {
-        let now = on(window, |cx| {
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let (size, waiting) = on_within(window, left, |cx| {
             let drawn = cx.flush_now();
             (cx.viewport_size(), !drawn || cx.commit_held() || cx.resize_pending())
-        });
-        let Some((size, waiting)) = now else { return };
+        })?;
         if !waiting && last == Some(size) {
-            return;
+            return Some(());
         }
         last = (!waiting).then_some(size);
-        std::thread::sleep(SETTLE_POLL);
+        std::thread::sleep(SETTLE_POLL.min(deadline.saturating_duration_since(Instant::now())));
     }
     panic!("hit the hang guard waiting for the window to settle");
 }
@@ -585,14 +587,22 @@ pub fn nodes<V: View>(window: &WindowHandle<V>) -> Vec<UiNode> {
     on(window, |cx| crate::agent::tree(cx).nodes).unwrap_or_default()
 }
 
-/// Clicks the tab named `name` at `at`, and waits for it to show: whether
-/// it did.
-fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -> bool {
-    on(window, move |cx| cx.headless_click(at));
+/// One deadline covers the click, page change and layout. None means
+/// the window closed, so the lint can stop looking for its other tabs.
+fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -> Option<bool> {
+    let deadline = Instant::now() + DRAWN_GUARD;
+    let click = on(window, move |cx| cx.headless_click(at))?;
+    match click.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(()) => {}
+        Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!("the display didn't queue the click on tab {name}"),
+    }
     let name = name.to_owned();
-    let shown = until(window, move |cx| cx.flush_now() && crate::agent::tree(cx).nodes.iter().any(|n| n.role == "Tab" && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str())));
-    settle(window);
-    shown
+    let shown = until(window, deadline, move |cx| cx.flush_now() && crate::agent::tree(cx).nodes.iter().any(|n| n.role == "Tab" && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str())))?;
+    if shown {
+        settle_by(window, deadline)?;
+    }
+    Some(shown)
 }
 
 /// The window drawn once more, recorded and checked: the review's
@@ -670,9 +680,10 @@ impl Lint {
             crate::theme::set_palette(palette.clone());
             let dark = palette.mode != olo_theme::ThemeMode::Light;
             let window = crate::open_window(options.clone(), build.clone());
-            for &scale in SCALES {
+            'scales: for &scale in SCALES {
                 on(&window, move |cx| cx.set_headless_scale(scale));
-                assert!(until(&window, move |cx| cx.scale_factor() == scale), "hit the hang guard waiting for the window to take {scale}×");
+                let ready = until(&window, Instant::now() + DRAWN_GUARD, move |cx| cx.scale_factor() == scale);
+                assert!(ready.expect("the window closed while setting its scale"), "hit the hang guard waiting for the window to take {scale}×");
                 settle(&window);
                 // (As tall as the window is with what it shows now: one
                 // that sizes itself to what it shows has.)
@@ -695,8 +706,12 @@ impl Lint {
                     // (A tab that can be chosen and isn't, clicked: said,
                     // and its page not counted as the one still showing.)
                     self.clicked += 1;
-                    if !click_tab(&window, name, *at) {
+                    let clicked = click_tab(&window, name, *at);
+                    if clicked != Some(true) {
                         found.push(Found { look, scale, kind: "tab".into(), text: format!("{name} tab: clicked, and not chosen") });
+                        if clicked.is_none() {
+                            break 'scales;
+                        }
                         continue;
                     }
                     let (errors, over, slack, lowest) = check(&window, dark);
@@ -713,7 +728,10 @@ impl Lint {
                 }
                 if let Some((name, at, _)) = first.iter().find(|t| t.2) {
                     self.clicked += 1;
-                    let _ = click_tab(&window, name, *at);
+                    if click_tab(&window, name, *at).is_none() {
+                        found.push(Found { look, scale, kind: "tab".into(), text: format!("The window closed when returning to the {name} tab.") });
+                        break;
+                    }
                 }
             }
             window.close();
@@ -741,7 +759,8 @@ impl Lint {
                 continue;
             }
             self.clicked += 1;
-            if click_tab(&window, name, *at) {
+            let Some(shown) = click_tab(&window, name, *at) else { break };
+            if shown {
                 out.push((Some(name.clone()), nodes(&window)));
             }
         }

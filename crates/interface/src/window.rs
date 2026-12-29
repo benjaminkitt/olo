@@ -2186,6 +2186,9 @@ impl<'a> WindowCx<'a> {
         // or the wait is over.
         if let Some(until) = core.commit_held {
             if Instant::now() < until {
+                // Recording cleared the paint queue. When the hold ends,
+                // rebuild the list from those recordings.
+                core.items_stale |= !recorded.is_empty();
                 core.nothing_for_the_stage();
                 return;
             }
@@ -3022,16 +3025,23 @@ impl<'a> WindowCx<'a> {
         });
     }
 
-    /// A click at `at` handed to a window with no display, as if the
-    /// person made it (the lint clicks each tab).
+    /// Clicks at `at` on a headless display. The window's looper replies
+    /// after the release. A subsequent query then follows any messages
+    /// the click handlers sent to the window.
     #[doc(hidden)]
-    pub fn headless_click(&self, at: Point<Pixels>) {
+    pub fn headless_click(&self, at: Point<Pixels>) -> std::sync::mpsc::Receiver<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let looper = self.looper.handle();
         self.on_display(move |window| {
             let (button, modifiers) = (crate::MouseButton::Left, crate::Modifiers::default());
             window.headless_input(crate::PlatformInput::MouseMove(crate::MouseMoveEvent { position: at, pressed_button: None, modifiers }));
             window.headless_input(crate::PlatformInput::MouseDown(crate::MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }));
             window.headless_input(crate::PlatformInput::MouseUp(crate::MouseUpEvent { button, position: at, modifiers, click_count: 1 }));
+            looper.post(move |_| {
+                let _ = tx.send(());
+            });
         });
+        rx
     }
 
     /// The pointer moved to `at` (with `button` and `modifiers` held) over a window with

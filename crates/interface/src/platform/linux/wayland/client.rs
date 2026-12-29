@@ -487,8 +487,10 @@ pub(crate) struct WaylandClientState {
     /// Olo: the program let go of the session's end, and app_server
     /// hasn't said yet that it has read that (`session_end_let_go`).
     session_end_unread: bool,
-    /// Olo: the loop ends once app_server has (`stop_once_read`).
-    stops_once_read: bool,
+    /// Clipboard writes accepted before the source was cancelled.
+    pastes: usize,
+    /// Quit waits for app_server's reply and those writes to finish.
+    stop_timeout: Option<calloop::RegistrationToken>,
     /// Olo: the loop wakes to send the rest of what was asked of
     /// app_server, which a full socket didn't take (`send_all`).
     sending_rest: bool,
@@ -684,9 +686,7 @@ impl WaylandClientState {
         if sent.is_err() {
             // (No answer comes from a connection that has gone.)
             self.session_end_unread = false;
-            if self.stops_once_read {
-                self.common.signal.stop();
-            }
+            self.stop_if_ready();
         }
         false
     }
@@ -696,21 +696,28 @@ impl WaylandClientState {
     /// session's end. libwayland's server reads nothing more from a
     /// program that has hung up, so one gone before that would look as if
     /// it had crashed while it was being asked, and app_server would
-    /// cancel the log out. The wait has the limit of every step of
-    /// quitting (`quit_limit`).
+    /// cancel the log out. A paste may also have been accepted in the
+    /// same turn that ended our selection. Both waits share one deadline
+    /// so a reader that stops draining its pipe cannot hold up Quit.
     fn stop_once_read(&mut self) {
-        if self.stops_once_read {
+        if self.stop_timeout.is_some() {
             return;
         }
-        self.stops_once_read = self.session_end_unread
-            && self
-                .loop_handle
+        if self.session_end_unread || self.pastes != 0 {
+            self.stop_timeout = self.loop_handle
                 .insert_source(Timer::from_duration(crate::app::quit_limit()), |_, _, this| {
                     this.get_client().borrow().common.signal.stop();
                     TimeoutAction::Drop
                 })
-                .is_ok();
-        if !self.stops_once_read {
+                .ok();
+        }
+        if self.stop_timeout.is_none() {
+            self.common.signal.stop();
+        }
+    }
+
+    fn stop_if_ready(&self) {
+        if self.stop_timeout.is_some() && !self.session_end_unread && self.pastes == 0 {
             self.common.signal.stop();
         }
     }
@@ -1394,7 +1401,8 @@ impl WaylandClient {
             session_end_asked: None,
             session_end_quit: false,
             session_end_unread: false,
-            stops_once_read: false,
+            pastes: 0,
+            stop_timeout: None,
             sending_rest: false,
             lost: false,
         }));
@@ -1535,7 +1543,12 @@ impl LinuxClient for WaylandClient {
         }
         let mut state = self.0.borrow_mut();
         // Olo: a window again (launched while lingering): it runs on.
-        state.lingering = false;
+        if state.lingering {
+            state.lingering = false;
+            if let Some(timeout) = state.stop_timeout.take() {
+                state.loop_handle.remove(timeout);
+            }
+        }
 
         // Olo: the window it was opened from, where that is a window that
         // can be a parent, else the one with the keyboard (`parent_window`).
@@ -1769,7 +1782,11 @@ impl LinuxClient for WaylandClient {
 
     fn linger_for_clipboard(&self) -> bool {
         let mut state = self.0.borrow_mut();
-        state.lingering = state.clipboard.has_source();
+        let source = state.clipboard.has_source();
+        state.lingering = source || state.pastes != 0;
+        if state.lingering && !source {
+            state.stop_once_read();
+        }
         state.lingering
     }
 
@@ -2059,11 +2076,9 @@ impl Dispatch<WlCallback, CopyAsked> for WaylandClientStatePtr {
             let over = state.clipboard.wait_over();
             let taken = answered.as_ref().is_some_and(|(_, taken)| *taken);
             // (It is ours that is there, which its offer didn't say.)
-            let changed = if taken { state.common.callbacks.clipboard_changed.take() } else { None };
             drop(state);
-            if let Some(mut changed) = changed {
-                changed();
-                client.borrow_mut().common.callbacks.clipboard_changed = Some(changed);
+            if taken {
+                clipboard_changed(&client);
             }
             if let Some((then, taken)) = answered {
                 then(taken);
@@ -2338,9 +2353,7 @@ impl Dispatch<WlCallback, LetGoRead> for WaylandClientStatePtr {
             let client = this.get_client();
             let mut state = client.borrow_mut();
             state.session_end_unread = false;
-            if state.stops_once_read {
-                state.common.signal.stop();
-            }
+            state.stop_if_ready();
         }
     }
 }
@@ -3069,6 +3082,14 @@ impl Dispatch<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1, ObjectId> f
     }
 }
 
+fn clipboard_changed(client: &RefCell<WaylandClientState>) {
+    let callback = client.borrow_mut().common.callbacks.clipboard_changed.take();
+    if let Some(mut callback) = callback {
+        callback();
+        client.borrow_mut().common.callbacks.clipboard_changed = Some(callback);
+    }
+}
+
 impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
     fn event(this: &mut Self, _: &wl_data_device::WlDataDevice, event: wl_data_device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         let client = this.get_client();
@@ -3092,11 +3113,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     state.clipboard.set_offer(None);
                 }
                 // Olo: what Paste would take changed (menus enable it).
-                if let Some(mut callback) = state.common.callbacks.clipboard_changed.take() {
-                    drop(state);
-                    callback();
-                    client.borrow_mut().common.callbacks.clipboard_changed = Some(callback);
-                }
+                drop(state);
+                clipboard_changed(&client);
             }
 
             // Drag and drop
@@ -3146,7 +3164,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         data_offer.set_actions(DndAction::empty(), DndAction::empty());
                     }
                     if let Some(out) = &state.drag_out {
-                        offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).map(|(_, data)| local_uri_paths(&String::from_utf8_lossy(data)).collect()).unwrap_or_default();
+                        offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).and_then(|(_, data)| local_uri_paths(data).ok()).map(Iterator::collect).unwrap_or_default();
                     }
                     drop(state);
                     drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Offered { offer, position }));
@@ -3191,7 +3209,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
 
                 let read_task = state.common.background_executor.spawn(async {
                     let buffer = unsafe { read_fd(fd)? };
-                    let paths: SmallVec<[_; 2]> = local_uri_paths(std::str::from_utf8(&buffer)?).collect();
+                    let paths: SmallVec<[_; 2]> = local_uri_paths(&buffer)?.collect();
                     anyhow::Ok(paths)
                 });
 
@@ -3448,7 +3466,15 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
         }
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                state.clipboard.send(data_source, mime_type, fd);
+                let done = |this: &mut WaylandClientStatePtr| {
+                    let client = this.get_client();
+                    let mut state = client.borrow_mut();
+                    state.pastes -= 1;
+                    state.stop_if_ready();
+                };
+                if state.clipboard.send(data_source, mime_type, fd, done) {
+                    state.pastes += 1;
+                }
             }
             wl_data_source::Event::Cancelled => {
                 // Olo: something else was copied, or this copy was refused.
@@ -3458,6 +3484,9 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
                     state.stop_once_read();
                 }
                 drop(state);
+                if ended.changed {
+                    clipboard_changed(&client);
+                }
                 if let Some(then) = ended.refused {
                     then(false);
                 }

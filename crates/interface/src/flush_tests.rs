@@ -145,6 +145,41 @@ fn a_flush_asked_for_from_a_view_s_own_handler_waits_for_the_view() {
 }
 
 #[test]
+fn releasing_a_held_window_shows_the_repaint_recorded_during_the_hold() {
+    struct Swatch(u32);
+    impl View for Swatch {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().bg(crate::rgb(self.0))
+        }
+    }
+    fn shows(cx: &mut crate::WindowCx, color: u32) -> bool {
+        let fill = crate::Hsla::from(crate::rgb(color));
+        cx.core.items.iter().any(|item| item.list.scene.quads.iter().any(|q| q.background.solid == fill))
+    }
+    crate::clock_tests::program();
+    let window = crate::open_window(WindowSpec::new("swatch", 100., 80.), |_| Swatch(0xff0000));
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| cx.flush_then(move |cx| tx.send(shows(cx, 0xff0000)).unwrap()));
+    assert!(rx.recv_timeout(HANG_GUARD).unwrap());
+    window.update(|color, cx| {
+        cx.hold_commit(HANG_GUARD);
+        color.0 = 0x00ff00;
+        cx.invalidate();
+    });
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| {
+        cx.flush_then(move |cx| {
+            let held = shows(cx, 0xff0000);
+            cx.release_commit();
+            cx.flush_then(move |cx| tx.send((held, shows(cx, 0x00ff00))).unwrap());
+        });
+    });
+    assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), (true, true));
+    window.close();
+}
+
+#[test]
 fn a_draw_waiting_on_a_release_keeps_the_painted_row_for_the_next_queued_press() {
     let (drawn, row) = draw_after_release(true);
     assert_eq!(row, Some("B.txt"), "the queued press went to the replacement row");

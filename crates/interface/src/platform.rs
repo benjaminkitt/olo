@@ -831,7 +831,7 @@ impl Dropped {
         if self.mime != "text/uri-list" {
             return Vec::new();
         }
-        local_uri_paths(&String::from_utf8_lossy(&self.data)).collect()
+        local_uri_paths(&self.data).map(Iterator::collect).unwrap_or_default()
     }
 }
 
@@ -843,8 +843,10 @@ pub(crate) fn uri_list_entries(list: &str) -> impl Iterator<Item = &str> {
     list.lines().map(str::trim_start).filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-fn local_uri_paths(list: &str) -> impl Iterator<Item = std::path::PathBuf> {
-    uri_list_entries(list).filter_map(file_uri_path)
+fn local_uri_paths(list: &[u8]) -> std::result::Result<impl Iterator<Item = std::path::PathBuf> + '_, std::str::Utf8Error> {
+    // A path can contain any byte after percent decoding. A replacement
+    // character in the URI itself could name a different file.
+    Ok(uri_list_entries(std::str::from_utf8(list)?).filter_map(file_uri_path))
 }
 
 #[cfg(test)]
@@ -854,7 +856,8 @@ mod drop_tests {
 
     #[test]
     fn dropped_files_keep_trailing_spaces_and_tabs() {
-        let drop = Dropped {
+        use std::os::unix::ffi::OsStrExt as _;
+        let mut drop = Dropped {
             target: String::new(),
             mime: "text/uri-list".into(),
             data: b"# Files\r\nfile:///Draft \r\nfile://elsewhere.invalid/Draft\r\n  FILE:/Draft%20 \t\nfile:///Draft".to_vec(),
@@ -864,6 +867,10 @@ mod drop_tests {
             from_us: false,
         };
         assert_eq!(drop.paths(), ["/Draft ", "/Draft  \t", "/Draft"].map(PathBuf::from));
+        drop.data = b"file:///Draft%FF\n".to_vec();
+        assert_eq!(drop.paths()[0].as_os_str().as_bytes(), b"/Draft\xff");
+        drop.data = b"file:///Draft\xff\n".to_vec();
+        assert!(drop.paths().is_empty(), "invalid UTF-8 in a URI named a different file");
     }
 }
 
