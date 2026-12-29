@@ -1177,6 +1177,9 @@ impl Service {
         }
 
         let (mut answer, minder_lost, leave_res) = self.start_spec_attached(req, agent_spec, caller, Some(&asker_win), chosen_minder.as_mut().map(|(m, _, _, g)| (m.id.as_str(), g))).await;
+        if self.lock().frozen {
+            return answer;
+        }
         if !answer.ok {
             if let Some((m, fresh, rules_path, mut guard)) = chosen_minder {
                 let _ = std::fs::remove_file(&rules_path);
@@ -2500,6 +2503,12 @@ impl Service {
         // startup `--trust` here too, before `session.new_window`.)
         let asked_ms = now_unix_ms();
         let asked_instant = Instant::now();
+        {
+            let st = self.lock();
+            if st.ending || st.frozen {
+                return err("the agents service is shutting down. No tab was opened.".into(), 75);
+            }
+        }
         let created = match self
             .rex
             .call(
@@ -2580,6 +2589,20 @@ impl Service {
             shared_minder: spec.shared_minder,
             tab: false,
         };
+        // Rex has already opened this tab. If shutdown overtakes
+        // registration, keep its identity with the original lead and
+        // no unconfirmed permissions. Ordinary saves never publish it.
+        let id = entry.id.clone();
+        let mut recovery = entry.clone();
+        recovery.desktop_policy = DesktopPolicy::None;
+        recovery.minds = None;
+        recovery.shared_minder = false;
+        if recovery.minded_by.take().is_some()
+            && let Some(lead) = fallback_parent
+        {
+            recovery.parent_window_id = lead.to_owned();
+        }
+        self.lock().opening_starts.insert(id.clone(), recovery);
         if entry.minded_by.is_some()
             && Service::test_env_allowed()
             && let Some(ms) = std::env::var("OLO_REX_AGENTS_TEST_START_HOLD_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|ms| *ms > 0)
@@ -2593,7 +2616,14 @@ impl Service {
         // at registration BEFORE `watch_child` starts.)
         let trust_until = (spec.trust && cli.is_agent()).then(|| asked_instant + Duration::from_secs(15));
         let expect_work = (cli.is_agent() && spec.prompt.as_deref().is_some_and(|p| !p.trim().is_empty())).then_some((start_cursor, Duration::from_secs(120)));
-        let (entry, lost, leave_res) = match self.begin_attached(entry, fallback_parent, pending, trust_until, false, expect_work, spec.approve_all_but.as_deref()).await {
+        let started = self.begin_attached(entry, fallback_parent, pending, trust_until, false, expect_work, spec.approve_all_but.as_deref()).await;
+        {
+            let mut st = self.lock();
+            if !st.frozen {
+                st.opening_starts.remove(&id);
+            }
+        }
+        let (entry, lost, leave_res) = match started {
             Ok(v) => v,
             Err(e) => return err(e, 1),
         };

@@ -966,6 +966,11 @@ pub struct State {
     /// BEFORE writing `TAKEN` (`\n`) so late connections get `NotTaken`
     /// and retry cleanly on the successor.
     pub retiring: bool,
+    /// A shutdown, as opposed to a handover that may resume service.
+    pub(super) ending: bool,
+    /// Tabs Rex has created for a start that has yet to finish.
+    /// Only the final save after the drain may recover these records.
+    pub(super) opening_starts: HashMap<String, NativeSubagent>,
     /// Set atomically after active requests drain and background tasks are
     /// aborted, right before `stop_writer` and `final_save`, so no detached
     /// background task can mutate state or write to disk/PTY across the final
@@ -2928,6 +2933,9 @@ impl Service {
         let file = self.leave_file(id);
         let lock = self.leave_lock(id);
         let _guard = lock.lock().await;
+        if self.lock().frozen {
+            return Err("the agents service is shutting down".into());
+        }
         self.write_leave_file_atomic(id, text).await.map_err(|e| format!("{}: {e}", file.display()))?;
         let n = list.patterns().len();
         {
@@ -5767,7 +5775,12 @@ impl Service {
         expect_work: Option<(u64, Duration)>,
         leave_text: Option<&str>,
     ) -> Result<(NativeSubagent, Option<String>, Option<Result<usize, String>>), String> {
-        if let Err(e) = self.attach(&entry.session_id).await {
+        let interrupted = || format!("the agents service stopped while registering tab {}. Check the tab before starting another worker.", entry.window_id);
+        let attached = self.attach(&entry.session_id).await;
+        if self.lock().frozen {
+            return Err(interrupted());
+        }
+        if let Err(e) = attached {
             if !adopted {
                 let (tab_closed, close_warn) = self.rollback_close_tab(&entry).await;
                 if !tab_closed {
@@ -5823,6 +5836,9 @@ impl Service {
         if let Some(text) = leave_text {
             let lock = self.leave_lock(&entry.id);
             let _leave_guard = lock.lock().await;
+            if self.lock().frozen {
+                return Err(interrupted());
+            }
             match super::leave::LeaveList::parse(text) {
                 Ok(list) => {
                     let file = self.leave_file(&entry.id);
@@ -5858,6 +5874,9 @@ impl Service {
         let mut consumed_minder: Option<String> = None;
         {
             let mut st = self.lock();
+            if st.frozen {
+                return Err(interrupted());
+            }
             if let Some((mid, guard)) = pending_guard.take() {
                 if let Some(n) = st.pending_minds.get_mut(mid) {
                     *n = n.saturating_sub(1);
@@ -5928,6 +5947,9 @@ impl Service {
         // entries). Roll back cleanly on failure, keeping an owned recovery
         // record if Rex refuses to close the live tab.
         if let Err(e) = self.write_now_committing(&[entry.id.as_str()]).await {
+            if self.lock().frozen {
+                return Err(interrupted());
+            }
             logged!("olo agents: failed to persist registry for {}: {e}", entry.id);
             let (tab_closed, close_warning) = if adopted { (true, None) } else { self.rollback_close_tab(&entry).await };
             if tab_closed {
@@ -6490,11 +6512,15 @@ impl Service {
     }
 
     pub(crate) async fn write_now_committing(self: &Arc<Self>, committing_ids: &[&str]) -> std::io::Result<()> {
-        self.write_with_commit(false, committing_ids).await
+        self.write_with_commit(false, committing_ids, false).await
     }
 
     pub(crate) async fn write_now(self: &Arc<Self>) -> std::io::Result<()> {
-        self.write_with_commit(false, &[]).await
+        self.write_with_commit(false, &[], false).await
+    }
+
+    async fn final_save(self: &Arc<Self>) -> std::io::Result<()> {
+        self.write_with_commit(false, &[], true).await
     }
 
     /// Compacts `events.jsonl` when larger than `threshold` bytes without
@@ -6597,17 +6623,22 @@ impl Service {
     /// gate with `OLO_REX_AGENTS_TEST_WRITER_DELAY_MS` or
     /// `OLO_REX_AGENTS_TEST_WRITER_BARRIER` when `OLO_REX_AGENTS_DIR` is set).
     async fn write(self: &Arc<Self>, the_writers: bool) -> std::io::Result<()> {
-        self.write_with_commit(the_writers, &[]).await
+        self.write_with_commit(the_writers, &[], false).await
     }
 
     /// Snapshots committed registry state (plus any `committing_ids` explicitly
     /// being committed by this request, excluding all OTHER provisional entries
     /// so an unrelated writer can never publish a registration that later rolls
     /// back!) and persists `minder-state.json` then `registry.json`.
-    async fn write_with_commit(self: &Arc<Self>, the_writers: bool, committing_ids: &[&str]) -> std::io::Result<()> {
+    async fn write_with_commit(self: &Arc<Self>, the_writers: bool, committing_ids: &[&str], final_save: bool) -> std::io::Result<()> {
         // (Its turn first, then the copy: what is written is what is
         // newest when the write before it has landed.)
         let held = self.write_lock.clone().lock_owned().await;
+        // An operation that queued behind the final write still has the
+        // older in-memory registry. It cannot supersede that write.
+        if !final_save && self.lock().frozen {
+            return if the_writers { Ok(()) } else { Err(std::io::Error::other("the agents service stopped before saving this change")) };
+        }
         let test_ok = the_writers && Self::test_env_allowed();
         let slow = if test_ok { std::env::var("OLO_REX_AGENTS_TEST_WRITER_DELAY_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|ms| *ms > 0).map(|ms| ms.min(5000)) } else { None };
         let barrier = if test_ok {
@@ -6618,7 +6649,7 @@ impl Service {
         } else {
             None
         };
-        let (reg, minder_state, persisted_recovery_ids) = {
+        let (mut reg, minder_state, persisted_recovery_ids, unfinished) = {
             let mut st = self.lock();
             // (Box records go with their children, wherever those went:
             // pruned, trimmed, a start undone. Astra and Neon, round 1.)
@@ -6647,7 +6678,8 @@ impl Service {
             }
             reg.codex_prompts = reg.entries.iter().filter(|e| e.exited_at.is_none()).filter_map(|e| Some((e.id.clone(), st.live.get(&e.id)?.codex_prompt.as_ref()?.given))).collect();
             let rec_ids: Vec<String> = reg.entries.iter().filter(|e| st.unsaved_recovery_ids.contains(&e.id)).map(|e| e.id.clone()).collect();
-            (reg, ms, rec_ids)
+            let unfinished = if final_save { std::mem::take(&mut st.opening_starts) } else { HashMap::new() };
+            (reg, ms, rec_ids, unfinished)
         };
         let commit_owned: Vec<String> = committing_ids.iter().map(|s| (*s).to_owned()).collect();
         let service = self.clone();
@@ -6668,6 +6700,9 @@ impl Service {
             }
             if let Some(ms) = slow {
                 std::thread::sleep(Duration::from_millis(ms));
+            }
+            for entry in unfinished.into_values() {
+                service.recover_start(&mut reg, entry)?;
             }
             // Write `minder-state.json` FIRST and publish `registry.json` LAST
             // so `registry.json`'s atomic rename is the registration commit
@@ -6696,6 +6731,59 @@ impl Service {
         })
         .await
         .map_err(|e| std::io::Error::other(format!("writer task failed: {e}")))?
+    }
+
+    /// Only on the final writer, after all earlier commits. Never replace
+    /// a registered tab or its permissions with an unfinished start.
+    fn recover_start(&self, reg: &mut SubagentRegistry, mut entry: NativeSubagent) -> std::io::Result<()> {
+        let conflicts = |other: &NativeSubagent| {
+            other.id == entry.id || (other.host_key == entry.host_key && other.session_id == entry.session_id && (other.window_id == entry.window_id || other.block_id == entry.block_id))
+        };
+        if reg.entries.iter().chain(&reg.tabs).any(conflicts) {
+            return Ok(());
+        }
+        reg.turns.remove(&entry.id);
+        reg.boxes.remove(&entry.id);
+        reg.codex_prompts.remove(&entry.id);
+        // A provisional ID may already have appeared in a tab or a list.
+        // Keep it if its startup approval list can be disabled. A writer
+        // still installing that list must never authorize the recovered tab.
+        let file = self.leave_file(&entry.id);
+        let disabled = file.with_file_name(format!("interrupted-{:08x}.txt", self.incarnation));
+        let lease = self.leave_lock(&entry.id).try_lock_owned();
+        let clean = lease.is_ok()
+            && match std::fs::symlink_metadata(&file) {
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                Ok(meta) if meta.is_file() => matches!(std::fs::symlink_metadata(&disabled), Err(e) if e.kind() == std::io::ErrorKind::NotFound) && std::fs::rename(&file, &disabled).is_ok(),
+                _ => false,
+            };
+        if !clean {
+            let old = entry.id.clone();
+            let root = self.paths.dir.join("minders");
+            std::fs::create_dir_all(&root)?;
+            let mut reserved = false;
+            for _ in 0..64 {
+                let id = olo_rex_link::agents::new_subagent_id();
+                if id == old || reg.entries.iter().chain(&reg.tabs).any(|e| e.id == id) {
+                    continue;
+                }
+                match std::fs::create_dir(root.join(&id)) {
+                    Ok(()) => {
+                        entry.id = id;
+                        reserved = true;
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            if !reserved {
+                return Err(std::io::Error::other("could not reserve a clean ID for an interrupted start"));
+            }
+            logged!("olo agents: recovering tab {} as {} because {} can still have startup permissions", entry.window_id, entry.id, old);
+        }
+        reg.entries.push(entry);
+        Ok(())
     }
 
     // ---- Those that ask ----
@@ -8149,6 +8237,8 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
             doing: 0,
             active_watches: 0,
             retiring: false,
+            ending: false,
+            opening_starts: HashMap::new(),
             frozen: false,
             idle_since: None,
             server_sessions: HashSet::new(),
@@ -8335,6 +8425,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
         {
             let mut st = service.lock();
             st.retiring = true;
+            st.ending = why != "handed over";
         }
         drop(listener);
         let _ = std::fs::remove_file(&paths.socket);
@@ -8497,11 +8588,10 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
         }
     }
 
-    // Authoritative freeze boundary: ONLY reached once handover is committed
-    // (preflight succeeded) or on shutdown. Mark `st.frozen = true`, abort Rex
-    // event consumer, timers, and every child task, stop & join `writer`, and
-    // run ONE authoritative post-freeze `write_now()` before closing the
-    // successor's handover pipe!
+    // On shutdown or after a successful handover preflight, stop the
+    // workers and drain the writer. Only final_save can change the
+    // registry after this point. Keep the successor waiting on its
+    // pipe until that save completes.
     {
         let mut st = service.lock();
         st.frozen = true;
@@ -8522,7 +8612,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
 
     let _ = stop_writer.send(());
     let _ = writer.await;
-    let final_save = service.write_now().await;
+    let final_save = service.final_save().await;
     if let Err(ref e) = final_save {
         logged!("olo agents: final save failed before ending ({why}): {e}");
     }
@@ -9242,6 +9332,8 @@ mod box_tests {
                 doing: 0,
                 active_watches: 0,
                 retiring: false,
+                ending: false,
+                opening_starts: HashMap::new(),
                 frozen: false,
                 idle_since: None,
                 server_sessions: HashSet::new(),
@@ -11832,6 +11924,106 @@ mod box_tests {
         assert!(!answer.ok && answer.stderr.contains("closed again"), "{answer:?}");
         assert_eq!(*closed.lock().unwrap(), vec!["win-new".to_owned()]);
         assert!(mock.service.lock().reg.entries.is_empty(), "nothing was started");
+    }
+
+    #[tokio::test]
+    async fn a_start_open_at_shutdown_survives_the_last_registry_save() {
+        for (gate, registered) in [("session.attach", false), ("session.disown_block", false), ("com.superlogical.terminal.size", false), ("session.attach", true)] {
+            let reached = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let created = Arc::new(AtomicUsize::new(0));
+            let mock = spawn_mock_service(
+                "drain-start",
+                Arc::new({
+                    let (reached, release, created) = (reached.clone(), release.clone(), created.clone());
+                    move |_, method, _| {
+                        let (reached, release) = (reached.clone(), release.clone());
+                        let stopping = method == gate;
+                        let result = if method == "session.new_window" {
+                            created.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            json!({"window_id":"win-created","block_ids":["block:worker"],"revision":8})
+                        } else {
+                            json!({})
+                        };
+                        Box::pin(async move {
+                            if stopping {
+                                reached.notify_one();
+                                tokio::time::timeout(Duration::from_secs(5), release.notified()).await.expect("resume the private start");
+                            }
+                            Ok(result)
+                        })
+                    }
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.insert("win-lead".into());
+            sess.blocks.insert("block:lead".into(), "win-lead".into());
+            service.lock().sessions.insert("sess-1".into(), sess);
+            let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:lead".into()), child: None };
+            let request = Request { op: "start".into(), args: ["--command", "--name", "worker", "--desktop", "inherit", "--", "private-worker"].map(str::to_owned).to_vec(), ..Default::default() };
+            let run = service.agent_op(&request, &lead);
+            tokio::pin!(run);
+            tokio::select! {
+                result = &mut run => panic!("start ended before {gate}: {result:?}"),
+                _ = reached.notified() => {},
+                _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("start never reached {gate}"),
+            }
+            let saved = || SubagentRegistry::read_from(&service.paths.registry).unwrap().entries;
+            service.write_now().await.unwrap();
+            assert!(saved().is_empty(), "an ordinary save published an uncommitted start");
+            {
+                let mut st = service.lock();
+                st.retiring = true;
+                st.ending = true;
+            }
+            if gate == "com.superlogical.terminal.size" {
+                release.notify_one();
+                let result = tokio::time::timeout(Duration::from_secs(3), run).await.expect("the admitted start must finish");
+                assert!(saved().is_empty() && !result.ok && created.load(std::sync::atomic::Ordering::SeqCst) == 0, "{result:?}");
+                continue;
+            }
+            let id = service.lock().reserved_ids.iter().next().cloned().unwrap();
+            let mut known = test_entry("sa-known", "already registered");
+            known.window_id = "win-created".into();
+            known.block_id = "block:worker".into();
+            known.desktop_policy = olo_rex_link::agents::DesktopPolicy::Inherit;
+            let approval = service.leave_file(&id);
+            std::fs::create_dir_all(approval.parent().unwrap()).unwrap();
+            if registered {
+                service.lock().reg.register(known.clone());
+            } else {
+                std::fs::write(&approval, "^one pattern\n").unwrap();
+            }
+            let busy = (gate == "session.disown_block").then(|| service.leave_lock(&id).try_lock_owned().unwrap());
+            // The drain expired while this RPC was still waiting. Save what
+            // the next service can recover before letting the RPC finish.
+            service.lock().frozen = true;
+            service.final_save().await.unwrap();
+            let recovered = saved();
+            if busy.is_some() {
+                // Even a writer that finishes after the final save must
+                // leave the recovered tab without approval authority.
+                std::fs::write(&approval, "^updated pattern\n").unwrap();
+            }
+            release.notify_one();
+            let result = tokio::time::timeout(Duration::from_secs(3), run).await.expect("the admitted start must finish");
+            assert!(!result.ok, "an interrupted activation reported success");
+            if registered {
+                assert_eq!(recovered, vec![known], "an unfinished start replaced an existing record");
+            } else {
+                assert_eq!(recovered.len(), 1, "{gate} left a running tab without a registry record");
+                let worker = &recovered[0];
+                assert_eq!(worker.name.as_deref(), Some("worker"));
+                assert_eq!((&*worker.window_id, &*worker.block_id, &*worker.parent_window_id), ("win-created", "block:worker", "win-lead"));
+                assert_eq!(worker.desktop_policy, olo_rex_link::agents::DesktopPolicy::None);
+                assert_eq!(worker.id == id, busy.is_none());
+                assert!(!worker.is_minder() && worker.minded_by.is_none() && service.leave_of(&worker.id).is_none());
+            }
+            let _ = service.write_now().await;
+            assert_eq!(saved(), recovered, "a late reply or save changed the final registry");
+        }
     }
 
     /// What a lead is told of a child that stands on a box: the whole box.
