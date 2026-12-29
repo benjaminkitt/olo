@@ -16,7 +16,10 @@ use std::{
     io::{self, Write as _},
     os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
-    sync::{Condvar, Mutex, MutexGuard, Once},
+    sync::{
+        Condvar, Mutex, MutexGuard, Once,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -27,21 +30,23 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
+static WRITES: AtomicU64 = AtomicU64::new(0);
+
 /// `bytes` in place of `path`, whole (its folder made if need be), on the
 /// calling thread. The new file has the mode of the one it replaces.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mode = std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o7777);
-    write_with_mode(path, bytes, mode)
+    write_with_mode(path, bytes, mode, &WRITES)
 }
 
 /// As [`write`], for a file only its owner may read, whatever the mode of
 /// the one it replaces (a copy brought from elsewhere). The mode is set
 /// before the rename, so a failure leaves the old file as it was.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with_mode(path, bytes, 0o600)
+    write_with_mode(path, bytes, 0o600, &WRITES)
 }
 
-fn write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+fn write_with_mode(path: &Path, bytes: &[u8], mode: u32, writes: &AtomicU64) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| io::Error::other(format!("{}: no file name", path.display())))?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -49,11 +54,19 @@ fn write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     // (a window and its service; every agent screen's notification
     // centre, until 2026-11-18) wrote through one ".NAME.saving", each
     // over the other's bytes, and the second rename found nothing.
-    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let tmp = dir.join(format!(".{}.saving.{}.{}", name.to_string_lossy(), std::process::id(), WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    // A reused PID can leave us a name that already belongs to another file.
+    // Only a successful exclusive create gives us a file we can remove on failure.
+    let mut collisions = 0;
+    let (tmp, mut f) = loop {
+        let tmp = dir.join(format!(".{}.saving.{}.{}", name.to_string_lossy(), std::process::id(), writes.fetch_add(1, Ordering::Relaxed)));
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && collisions < 64 => collisions += 1,
+            Err(e) => return Err(e),
+        }
+    };
     let written = (|| {
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
-        // (A file left from a crash has the mode it was made with.)
+        // The umask may have removed permissions we need to preserve.
         f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.write_all(bytes)?;
         std::fs::rename(&tmp, path)
@@ -378,6 +391,30 @@ mod tests {
         assert!(read > 0);
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, [std::ffi::OsString::from("history.json")]);
+    }
+
+    #[test]
+    fn a_collision_keeps_the_existing_file_and_its_target_intact() {
+        let dir = crate::test_dir::new("store-collision-");
+        let path = dir.path().join("settings.json");
+        let target = dir.path().join("other");
+        std::fs::write(&target, b"unrelated").unwrap();
+        // A previous process with the same PID left this name in use.
+        let sibling = dir.path().join(format!(".settings.json.saving.{}.0", std::process::id()));
+        std::os::unix::fs::symlink(&target, &sibling).unwrap();
+        write_with_mode(&path, b"new", 0o600, &AtomicU64::new(0)).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"unrelated");
+        assert_eq!(std::fs::read_link(&sibling).unwrap(), target);
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_file());
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+
+        // If the rename fails, only the new temporary file should disappear.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(write_with_mode(&path, b"later", 0o600, &AtomicU64::new(0)).is_err());
+        assert_eq!(std::fs::read_link(&sibling).unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"unrelated");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
     }
 
     #[test]
