@@ -1735,4 +1735,7 @@
 ,{"time": "2026-12-29T03:15:30", "title": "Camera before logout", "caption": "Camera asks whether to stop and save a recording. Cancel keeps recording.", "image": "2026-12-29/031530-camera-before-logout.png"}
 ,{"time": "2026-12-29T03:15:30", "title": "Terminal before logout", "caption": "Terminal asks before ending the shells in its open tabs.", "image": "2026-12-29/031530-terminal-before-logout.png"}
 ,{"time": "2026-12-29T03:15:30", "title": "StyledEdit at 1.25×", "caption": "The ruler gives the numbers space above and below the baseline.", "image": "2026-12-29/031530-stylededit-at-1-25.png"}
+,{"time": "2026-12-29T03:32:07", "title": "When the screenshot folder goes missing", "caption": "Screenshot shows where the next file will go. It switches back to Shots when the drive returns.", "image": "2026-12-29/033207-when-the-screenshot-folder-goes-missing.png"}
+,{"time": "2026-12-29T03:32:07", "title": "Bluetooth on an Agent Screen", "caption": "The Bluetooth panel explains why this screen cannot control the computer’s adapter.", "image": "2026-12-29/033207-bluetooth-on-an-agent-screen.png"}
+,{"time": "2026-12-29T03:32:08", "title": "Quick Look after changing scale", "caption": "After a switch from 2× to 1×, Quick Look fits all 1,140 pixels of the picture above its controls.", "image": "2026-12-29/033208-quick-look-after-changing-scale.png"}
 ]

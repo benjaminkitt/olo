@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Quick Look after changing scale
+
+*03:32*
+
+After a switch from 2× to 1×, Quick Look fits all 1,140 pixels of the picture above its controls.
+
+![Quick Look after changing scale](2026-12-29/033208-quick-look-after-changing-scale.png)
+
+### Bluetooth on an Agent Screen
+
+*03:32*
+
+The Bluetooth panel explains why this screen cannot control the computer’s adapter.
+
+![Bluetooth on an Agent Screen](2026-12-29/033207-bluetooth-on-an-agent-screen.png)
+
+### When the screenshot folder goes missing
+
+*03:32*
+
+Screenshot shows where the next file will go. It switches back to Shots when the drive returns.
+
+![When the screenshot folder goes missing](2026-12-29/033207-when-the-screenshot-folder-goes-missing.png)
+
 ### StyledEdit at 1.25×
 
 *03:15*
