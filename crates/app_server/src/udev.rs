@@ -973,13 +973,13 @@ impl Backend for UdevData {
         let device = self.backends.get_mut(&id.device_id).ok_or("its GPU is gone")?;
         let render_node = device.render_node.unwrap_or(primary);
         let surface = device.surfaces.get_mut(&id.crtc).ok_or("its CRTC is gone")?;
-        let drm_mode = *surface.drm_modes.iter().find(|m| WlMode::from(**m) == mode).ok_or("the display doesn't offer that mode")?;
+        let drm_mode = surface.drm_modes.find(mode).ok_or("the display doesn't offer that mode")?;
         let mut renderer = self.gpus.single_renderer(&render_node).map_err(|e| e.to_string())?;
         surface
             .drm_output
             .use_mode::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(drm_mode, &mut renderer, &DrmOutputRenderElements::default())
             .map_err(|e| e.to_string())?;
-        output.change_current_state(Some(mode), None, None, None);
+        surface.drm_modes.committed(output, mode);
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
     }
@@ -2075,7 +2075,7 @@ struct SurfaceData {
     render_node: Option<DrmNode>,
     output: Output,
     /// The connector's modes, for `Backend::set_mode`.
-    drm_modes: Vec<smithay::reexports::drm::control::Mode>,
+    drm_modes: ConnectorModes,
     drm_output: DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, Presented, DrmDeviceFd>,
     disable_direct_scanout: bool,
     #[cfg(feature = "debug")]
@@ -2666,6 +2666,58 @@ fn mode_fits_tile(mode: DrmMode, tile: crate::tiles::Tile) -> bool {
     (u32::from(width), u32::from(height)) == (tile.width, tile.height)
 }
 
+fn preferred_mode(mut modes: impl Iterator<Item = DrmMode> + Clone) -> Option<DrmMode> {
+    modes.clone().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| modes.next())
+}
+
+/// The driver can replace its fallback modes after we've published the
+/// output. Keep the timings used for a switch and the choices shown in
+/// Preferences in step, without changing what the display is showing.
+struct ConnectorModes {
+    handle: connector::Handle,
+    timings: Vec<DrmMode>,
+}
+
+impl ConnectorModes {
+    fn find(&self, mode: WlMode) -> Option<DrmMode> {
+        self.timings.iter().copied().find(|m| WlMode::from(*m) == mode)
+    }
+
+    fn refresh(&mut self, output: &Output, handle: connector::Handle, modes: &[DrmMode]) -> bool {
+        if handle != self.handle || self.timings == modes {
+            return false;
+        }
+        self.timings.clear();
+        self.timings.extend_from_slice(modes);
+        let current = output.current_mode();
+        for old in output.modes() {
+            // Smithay clears the current mode when it is deleted.
+            if Some(old) != current && self.find(old).is_none() {
+                output.delete_mode(old);
+            }
+        }
+        for &mode in modes {
+            output.add_mode(mode.into());
+        }
+        if let Some(preferred) = preferred_mode(modes.iter().copied()) {
+            output.set_preferred(preferred.into());
+        }
+        true
+    }
+
+    fn committed(&self, output: &Output, mode: WlMode) {
+        let previous = output.current_mode();
+        output.change_current_state(Some(mode), None, None, None);
+        // Retire a withdrawn mode only once the driver accepts a switch.
+        if let Some(old) = previous
+            && old != mode
+            && self.find(old).is_none()
+        {
+            output.delete_mode(old);
+        }
+    }
+}
+
 /// Select the saved mode if the monitor still offers it, and keep its
 /// preferred mode for the initial scale.
 fn prepare_output(
@@ -2679,7 +2731,7 @@ fn prepare_output(
 ) -> Option<(Output, DrmMode, WlMode)> {
     setup.awaiting_retry.insert(connector);
     let allowed = || modes.iter().copied().filter(|mode| tile_only.is_none_or(|tile| mode_fits_tile(*mode, tile)));
-    let preferred = allowed().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| allowed().next())?;
+    let preferred = preferred_mode(allowed())?;
     let native = WlMode::from(preferred);
     let selected = config
         .and_then(|c| c.mode.as_ref())
@@ -2880,16 +2932,29 @@ impl AnvilState<UdevData> {
                 .or_else(|| output.user_data().get::<crate::power::DrmConnector>()?.edid().map(|e| (e.maker, e.model.unwrap_or_default(), e.serial.unwrap_or_default())))?;
             // (The modes listed now. Those it was set up with may be the
             // kernel's own, for a monitor without an EDID.)
-            Some((who, drm.get_connector(handle, false).map(|c| c.modes().to_vec()).unwrap_or_default()))
+            Some((who, handle, drm.get_connector(handle, false).ok().map(|c| c.modes().to_vec())))
         });
         let more = !device.unidentified.displays.is_empty();
         if !more {
             device.unidentified.timer = None;
         }
-        for (output, (who, modes)) in told {
-            self.backend_data.seen_monitors.saw(&output.name(), &who, &modes);
+        for (output, (who, handle, modes)) in told {
+            let refreshed = modes.as_deref().is_some_and(|modes| {
+                self.backend_data
+                    .backends
+                    .get_mut(&node)
+                    .and_then(|device| device.surfaces.values_mut().find(|s| s.output == output))
+                    .is_some_and(|surface| surface.drm_modes.refresh(&output, handle, modes))
+            });
+            self.backend_data.seen_monitors.saw(&output.name(), &who, modes.as_deref().unwrap_or_default());
+            // An identity change already announces the display. The EDID
+            // can also confirm the guessed monitor with a different list.
+            let only_modes = refreshed && crate::desktop::display_identity(&output) == who;
             let (make, model, serial) = who;
             self.display_identified(&output, make, model, serial);
+            if only_modes {
+                self.ipc.broadcast(olo_protocol::Event::OutputsChanged { outputs: self.output_infos() });
+            }
         }
         more
     }
@@ -3170,7 +3235,7 @@ impl AnvilState<UdevData> {
                 device_id: node,
                 render_node: device.render_node,
                 output,
-                drm_modes: connector.modes().to_vec(),
+                drm_modes: ConnectorModes { handle, timings: connector.modes().to_vec() },
                 drm_output,
                 disable_direct_scanout,
                 #[cfg(feature = "debug")]
@@ -3421,6 +3486,13 @@ impl AnvilState<UdevData> {
                 DrmScanEvent::Changed { connector, crtc } => (ConnectorChange::ModesChanged, connector, crtc),
             };
             let Some(device) = self.backend_data.backends.get_mut(&node) else { break };
+            if matches!(change, ConnectorChange::ModesChanged)
+                && let Some(surface) = crtc.and_then(|crtc| device.surfaces.get_mut(&crtc))
+                && surface.drm_modes.handle == connector.handle()
+            {
+                surface.drm_modes.refresh(&surface.output, connector.handle(), connector.modes());
+                continue;
+            }
             if matches!(change, ConnectorChange::Disconnected) && crtc.is_none() {
                 device.covered.forget(connector.handle());
             }
@@ -5035,6 +5107,46 @@ mod tests {
         assert_eq!(selected, modes[0]);
         assert_eq!(output.current_mode(), Some(selected.into()));
         assert_eq!(native, modes[1].into());
+        // A saved mode the monitor has withdrawn cannot be selected.
+        let (output, selected, _) = probe(&modes[1..]).unwrap();
+        assert_eq!(selected, modes[1]);
+        assert_eq!(output.current_mode(), Some(modes[1].into()));
+    }
+
+    #[test]
+    fn a_late_native_mode_is_selectable_without_switching_the_display() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_late_native_mode_is_selectable_without_switching_the_display", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let output = rig.attach_sized("DP-2", 1280, 720);
+            let [active, fallback] = test_modes();
+            let native = test_mode((3840, 2560, 4000, 2600, 624_000, super::ModeTypeFlags::PREFERRED.bits()));
+            let handle = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let mut modes = super::ConnectorModes { handle, timings: vec![active, fallback] };
+            output.add_mode(fallback.into());
+            output.set_preferred(fallback.into());
+            let info = |rig: &Rig| rig.state.output_infos().into_iter().find(|o| o.name == "DP-2").unwrap();
+            let before = info(&rig);
+
+            modes.refresh(&output, handle, &[active, native]);
+            let now = info(&rig);
+            assert_eq!((now.current_mode, now.position, now.scale), (before.current_mode, before.position, before.scale));
+            assert_eq!(output.preferred_mode(), Some(native.into()));
+            assert!(now.modes.contains(&configured_mode(native.into()).mode.unwrap()));
+            assert!(rig.state.configure_output("DP-2", configured_mode(fallback.into())).is_err());
+            assert_eq!(modes.find(native.into()), Some(native));
+            rig.state.configure_output("DP-2", configured_mode(native.into())).unwrap();
+            assert_eq!(output.current_mode(), Some(native.into()));
+
+            // A second rescan drops even the mode on screen. Keep the
+            // picture until the person chooses one still offered.
+            modes.refresh(&output, handle, &[active]);
+            assert_eq!(output.current_mode(), Some(native.into()));
+            assert!(info(&rig).modes.contains(&configured_mode(native.into()).mode.unwrap()));
+            modes.committed(&output, active.into());
+            assert!(rig.state.configure_output("DP-2", configured_mode(native.into())).is_err());
+        });
     }
 
     #[test]
