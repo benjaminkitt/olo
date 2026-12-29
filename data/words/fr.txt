@@ -664,6 +664,9 @@ Un port est redirigé depuis un hôte autre que cet ordinateur, par une session 
 A process needs at least one core.
 Un processus a besoin d’au moins un cœur.
 
+A program from a closed tab is still running.
+Un programme d’un onglet fermé est toujours en cours d’exécution.
+
 A program is given your words alone: files go with a message to an agent.
 Un programme ne reçoit que vos mots : les fichiers accompagnent un message à un agent.
 
@@ -3460,6 +3463,9 @@ Vérification des programmes, des services, des appareils et des réglages d’O
 
 Checking sudo on {}…
 Vérification de sudo sur {}…
+
+Checking the agent list…
+Vérification de la liste des agents…
 
 Checking the backup
 Vérification en cours
@@ -7337,6 +7343,9 @@ Pour {}.
 For:
 Pour :
 
+Force Close Tab
+Forcer la fermeture de l’onglet
+
 Force End
 Forcer la fin
 
@@ -10660,6 +10669,9 @@ Les réponses de {} s’affichent ici.
 “Release keyboard capture” always needs keys. It still has {}.
 « Libérer le clavier » a toujours besoin de touches. Ce raccourci garde {}.
 
+“{}” is still open on the host.
+« {} » est toujours ouvert sur l’hôte.
+
 “{}” uses these keys on this layout.
 « {} » utilise ces touches avec cette disposition.
 
@@ -13722,6 +13734,12 @@ Olo Rex Client modifie {} en tant que {} :
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client se connecte à un hôte dès qu’il a une adresse.
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client n’a pas pu demander à l’hôte de fermer « {} ».
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client n’a pas pu confirmer quels onglets ont été fermés.
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client n’a pas de fenêtre de ce genre pour cet hôte.
@@ -18322,6 +18340,12 @@ Une partie de ce qu’il y avait dedans a été supprimée.
 Some room
 Un peu de place
 
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Certains onglets ont été fermés. Olo Rex Client n’a pas pu confirmer la fermeture des autres.
+
+Some tabs closed. Others stayed open.
+Certains onglets ont été fermés. D’autres sont restés ouverts.
+
 Some waiting
 Certains en attente
 
@@ -18633,6 +18657,12 @@ Arrêter la suppression
 Stop Ignoring
 Ne plus ignorer
 
+Stop Minder & Its Subagents…
+Arrêter le minder et ses sous-agents…
+
+Stop Minder…
+Arrêter le minder…
+
 Stop Process
 Arrêter le processus
 
@@ -18677,6 +18707,12 @@ Arrêter l’écran…
 
 Stop Sharing
 Arrêter le partage
+
+Stop Subagent
+Arrêter le sous-agent
+
+Stop Subagent & Children
+Arrêter le sous-agent et ses sous-agents
 
 Stop Tidying
 Arrêter le ménage
@@ -18753,6 +18789,12 @@ Arrêter l’écran {} ?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 Les programmes de l’agent seront fermés et le travail non enregistré sera perdu. « Démarrer l’écran » rouvre l’écran avec son historique.
+
+The agent list is out of date.
+La liste des agents n’est pas à jour.
+
+The agent list is unavailable.
+La liste des agents est indisponible.
 
 Stopped
 Arrêté
@@ -19794,6 +19836,12 @@ L’hôte attendait un choix. Relancez le téléversement.
 The host expected the list of files to upload. Start the upload again.
 L’hôte attendait la liste des fichiers. Relancez le téléversement.
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+L’hôte ne connaît pas cet onglet. Vous pouvez toujours choisir « Forcer la fermeture de l’onglet ».
+
+The host helper is turned off.
+L’assistant de l’hôte est désactivé.
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 L’hôte lit encore son historique plus ancien, une fois après une mise à jour. Cette recherche sera relancée quand il aura terminé.
 
@@ -19805,6 +19853,12 @@ L’hôte l’a relancée, mais sans dire sous quelle tâche.
 
 The host reads its history once after an update, to list it here: {}% read.
 L’hôte lit son historique une fois après une mise à jour, pour l’afficher ici : {} % lu.
+
+The host refused the stop request.
+L’hôte a refusé la demande d’arrêt.
+
+The host refused to close “{}”.
+L’hôte a refusé de fermer « {} ».
 
 The host release changed. Check Agent Screens again.
 La version de l’hôte a changé. Vérifiez de nouveau les écrans d’agents.
@@ -19907,6 +19961,9 @@ La dernière complète : {}
 
 The latest is below; {} lists the rest.
 La dernière est ci-dessous ; {} liste les autres.
+
+The list changed. Open the menu again.
+La liste a changé. Rouvrez le menu.
 
 The list of Google accounts couldn’t be saved ({}).
 La liste des comptes Google n’a pas pu être enregistrée ({}).
@@ -20253,6 +20310,9 @@ Les services du système (mises à jour, indexation) peuvent toujours y tourner.
 
 The system’s services are kept off it too.
 Les services du système en sont aussi tenus à l’écart.
+
+The tabs closed.
+Les onglets ont été fermés.
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 Le terminal a copié {} : plus que ce que peut contenir une copie de terminal ({}), votre presse-papiers est donc inchangé.

@@ -132,130 +132,12 @@ impl Sess {
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty() && !id.chars().any(|c| c.is_whitespace() || c.is_control())
-}
-
-fn inventory_id(value: &Value) -> Option<&str> {
-    value.as_str().filter(|id| valid_id(id))
-}
-
 fn session_missing(error: &RexErr) -> bool {
     matches!(error, RexErr::Api { code, .. } if code == "session_not_found")
 }
 
-/// What a `session.view` reply says, validated whole.
-///
-/// A view that contradicts itself is no proof of anything: a reply that
-/// names an active window it doesn't list, or a window's focus, zoom or
-/// layer layout naming a block that window or layer doesn't hold, is
-/// refused as incomplete. So is a missing or duplicated id. Nothing
-/// supplied is nothing checked (Astra, BUG-1 2).
-fn inventory_of(view: &Value, session: &str) -> Result<Sess, RexErr> {
-    let invalid = |problem: &str| RexErr::Api { code: "incomplete_reply".into(), message: format!("session.view {problem}") };
-    if view["session_id"].as_str() != Some(session) {
-        return Err(invalid("did not identify the requested session"));
-    }
-    let windows = view["windows"].as_array().ok_or_else(|| invalid("is missing the windows array"))?;
-    // (Omitted or null optional data is nothing checked; a supplied one
-    // of the wrong shape is a malformed reply, not an omission.)
-    let active = match view.get("active_window_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(id)) if valid_id(id) => Some(id.clone()),
-        Some(_) => return Err(invalid("has an invalid active window id")),
-    };
-    let mut inventory = Sess { active, fresh: true, ..Default::default() };
-    inventory.reads.revision = match view.get("revision") {
-        None | Some(Value::Null) => None,
-        Some(revision) => Some(revision.as_u64().ok_or_else(|| invalid("has an invalid revision"))?),
-    };
-    for w in windows {
-        let wid = inventory_id(&w["window_id"]).ok_or_else(|| invalid("has an invalid window id"))?;
-        if !inventory.windows.insert(wid.to_owned()) {
-            return Err(invalid("has a duplicate window id"));
-        }
-        let mut in_window: HashSet<&str> = HashSet::new();
-        let layers = w["layers"].as_array().ok_or_else(|| invalid("is missing a window's layers array"))?;
-        for layer in layers {
-            let blocks = layer["blocks"].as_array().ok_or_else(|| invalid("is missing a layer's blocks array"))?;
-            let mut in_layer: HashSet<&str> = HashSet::new();
-            for block in blocks {
-                let bid = inventory_id(&block["block_id"]).ok_or_else(|| invalid("has an invalid block id"))?;
-                if inventory.blocks.insert(bid.to_owned(), wid.to_owned()).is_some() {
-                    return Err(invalid("has a duplicate block id"));
-                }
-                in_layer.insert(bid);
-                in_window.insert(bid);
-            }
-            match layer.get("layout") {
-                None | Some(Value::Null) => {}
-                Some(layout) => {
-                    let leaves = layout_leaves(layout).ok_or_else(|| invalid("has a malformed layout"))?;
-                    for leaf in leaves {
-                        if !in_layer.contains(leaf) {
-                            return Err(invalid("has a layout naming a block its layer doesn't hold"));
-                        }
-                    }
-                }
-            }
-        }
-        for key in ["focused_block_id", "zoomed_block_id"] {
-            match w.get(key) {
-                None | Some(Value::Null) => {}
-                Some(Value::String(id)) if in_window.contains(id.as_str()) => {}
-                Some(Value::String(_)) => return Err(invalid("names a window's block it doesn't hold")),
-                Some(_) => return Err(invalid("has an invalid block reference")),
-            }
-        }
-    }
-    if let Some(active) = &inventory.active
-        && !inventory.windows.contains(active)
-    {
-        return Err(invalid("names an active window it doesn't list"));
-    }
-    Ok(inventory)
-}
-
-/// The blocks a layer's layout tree names, each as the server wrote it.
-///
-/// A node is exactly one of a leaf (a valid `block_id`, its `split`
-/// absent or null) or a split (both `before` and `after`, its
-/// `block_id` absent or null): one that is both, neither, or a split
-/// missing a branch is no layout at all, and neither is one naming a
-/// block twice (Astra, BUG-1 1 and 6). `"split": null` on a leaf is
-/// how the desktop's own `LayoutNode` writes an absent split
-/// (`crates/rex/src/model.rs`), so it is valid.
-fn layout_leaves(layout: &Value) -> Option<HashSet<&str>> {
-    let mut out: HashSet<&str> = HashSet::new();
-    let mut stack = vec![layout];
-    while let Some(node) = stack.pop() {
-        if !node.is_object() {
-            return None;
-        }
-        let block = match node.get("block_id") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(id)) if valid_id(id) => Some(id.as_str()),
-            Some(_) => return None,
-        };
-        match node.get("split") {
-            None | Some(Value::Null) => {
-                // (A block named twice in one layout is no layout: a failed
-                // insert says so, once.)
-                if !out.insert(block?) {
-                    return None;
-                }
-            }
-            Some(split) => {
-                if block.is_some() {
-                    return None;
-                }
-                let split = split.as_object()?;
-                stack.push(split.get("before")?);
-                stack.push(split.get("after")?);
-            }
-        }
-    }
-    Some(out)
+fn incomplete_reply(message: String) -> RexErr {
+    RexErr::Api { code: "incomplete_reply".into(), message }
 }
 
 /// A reading of a child's screen: what it showed, and what that means.
@@ -2076,7 +1958,15 @@ impl Service {
     /// the reply it read, never what the cache holds a moment later.
     pub(super) async fn read_inventory(&self, session: &str) -> Result<Sess, RexErr> {
         let view = self.rex.call("session.view", json!({ "session_id": session })).await?;
-        inventory_of(&view, session)
+        let inventory = olo_rex_link::agents::inventory::session(&view, session).map_err(incomplete_reply)?;
+        Ok(Sess {
+            windows: inventory.windows,
+            blocks: inventory.blocks,
+            active: inventory.active,
+            fresh: true,
+            reads: SessionReads { revision: inventory.revision, ..Default::default() },
+            ..Default::default()
+        })
     }
 
     /// Reads a session again and keeps it (the reading moved in, not
@@ -2154,18 +2044,7 @@ impl Service {
     /// present so an incomplete reply never looks like zero live sessions (Astra #5).
     pub async fn session_ids(&self) -> Result<Vec<String>, RexErr> {
         let list = self.rex.call("session.list", Value::Null).await?;
-        let Some(sessions) = list["sessions"].as_array() else {
-            return Err(RexErr::Api { code: "incomplete_reply".into(), message: "session.list reply missing `sessions` array".into() });
-        };
-        let mut seen = HashSet::with_capacity(sessions.len());
-        let mut ids = Vec::with_capacity(sessions.len());
-        for s in sessions {
-            let Some(id) = inventory_id(&s["session_id"]).filter(|id| seen.insert(*id)) else {
-                return Err(RexErr::Api { code: "incomplete_reply".into(), message: "session.list has an invalid or duplicate session id".into() });
-            };
-            ids.push(id.to_owned());
-        }
-        Ok(ids)
+        olo_rex_link::agents::inventory::sessions(&list).map_err(incomplete_reply)
     }
 
     /// The session a block is in, looked for in every session.
@@ -10208,10 +10087,13 @@ mod box_tests {
         let stop = |window: &str| Request { op: "stop".into(), session: tab.session_id.clone(), obj: Some(json!({ "exact_window": window, "force": true, "json": true })), ..Default::default() };
         let request = stop(&tab.window_id);
         // The tab is gone, but its ID still resolves to the other agent by name.
-        assert!(!svc.agent_op(&request, &caller).await.ok);
+        let missing = svc.agent_op(&request, &caller).await;
+        assert!(!missing.ok);
+        assert_eq!(missing.data["reason"], "missing_record");
         svc.lock().reg.tabs.push(tab.clone());
         caller.session = Some("another".into());
-        assert!(!svc.agent_op(&request, &caller).await.ok);
+        let denied = svc.agent_op(&request, &caller).await;
+        assert!(!denied.ok && denied.data.get("reason").is_none());
         caller.session = Some(tab.session_id.clone());
         caller.child = Some(agent.clone());
         assert!(!svc.agent_op(&request, &caller).await.ok);

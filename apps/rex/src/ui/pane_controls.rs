@@ -634,7 +634,7 @@ impl RexWindow {
                 while seen.insert(cur.clone()) {
                     if let Some(sub) = tree.by_window(hk, &sess.session_id, &cur) {
                         let next = sub.parent_window_id.clone();
-                        let t = sub.display_title();
+                        let t = activity_child_title(sub);
                         chain.push((cur.clone(), t));
                         if live.contains(&next) {
                             cur = next;
@@ -707,6 +707,42 @@ mod tests {
 
     fn tabs(orientation: &str) -> PaneControl {
         PaneControl::TabStrip { new_tab: true, child_tabs: true, icons: true, orientation: orientation.into() }
+    }
+
+    #[test]
+    fn a_restored_parent_without_a_title_keeps_its_service_id_out_of_the_breadcrumb() {
+        use olo_kit::lint::drawn;
+        let Some(desk) = client_tests::Desk::open("ui::pane_controls::tests::a_restored_parent_without_a_title_keeps_its_service_id_out_of_the_breadcrumb") else { return };
+        client_tests::select_copy_test_pane(&desk);
+        {
+            let mut st = desk.hub.state.lock().unwrap();
+            let view = st.hosts.get_mut("work").unwrap().sessions.get_mut("S").unwrap();
+            for id in ["parent", "leaf"] {
+                let mut window = view.windows[0].clone();
+                window.window_id = id.into();
+                window.layers[0].blocks[0].block_id = id.into();
+                window.focused_block_id = Some(id.into());
+                view.windows.push(window);
+            }
+            view.active_window_id = Some("leaf".into());
+        }
+        let agent = |id, tab, parent, title| {
+            json!({
+                "id":id, "host_key":"", "session_id":"S", "window_id":tab, "block_id":tab,
+                "parent_window_id":parent, "title":title, "cli":"claude", "model":"", "effort":"", "state":"working"
+            })
+        };
+        let snapshot = json!({"t":"snapshot","proto":1,"cursor":1,"agents":[
+            agent("sa-private", "parent", "W", ""), agent("sa-leaf", "leaf", "parent", "Tests")
+        ]});
+        desk.hub.test_agent_follower("work")(Some(&snapshot.to_string()));
+        drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.message(WinMsg::Redraw, cx)).unwrap());
+        let names = drawn(&desk.window, |cx| cx.agent_nodes().into_iter().filter(|n| n.role == "Button").filter_map(|n| n.name.map(|s| s.to_string())).collect::<Vec<_>>());
+        assert!(!names.iter().any(|name| name.contains("sa-private")), "{names:?}");
+        activity_tests::click_breadcrumb(&desk.window, olo_kit::words::tr("Agent"));
+        drawn(&desk.window, |_| ());
+        let state = desk.hub.state.lock().unwrap();
+        assert_eq!(state.hosts["work"].sessions["S"].active_window_id.as_deref(), Some("parent"));
     }
 
     #[test]

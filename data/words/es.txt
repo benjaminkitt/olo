@@ -664,6 +664,9 @@ Un puerto se reenvía desde un host distinto de este ordenador, a través de una
 A process needs at least one core.
 Un proceso necesita al menos un núcleo.
 
+A program from a closed tab is still running.
+Sigue ejecutándose un programa de una pestaña cerrada.
+
 A program is given your words alone: files go with a message to an agent.
 Un programa recibe solo tus palabras: los archivos van con un mensaje a un agente.
 
@@ -3460,6 +3463,9 @@ Comprobando programas, servicios, dispositivos y ajustes de Olo.
 
 Checking sudo on {}…
 Comprobando sudo en {}…
+
+Checking the agent list…
+Comprobando la lista de agentes…
 
 Checking the backup
 Comprobando la copia
@@ -7337,6 +7343,9 @@ Para {}.
 For:
 Para:
 
+Force Close Tab
+Forzar cierre de pestaña
+
 Force End
 Forzar el fin
 
@@ -10660,6 +10669,9 @@ Las respuestas de {} aparecen aquí.
 “Release keyboard capture” always needs keys. It still has {}.
 «Liberar el teclado» siempre necesita teclas. Sigue teniendo {}.
 
+“{}” is still open on the host.
+“{}” sigue abierto en el equipo.
+
 “{}” uses these keys on this layout.
 «{}» usa estas teclas en esta disposición.
 
@@ -13722,6 +13734,12 @@ Olo Rex Client cambia {} como {}:
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client se conecta a un host en cuanto tiene una dirección.
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client no pudo pedir al equipo que cerrara “{}”.
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client no pudo confirmar qué pestañas se cerraron.
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client no tiene una ventana así para este host.
@@ -18322,6 +18340,12 @@ Parte de lo que había dentro se eliminó.
 Some room
 Algo de espacio
 
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Algunas pestañas se cerraron. Olo Rex Client no pudo confirmar el cierre de las demás.
+
+Some tabs closed. Others stayed open.
+Algunas pestañas se cerraron y otras siguieron abiertas.
+
 Some waiting
 Algunos esperando
 
@@ -18633,6 +18657,12 @@ Detener la eliminación
 Stop Ignoring
 Dejar de ignorar
 
+Stop Minder & Its Subagents…
+Detener minder y sus subagentes…
+
+Stop Minder…
+Detener minder…
+
 Stop Process
 Detener proceso
 
@@ -18677,6 +18707,12 @@ Detener pantalla…
 
 Stop Sharing
 Dejar de compartir
+
+Stop Subagent
+Detener subagente
+
+Stop Subagent & Children
+Detener subagente y sus subagentes
 
 Stop Tidying
 Detener la limpieza
@@ -18753,6 +18789,12 @@ Stop the screen {}?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 Se cerrarán los programas del agente y se perderá el trabajo sin guardar. «Iniciar pantalla» vuelve a abrir la pantalla con su historial.
+
+The agent list is out of date.
+La lista de agentes no está actualizada.
+
+The agent list is unavailable.
+La lista de agentes no está disponible.
 
 Stopped
 Detenido
@@ -19794,6 +19836,12 @@ El equipo esperaba una elección. Vuelve a iniciar la subida.
 The host expected the list of files to upload. Start the upload again.
 El equipo esperaba la lista de archivos. Vuelve a iniciar la subida.
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+El equipo no tiene constancia de esta pestaña. Aún puedes elegir “Forzar cierre de pestaña”.
+
+The host helper is turned off.
+El asistente del equipo está desactivado.
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 El host aún está leyendo su historial anterior, una vez tras una actualización. Esta búsqueda se repetirá cuando termine.
 
@@ -19805,6 +19853,12 @@ El host lo ejecutó de nuevo, pero no dijo como qué trabajo.
 
 The host reads its history once after an update, to list it here: {}% read.
 El host lee su historial una vez tras una actualización, para mostrarlo aquí: {} % leído.
+
+The host refused the stop request.
+El equipo rechazó la solicitud de detención.
+
+The host refused to close “{}”.
+El equipo se negó a cerrar “{}”.
 
 The host release changed. Check Agent Screens again.
 Cambió la versión del equipo. Vuelve a comprobar las pantallas de agentes.
@@ -19907,6 +19961,9 @@ La última completa fue {}
 
 The latest is below; {} lists the rest.
 El último está abajo; {} muestra los demás.
+
+The list changed. Open the menu again.
+La lista cambió. Vuelve a abrir el menú.
 
 The list of Google accounts couldn’t be saved ({}).
 No se pudo guardar la lista de cuentas de Google ({}).
@@ -20253,6 +20310,9 @@ Los servicios del sistema (actualizaciones, indexación) pueden seguir ejecután
 
 The system’s services are kept off it too.
 Los servicios del sistema también quedan fuera de él.
+
+The tabs closed.
+Se cerraron las pestañas.
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 El terminal copió {}: más de lo que puede ser una copia de un terminal ({}), así que tu portapapeles sigue como estaba.

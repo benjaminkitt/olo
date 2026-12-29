@@ -615,7 +615,7 @@ fn may_ask_hosts() -> bool {
 pub async fn run_host_link_within_pinned(
     state: &Arc<Mutex<crate::hub::HubState>>,
     host_key: &str,
-    pin: Option<(u64, u64)>,
+    pin: Option<crate::hub::AgentPin<'_>>,
     args: &[&str],
     stdin_payload: Option<&str>,
     within: std::time::Duration,
@@ -625,9 +625,7 @@ pub async fn run_host_link_within_pinned(
     }
     let check_pin = |st: &crate::hub::HubState| -> Option<bool> {
         let h = st.hosts.get(host_key)?;
-        if let Some((want_inst, want_conn)) = pin
-            && (h.host_instance_id != want_inst || (!h.is_local && want_conn != 0 && h.screens_conn_id != want_conn))
-        {
+        if pin.is_some_and(|pin| !pin.stands(st, host_key)) {
             return None;
         }
         Some(h.is_local)
@@ -655,7 +653,8 @@ pub async fn run_host_link_within_pinned(
         let mut child = cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
         if let Some(mut stdin) = child.stdin.take() {
             if let Some(payload) = stdin_payload {
-                let _ = stdin.write_all(payload.as_bytes()).await;
+                check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
+                stdin.write_all(payload.as_bytes()).await.ok()?;
             }
             let _ = stdin.shutdown().await;
         }
@@ -676,6 +675,7 @@ pub async fn run_host_link_within_pinned(
         }
         let mut stream = pool.exec_io(&target, askpass, &cmd).await.ok()?;
         if let Some(payload) = stdin_payload {
+            check_pin(&state.lock().unwrap_or_else(|e| e.into_inner()))?;
             stream.write_all(payload.as_bytes()).await.ok()?;
         }
         let _ = stream.shutdown().await;

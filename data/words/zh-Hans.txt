@@ -661,6 +661,9 @@ A port is forwarded from a host other than this computer, through a session ther
 A process needs at least one core.
 进程至少需要一个核心。
 
+A program from a closed tab is still running.
+已关闭的标签页中仍有程序在运行。
+
 A program is given your words alone: files go with a message to an agent.
 程序只会收到您的文字：文件需随发给智能体的消息一起发送。
 
@@ -3441,6 +3444,9 @@ Checking programs, services, devices and Olo settings.
 
 Checking sudo on {}…
 正在检查 {} 上的 sudo…
+
+Checking the agent list…
+正在检查智能体列表…
 
 Checking the backup
 正在检查备份
@@ -7288,6 +7294,9 @@ For {}.
 For:
 时长：
 
+Force Close Tab
+强制关闭标签页
+
 Force End
 强制结束
 
@@ -10582,6 +10591,9 @@ Keep English (US)
 “Release keyboard capture” always needs keys. It still has {}.
 “释放键盘”必须有按键。仍使用{}。
 
+“{}” is still open on the host.
+“{}”仍在主机上打开。
+
 “{}” uses these keys on this layout.
 在此布局中，“{}”使用这些键。
 
@@ -13638,6 +13650,12 @@ Olo Rex Client 将以 {1} 身份更改 {0}：
 
 Olo Rex Client connects to a host once it has an address.
 主机有了地址后，Olo Rex Client 就会连接它。
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client 无法请求主机关闭“{}”。
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client 无法确认哪些标签页已关闭。
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client 没有适用于此主机的这种窗口。
@@ -18229,6 +18247,12 @@ Some of what was inside was removed.
 Some room
 适量留白
 
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+部分标签页已关闭。Olo Rex Client 无法确认其他标签页是否已关闭。
+
+Some tabs closed. Others stayed open.
+部分标签页已关闭，其他标签页仍然打开。
+
 Some waiting
 部分正在等待
 
@@ -18538,6 +18562,12 @@ Stop Deleting
 Stop Ignoring
 不再忽略
 
+Stop Minder & Its Subagents…
+停止监管器及其子代理…
+
+Stop Minder…
+停止监管器…
+
 Stop Process
 停止进程
 
@@ -18582,6 +18612,12 @@ Stop Screen…
 
 Stop Sharing
 停止共享
+
+Stop Subagent
+停止子代理
+
+Stop Subagent & Children
+停止子代理及其下级代理
 
 Stop Tidying
 停止清理
@@ -18657,6 +18693,12 @@ Stop the screen {}?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 智能体的程序将关闭，未保存的工作将丢失。选择“启动屏幕”可重新打开屏幕并保留其历史记录。
+
+The agent list is out of date.
+智能体列表已过时。
+
+The agent list is unavailable.
+智能体列表不可用。
 
 Stopped
 已停止
@@ -19693,6 +19735,12 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 主机需要待上传文件列表。请重新上传。
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+主机没有此标签页的记录。你仍可选择“强制关闭标签页”。
+
+The host helper is turned off.
+主机助手已关闭。
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 主机仍在读取较早的历史记录（更新后会读取一次）。读取完成后，将重新运行此搜索。
 
@@ -19704,6 +19752,12 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 主机在更新后会读取一次其历史记录，以便在此列出：已读取 {}%。
+
+The host refused the stop request.
+主机拒绝了停止请求。
+
+The host refused to close “{}”.
+主机拒绝关闭“{}”。
 
 The host release changed. Check Agent Screens again.
 主机版本已更改。请重新检查智能体屏幕。
@@ -19806,6 +19860,9 @@ The last whole one was {}
 
 The latest is below; {} lists the rest.
 最新一项见下方；{} 会列出其余各项。
+
+The list changed. Open the menu again.
+列表已更改。请重新打开菜单。
 
 The list of Google accounts couldn’t be saved ({}).
 无法保存 Google 账户列表（{}）。
@@ -20151,6 +20208,9 @@ The system’s services (updates, indexing) can still run there.
 
 The system’s services are kept off it too.
 系统服务也不会在此核心上运行。
+
+The tabs closed.
+标签页已关闭。
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 终端复制了 {}：超过了终端复制的上限（{}），因此剪贴板保持不变。

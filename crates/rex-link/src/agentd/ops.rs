@@ -6197,7 +6197,7 @@ impl Service {
         }
         let selected = if exact.is_some() {
             let Some(row) = self.stop_window(&req.session, &target).filter(|_| !target.is_empty()) else {
-                return Response::err("stop", "the window is no longer available in this session", 1);
+                return Response { data: json!({ "reason": "missing_record" }), ..Response::err("stop", "the window is no longer available in this session", 1) };
             };
             if row.tab {
                 return self.stop_made_tab(row, force, tree, as_json).await;

@@ -18,6 +18,7 @@
 //! own machinery, so the desktop carries none of that.
 
 pub mod events;
+pub mod inventory;
 pub mod minder;
 pub mod model;
 mod reference;

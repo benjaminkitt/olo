@@ -5202,6 +5202,200 @@ fn minded_subagent_stale_blocked_snapshot_visibility_follower_and_timer_regressi
     });
 }
 
+impl RexHub {
+    /// Drive a single generation of the host's follow stream without
+    /// starting a helper. None represents the end of that stream.
+    pub(crate) fn test_agent_follower(&self, host: &'static str) -> impl Fn(Option<&str>) + '_ {
+        let generation = self.inner.invalidate_agents_follower(host, true);
+        move |line| {
+            let _entered = self.rt.enter();
+            if let Some(line) = line {
+                self.inner.agents_frame_for_gen(host, generation, line);
+            } else {
+                self.inner.agents_follower_ended(host, generation);
+            }
+        }
+    }
+}
+
+#[test]
+fn force_close_requires_a_complete_inventory_after_a_missing_window() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let mut host = HostRuntime::test_connected("local", HashMap::new());
+        host.is_local = true;
+        host.control = Some(ctrl);
+        let pin = {
+            let mut st = hub.state.lock().unwrap();
+            st.hosts.insert("local".into(), host);
+            st.agents_told.insert("local".into());
+            st.agents_snapshot.insert("local".into(), 1);
+            st.child_tab_close_pin("local").unwrap()
+        };
+        let error = |code: &str| json!({"$test_rpc_error":{"code":code,"status":404,"message":"service-id-private"}});
+        let present = json!({"session_id":"s", "windows":[{"window_id":"w","layers":[{"blocks":[{"block_id":"sibling"}]}]}]});
+        let gone = json!({"session_id":"s","windows":[]});
+        for (why, view, list, closed) in [
+            ("window_not_found", gone, Value::Null, true),
+            ("window_not_found", present, Value::Null, false),
+            ("window_not_found", json!({"session_id":"another","windows":[]}), Value::Null, false),
+            ("window_not_found", json!({"session_id":"s","windows":[],"active_window_id":"w"}), Value::Null, false),
+            ("window_not_found", json!({"session_id":"s"}), Value::Null, false),
+            ("session_not_found", error("session_not_found"), json!({"sessions":[]}), true),
+            ("session_not_found", error("session_not_found"), json!({"sessions":[{"session_id":"s"}]}), false),
+            ("session_not_found", error("session_not_found"), json!({"sessions":null}), false),
+            ("permission_denied", Value::Null, Value::Null, false),
+        ] {
+            let mut close = hub.close_child_window("local", "s", "w", pin.clone(), "Review".into(), crate::ui::Feedback::for_manage());
+            let (ask, answer) = tokio::time::timeout(Duration::from_secs(3), wire.recv()).await.unwrap().unwrap();
+            assert_eq!(ask["method"], "session.close_window");
+            answer.send(error(why)).unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    tokio::select! {
+                        done = &mut close => break done.unwrap(),
+                        call = wire.recv() => {
+                            let (ask, answer) = call.unwrap();
+                            match ask["method"].as_str() {
+                                Some("session.view") if why != "permission_denied" => {
+                                    assert_eq!(ask["payload"]["session_id"], "s");
+                                    answer.send(view.clone()).unwrap();
+                                }
+                                Some("session.list") if !list.is_null() => answer.send(list.clone()).unwrap(),
+                                _ => panic!("unexpected request {ask}"),
+                            }
+                        }
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(result == CloseChildTab::Closed, closed, "{why} {view} {list}");
+            assert!(!format!("{result:?}").contains("service-id-private"));
+        }
+    });
+}
+
+#[test]
+fn an_activity_stop_cannot_follow_a_reconnected_local_host() {
+    use crate::ui::{ChildMenuRow, activity_child_menu};
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = crate::test_dir::new("rex-stop-");
+    let test = "hub::tests::an_activity_stop_cannot_follow_a_reconnected_local_host";
+    if olo_kit::lint::own_program_with(test, |child| {
+        let helper = home.path().join("record-requests");
+        std::fs::write(
+            &helper,
+            r#"#!/bin/sh
+IFS= read -r line || exit 1
+printf '%s\n' "$line" >> "$HOME/requests"
+IFS= read -r reply < "$HOME/reply" || exit 1
+printf '%s\n' "$reply"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        child.env_clear().env("OLO_HEADLESS", "1").env(crate::activity_watch::LOCAL_HELPER_ENV, helper);
+        if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+            child.env("LD_LIBRARY_PATH", path);
+        }
+        for key in ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
+            child.env(key, home.path());
+        }
+    })
+    .is_some()
+    {
+        return;
+    }
+
+    let base = PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert_eq!(crate::activity_watch::local_helper_path(), Some(base.join("record-requests")));
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (old, _old_peer) = hub.test_requests().await;
+        let (replacement, _new_peer) = hub.test_requests().await;
+        let mut host = HostRuntime::test_connected("local", HashMap::new());
+        host.is_local = true;
+        host.screens_conn_id = 0;
+        host.server_socket = Some(base.join("unused.sock"));
+        host.control = Some(old);
+        let mut row = {
+            let mut st = hub.state.lock().unwrap();
+            st.hosts.insert("local".into(), host);
+            st.agents_told.insert("local".into());
+            st.agents_snapshot.insert("local".into(), 7);
+            ChildMenuRow {
+                bk: BlockKey { host_key: "local".into(), session_id: "s".into(), block_id: "b".into() },
+                window_id: "w".into(),
+                title: "Review".into(),
+                help: Default::default(),
+                minds: false,
+                tab: false,
+                close_pin: st.child_tab_close_pin("local"),
+            }
+        };
+        let stops = |row: &ChildMenuRow| {
+            let (menu, _) = activity_child_menu(&hub, row, false, false, None, true);
+            menu.items
+                .iter()
+                .filter_map(|item| match item {
+                    olo_kit::menu::MenuItem::Action(a) if matches!(a.command.to_string().as_str(), "sub.stop" | "sub.stop_tree") => Some(a.enabled),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stops(&row), [true, true]);
+        let pin = row.close_pin.clone().unwrap();
+        // This runtime has one thread. Replacing the connection before the
+        // first await puts the reconnect after the click, before dispatch.
+        let one = hub.stop_subagent_pinned("local", pin.clone(), "s", "w", false, false, crate::ui::Feedback::for_manage());
+        let tree = hub.stop_subagent_pinned("local", pin.clone(), "s", "w", false, true, crate::ui::Feedback::for_manage());
+        let many = hub.stop_subagents_in_order_pinned("local", pin, "s", vec!["child".into(), "w".into()], crate::ui::Feedback::for_manage());
+        hub.state.lock().unwrap().hosts.get_mut("local").unwrap().control = Some(replacement);
+        for stop in [one, tree, many] {
+            tokio::time::timeout(Duration::from_secs(5), stop).await.unwrap().unwrap();
+        }
+        assert!(!base.join("requests").exists(), "a stale stop reached the replacement server");
+        assert_eq!(stops(&row), [false, false]);
+        row.close_pin = hub.state.lock().unwrap().child_tab_close_pin("local");
+        assert_eq!(stops(&row), [true, true]);
+        let pin = row.close_pin.unwrap();
+        let stop = |reply: Value| {
+            std::fs::write(base.join("reply"), format!("{reply}\n")).unwrap();
+            hub.stop_subagent_pinned("local", pin.clone(), "s", "w", false, true, crate::ui::Feedback::for_manage())
+        };
+        let complete = json!({"ok":true,"data":{"stopped":["agent"],"programs":[],"ended":true}});
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), stop(complete)).await.unwrap().unwrap(), olo_kit::words::tr("The tab closed."));
+        let request: Value = serde_json::from_str(&std::fs::read_to_string(base.join("requests")).unwrap()).unwrap();
+        assert_eq!(request["op"], "stop");
+        assert_eq!(request["obj"]["exact_window"], "w");
+        assert_eq!(request["obj"]["tree"], true);
+
+        let mut child = mk_test_subagent("agent", "parent", None, false, None, None, None);
+        child.session_id = "s".into();
+        child.window_id = "w".into();
+        child.block_id = "b".into();
+        hub.state.lock().unwrap().subagents.register(child);
+        for (reply, expected) in [
+            (json!({"ok":true}), "Olo Rex Client couldn’t confirm which tabs closed."),
+            (json!({"ok":true,"data":{"stopped":["agent"],"programs":[{"ended":false}],"ended":false}}), "A program from a closed tab is still running."),
+            (json!({"ok":false,"code":1,"data":{"stopped":["agent"],"failed":[{"id":"child"}],"programs":[],"ended":true}}), "Some tabs closed. Others stayed open."),
+            (json!({"ok":false,"code":1,"data":{"reason":"missing_record"}}), "The host has no record of this tab. You can still choose “Force Close Tab”."),
+            (
+                json!({"ok":false,"code":1,"stderr":"olo agent stop: the window is no longer available in this session\n"}),
+                "The host has no record of this tab. You can still choose “Force Close Tab”.",
+            ),
+            (json!({"ok":false,"code":69,"stderr":"olo agent stop: the window is no longer available in this session\n"}), "The host refused the stop request."),
+        ] {
+            assert_eq!(tokio::time::timeout(Duration::from_secs(5), stop(reply)).await.unwrap().unwrap(), olo_kit::words::tr(expected));
+        }
+        hub.state.lock().unwrap().subagents.entries.clear();
+        let missing = stop(json!({"ok":false,"code":1,"data":{"reason":"missing_record"}}));
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), missing).await.unwrap().unwrap(), olo_kit::words::tr("This tab is no longer available."));
+    });
+}
+
 #[test]
 fn r3_polish_astra_f1_host_live_pin_and_host_matches_pin_reject_wildcards_and_replacements() {
     let mut hosts: HashMap<String, HostRuntime> = HashMap::new();

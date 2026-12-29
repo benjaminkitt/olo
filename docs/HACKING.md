@@ -506,22 +506,17 @@ message):
   (Preferences ▸ Performance ▸ Scheduler ▸ Pointer) the pointer keeps moving meanwhile ("The pointer
   on a thread of its own").
 * `tools/dev/activity-close-check [--measure] [--expect-rejected]
-  [--release-layout] [PATH-TO-olo-rex]`: the real Activity popup's Force
-  Close in a headless Rex window of its own (a private Rex server, its
-  own `tsession`, a child tab with a sibling pane, a mock follow wire
-  named by `OLO_REX_LINK_LOCAL`, synthetic right-click and Enter). It
-  covers what `hub/agents_tests.rs` can't: that the row the sidebar
-  draws offers the item, and that the production handler closes the
-  child's window and not a sibling's. `--measure` reports Activity frame
-  times, the right-click's latency and idle CPU (the numbers a change on
-  that path needs); `--expect-rejected` is the old behaviour (the UI asks
-  the agents service and leaves the window open), for a baseline build;
-  `--release-layout` lays Rex out as the *old* release layout (the plain
-  `olo-rex-link` a workspace builds beside it, no override: what an
-  installed Olo had before BUG-29, and no release ships now), requires
-  that plain one to answer 126, then starts a child on the private service
-  with the helper Rex carries and waits for its row in Activity — the
-  whole path a local host has, with no mock in it.
+  [--release-layout] [PATH-TO-olo-rex]` starts a private Rex server
+  and desktop. The fixture records Stop and Stop Tree for a child
+  with a grandchild. It removes a row with its menu open, replaces
+  the snapshot and checks that only a fresh Force Close can close
+  the child’s tab. The lead and grandchild stay open.
+  `--measure` reports frame times, right-click latency and idle CPU.
+  `--expect-rejected` checks an older build that asked the agents
+  service to close the tab. `--release-layout` puts the plain
+  `olo-rex-link` next to Rex, checks its exit status of 126, then
+  starts a child on a private service with the helper Rex carries
+  and waits for the row in Activity.
 * `tools/dev/bench` (every app's frames against the budget; `--env
   K=V` gives every app a switch, to compare without a rebuild, as
   `--env OLO_EXACT_PATHS=0`),
@@ -50426,29 +50421,34 @@ connected to, is off). The port a pane's program listens on and
   from a child's own `Stop Subagent`; a child: `Stop Subagent`, `Stop
   Subagent & Children`, `Force Close Tab`: a child's act at once, so a
   slip of one row from a view item must not be one of them). A child's
-  **Force Close Tab** sends the ordinary Rex window-close request on the
-  connection captured with the row, and only while the agents snapshot
-  that row was drawn from still stands: each full snapshot the host's
-  follower accepts has an identity of its own, the row keeps it, and a
-  close is refused when that snapshot was replaced (a stream's
-  replacement snapshot included), when the follower's stream was lost,
-  or when the host's control connection was replaced. Incremental
-  `Agent` and `Gone` frames keep the identity. The request is enqueued
-  on the captured connection under the same lock that checks the pin,
-  so a replacement can't slip between the check and the ask; its answer
-  is awaited outside the lock. The item is off when the row's pin no
-  longer stands (the menu asks as it opens), and a refused close says
-  why in the window the menu was in (its own user-action feedback), never
-  silently and never in whichever window is in front by then: a refusal in
-  Rex's words, or, where the answer was lost on the way (a transport or
-  protocol failure after the ask), that Rex couldn't confirm the close (the
-  window may be gone). The feedback token is taken as the person chooses and
-  carried into the reply, so a late answer never clears a newer action's
-  feedback. While a row's
-  menu is open on a row that isn't the selected one, the selection is
-  drawn in the panel's neutral tint and only the menu's row has the
-  blue (its 1-point outline): two rows highlighted read as one choice
-  (`activity_row_ground`). The two
+  **Force Close Tab** closes that tab through the control
+  connection captured with the row. Stop and Stop Tree check this
+  connection and the full snapshot before each request too. A
+  replacement connection or full snapshot invalidates the action,
+  even if the host name and screen ID are unchanged. Incremental
+  `Agent` and `Gone` frames keep the snapshot identity. Rex queues
+  the request under the lock that checks the target, then releases
+  the lock before waiting for an answer.
+
+  The menu belongs to the host, session, record, tab and pane the
+  person clicked. Renaming the row leaves it open. Hiding or
+  replacing the row dismisses it. A late callback can clear only its
+  own menu. A blue outline marks the menu row while a neutral tint
+  marks the previous selection (`activity_row_ground`). A parent
+  link without a title, name or role says Agent, Tab or Command.
+  The control tree gives the button the same translated title.
+
+  Activity tells you when the host’s list is pending, unavailable,
+  out of date or turned off. Only a full list from the current
+  connection clears a stale list. The window that opened the menu
+  shows the result, even in a short tile. In a separate Activity
+  window the reply wraps below the list. A late reply cannot
+  replace a newer one. The message distinguishes a partial stop
+  from a program still running after its tab closed. If the service
+  has no record of the tab, you can still choose Force Close while
+  the same row remains. After a missing-window error, Rex checks a
+  complete view of that session or a full session list from the
+  same connection before it reports the tab closed. The two
   settings are the tab menu's along the top (`RexHub::set_help`,
   `toggle_auto_approve`: asked for through the commands socket, Auto
   Approve asks the person first), on every row: a child's row had

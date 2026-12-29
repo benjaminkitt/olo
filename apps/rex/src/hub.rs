@@ -3204,12 +3204,40 @@ fn preview_complete(bytes: &mut Vec<u8>, expected: u64, next: Result<Option<Vec<
 }
 
 /// The Rex connection and agents snapshot that supplied an Activity child row.
-pub(crate) struct ChildTabClosePin {
+pub struct ChildTabClosePin {
+    host: (u64, u64),
     control: ControlClient,
     /// Which full snapshot the row was drawn from: a row drawn from one
     /// the host has since replaced may name a window another pane holds
     /// now, so its close is refused (Astra, BUG-1 1).
     snapshot: u64,
+}
+
+impl ChildTabClosePin {
+    fn stands(&self, st: &HubState, host_key: &str) -> bool {
+        host_matches_pin_in(&st.hosts, host_key, self.host.0, self.host.1)
+            && st.agents_told.contains(host_key)
+            && st.agents_snapshot.get(host_key) == Some(&self.snapshot)
+            && !self.control.is_closed()
+            && st.hosts[host_key].control.as_ref().is_some_and(|ctrl| ctrl.same_connection(&self.control))
+    }
+}
+
+/// Ordinary host requests and requests from an Activity row have different
+/// lifetimes. A local host can reconnect without changing its screen ID.
+#[derive(Clone, Copy)]
+pub(crate) enum AgentPin<'a> {
+    Host((u64, u64)),
+    Row(&'a ChildTabClosePin),
+}
+
+impl AgentPin<'_> {
+    pub(crate) fn stands(self, st: &HubState, host_key: &str) -> bool {
+        match self {
+            Self::Host((host, conn)) => host_matches_pin_in(&st.hosts, host_key, host, conn),
+            Self::Row(row) => row.stands(st, host_key),
+        }
+    }
 }
 
 /// What a row's Force Close came to, said in the window the menu was
@@ -3218,10 +3246,12 @@ pub(crate) struct ChildTabClosePin {
 /// An unconfirmed close is said too: the window may be gone.
 fn close_said(feedback: crate::ui::Feedback, title: &str, what: &CloseChildTab) {
     let said = match what {
-        CloseChildTab::Closed => return,
+        CloseChildTab::Closed => olo_kit::words::tr("The tab closed.").to_owned(),
         CloseChildTab::Stale => olo_kit::tr!("“{}” wasn’t closed: the list changed since you opened the menu. Try again.", title),
-        CloseChildTab::Failed(why) => olo_kit::tr!("“{}” wasn’t closed: {}.", title, why.trim().trim_end_matches('.')),
-        CloseChildTab::Unconfirmed(_) => olo_kit::tr!("“{}” may have closed: Olo Rex Client couldn’t confirm it.", title),
+        CloseChildTab::NotSent => olo_kit::tr!("Olo Rex Client couldn’t ask the host to close “{}”.", title),
+        CloseChildTab::Refused => olo_kit::tr!("The host refused to close “{}”.", title),
+        CloseChildTab::StillOpen => olo_kit::tr!("“{}” is still open on the host.", title),
+        CloseChildTab::Unconfirmed => olo_kit::tr!("“{}” may have closed: Olo Rex Client couldn’t confirm it.", title),
     };
     // (The token was taken when the person chose: a newer action's
     // feedback is never cleared by a late reply; Astra, BUG-1 2.)
@@ -3236,11 +3266,116 @@ pub(crate) enum CloseChildTab {
     /// The row's snapshot is no longer the host's: what it named may be
     /// gone, and its window another pane's.
     Stale,
-    /// Rex refused the close, in its own words.
-    Failed(String),
-    /// Rex may have closed it and the answer was lost: the connection
-    /// or the protocol failed after the ask (Astra, BUG-1 5).
-    Unconfirmed(String),
+    NotSent,
+    Refused,
+    StillOpen,
+    Unconfirmed,
+}
+
+impl CloseChildTab {
+    /// A missing block does not prove the tab is gone. Ask the same
+    /// connection for the complete window list. If the session itself
+    /// is missing, check the server's list before accepting that answer.
+    async fn after_missing(ctrl: &ControlClient, session: &str, window: &str) -> Self {
+        use olo_rex_link::agents::inventory;
+        match ctrl.call_raw("session.view", Some(json!({ "session_id": session }))).await {
+            Ok(view) => match inventory::session(&view.payload, session) {
+                Ok(view) if view.windows.contains(window) => Self::StillOpen,
+                Ok(_) => Self::Closed,
+                Err(_) => Self::Unconfirmed,
+            },
+            Err(olo_rex_client::RexError::Api(error)) if matches!(error.code.as_str(), "session_not_found" | "bad_request") => {
+                if let Ok(list) = ctrl.call_raw("session.list", None).await
+                    && let Ok(ids) = inventory::sessions(&list.payload)
+                    && !ids.iter().any(|id| id == session)
+                {
+                    Self::Closed
+                } else {
+                    Self::Unconfirmed
+                }
+            }
+            _ => Self::Unconfirmed,
+        }
+    }
+}
+
+/// One menu choice can stop a whole tree or a succession of children.
+/// Count only what the service confirmed, including programs that
+/// continued after their tab disappeared.
+#[derive(Default)]
+struct StopReport {
+    closed: usize,
+    missing: bool,
+    refused: bool,
+    running: bool,
+    unknown: bool,
+    stale: bool,
+}
+
+impl StopReport {
+    fn record(&mut self, answer: &bridge::BridgeResponse) {
+        let Some(data) = answer.data.as_ref() else {
+            self.unknown = true;
+            return;
+        };
+        if data["unreached"] == true {
+            self.unknown = true;
+            return;
+        }
+        if !answer.ok
+            && data["code"] == 1
+            && (data["reason"] == "missing_record" || (data.get("reason").is_none() && answer.stderr.as_deref() == Some("olo agent stop: the window is no longer available in this session\n")))
+        {
+            self.missing = true;
+            return;
+        }
+        let Some(stopped) = data["stopped"].as_array() else {
+            self.unknown |= answer.ok;
+            self.refused |= !answer.ok;
+            return;
+        };
+        if !stopped.iter().all(|id| id.as_str().is_some_and(|s| !s.is_empty())) {
+            self.unknown = true;
+            return;
+        }
+        self.closed += stopped.len();
+        let failed = data.get("failed").and_then(Value::as_array);
+        self.refused |= !answer.ok || failed.is_some_and(|items| !items.is_empty());
+        self.unknown |= failed.is_none() && data.get("failed").is_some();
+        match (data["ended"].as_bool(), data["programs"].as_array()) {
+            (Some(ended), Some(programs)) if programs.iter().all(|p| p["ended"].is_boolean()) => {
+                self.running |= !ended || programs.iter().any(|p| p["ended"] == false);
+            }
+            _ => self.unknown = true,
+        }
+    }
+
+    fn message(&self, row_still_there: bool) -> &'static str {
+        let key = if self.closed > 0 && (self.unknown || self.stale) {
+            "Some tabs closed. Olo Rex Client couldn’t confirm the rest."
+        } else if self.closed > 0 && (self.refused || self.missing) {
+            "Some tabs closed. Others stayed open."
+        } else if self.unknown {
+            "Olo Rex Client couldn’t confirm which tabs closed."
+        } else if self.stale {
+            "The list changed. Open the menu again."
+        } else if self.refused {
+            "The host refused the stop request."
+        } else if self.missing && row_still_there {
+            "The host has no record of this tab. You can still choose “Force Close Tab”."
+        } else if self.missing {
+            "This tab is no longer available."
+        } else if self.closed == 0 {
+            "Olo Rex Client couldn’t confirm which tabs closed."
+        } else if self.running {
+            "A program from a closed tab is still running."
+        } else if self.closed == 1 {
+            "The tab closed."
+        } else {
+            "The tabs closed."
+        };
+        olo_kit::words::tr(key)
+    }
 }
 
 struct DividerDrag {
@@ -3302,6 +3437,8 @@ pub struct HubState {
     /// Hosts with a fresh follower generation awaiting its first `Frame::Snapshot`
     /// (bounded by `NEW_PANE_OWNERSHIP_GRACE`).
     agents_snapshot_pending: HashMap<String, Instant>,
+    /// Keep the loss visible through retries until a full list arrives.
+    agents_unavailable: HashSet<String>,
     /// Latest live state reported by the host's agents follower per `(host_key, agent_id)`.
     agent_states: HashMap<(String, String), olo_rex_link::agents::SubagentLiveState>,
     /// Controlling Rex pane for each desktop Agent Screen (from `NAME.owner.json`
@@ -3615,11 +3752,28 @@ impl HubState {
         }
     }
 
+    pub(crate) fn agent_list_status(&self, host: &str) -> Option<&'static str> {
+        let h = self.hosts.get(host)?;
+        if !h.is_local && (!self.settings.host_helper || self.settings.helper_hosts.get(host).is_some_and(|state| state == "off")) {
+            return Some("The host helper is turned off.");
+        }
+        if self.agents_told.contains(host) || !self.agents_follow_gen.contains_key(host) {
+            return None;
+        }
+        Some(if self.agents_snapshot.contains_key(host) {
+            "The agent list is out of date."
+        } else if self.agents_unavailable.contains(host) || !self.agents_snapshot_pending.contains_key(host) {
+            "The agent list is unavailable."
+        } else {
+            "Checking the agent list…"
+        })
+    }
+
     pub(crate) fn child_tab_close_pin(&self, host_key: &str) -> Option<Arc<ChildTabClosePin>> {
         if !self.agents_told.contains(host_key) {
             return None;
         }
-        Some(Arc::new(ChildTabClosePin { control: self.hosts.get(host_key)?.control.clone()?, snapshot: *self.agents_snapshot.get(host_key)? }))
+        Some(Arc::new(ChildTabClosePin { host: host_live_pin_in(&self.hosts, host_key)?, control: self.hosts.get(host_key)?.control.clone()?, snapshot: *self.agents_snapshot.get(host_key)? }))
     }
 
     fn now(&self) -> Instant {
@@ -3763,6 +3917,7 @@ impl HubState {
             agents_follow_gen: HashMap::new(),
             agents_snapshot: HashMap::new(),
             agents_snapshot_pending: HashMap::new(),
+            agents_unavailable: HashSet::new(),
             agent_states: HashMap::new(),
             desktop_screen_owners: HashMap::new(),
             desktop_owner_revision: 0,
@@ -5526,6 +5681,7 @@ impl RexHub {
             agents_follow_gen: HashMap::new(),
             agents_snapshot: HashMap::new(),
             agents_snapshot_pending: HashMap::new(),
+            agents_unavailable: HashSet::new(),
             agent_states: HashMap::new(),
             desktop_screen_owners: HashMap::new(),
             desktop_owner_revision: 0,
@@ -7455,15 +7611,14 @@ impl RexHub {
         let (hk, sid, wid) = (host_key.to_owned(), session_id.to_owned(), window_id.to_owned());
         let (inner, closing) = (self.inner.clone(), self.inner.clone());
         let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
-        let stands = st.agents_told.contains(&hk)
-            && st.agents_snapshot.get(&hk) == Some(&pin.snapshot)
-            && st.hosts.get(&hk).is_some_and(|host| host.control.as_ref().is_some_and(|ctrl| ctrl.same_connection(&pin.control)));
+        let stands = pin.stands(&st, &hk);
         let endpoint = st.hosts.get(&hk).and_then(|host| host.endpoint.clone());
         // (The request is enqueued on the pinned connection while the lock
         // that said the row still stands is held: a replacement snapshot
         // can't slip between the check and the ask. Its answer is awaited
         // outside the lock.)
-        let ask = if stands { pin.control.send_raw("session.close_window", Some(json!({ "session_id": sid, "window_id": wid }))).map_err(|e| e.to_string()) } else { Err(String::new()) };
+        let ask =
+            if stands { pin.control.send_raw("session.close_window", Some(json!({ "session_id": sid, "window_id": wid }))).map_err(|_| CloseChildTab::NotSent) } else { Err(CloseChildTab::Stale) };
         let task = match ask {
             Ok(reply) => {
                 let ctrl = pin.control.clone();
@@ -7481,30 +7636,17 @@ impl RexHub {
                             }
                             CloseChildTab::Closed
                         }
-                        // (A refusal in Rex's own words, falling back to its
-                        // code where it gave no words; anything else is an
-                        // answer lost on the way, and the window may be
-                        // gone: Astra, BUG-1 5 and 8.)
-                        Err(olo_rex_client::RexError::Api(e)) => {
-                            let why = if e.message.trim().is_empty() { e.code.clone() } else { e.message.clone() };
-                            CloseChildTab::Failed(why)
+                        Err(olo_rex_client::RexError::Api(error)) if matches!(error.code.as_str(), "not_found" | "window_not_found" | "session_not_found" | "block_not_found") => {
+                            CloseChildTab::after_missing(&ctrl, &sid, &wid).await
                         }
-                        Err(e) => {
-                            tracing::warn!("Closing a child tab: the answer was lost: {e}");
-                            CloseChildTab::Unconfirmed(e.to_string())
-                        }
+                        Err(olo_rex_client::RexError::Api(_)) => CloseChildTab::Refused,
+                        Err(_) => CloseChildTab::Unconfirmed,
                     };
                     close_said(feedback, &title, &what);
                     what
                 })
             }
-            Err(why) if !why.is_empty() => self.rt.spawn(async move {
-                let what = CloseChildTab::Failed(why);
-                close_said(feedback, &title, &what);
-                what
-            }),
-            _ => self.rt.spawn(async move {
-                let what = CloseChildTab::Stale;
+            Err(what) => self.rt.spawn(async move {
                 close_said(feedback, &title, &what);
                 what
             }),
@@ -7519,88 +7661,80 @@ impl RexHub {
     /// (Astra, BUG-1 8).
     pub(crate) fn child_tab_close_pin_stands(&self, host_key: &str, pin: &ChildTabClosePin) -> bool {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.agents_told.contains(host_key)
-            && st.agents_snapshot.get(host_key) == Some(&pin.snapshot)
-            && st.hosts.get(host_key).is_some_and(|host| host.control.as_ref().is_some_and(|ctrl| ctrl.same_connection(&pin.control)))
+        pin.stands(&st, host_key)
     }
 
-    /// Verify that `host_key` currently matches a live pinned `(host_instance_id, conn_id)` (Astra #1).
-    pub(crate) fn host_matches_pin(&self, host_key: &str, host_instance_id: u64, conn_id: u64) -> bool {
-        self.inner.host_matches_pin(host_key, host_instance_id, conn_id)
-    }
-
-    /// Capture the live `(host_instance_id, screens_conn_id)` pin for `host_key`
-    /// when rendering a row or building a context menu (Astra #1). Returns `None`
-    /// for missing hosts or disconnected remote hosts (`screens_conn_id == 0`).
-    pub(crate) fn host_live_pin(&self, host_key: &str) -> Option<(u64, u64)> {
-        self.inner.host_live_pin(host_key)
-    }
-
-    /// Gracefully stops and closes a native subagent child tab (and optionally its
-    /// entire descendant subtree bottom-up when `tree` is true).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn stop_subagent(&self, host_key: &str, session_id: &str, window_id: &str, force: bool, tree: bool) {
-        self.stop_subagent_pinned(host_key, None, session_id, window_id, force, tree);
+        let pin = self.state.lock().unwrap_or_else(|e| e.into_inner()).child_tab_close_pin(host_key);
+        if let Some(pin) = pin {
+            self.stop_subagent_pinned(host_key, pin, session_id, window_id, force, tree, crate::ui::Feedback::for_manage());
+        }
     }
 
-    /// Like [`Self::stop_subagent`], pinning `(host_instance_id, screens_conn_id)`
-    /// captured when a confirmation dialog opened so a host replacement or
-    /// reconnect cannot route the stop to a different server (Astra #5).
-    pub fn stop_subagent_pinned(&self, host_key: &str, pin: Option<(u64, u64)>, session_id: &str, window_id: &str, force: bool, tree: bool) {
-        // Older services see no CLI selector and refuse the request.
-        let args = json!({ "exact_window": window_id, "force": force, "tree": tree, "json": true });
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn stop_subagent_pinned(
+        &self,
+        host_key: &str,
+        pin: Arc<ChildTabClosePin>,
+        session_id: &str,
+        window_id: &str,
+        force: bool,
+        tree: bool,
+        feedback: crate::ui::Feedback,
+    ) -> tokio::task::JoinHandle<&'static str> {
+        self.stop_children(host_key, pin, session_id, vec![window_id.to_owned()], (force, tree), feedback)
+    }
+
+    /// Wait for each answer before stopping the next child. A minder
+    /// stopped before its workers would hand them back to their parent.
+    pub(crate) fn stop_subagents_in_order_pinned(
+        &self,
+        host_key: &str,
+        pin: Arc<ChildTabClosePin>,
+        session_id: &str,
+        window_ids: Vec<String>,
+        feedback: crate::ui::Feedback,
+    ) -> tokio::task::JoinHandle<&'static str> {
+        self.stop_children(host_key, pin, session_id, window_ids, (false, true), feedback)
+    }
+
+    fn stop_children(
+        &self,
+        host_key: &str,
+        pin: Arc<ChildTabClosePin>,
+        session_id: &str,
+        window_ids: Vec<String>,
+        (force, tree): (bool, bool),
+        feedback: crate::ui::Feedback,
+    ) -> tokio::task::JoinHandle<&'static str> {
         let (inner, hk, sid) = (self.inner.clone(), host_key.to_owned(), session_id.to_owned());
         self.rt.spawn(async move {
-            if let Some((want_inst, want_conn)) = pin
-                && !inner.host_matches_pin(&hk, want_inst, want_conn)
-            {
-                tracing::warn!("Refusing stale subagent stop on {hk}: host instance or connection changed");
-                return;
-            }
-            let answer = inner.ask_agents_pinned(&hk, pin, "stop", Some(args), Some(sid), None, None).await;
-            if !answer.ok {
-                tracing::warn!("Stopping a child tab on {hk}: {}", answer.stderr.unwrap_or_default().trim());
-            }
-        });
-    }
-
-    /// Stops several child tabs one after the other, in the order given,
-    /// each with what is under it: a stop is answered before the next is
-    /// asked. Asked each by itself (as `stop_subagent` asks), they went
-    /// on side by side: a minder's stop overtook its agents', and the
-    /// service, which never stops a minder's agents with it, put each
-    /// back under the tab and told the tab's own agent "its minder
-    /// ended: what it asks comes to you again", of agents about to end
-    /// (a code review, 2026-11-27).
-    #[allow(dead_code)]
-    pub fn stop_subagents_in_order(&self, host_key: &str, session_id: &str, window_ids: Vec<String>) {
-        self.stop_subagents_in_order_pinned(host_key, None, session_id, window_ids);
-    }
-
-    /// Like [`Self::stop_subagents_in_order`], pinning `(host_instance_id, conn_id)`
-    /// before EVERY dispatch and abandoning remaining stops if either changes
-    /// mid-sequence (Astra #5).
-    pub fn stop_subagents_in_order_pinned(&self, host_key: &str, pin: Option<(u64, u64)>, session_id: &str, window_ids: Vec<String>) {
-        let (inner, hk, sid) = (self.inner.clone(), host_key.to_owned(), session_id.to_owned());
-        self.rt.spawn(async move {
-            for window_id in window_ids {
-                if let Some((want_inst, want_conn)) = pin
-                    && !inner.host_matches_pin(&hk, want_inst, want_conn)
-                {
-                    tracing::warn!("Aborting remaining subagent stops on {hk}: host instance or connection changed");
+            let mut result = StopReport::default();
+            for window_id in &window_ids {
+                if !pin.stands(&inner.state.lock().unwrap_or_else(|e| e.into_inner()), &hk) {
+                    result.stale = true;
                     break;
                 }
-                let args = json!({ "exact_window": window_id, "tree": true, "json": true });
-                let answer = inner.ask_agents_pinned(&hk, pin, "stop", Some(args), Some(sid.clone()), None, None).await;
-                if !answer.ok {
-                    tracing::warn!("Stopping a child tab on {hk}: {}", answer.stderr.unwrap_or_default().trim());
-                }
+                // Older services see no CLI selector and refuse the request.
+                let args = json!({ "exact_window": window_id, "force": force, "tree": tree, "json": true });
+                let answer = inner.ask_agents_on(&hk, Some(AgentPin::Row(&pin)), "stop", Some(args), Some(sid.clone()), None, None).await;
+                result.record(&answer);
             }
-        });
+            let row_still_there = if result.missing && window_ids.len() == 1 {
+                let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                pin.stands(&st, &hk) && st.subagents.by_window(&hk, &sid, &window_ids[0]).is_some_and(|e| e.exited_at.is_none())
+            } else {
+                false
+            };
+            let said = result.message(row_still_there);
+            feedback.say(said);
+            said
+        })
     }
 
     /// The tabs of the agents a minder minds now, then the minder's own:
-    /// the order to stop them in ([`Self::stop_subagents_in_order`]).
+    /// the order to stop them in ([`Self::stop_subagents_in_order_pinned`]).
     /// By who minds each (`minded_by`), read when asked: never by where
     /// rows stand in a list, which a filter thins (another minder's
     /// agent stood under this one's row with its own minder filtered
@@ -15692,6 +15826,20 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         block_id: Option<String>,
         within: Option<Duration>,
     ) -> bridge::BridgeResponse {
+        self.ask_agents_on(host_key, pin.map(AgentPin::Host), op, args, session_id, block_id, within).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn ask_agents_on(
+        &self,
+        host_key: &str,
+        pin: Option<AgentPin<'_>>,
+        op: &str,
+        args: Option<Value>,
+        session_id: Option<String>,
+        block_id: Option<String>,
+        within: Option<Duration>,
+    ) -> bridge::BridgeResponse {
         use olo_rex_link::agents::wire::{PROTO, Request, Response};
         let mut req = Request { proto: PROTO, op: op.to_owned(), session: session_id.unwrap_or_default(), block: block_id.unwrap_or_default(), ..Default::default() };
         if let Some(v) = args {
@@ -15901,17 +16049,15 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             }
             let was_minded: HashSet<BlockKey> = st.blocks.keys().filter(|bk| bk.host_key == host_key && st.is_minded_subagent(bk)).cloned().collect();
             let lost = st.agents_told.remove(host_key);
+            let first_failure = st.agents_unavailable.insert(host_key.to_owned());
             st.agents_snapshot_pending.remove(host_key);
             let to_emit = Self::reconcile_locked(&mut st, host_key, &was_minded, true, false);
-            (true, lost, to_emit)
+            (true, lost || first_failure, to_emit)
         };
         for notice in to_emit {
             (self.notify)(notice);
         }
-        // (Only where a snapshot actually stood: its rows' Force Close is
-        // off now, so draw them again. A host with no helper never told
-        // one, and a retry that told none must cost nothing at rest:
-        // Astra, BUG-1 6.)
+        // Redraw on a first failure, never on each retry.
         if lost {
             (self.notify)(HubNotice::StateChanged);
         }
@@ -15939,6 +16085,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         st.subagents.entries.push(crate::subagents::NativeSubagent { host_key: host_key.to_owned(), ..a.entry });
                     }
                     st.agents_snapshot_pending.remove(host_key);
+                    st.agents_unavailable.remove(host_key);
                     st.agents_told.insert(host_key.to_owned());
                     let next = st.agents_snapshot.entry(host_key.to_owned()).or_insert(0);
                     *next = next.wrapping_add(1);

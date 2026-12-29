@@ -661,6 +661,9 @@ A port is forwarded from a host other than this computer, through a session ther
 A process needs at least one core.
 行程至少需要一個核心。
 
+A program from a closed tab is still running.
+已關閉的分頁中仍有程式在執行。
+
 A program is given your words alone: files go with a message to an agent.
 程式只會收到您的文字：檔案需隨傳給代理程式的訊息一起送出。
 
@@ -3441,6 +3444,9 @@ Checking programs, services, devices and Olo settings.
 
 Checking sudo on {}…
 正在檢查 {} 上的 sudo…
+
+Checking the agent list…
+正在檢查代理程式清單…
 
 Checking the backup
 正在檢查備份
@@ -7288,6 +7294,9 @@ For {}.
 For:
 時間長度：
 
+Force Close Tab
+強制關閉分頁
+
 Force End
 強制結束
 
@@ -10582,6 +10591,9 @@ Keep English (US)
 “Release keyboard capture” always needs keys. It still has {}.
 「釋放鍵盤」必須有按鍵。仍使用{}。
 
+“{}” is still open on the host.
+「{}」仍在主機上開啟。
+
 “{}” uses these keys on this layout.
 在此配置中，「{}」使用這些按鍵。
 
@@ -13638,6 +13650,12 @@ Olo Rex Client 會以 {1} 身分變更 {0}：
 
 Olo Rex Client connects to a host once it has an address.
 主機有了位址後，Olo Rex Client 就會連線。
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client 無法要求主機關閉「{}」。
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client 無法確認哪些分頁已關閉。
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client 沒有適用於此主機的這種視窗。
@@ -18229,6 +18247,12 @@ Some of what was inside was removed.
 Some room
 適量留白
 
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+部分分頁已關閉。Olo Rex Client 無法確認其他分頁是否已關閉。
+
+Some tabs closed. Others stayed open.
+部分分頁已關閉，其他分頁仍開啟。
+
 Some waiting
 部分正在等待
 
@@ -18538,6 +18562,12 @@ Stop Deleting
 Stop Ignoring
 不再忽略
 
+Stop Minder & Its Subagents…
+停止監管器及其子代理…
+
+Stop Minder…
+停止監管器…
+
 Stop Process
 停止行程
 
@@ -18582,6 +18612,12 @@ Stop Screen…
 
 Stop Sharing
 停止共享
+
+Stop Subagent
+停止子代理
+
+Stop Subagent & Children
+停止子代理及其下層代理
 
 Stop Tidying
 停止清理
@@ -18657,6 +18693,12 @@ Stop the screen {}?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 代理程式的應用程式將關閉，未儲存的工作將遺失。選擇「啟動螢幕」可重新開啟螢幕並保留其歷史記錄。
+
+The agent list is out of date.
+代理程式清單已過時。
+
+The agent list is unavailable.
+無法取得代理程式清單。
 
 Stopped
 已停止
@@ -19693,6 +19735,12 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 主機需要待上傳檔案清單。請重新上傳。
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+主機沒有此分頁的紀錄。你仍可選擇「強制關閉分頁」。
+
+The host helper is turned off.
+主機輔助程式已關閉。
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 主機仍在讀取較早的歷史記錄（更新後會讀取一次）。讀取完成後，將重新執行此搜尋。
 
@@ -19704,6 +19752,12 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 主機在更新後會讀取一次其歷史記錄，以便在此列出：已讀取 {}%。
+
+The host refused the stop request.
+主機拒絕了停止要求。
+
+The host refused to close “{}”.
+主機拒絕關閉「{}」。
 
 The host release changed. Check Agent Screens again.
 主機版本已變更。請重新檢查代理螢幕。
@@ -19806,6 +19860,9 @@ The last whole one was {}
 
 The latest is below; {} lists the rest.
 最新一項見下方；{} 會列出其餘各項。
+
+The list changed. Open the menu again.
+清單已變更。請重新開啟選單。
 
 The list of Google accounts couldn’t be saved ({}).
 無法儲存 Google 帳號清單（{}）。
@@ -20151,6 +20208,9 @@ The system’s services (updates, indexing) can still run there.
 
 The system’s services are kept off it too.
 系統服務也不會在此核心上執行。
+
+The tabs closed.
+分頁已關閉。
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 終端機複製了 {}：超過終端機複製的上限（{}），因此剪貼簿維持不變。

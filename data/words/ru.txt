@@ -670,6 +670,9 @@ A port is forwarded from a host other than this computer, through a session ther
 A process needs at least one core.
 Процессу нужно хотя бы одно ядро.
 
+A program from a closed tab is still running.
+Программа из закрытой вкладки всё ещё работает.
+
 A program is given your words alone: files go with a message to an agent.
 Программа получает только ваш текст: файлы отправляются вместе с сообщением агенту.
 
@@ -3498,6 +3501,9 @@ Checking programs, services, devices and Olo settings.
 
 Checking sudo on {}…
 Проверка sudo на {}…
+
+Checking the agent list…
+Проверка списка агентов…
 
 Checking the backup
 Проверка копии
@@ -7435,6 +7441,9 @@ For {}.
 For:
 На время:
 
+Force Close Tab
+Принудительно закрыть вкладку
+
 Force End
 Завершить принудительно
 
@@ -10816,6 +10825,9 @@ Keep English (US)
 “Release keyboard capture” always needs keys. It still has {}.
 Команде «Освободить клавиатуру» всегда нужны клавиши. Остаётся {}.
 
+“{}” is still open on the host.
+«{}» по-прежнему открыто на хосте.
+
 “{}” uses these keys on this layout.
 В этой раскладке эти клавиши использует «{}».
 
@@ -13890,6 +13902,12 @@ Olo Rex Client изменит {} от имени {}:
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client подключается к узлу, как только у него появляется адрес.
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client не удалось попросить хост закрыть «{}».
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client не удалось подтвердить, какие вкладки закрыты.
 
 Olo Rex Client has no such window for this host.
 В Olo Rex Client нет такого окна для этого узла.
@@ -18508,6 +18526,12 @@ Some of what was inside was removed.
 Some room
 Небольшой интервал
 
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Часть вкладок закрыта. Olo Rex Client не удалось подтвердить закрытие остальных.
+
+Some tabs closed. Others stayed open.
+Часть вкладок закрыта. Остальные остались открыты.
+
 Some waiting
 Часть ожидает
 
@@ -18823,6 +18847,12 @@ Stop Deleting
 Stop Ignoring
 Перестать игнорировать
 
+Stop Minder & Its Subagents…
+Остановить миндера и его субагентов…
+
+Stop Minder…
+Остановить миндера…
+
 Stop Process
 Остановить процесс
 
@@ -18867,6 +18897,12 @@ Stop Screen…
 
 Stop Sharing
 Прекратить общий доступ
+
+Stop Subagent
+Остановить субагента
+
+Stop Subagent & Children
+Остановить субагента и его потомков
 
 Stop Tidying
 Остановить уборку
@@ -18945,6 +18981,12 @@ Stop the screen {}?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 Программы агента закроются, а несохранённая работа будет потеряна. Команда «Запустить экран» снова откроет экран с его историей.
+
+The agent list is out of date.
+Список агентов устарел.
+
+The agent list is unavailable.
+Список агентов недоступен.
 
 Stopped
 Остановлено
@@ -19996,6 +20038,12 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 Хост ожидал список файлов. Начните загрузку заново.
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+На хосте нет записи об этой вкладке. Можно выбрать «Принудительно закрыть вкладку».
+
+The host helper is turned off.
+Помощник на хосте отключён.
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 Хост ещё читает более старую историю, один раз после обновления. Когда чтение закончится, этот поиск выполнится снова.
 
@@ -20007,6 +20055,12 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 Хост один раз после обновления читает свою историю, чтобы показать её здесь: прочитано {}%.
+
+The host refused the stop request.
+Хост отклонил запрос на остановку.
+
+The host refused to close “{}”.
+Хост отказался закрыть «{}».
 
 The host release changed. Check Agent Screens again.
 Версия хоста изменилась. Проверьте Экраны агентов ещё раз.
@@ -20109,6 +20163,9 @@ The last whole one was {}
 
 The latest is below; {} lists the rest.
 Последний — ниже; {} показывает остальные.
+
+The list changed. Open the menu again.
+Список изменился. Откройте меню ещё раз.
 
 The list of Google accounts couldn’t be saved ({}).
 Не удалось сохранить список учётных записей Google ({}).
@@ -20457,6 +20514,9 @@ The system’s services (updates, indexing) can still run there.
 
 The system’s services are kept off it too.
 Системные службы также не используют это ядро.
+
+The tabs closed.
+Вкладки закрыты.
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 Терминал скопировал {}: больше, чем может быть копия из терминала ({}), поэтому буфер обмена не изменился.

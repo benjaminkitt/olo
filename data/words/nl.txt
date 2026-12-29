@@ -664,6 +664,9 @@ Een poort wordt doorgestuurd vanaf een andere host dan deze computer, via een se
 A process needs at least one core.
 Een proces heeft minstens één kern nodig.
 
+A program from a closed tab is still running.
+Een programma van een gesloten tabblad draait nog.
+
 A program is given your words alone: files go with a message to an agent.
 Een programma krijgt alleen uw woorden: bestanden gaan mee met een bericht aan een agent.
 
@@ -3460,6 +3463,9 @@ Programma’s, diensten, apparaten en Olo-instellingen worden gecontroleerd.
 
 Checking sudo on {}…
 sudo op {} controleren…
+
+Checking the agent list…
+Agentenlijst controleren…
 
 Checking the backup
 Back-up controleren
@@ -7337,6 +7343,9 @@ Voor {}.
 For:
 Voor:
 
+Force Close Tab
+Tabblad geforceerd sluiten
+
 Force End
 Geforceerd beëindigen
 
@@ -10660,6 +10669,9 @@ Antwoorden van {} verschijnen hier.
 “Release keyboard capture” always needs keys. It still has {}.
 ‘Toetsenbord vrijgeven’ heeft altijd toetsen nodig. Het blijft {}.
 
+“{}” is still open on the host.
+“{}” staat nog open op de host.
+
 “{}” uses these keys on this layout.
 “{}” gebruikt deze toetsen bij deze indeling.
 
@@ -13722,6 +13734,12 @@ Olo Rex Client wijzigt {} als {}:
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client maakt verbinding met een host zodra die een adres heeft.
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client kon de host niet vragen om “{}” te sluiten.
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client kon niet bevestigen welke tabbladen zijn gesloten.
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client heeft zo’n venster niet voor deze host.
@@ -18322,6 +18340,12 @@ Een deel van de inhoud is verwijderd.
 Some room
 Wat ruimte
 
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Sommige tabbladen zijn gesloten. Olo Rex Client kon de sluiting van de andere niet bevestigen.
+
+Some tabs closed. Others stayed open.
+Sommige tabbladen zijn gesloten. Andere zijn open gebleven.
+
 Some waiting
 Sommige wachten
 
@@ -18633,6 +18657,12 @@ Verwijderen stoppen
 Stop Ignoring
 Niet langer negeren
 
+Stop Minder & Its Subagents…
+Minder en bijbehorende subagenten stoppen…
+
+Stop Minder…
+Minder stoppen…
+
 Stop Process
 Proces stoppen
 
@@ -18677,6 +18707,12 @@ Scherm stoppen…
 
 Stop Sharing
 Delen stoppen
+
+Stop Subagent
+Subagent stoppen
+
+Stop Subagent & Children
+Subagent en onderliggende agents stoppen
 
 Stop Tidying
 Opruimen stoppen
@@ -18753,6 +18789,12 @@ Scherm {} stoppen?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 De programma’s van de agent sluiten en niet-opgeslagen werk gaat verloren. Met ‘Scherm starten’ open je het scherm weer met de geschiedenis.
+
+The agent list is out of date.
+De agentenlijst is verouderd.
+
+The agent list is unavailable.
+De agentenlijst is niet beschikbaar.
 
 Stopped
 Gestopt
@@ -19794,6 +19836,12 @@ De host verwachtte een keuze. Start de upload opnieuw.
 The host expected the list of files to upload. Start the upload again.
 De host verwachtte de lijst met bestanden. Start de upload opnieuw.
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+De host kent dit tabblad niet. Je kunt nog steeds “Tabblad geforceerd sluiten” kiezen.
+
+The host helper is turned off.
+Het hulpprogramma op de host staat uit.
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 De host leest nog zijn oudere geschiedenis, één keer na een update. Deze zoekopdracht wordt opnieuw uitgevoerd als dat klaar is.
 
@@ -19805,6 +19853,12 @@ De host heeft hem opnieuw uitgevoerd, maar zei niet als welke job.
 
 The host reads its history once after an update, to list it here: {}% read.
 De host leest zijn geschiedenis één keer na een update, om die hier te tonen: {}% gelezen.
+
+The host refused the stop request.
+De host heeft het stopverzoek geweigerd.
+
+The host refused to close “{}”.
+De host weigerde “{}” te sluiten.
 
 The host release changed. Check Agent Screens again.
 De hostversie is gewijzigd. Controleer Agentschermen opnieuw.
@@ -19907,6 +19961,9 @@ Laatste volledige back-up: {}
 
 The latest is below; {} lists the rest.
 De laatste staat hieronder; {} toont de rest.
+
+The list changed. Open the menu again.
+De lijst is gewijzigd. Open het menu opnieuw.
 
 The list of Google accounts couldn’t be saved ({}).
 Lijst met Google-accounts opslaan is mislukt ({}).
@@ -20253,6 +20310,9 @@ Systeemdiensten zoals updates en indexering mogen er nog op draaien.
 
 The system’s services are kept off it too.
 Ook systeemdiensten blijven van die kern af.
+
+The tabs closed.
+De tabbladen zijn gesloten.
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 De terminal kopieerde {}: meer dan een kopie uit een terminal kan zijn ({}), dus uw klembord is ongewijzigd.

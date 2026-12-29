@@ -218,6 +218,7 @@ A picture of your own
 A port is a number from 1 to 65535.
 A port is forwarded from a host other than this computer, through a session there: connect to one and open a session first.
 A process needs at least one core.
+A program from a closed tab is still running.
 A program is given your words alone: files go with a message to an agent.
 A program that asks for more may have as many as this host’s own settings give.
 A project needs a folder on the host.
@@ -1145,6 +1146,7 @@ Checking for updates…
 Checking out {} of {} files
 Checking programs, services, devices and Olo settings.
 Checking sudo on {}…
+Checking the agent list…
 Checking the backup
 Checking the connection…
 Checking the packages…
@@ -2427,6 +2429,7 @@ For {} · process {}
 For {}, sent with this pin’s next press
 For {}.
 For:
+Force Close Tab
 Force End
 Force Quit {} Processes…
 Force Quit…
@@ -3525,6 +3528,7 @@ Olo is set to English (US).
 Keep English (US)
 {}’s replies show here.
 “Release keyboard capture” always needs keys. It still has {}.
+“{}” is still open on the host.
 “{}” uses these keys on this layout.
 No key types {} on this layout.
 Lead Agent Configuration
@@ -4544,6 +4548,8 @@ Olo Rex Client and Preferences are of different releases. Quit both and open the
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client changes {} as {}:
 Olo Rex Client connects to a host once it has an address.
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client has no such window for this host.
 Olo Rex Client isn’t running
 Olo Rex Client isn’t running. It adds the host, sets it up and connects to it: open it, then add the host here.
@@ -6074,6 +6080,8 @@ Some items may still be in “{}”, but Tracker couldn’t read that folder.
 Some of what changed takes effect only once the computer starts again.
 Some of what was inside was removed.
 Some room
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+Some tabs closed. Others stayed open.
 Some waiting
 Sonnet 5.5
 Sorry, that didn't work. Please try again.
@@ -6177,6 +6185,8 @@ Stop All
 Stop Controlling
 Stop Deleting
 Stop Ignoring
+Stop Minder & Its Subagents…
+Stop Minder…
 Stop Process
 Stop Recording
 Sharing your screen
@@ -6192,6 +6202,8 @@ Stop Server and Set Up
 Stop Screen
 Stop Screen…
 Stop Sharing
+Stop Subagent
+Stop Subagent & Children
 Stop Tidying
 Stop Updating
 Stop Updating…
@@ -6217,6 +6229,8 @@ Stop the login server
 Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Stop the screen {}?
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+The agent list is out of date.
+The agent list is unavailable.
 Stopped
 Stopped after ending too often
 Stopped and removed
@@ -6562,10 +6576,14 @@ The host didn’t say what kind of computer it is.
 The host didn’t show its terminal.
 The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
+The host has no record of this tab. You can still choose “Force Close Tab”.
+The host helper is turned off.
 The host is still reading its older history, once after an update. This search runs again when that is done.
 The host lost the connection while finishing the upload. Check the folder for the uploaded files.
 The host ran it again but didn’t say as what.
 The host reads its history once after an update, to list it here: {}% read.
+The host refused the stop request.
+The host refused to close “{}”.
 The host release changed. Check Agent Screens again.
 The host said nothing for {} seconds.
 The host sent an unexpected upload answer. Start the upload again.
@@ -6600,6 +6618,7 @@ The last install didn't go through: {}
 The last message’s files are still being put in the agent’s folder. Attach more once they are.
 The last whole one was {}
 The latest is below; {} lists the rest.
+The list changed. Open the menu again.
 The list of Google accounts couldn’t be saved ({}).
 The log can't be opened: {}
 The log stopped coming: {}
@@ -6715,6 +6734,7 @@ The system wouldn’t write it.
 The system’s reason: {}.
 The system’s services (updates, indexing) can still run there.
 The system’s services are kept off it too.
+The tabs closed.
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 The terminal didn’t open: {}
 The terminal you typed in had ended, so what you typed wasn’t sent to it.

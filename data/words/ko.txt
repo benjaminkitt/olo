@@ -661,6 +661,9 @@ A port is forwarded from a host other than this computer, through a session ther
 A process needs at least one core.
 프로세스에는 코어가 하나 이상 필요합니다.
 
+A program from a closed tab is still running.
+닫힌 탭의 프로그램이 아직 실행 중입니다.
+
 A program is given your words alone: files go with a message to an agent.
 프로그램에는 글만 전달됩니다. 파일은 에이전트에게 보내는 메시지와 함께 보냅니다.
 
@@ -3441,6 +3444,9 @@ Checking programs, services, devices and Olo settings.
 
 Checking sudo on {}…
 {}에서 sudo 확인 중…
+
+Checking the agent list…
+에이전트 목록 확인 중…
 
 Checking the backup
 백업 검사 중
@@ -7288,6 +7294,9 @@ For {}.
 For:
 기간:
 
+Force Close Tab
+탭 강제 닫기
+
 Force End
 강제 종료
 
@@ -10582,6 +10591,9 @@ Keep English (US)
 “Release keyboard capture” always needs keys. It still has {}.
 “키보드 캡처 해제”에는 항상 키가 필요합니다. 현재 키는 그대로 {}입니다.
 
+“{}” is still open on the host.
+호스트에 “{}”이(가) 아직 열려 있습니다.
+
 “{}” uses these keys on this layout.
 이 배열에서는 “{}”에서 이 키를 사용합니다.
 
@@ -13638,6 +13650,12 @@ Olo Rex Client가 {1} 권한으로 {0}을(를) 변경합니다:
 
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client는 주소가 입력되면 호스트에 연결합니다.
+
+Olo Rex Client couldn’t ask the host to close “{}”.
+Olo Rex Client가 호스트에 “{}” 닫기를 요청하지 못했습니다.
+
+Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client가 어떤 탭이 닫혔는지 확인하지 못했습니다.
 
 Olo Rex Client has no such window for this host.
 Olo Rex Client에는 이 호스트를 위한 그런 윈도우가 없습니다.
@@ -18229,6 +18247,12 @@ Some of what was inside was removed.
 Some room
 적당한 여백
 
+Some tabs closed. Olo Rex Client couldn’t confirm the rest.
+일부 탭은 닫혔습니다. Olo Rex Client가 나머지 탭의 닫힘 여부를 확인하지 못했습니다.
+
+Some tabs closed. Others stayed open.
+일부 탭은 닫혔지만 나머지는 열려 있습니다.
+
 Some waiting
 일부 대기 중
 
@@ -18538,6 +18562,12 @@ Stop Deleting
 Stop Ignoring
 무시 해제
 
+Stop Minder & Its Subagents…
+마인더와 하위 에이전트 중지…
+
+Stop Minder…
+마인더 중지…
+
 Stop Process
 프로세스 중지
 
@@ -18582,6 +18612,12 @@ Stop Screen…
 
 Stop Sharing
 공유 중지
+
+Stop Subagent
+하위 에이전트 중지
+
+Stop Subagent & Children
+하위 에이전트와 그 자식 중지
 
 Stop Tidying
 정리 중지
@@ -18657,6 +18693,12 @@ Stop the screen {}?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. “화면 시작”을 누르면 기록과 함께 화면이 다시 열립니다.
+
+The agent list is out of date.
+에이전트 목록이 최신 상태가 아닙니다.
+
+The agent list is unavailable.
+에이전트 목록을 사용할 수 없습니다.
 
 Stopped
 중지됨
@@ -19693,6 +19735,12 @@ The host expected a choice for the upload. Start the upload again.
 The host expected the list of files to upload. Start the upload again.
 호스트에서 파일 목록을 기다렸습니다. 업로드를 다시 시작하세요.
 
+The host has no record of this tab. You can still choose “Force Close Tab”.
+호스트에 이 탭의 기록이 없습니다. “탭 강제 닫기”는 계속 선택할 수 있습니다.
+
+The host helper is turned off.
+호스트 도우미가 꺼져 있습니다.
+
 The host is still reading its older history, once after an update. This search runs again when that is done.
 호스트가 업데이트 후 한 번 하는 이전 기록 읽기를 아직 진행 중입니다. 끝나면 이 검색을 다시 실행합니다.
 
@@ -19704,6 +19752,12 @@ The host ran it again but didn’t say as what.
 
 The host reads its history once after an update, to list it here: {}% read.
 호스트는 업데이트 후 한 번 기록을 읽어 여기에 표시합니다: {}% 읽음.
+
+The host refused the stop request.
+호스트가 중지 요청을 거부했습니다.
+
+The host refused to close “{}”.
+호스트가 “{}” 닫기를 거부했습니다.
 
 The host release changed. Check Agent Screens again.
 호스트 버전이 바뀌었습니다. 에이전트 화면을 다시 확인하세요.
@@ -19806,6 +19860,9 @@ The last whole one was {}
 
 The latest is below; {} lists the rest.
 최신 항목은 아래에 있습니다. 나머지는 {}에서 볼 수 있습니다.
+
+The list changed. Open the menu again.
+목록이 변경되었습니다. 메뉴를 다시 여세요.
 
 The list of Google accounts couldn’t be saved ({}).
 Google 계정 목록을 저장할 수 없습니다({}).
@@ -20151,6 +20208,9 @@ The system’s services (updates, indexing) can still run there.
 
 The system’s services are kept off it too.
 시스템 서비스도 이 코어에서 실행되지 않습니다.
+
+The tabs closed.
+탭을 닫았습니다.
 
 The terminal copied {}: more than a terminal’s copy can be ({}), so your clipboard is as it was.
 터미널이 {}를 복사했습니다. 터미널 복사의 한도({})를 넘어 클립보드는 그대로입니다.
