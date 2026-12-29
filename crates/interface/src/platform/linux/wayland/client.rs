@@ -8,7 +8,6 @@ use std::{
 };
 
 use crate::util::ResultExt;
-use ashpd::url::Url;
 use calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction,
     generic::Generic,
@@ -60,7 +59,7 @@ use super::{
     window::{ImeInput, WaylandWindowStatePtr},
 };
 
-use crate::platform::{PlatformWindow, blade::BladeContext};
+use crate::platform::{PlatformWindow, blade::BladeContext, local_uri_paths};
 use crate::{
     Bounds, Capslock, CursorStyle, DOUBLE_CLICK_INTERVAL, DevicePixels, DisplayId, FileDropEvent, ForegroundExecutor, KeyDownEvent, KeyUpEvent, Keystroke, LinuxCommon, LinuxKeyboardLayout, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay, PlatformInput, PlatformKeyboardLayout, Point,
@@ -3154,7 +3153,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         data_offer.set_actions(DndAction::empty(), DndAction::empty());
                     }
                     if let Some(out) = &state.drag_out {
-                        offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).map(|(_, d)| uri_paths(d)).unwrap_or_default();
+                        offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).map(|(_, data)| local_uri_paths(&String::from_utf8_lossy(data)).collect()).unwrap_or_default();
                     }
                     drop(state);
                     drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Offered { offer, position }));
@@ -3199,8 +3198,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
 
                 let read_task = state.common.background_executor.spawn(async {
                     let buffer = unsafe { read_fd(fd)? };
-                    let text = String::from_utf8(buffer)?;
-                    anyhow::Ok(text)
+                    let paths: SmallVec<[_; 2]> = local_uri_paths(std::str::from_utf8(&buffer)?).collect();
+                    anyhow::Ok(paths)
                 });
 
                 let this = this.clone();
@@ -3208,15 +3207,13 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     .common
                     .foreground_executor
                     .spawn(async move {
-                        let file_list = match read_task.await {
-                            Ok(list) => list,
+                        let paths = match read_task.await {
+                            Ok(paths) => paths,
                             Err(err) => {
                                 log::error!("error reading drag and drop pipe: {err:?}");
                                 return;
                             }
                         };
-
-                        let paths: SmallVec<[_; 2]> = file_list.lines().filter_map(|path| Url::parse(path).log_err()).filter_map(|url| url.to_file_path().log_err()).collect();
 
                         // (Gone meanwhile, or another drag now.)
                         let position = {
@@ -3637,11 +3634,6 @@ fn compositor_lost_check(state: &Rc<RefCell<WaylandClientState>>, ended: bool) {
         state.borrow_mut().common.callbacks.compositor_lost = Some(f);
     }
     state.borrow().common.signal.stop();
-}
-
-/// Olo: the paths in a `text/uri-list`.
-fn uri_paths(data: &[u8]) -> Vec<std::path::PathBuf> {
-    String::from_utf8_lossy(data).lines().filter(|l| !l.starts_with('#')).filter_map(|l| crate::file_uri_path(l.trim())).collect()
 }
 
 #[cfg(test)]

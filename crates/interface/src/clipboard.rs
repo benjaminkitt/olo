@@ -411,7 +411,7 @@ fn picture_entry(mime: &str, bytes: Vec<u8>) -> ClipboardEntry {
 /// name ([`PICTURE_NAMES`]: never the MIME database, which a computer
 /// may lack). Nothing is opened.
 fn picture_file(list: &str) -> Option<(std::path::PathBuf, &'static str)> {
-    let mut uris = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let mut uris = crate::platform::uri_list_entries(list);
     let (Some(uri), None) = (uris.next(), uris.next()) else { return None };
     let path = crate::file_uri_path(uri)?;
     let ending = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -635,6 +635,7 @@ mod tests {
         let green = Some(("image/png".to_owned(), png.to_vec()));
 
         assert_eq!(pasted(&uri("green.png")), green);
+        assert_eq!(pasted(&format!("{} \r\n", uri("green.png"))), None, "a trailing space names a different file");
         assert_eq!(pasted(&format!("# copied\r\n\r\n{}\r\n", uri("green.png"))), green, "the picture under a comment");
         assert_eq!(pasted(&uri("photo.heic")), Some(("image/heic".to_owned(), heic.to_vec())), "a HEIC photo");
         std::fs::write(at("photo.heif"), heic).unwrap();
