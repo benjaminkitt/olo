@@ -21269,6 +21269,306 @@ Token Manager läuft auf „{}“ mit {} Konten. Klicken Sie hier, um ihn zu öf
 Token Manager is running on “{}”. Click to open it.
 Token Manager läuft auf „{}“. Klicken Sie hier, um ihn zu öffnen.
 
+That account left Token Manager while its sign-in was read.
+Während die Anmeldedaten gelesen wurden, wurde das Konto aus Token Manager entfernt.
+
+That account isn’t in Token Manager any more.
+Dieses Konto ist nicht mehr in Token Manager.
+
+The sign-in couldn’t be imported.
+Die Anmeldung konnte nicht importiert werden.
+
+The keyring is locked. Nothing was imported.
+Der Schlüsselbund ist gesperrt. Nichts importiert.
+
+An API key can’t be imported as a subscription.
+Ein API-Schlüssel lässt sich nicht als Abo importieren.
+
+The sign-in timed out. Nothing was imported.
+Die Anmeldefrist ist abgelaufen. Nichts importiert.
+
+The sign-in ended. Nothing was imported.
+Die Anmeldung wurde beendet. Nichts importiert.
+
+There’s no sign-in there: sign in first.
+Dort ist niemand angemeldet. Melden Sie sich zuerst an.
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code ist mit einem API-Schlüssel statt mit einem Abo angemeldet.
+
+Codex is signed in with an API key, not ChatGPT.
+Codex ist mit einem API-Schlüssel statt mit ChatGPT angemeldet.
+
+{} isn’t a sign-in this version understands.
+Diese Version erkennt {} nicht als Anmeldedaten.
+
+{} is too big to be a sign-in.
+{} ist für Anmeldedaten zu groß.
+
+{} isn’t a file.
+{} ist keine Datei.
+
+Token Manager doesn’t serve {}.
+Token Manager unterstützt {} nicht.
+
+A newer sign-in for that account was taken meanwhile.
+Inzwischen wurde eine neuere Anmeldung für dieses Konto übernommen.
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{} wurde gelesen, konnte aber noch nicht gespeichert werden ({}). Der Vorgang wird automatisch wiederholt.
+
+An account needs a name.
+Geben Sie einen Kontonamen ein.
+
+It’s answering a request now; pause it and try again when that’s done.
+Das Konto bearbeitet gerade eine Anfrage. Pausieren Sie es und versuchen Sie es danach erneut.
+
+Token Manager’s accounts aren’t open yet.
+Token Manager hat die Konten noch nicht geöffnet.
+
+Token Manager’s accounts aren’t open.
+Die Konten von Token Manager sind nicht geöffnet.
+
+Token Manager’s gateway isn’t running yet.
+Das Gateway von Token Manager läuft noch nicht.
+
+Token Manager’s saver has stopped.
+Token Manager speichert die Konten nicht mehr.
+
+Saving Token Manager’s accounts is taking longer than it should.
+Das Speichern der Konten in Token Manager dauert länger als erwartet.
+
+Couldn’t acquire the shared pool store lock.
+Der gemeinsame Kontenspeicher konnte nicht gesperrt werden.
+
+This copy of Token Manager has handed over.
+Diese Instanz von Token Manager hat den Betrieb an eine andere übergeben.
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager hat die Konten aus einer Sicherung wiederhergestellt und erneut geöffnet.
+
+Token Manager’s folder can’t be read: {}
+Der Ordner von Token Manager kann nicht gelesen werden ({}).
+
+Couldn’t read Token Manager’s accounts: {}
+Die Konten von Token Manager konnten nicht gelesen werden ({}).
+
+Couldn’t save Token Manager’s accounts: {}
+Die Konten von Token Manager konnten nicht gespeichert werden ({}).
+
+Couldn’t sync Token Manager’s folder: {}
+Der Ordner von Token Manager konnte nicht synchronisiert werden ({}).
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+Der Schlüssel von Token Manager fehlt im Anmelde-Schlüsselbund. Die Konten können daher nicht geöffnet werden.
+
+Token Manager’s key is damaged.
+Der Schlüssel von Token Manager ist beschädigt.
+
+Token Manager’s file is damaged.
+Die Datei von Token Manager ist beschädigt.
+
+Token Manager’s file can’t be opened with its key.
+Die Datei von Token Manager lässt sich mit dem zugehörigen Schlüssel nicht öffnen.
+
+No such account.
+Dieses Konto gibt es nicht.
+
+Its sign-in isn’t saved yet.
+Die Anmeldedaten sind noch nicht gespeichert.
+
+Its sign-in is kept on {}’s Token Manager.
+Die Anmeldedaten liegen in Token Manager auf {}.
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+Token Manager auf {} verwahrt die Anmeldedaten und setzt das Kontingent zurück.
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} verwahrt die Anmeldedaten des Kontos und löst sein Rücksetz-Guthaben ein.
+
+A previous reset claim still needs to be reconciled.
+Eine frühere Anforderung zum Zurücksetzen muss noch abgeglichen werden.
+
+This account is unavailable.
+Dieses Konto ist nicht verfügbar.
+
+No reset credit to use for it now.
+Für dieses Konto ist derzeit kein Rücksetz-Guthaben verfügbar.
+
+It was signed in as another account as its reset was claimed.
+Während der Anforderung zum Zurücksetzen wurde ein anderes Konto angemeldet.
+
+This account's Claude organization isn't known: sign in again.
+Die Claude-Organisation dieses Kontos ist unbekannt. Melden Sie sich erneut an.
+
+The claim is taking longer than it should; look again in a minute.
+Das Einlösen dauert länger als erwartet. Sehen Sie in einer Minute noch einmal nach.
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager konnte die Anforderung vor dem Senden nicht speichern ({}).
+
+One of those accounts isn’t in Token Manager any more.
+Eines dieser Konten ist nicht mehr in Token Manager.
+
+One of those accounts left Token Manager meanwhile.
+Eines dieser Konten wurde inzwischen aus Token Manager entfernt.
+
+{}’s sign-in is kept on {}.
+Die Anmeldedaten für {} liegen auf {}.
+
+{} is signed out here: sign in to it first.
+{} ist hier abgemeldet. Melden Sie sich zuerst mit diesem Konto an.
+
+A reset credit is being claimed for {}. Try again in a minute.
+Für {} wird gerade Rücksetz-Guthaben eingelöst. Versuchen Sie es in einer Minute erneut.
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+Die Anmeldedaten für {} sind hier noch nicht gespeichert. Versuchen Sie es gleich noch einmal.
+
+{} has no sign-in here that another pool could keep.
+Für {} liegen hier keine Anmeldedaten vor, die ein anderer Pool speichern könnte.
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+Die Übergabe konnte hier nicht vermerkt werden ({}). Es wurde nichts übergeben.
+
+This Token Manager doesn’t serve {}.
+Dieser Token Manager unterstützt {} nicht.
+
+{} came with no sign-in.
+Für {} wurden keine Anmeldedaten übermittelt.
+
+They couldn’t be saved here ({}), so nothing was taken.
+Die Konten konnten hier nicht gespeichert werden ({}). Es wurde nichts übernommen.
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager hat nicht rechtzeitig geantwortet. Es wurde nichts übergeben.
+
+Another sign-in to {} began on this computer, and took this one’s place.
+Auf diesem Computer wurde eine neue Anmeldung bei {} begonnen. Sie ersetzt diese Anmeldung.
+
+The sign-in timed out: nothing came back from the browser.
+Die Anmeldefrist ist abgelaufen. Vom Browser kam keine Antwort.
+
+The sign-in to {} was declined in the browser.
+Die Anmeldung bei {} wurde im Browser abgelehnt.
+
+{}’s sign-in page said: {}
+Die Anmeldeseite von {} meldete „{}“.
+
+The sign-in page couldn’t be opened in your browser: {}
+Die Anmeldeseite konnte im Browser nicht geöffnet werden ({}).
+
+{}’s sign-in came back with no token.
+Bei der Anmeldung hat {} kein Token zurückgegeben.
+
+{}’s sign-in came back with nothing to renew it by.
+Bei der Anmeldung hat {} kein Token zur Erneuerung zurückgegeben.
+
+Paste the authorization code or callback URL first.
+Fügen Sie zuerst den Autorisierungscode oder die Rückruf-URL ein.
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+Diese Rückruf-URL gehört zu einem anderen Anmeldelink. Kopieren Sie den Link oben und melden Sie sich darüber an.
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+Diese URL enthält keinen Autorisierungscode. Fügen Sie die vollständige Rückrufadresse aus dem Browser oder den Code selbst ein.
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+Dieser Code gehört zu einem anderen Anmeldelink. Kopieren Sie den Link oben und melden Sie sich darüber an.
+
+That doesn’t contain an authorization code before ‘#’.
+Vor „#“ steht kein Autorisierungscode.
+
+That doesn’t look like an authorization code or callback URL.
+Die Eingabe sieht weder wie ein Autorisierungscode noch wie eine Rückruf-URL aus.
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} ist als {} angemeldet. In Token Manager ist das {} statt {} ({}). Melden Sie sich bei {} als {} an und wählen Sie „Erneut anmelden“.
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{} ist als {} statt als {} angemeldet. Melden Sie sich bei {} als {} an und wählen Sie für {} „Erneut anmelden“. Oder wählen Sie „Konto hinzufügen“, um {} hinzuzufügen.
+
+The {} sign-in timed out.
+Die Anmeldefrist für {} ist abgelaufen.
+
+{} ended in Terminal before it was signed in.
+{} wurde in Terminal beendet, bevor die Anmeldung abgeschlossen war.
+
+The sign-in’s folder is gone: sign in again.
+Der Anmeldeordner fehlt. Melden Sie sich erneut an.
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager konnte die Anmeldung bei {} nicht verfolgen.
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager konnte die Anmeldung nicht verfolgen ({}).
+
+Couldn’t wait for the sign-in: {}
+Auf die Anmeldung konnte nicht gewartet werden ({}).
+
+Couldn’t wait for the sign-in on this computer: {}
+Auf diesem Computer konnte nicht auf die Anmeldung gewartet werden ({}).
+
+Couldn’t finish the sign-in: {}
+Die Anmeldung konnte nicht abgeschlossen werden ({}).
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex benötigt für die Antwort auf die Anmeldung Port {} dieses Computers. Ein anderes Programm belegt ihn. Schließen Sie das Programm und melden Sie sich erneut an. Meist wartet noch eine Codex-Anmeldung in einem Terminal.
+
+The sign-in was declined. Nothing was imported.
+Die Anmeldung wurde abgelehnt. Nichts importiert.
+
+Couldn’t read {}: {}
+{} konnte nicht gelesen werden ({}).
+
+Sign In to {} Again
+Erneut bei {} anmelden
+
+Sign In to {} with Link
+Über Link bei {} anmelden
+
+Sign In to {} with Link…
+Über Link bei {} anmelden …
+
+Paste code (code#state) or callback URL
+Code (code#state) oder Rückruf-URL einfügen
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Rückruf-URL (http://127.0.0.1:1455/…) oder Code einfügen
+
+Paste authorization code or callback URL
+Autorisierungscode oder Rückruf-URL einfügen
+
+Authorization code
+Autorisierungscode
+
+Signing In…
+Anmeldung läuft …
+
+You can’t sign in with the sample accounts in this preview.
+Mit den Beispielkonten in dieser Vorschau können Sie sich nicht anmelden.
+
+Sign in to {} on {}
+Bei {} auf {} anmelden
+
+Sign in to {}
+Bei {} anmelden
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. Kopieren Sie den Link und öffnen Sie ihn zur Anmeldung im Browser. Sie können ein privates Fenster oder ein anderes Profil verwenden.
+
+2. After you sign in, paste the code shown in the browser.
+2. Fügen Sie nach der Anmeldung den Code aus dem Browser ein.
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. Nach der Anmeldung öffnet der Browser eine lokale Adresse, die nicht lädt. Fügen Sie die vollständige URL aus der Adressleiste oder den Code aus der URL ein.
+
+2. After you sign in, paste the authorization code or callback URL.
+2. Fügen Sie nach der Anmeldung den Autorisierungscode oder die Rückruf-URL ein.
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+Token Manager wird beim Abmelden möglicherweise beendet. Bitten Sie die Systemverwaltung, {} als root auszuführen, damit er weiterläuft.
+
 Token Manager is stopping.
 Token Manager wird beendet.
 

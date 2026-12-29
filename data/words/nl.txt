@@ -21269,6 +21269,306 @@ Token Manager draait op ‘{}’, met {} accounts. Klik om het te openen.
 Token Manager is running on “{}”. Click to open it.
 Token Manager draait op ‘{}’. Klik om het te openen.
 
+That account left Token Manager while its sign-in was read.
+Het account is uit Token Manager verwijderd tijdens het lezen van de aanmeldgegevens.
+
+That account isn’t in Token Manager any more.
+Dit account staat niet meer in Token Manager.
+
+The sign-in couldn’t be imported.
+Aanmeldgegevens importeren mislukt.
+
+The keyring is locked. Nothing was imported.
+De sleutelbos is vergrendeld. Niets geïmporteerd.
+
+An API key can’t be imported as a subscription.
+Een API-sleutel kan niet als abonnement worden geïmporteerd.
+
+The sign-in timed out. Nothing was imported.
+De aanmeldtijd is verstreken. Niets geïmporteerd.
+
+The sign-in ended. Nothing was imported.
+De aanmelding is beëindigd. Niets geïmporteerd.
+
+There’s no sign-in there: sign in first.
+Daar zijn geen aanmeldgegevens. Meld u eerst aan.
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code is aangemeld met een API-sleutel in plaats van een abonnement.
+
+Codex is signed in with an API key, not ChatGPT.
+Codex is aangemeld met een API-sleutel in plaats van ChatGPT.
+
+{} isn’t a sign-in this version understands.
+Deze versie herkent de aanmeldgegevens in {} niet.
+
+{} is too big to be a sign-in.
+{} is te groot voor een bestand met aanmeldgegevens.
+
+{} isn’t a file.
+{} is geen bestand.
+
+Token Manager doesn’t serve {}.
+Token Manager ondersteunt {} niet.
+
+A newer sign-in for that account was taken meanwhile.
+Intussen zijn nieuwere aanmeldgegevens voor dit account overgenomen.
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{} is gelezen, maar opslaan is nog niet gelukt ({}). Dit wordt automatisch opnieuw geprobeerd.
+
+An account needs a name.
+Geef het account een naam.
+
+It’s answering a request now; pause it and try again when that’s done.
+Het account verwerkt nu een verzoek. Pauzeer het en probeer het daarna opnieuw.
+
+Token Manager’s accounts aren’t open yet.
+Token Manager heeft de accounts nog niet geopend.
+
+Token Manager’s accounts aren’t open.
+De accounts van Token Manager zijn niet geopend.
+
+Token Manager’s gateway isn’t running yet.
+De gateway van Token Manager is nog niet gestart.
+
+Token Manager’s saver has stopped.
+De opslagdienst van Token Manager is gestopt.
+
+Saving Token Manager’s accounts is taking longer than it should.
+Het opslaan van de accounts van Token Manager duurt langer dan verwacht.
+
+Couldn’t acquire the shared pool store lock.
+De gedeelde accountopslag kon niet worden vergrendeld.
+
+This copy of Token Manager has handed over.
+Deze kopie van Token Manager heeft de taken aan een andere kopie overgedragen.
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager heeft de accounts uit een reservekopie hersteld en opnieuw geopend.
+
+Token Manager’s folder can’t be read: {}
+De map van Token Manager kan niet worden gelezen ({}).
+
+Couldn’t read Token Manager’s accounts: {}
+De accounts van Token Manager konden niet worden gelezen ({}).
+
+Couldn’t save Token Manager’s accounts: {}
+De accounts van Token Manager konden niet worden opgeslagen ({}).
+
+Couldn’t sync Token Manager’s folder: {}
+De map van Token Manager kon niet worden gesynchroniseerd ({}).
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+De sleutel van Token Manager ontbreekt in de aanmeldsleutelbos. De accounts kunnen daarom niet worden geopend.
+
+Token Manager’s key is damaged.
+De sleutel van Token Manager is beschadigd.
+
+Token Manager’s file is damaged.
+Het bestand van Token Manager is beschadigd.
+
+Token Manager’s file can’t be opened with its key.
+Het bestand van Token Manager kan niet met de bijbehorende sleutel worden geopend.
+
+No such account.
+Dit account bestaat niet.
+
+Its sign-in isn’t saved yet.
+De aanmeldgegevens zijn nog niet opgeslagen.
+
+Its sign-in is kept on {}’s Token Manager.
+De aanmeldgegevens staan in Token Manager op {}.
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+Token Manager op {} bewaart de aanmeldgegevens en gebruikt het vernieuwingstegoed.
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} gebruikt het vernieuwingstegoed van dit account en bewaart de aanmeldgegevens.
+
+A previous reset claim still needs to be reconciled.
+Het resultaat van een eerder verzoek om vernieuwing moet nog worden gecontroleerd.
+
+This account is unavailable.
+Dit account is niet beschikbaar.
+
+No reset credit to use for it now.
+Voor dit account is nu geen vernieuwingstegoed beschikbaar.
+
+It was signed in as another account as its reset was claimed.
+Tijdens het verzoek om vernieuwing is een ander account aangemeld.
+
+This account's Claude organization isn't known: sign in again.
+De Claude-organisatie van dit account is onbekend. Meld u opnieuw aan.
+
+The claim is taking longer than it should; look again in a minute.
+Het verzoek duurt langer dan verwacht. Kijk over een minuut nog eens.
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager kon het verzoek vóór verzending niet opslaan ({}).
+
+One of those accounts isn’t in Token Manager any more.
+Een van die accounts staat niet meer in Token Manager.
+
+One of those accounts left Token Manager meanwhile.
+Een van die accounts is intussen uit Token Manager verwijderd.
+
+{}’s sign-in is kept on {}.
+De aanmeldgegevens van {} staan op {}.
+
+{} is signed out here: sign in to it first.
+{} is hier afgemeld. Meld u eerst aan met dit account.
+
+A reset credit is being claimed for {}. Try again in a minute.
+Voor {} wordt vernieuwingstegoed gebruikt. Probeer het over een minuut opnieuw.
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+De aanmeldgegevens van {} zijn hier nog niet opgeslagen. Probeer het zo nog eens.
+
+{} has no sign-in here that another pool could keep.
+Voor {} zijn hier geen aanmeldgegevens die een andere accountgroep kan bewaren.
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+De overdracht kon hier niet worden vastgelegd ({}). Er is niets overgedragen.
+
+This Token Manager doesn’t serve {}.
+Deze Token Manager ondersteunt {} niet.
+
+{} came with no sign-in.
+Voor {} zijn geen aanmeldgegevens ontvangen.
+
+They couldn’t be saved here ({}), so nothing was taken.
+De accounts konden hier niet worden opgeslagen ({}). Er is niets overgenomen.
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager heeft niet op tijd geantwoord. Er is niets overgedragen.
+
+Another sign-in to {} began on this computer, and took this one’s place.
+Op deze computer heeft een nieuwe aanmelding bij {} deze aanmelding vervangen.
+
+The sign-in timed out: nothing came back from the browser.
+De aanmeldtijd is verstreken zonder antwoord van de browser.
+
+The sign-in to {} was declined in the browser.
+De aanmelding bij {} is in de browser geweigerd.
+
+{}’s sign-in page said: {}
+De aanmeldpagina van {} meldde “{}”.
+
+The sign-in page couldn’t be opened in your browser: {}
+De aanmeldpagina kon niet in uw browser worden geopend ({}).
+
+{}’s sign-in came back with no token.
+Bij de aanmelding heeft {} geen token teruggestuurd.
+
+{}’s sign-in came back with nothing to renew it by.
+Bij de aanmelding heeft {} geen vernieuwingstoken teruggestuurd.
+
+Paste the authorization code or callback URL first.
+Plak eerst de autorisatiecode of de callback-URL.
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+Deze callback-URL hoort bij een andere aanmeldlink. Kopieer de link hierboven en meld u daarmee aan.
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+Deze URL bevat geen autorisatiecode. Plak het volledige callback-adres uit uw browser of de code zelf.
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+Deze code hoort bij een andere aanmeldlink. Kopieer de link hierboven en meld u daarmee aan.
+
+That doesn’t contain an authorization code before ‘#’.
+Er staat geen autorisatiecode vóór “#”.
+
+That doesn’t look like an authorization code or callback URL.
+Dit lijkt geen autorisatiecode of callback-URL.
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} is aangemeld als {}. Dit is in Token Manager {} in plaats van {} ({}). Meld u bij {} aan als {} en kies “Opnieuw aanmelden”.
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{} is aangemeld als {} in plaats van {}. Meld u bij {} aan als {} en kies voor {} “Opnieuw aanmelden”. Of kies “Account toevoegen” om {} toe te voegen.
+
+The {} sign-in timed out.
+De tijd voor de aanmelding bij {} is verstreken.
+
+{} ended in Terminal before it was signed in.
+{} is in Terminal gestopt voordat de aanmelding was voltooid.
+
+The sign-in’s folder is gone: sign in again.
+De aanmeldmap is verdwenen. Meld u opnieuw aan.
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager kon de aanmelding bij {} niet volgen.
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager kon de aanmelding niet volgen ({}).
+
+Couldn’t wait for the sign-in: {}
+Wachten op de aanmelding is mislukt ({}).
+
+Couldn’t wait for the sign-in on this computer: {}
+Wachten op de aanmelding op deze computer is mislukt ({}).
+
+Couldn’t finish the sign-in: {}
+De aanmelding kon niet worden voltooid ({}).
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex verwacht het antwoord op de aanmelding op poort {} van deze computer. Sluit het programma dat de poort gebruikt en meld u opnieuw aan. Vaak wacht er nog een aanmelding bij Codex in een terminal.
+
+The sign-in was declined. Nothing was imported.
+Aanmelding geweigerd. Niets geïmporteerd.
+
+Couldn’t read {}: {}
+{} kon niet worden gelezen ({}).
+
+Sign In to {} Again
+Opnieuw aanmelden bij {}
+
+Sign In to {} with Link
+Met link aanmelden bij {}
+
+Sign In to {} with Link…
+Met link aanmelden bij {}…
+
+Paste code (code#state) or callback URL
+Plak de code (code#state) of callback-URL
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Plak de callback-URL (http://127.0.0.1:1455/…) of de code
+
+Paste authorization code or callback URL
+Plak de autorisatiecode of callback-URL
+
+Authorization code
+Autorisatiecode
+
+Signing In…
+Aanmelden…
+
+You can’t sign in with the sample accounts in this preview.
+U kunt zich niet aanmelden met de voorbeeldaccounts in deze voorvertoning.
+
+Sign in to {} on {}
+Aanmelden bij {} op {}
+
+Sign in to {}
+Aanmelden bij {}
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. Kopieer deze link en open hem in een browser om u aan te melden. U kunt een privévenster of een ander profiel gebruiken.
+
+2. After you sign in, paste the code shown in the browser.
+2. Plak na het aanmelden de code uit de browser.
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. Na het aanmelden opent de browser een lokaal adres dat niet wordt geladen. Plak de volledige URL uit de adresbalk of de code uit die URL.
+
+2. After you sign in, paste the authorization code or callback URL.
+2. Plak na het aanmelden de autorisatiecode of callback-URL.
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+Token Manager kan stoppen als u zich afmeldt. Vraag een beheerder om {} als root uit te voeren zodat Token Manager actief blijft.
+
 Token Manager is stopping.
 Token Manager wordt afgesloten.
 

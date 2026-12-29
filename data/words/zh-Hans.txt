@@ -21154,6 +21154,306 @@ Token Manager 正在“{}”上运行，有 {} 个账户。点按以打开。
 Token Manager is running on “{}”. Click to open it.
 Token Manager 正在“{}”上运行。点按以打开。
 
+That account left Token Manager while its sign-in was read.
+读取登录信息时，该账户已从 Token Manager 中移除。
+
+That account isn’t in Token Manager any more.
+Token Manager 中已没有此账户。
+
+The sign-in couldn’t be imported.
+无法导入登录信息。
+
+The keyring is locked. Nothing was imported.
+密钥环已锁定。未导入任何内容。
+
+An API key can’t be imported as a subscription.
+无法将 API 密钥作为订阅导入。
+
+The sign-in timed out. Nothing was imported.
+登录超时。未导入任何内容。
+
+The sign-in ended. Nothing was imported.
+登录已结束。未导入任何内容。
+
+There’s no sign-in there: sign in first.
+此处没有登录信息。请先登录。
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code 使用 API 密钥登录，未使用订阅。
+
+Codex is signed in with an API key, not ChatGPT.
+Codex 使用 API 密钥登录，未使用 ChatGPT。
+
+{} isn’t a sign-in this version understands.
+此版本无法识别 {} 中的登录信息。
+
+{} is too big to be a sign-in.
+{} 太大，无法用作登录信息。
+
+{} isn’t a file.
+{} 不是文件。
+
+Token Manager doesn’t serve {}.
+Token Manager 不支持 {}。
+
+A newer sign-in for that account was taken meanwhile.
+在此期间已导入该账户更新的登录信息。
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+已读取 {}，但暂时无法保存（{}）。稍后会自动重试。
+
+An account needs a name.
+请为账户命名。
+
+It’s answering a request now; pause it and try again when that’s done.
+该账户正在处理请求。请暂停账户，等请求完成后再试。
+
+Token Manager’s accounts aren’t open yet.
+Token Manager 尚未打开账户。
+
+Token Manager’s accounts aren’t open.
+Token Manager 的账户未打开。
+
+Token Manager’s gateway isn’t running yet.
+Token Manager 的网关尚未启动。
+
+Token Manager’s saver has stopped.
+Token Manager 的保存服务已停止。
+
+Saving Token Manager’s accounts is taking longer than it should.
+保存 Token Manager 的账户所需时间比预期长。
+
+Couldn’t acquire the shared pool store lock.
+无法锁定共享账户池的存储区。
+
+This copy of Token Manager has handed over.
+此 Token Manager 已将工作移交给另一个实例。
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager 已从备份恢复账户并重新打开。
+
+Token Manager’s folder can’t be read: {}
+无法读取 Token Manager 的文件夹（{}）。
+
+Couldn’t read Token Manager’s accounts: {}
+无法读取 Token Manager 的账户（{}）。
+
+Couldn’t save Token Manager’s accounts: {}
+无法保存 Token Manager 的账户（{}）。
+
+Couldn’t sync Token Manager’s folder: {}
+无法同步 Token Manager 的文件夹（{}）。
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+登录密钥环中缺少 Token Manager 的密钥，无法打开账户。
+
+Token Manager’s key is damaged.
+Token Manager 的密钥已损坏。
+
+Token Manager’s file is damaged.
+Token Manager 的文件已损坏。
+
+Token Manager’s file can’t be opened with its key.
+无法使用 Token Manager 的密钥打开其文件。
+
+No such account.
+没有这个账户。
+
+Its sign-in isn’t saved yet.
+尚未保存该账户的登录信息。
+
+Its sign-in is kept on {}’s Token Manager.
+该账户的登录信息保存在 {} 上的 Token Manager 中。
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{} 上的 Token Manager 保存了该账户的登录信息，并负责使用其重置点数。
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} 保存了该账户的登录信息，并负责使用其重置点数。
+
+A previous reset claim still needs to be reconciled.
+还需核对上一次重置申请的结果。
+
+This account is unavailable.
+此账户不可用。
+
+No reset credit to use for it now.
+该账户目前没有可用的重置点数。
+
+It was signed in as another account as its reset was claimed.
+申请重置时登录了另一个账户。
+
+This account's Claude organization isn't known: sign in again.
+无法确定该账户所属的 Claude 组织。请重新登录。
+
+The claim is taking longer than it should; look again in a minute.
+申请处理时间比预期长。请在一分钟后再次查看。
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager 无法在提交申请前保存申请记录（{}）。
+
+One of those accounts isn’t in Token Manager any more.
+Token Manager 中已没有其中一个账户。
+
+One of those accounts left Token Manager meanwhile.
+在此期间，一个账户已从 Token Manager 中移除。
+
+{}’s sign-in is kept on {}.
+{} 的登录信息保存在 {} 上。
+
+{} is signed out here: sign in to it first.
+{} 在此处已退出登录。请先登录该账户。
+
+A reset credit is being claimed for {}. Try again in a minute.
+正在为 {} 使用重置点数。请在一分钟后重试。
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+此处尚未保存 {} 的登录信息。请稍后重试。
+
+{} has no sign-in here that another pool could keep.
+此处没有可供其他账户池保存的 {} 登录信息。
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+无法在此处保存转交记录（{}）。未转交任何账户。
+
+This Token Manager doesn’t serve {}.
+此处的 Token Manager 不支持 {}。
+
+{} came with no sign-in.
+收到的 {} 没有登录信息。
+
+They couldn’t be saved here ({}), so nothing was taken.
+无法在此处保存账户（{}）。未接收任何账户。
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager 未及时响应。未转交任何账户。
+
+Another sign-in to {} began on this computer, and took this one’s place.
+这台计算机上另一次 {} 登录已取代本次登录。
+
+The sign-in timed out: nothing came back from the browser.
+浏览器未返回结果，登录超时。
+
+The sign-in to {} was declined in the browser.
+浏览器中拒绝了对 {} 的登录。
+
+{}’s sign-in page said: {}
+{} 的登录页面显示“{}”。
+
+The sign-in page couldn’t be opened in your browser: {}
+无法在浏览器中打开登录页面（{}）。
+
+{}’s sign-in came back with no token.
+登录 {} 时未收到令牌。
+
+{}’s sign-in came back with nothing to renew it by.
+登录 {} 时未收到用于续期的令牌。
+
+Paste the authorization code or callback URL first.
+请先粘贴授权码或回调网址。
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+此回调网址来自另一个登录链接。请复制上方的链接并用它登录。
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+此网址中没有授权码。请从浏览器粘贴完整的回调地址，或直接粘贴授权码。
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+此授权码来自另一个登录链接。请复制上方的链接并用它登录。
+
+That doesn’t contain an authorization code before ‘#’.
+“#”前没有授权码。
+
+That doesn’t look like an authorization code or callback URL.
+输入的内容不像授权码或回调网址。
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} 当前登录的账户为 {}，在 Token Manager 中对应 {}，而非 {}（{}）。请在 {} 中以 {} 登录，然后选择“重新登录”。
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{} 当前登录的账户为 {}，而非 {}。请在 {} 中以 {} 登录，然后为 {} 选择“重新登录”。也可以选择“添加账户”来添加 {}。
+
+The {} sign-in timed out.
+登录 {} 超时。
+
+{} ended in Terminal before it was signed in.
+{} 在完成登录前已在终端中退出。
+
+The sign-in’s folder is gone: sign in again.
+登录文件夹已不存在。请重新登录。
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager 无法跟踪 {} 的登录进度。
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager 无法跟踪登录进度（{}）。
+
+Couldn’t wait for the sign-in: {}
+无法等待登录完成（{}）。
+
+Couldn’t wait for the sign-in on this computer: {}
+无法在这台计算机上等待登录完成（{}）。
+
+Couldn’t finish the sign-in: {}
+无法完成登录（{}）。
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex 需要在这台计算机的端口 {} 上接收登录结果，但该端口已被其他程序占用。请关闭该程序后重新登录。通常是终端中还有一次 Codex 登录正在等待结果。
+
+The sign-in was declined. Nothing was imported.
+登录被拒绝。未导入任何内容。
+
+Couldn’t read {}: {}
+无法读取 {}（{}）。
+
+Sign In to {} Again
+重新登录 {}
+
+Sign In to {} with Link
+通过链接登录 {}
+
+Sign In to {} with Link…
+通过链接登录 {}…
+
+Paste code (code#state) or callback URL
+粘贴代码（code#state）或回调网址
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+粘贴回调网址（http://127.0.0.1:1455/…）或代码
+
+Paste authorization code or callback URL
+粘贴授权码或回调网址
+
+Authorization code
+授权码
+
+Signing In…
+正在登录…
+
+You can’t sign in with the sample accounts in this preview.
+无法使用预览中的示例账户登录。
+
+Sign in to {} on {}
+登录 {}（主机为 {}）
+
+Sign in to {}
+登录 {}
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. 复制此链接，在浏览器中打开并登录。可以使用隐私窗口或其他个人资料。
+
+2. After you sign in, paste the code shown in the browser.
+2. 登录后，粘贴浏览器中显示的代码。
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. 登录后，浏览器会打开一个无法加载的本地地址。请粘贴地址栏中的完整网址或网址中的代码。
+
+2. After you sign in, paste the authorization code or callback URL.
+2. 登录后，粘贴授权码或回调网址。
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+退出登录后，Token Manager 可能会停止。若要让它保持运行，请让管理员以 root 身份运行 {}。
+
 Token Manager is stopping.
 Token Manager 正在停止。
 

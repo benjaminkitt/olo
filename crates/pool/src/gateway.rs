@@ -627,7 +627,7 @@ impl Shared {
                     Err(e) => {
                         {
                             let mut p = s.pool.lock().unwrap();
-                            p.error = Some(format!("Token Manager’s folder can’t be read: {e}"));
+                            p.error = Some(format!(/* words */ "Token Manager’s folder can’t be read: {e}"));
                             p.open_tries += 1;
                         }
                         s.say_changed();
@@ -887,7 +887,7 @@ impl Shared {
         if !matches!(save, Save::Later) {
             writes.revision = writes.revision.wrapping_add(1);
         }
-        self.save.send(save).map_err(|_| "Token Manager’s saver has stopped.".to_owned())
+        self.save.send(save).map_err(|_| /* words */ "Token Manager’s saver has stopped.".to_owned())
     }
 
     fn writer(&self) -> Result<Writer<'_>, String> {
@@ -937,7 +937,7 @@ impl Shared {
             }
             let revision = writes.revision;
             let (tx, rx) = std::sync::mpsc::channel();
-            self.save.send(Save::Kept(tx)).map_err(|_| "Token Manager’s saver has stopped.".to_owned())?;
+            self.save.send(Save::Kept(tx)).map_err(|_| /* words */ "Token Manager’s saver has stopped.".to_owned())?;
             drop(writes);
             rx.recv_timeout(left()).map_err(|_| late())??;
             let mut writes = self.writes.lock().unwrap();
@@ -1004,7 +1004,7 @@ impl Shared {
     pub fn keep(&self, within: Duration) -> Result<(), String> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.enqueue(Save::Kept(tx))?;
-        rx.recv_timeout(within).map_err(|_| "Saving Token Manager’s accounts is taking longer than it should.".to_owned())?
+        rx.recv_timeout(within).map_err(|_| /* words */ "Saving Token Manager’s accounts is taking longer than it should.".to_owned())?
     }
 
     /// Tell the app to look again (nothing to save).
@@ -1449,7 +1449,7 @@ impl Shared {
         {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
+                return Err(p.error.clone().unwrap_or_else(|| /* words */ "Token Manager’s accounts aren’t open yet.".into()));
             }
             p.saved.credentials.insert(id.clone(), credential);
             let mut account = account;
@@ -1490,7 +1490,7 @@ impl Shared {
         let taken = {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
+                return Err(p.error.clone().unwrap_or_else(|| /* words */ "Token Manager’s accounts aren’t open yet.".into()));
             }
             // (Found by its email; else, where it says none, as the account
             // whose sign-in it is already: one taken twice (in the vault
@@ -1498,7 +1498,7 @@ impl Shared {
             // is one account, never two with one refresh token between
             // them; Astra's second review, 2026-11-28, #30.)
             let existing = match target {
-                Some(t) => Some(p.account(t).map(|a| a.id.clone()).ok_or_else(|| "That account left Token Manager while its sign-in was read.".to_owned())?),
+                Some(t) => Some(p.account(t).map(|a| a.id.clone()).ok_or_else(|| /* words */ "That account left Token Manager while its sign-in was read.".to_owned())?),
                 None => p
                     .saved
                     .accounts
@@ -1522,9 +1522,9 @@ impl Shared {
                 let other = p.saved.accounts.iter().find(|a| a.id != row.id && hosted::same_account(a.provider, a.email.as_deref(), new.provider, Some(is)));
                 return Err(match other {
                     Some(other) => {
-                        format!("{client} is signed in as {is}, which is {} in Token Manager, not {} ({was}). Sign in to {client} as {was}, then choose Sign In Again.", other.name, row.name)
+                        format!(/* words */ "{client} is signed in as {is}, which is {} in Token Manager, not {} ({was}). Sign in to {client} as {was}, then choose Sign In Again.", other.name, row.name)
                     }
-                    None => format!("{client} is signed in as {is}, not as {was}. Sign in to {client} as {was}, then choose Sign In Again for {}; or choose Add Account to add {is}.", row.name),
+                    None => format!(/* words */ "{client} is signed in as {is}, not as {was}. Sign in to {client} as {was}, then choose Sign In Again for {}; or choose Add Account to add {is}.", row.name),
                 });
             }
             let id = existing.clone().unwrap_or_else(|| new.id.clone());
@@ -1548,7 +1548,7 @@ impl Shared {
             taken_in(&mut p, &account);
             reauth_locked(&mut p, &account, credential, |a| set_said(a, said)).map(|r| ((account, r.name.clone(), true), r))
         };
-        let Some((taken, r)) = taken else { return Err("That account left Token Manager while its sign-in was read.".to_owned()) };
+        let Some((taken, r)) = taken else { return Err(/* words */ "That account left Token Manager while its sign-in was read.".to_owned()) };
         self.after_reauth(&taken.0, r);
         Ok(Some(taken))
     }
@@ -1651,7 +1651,7 @@ impl Shared {
         {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err("Token Manager’s accounts aren’t open yet.".into());
+                return Err(/* words */ "Token Manager’s accounts aren’t open yet.".into());
             }
             p.saved.never_credits = on;
         }
@@ -1676,7 +1676,7 @@ impl Shared {
             let mut p = self.pool.lock().unwrap();
             let _work = p.account(id).map(|a| crate::ownership::admit(a.provider)).transpose()?;
             if p.busy(id) {
-                return Err("It’s answering a request now; pause it and try again when that’s done.".into());
+                return Err(/* words */ "It’s answering a request now; pause it and try again when that’s done.".into());
             }
             self.can_replace(&p, id)?;
             settle_unclear_claims(&mut p, id);
@@ -1728,7 +1728,7 @@ impl Shared {
         // (Nothing renewed or lent while the vault isn't open: the row there
         // may be the one before a restore; Astra's third review, #14.)
         if !self.pool.lock().unwrap().loaded {
-            return Err(Failure::Other("Token Manager’s accounts aren’t open.".into()));
+            return Err(Failure::Other(/* words */ "Token Manager’s accounts aren’t open.".into()));
         }
         // Another copy of the pool at work beside this one (an upgrade
         // handing over): renewed under the store's lock, after reading what
@@ -1743,7 +1743,7 @@ impl Shared {
             // it is, `Pool::unsaved`; read again once it's saved.)
             if p.unsaved.contains_key(id) && (current.expires_at.is_some_and(|e| e - now() < within) || refused.is_some()) {
                 p.deferred.insert(id.to_owned());
-                return Err(Failure::Other("Its sign-in isn’t saved yet.".into()));
+                return Err(Failure::Other(/* words */ "Its sign-in isn’t saved yet.".into()));
             }
             current
         };
@@ -1752,7 +1752,7 @@ impl Shared {
         // (`hosted`).
         let kept_on = self.pool.lock().unwrap().account(id).and_then(|a| a.kept_on.clone());
         if let Some(keeper) = kept_on {
-            return Err(Failure::Other(format!("Its sign-in is kept on {keeper}’s Token Manager.")));
+            return Err(Failure::Other(format!(/* words */ "Its sign-in is kept on {keeper}’s Token Manager.")));
         }
         // (Refused, but the other copy renewed it since: that one, then.)
         if (renewed_there || refused.is_none_or(|rejected| current.access != rejected.access)) && !due {
@@ -1885,7 +1885,7 @@ impl Shared {
             return Err("Wait for the Token Manager upgrade to finish.".into());
         }
         let current = |store: &&Store| store.lock_path() == path && !store.restored();
-        let closed = "Token Manager’s accounts aren’t open.";
+        let closed = /* words */ "Token Manager’s accounts aren’t open.";
         let checked = {
             let store = self.store.lock().unwrap();
             validate(store.as_ref().filter(current).ok_or(closed)?)?
@@ -1906,7 +1906,7 @@ impl Shared {
         if let Some(dir) = at.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        crate::store::lock_at(&at).map(Some).ok_or_else(|| "Couldn’t acquire the shared pool store lock.".to_owned())
+        crate::store::lock_at(&at).map(Some).ok_or_else(|| /* words */ "Couldn’t acquire the shared pool store lock.".to_owned())
     }
 
     /// The store's lock, and whether the file had a newer sign-in for `id`
@@ -2025,7 +2025,7 @@ impl Shared {
         let held = if file_lock { self.store_lock()? } else { None };
         let mut store = self.store.lock().unwrap();
         if self.drain.retired() {
-            return Err("This copy of Token Manager has handed over.".into());
+            return Err(/* words */ "This copy of Token Manager has handed over.".into());
         }
         // (Put back from a backup since it was opened: opened again, never
         // saved over.)
@@ -2033,12 +2033,12 @@ impl Shared {
             drop(store);
             drop(held);
             self.reopen();
-            return Err("Token Manager’s accounts were put back from a backup: they’re opened again.".into());
+            return Err(/* words */ "Token Manager’s accounts were put back from a backup: they’re opened again.".into());
         }
         let (mut snapshot, pending, renewed) = {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err("Token Manager’s accounts aren’t open.".into());
+                return Err(/* words */ "Token Manager’s accounts aren’t open.".into());
             }
             // If a newer edit forces another snapshot it includes
             // earlier responses. Only send what came after that save.
@@ -2158,19 +2158,19 @@ impl Shared {
     /// another pool (`kept_on`): that pool claims for it.
     pub async fn redeem_credit(&self, id: &str, credit: Option<&str>, why: Why) -> Result<(), Claimed> {
         if self.drain.retired() {
-            return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
+            return Err(Claimed::NotNow(/* words */ "This copy of Token Manager has handed over.".into()));
         }
-        let provider = self.pool.lock().unwrap().account(id).map(|a| a.provider).filter(|p| p.is_served()).ok_or_else(|| Claimed::NotNow("No such account.".into()))?;
+        let provider = self.pool.lock().unwrap().account(id).map(|a| a.provider).filter(|p| p.is_served()).ok_or_else(|| Claimed::NotNow(/* words */ "No such account.".into()))?;
         let _work = crate::ownership::admit(provider).map_err(Claimed::NotNow)?;
         let gate = self.claims_gate(provider);
         let _gate = gate.lock().await;
         if self.drain.retired() {
-            return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
+            return Err(Claimed::NotNow(/* words */ "This copy of Token Manager has handed over.".into()));
         }
         // (Looked at under the gate: given to another pool meanwhile, it
         // is that pool's to claim for, `hosted::give`.)
         if let Some(keeper) = self.pool.lock().unwrap().account(id).and_then(|a| a.kept_on.clone()) {
-            return Err(Claimed::NotNow(format!("Its sign-in is kept on {keeper}’s Token Manager, which claims its resets.")));
+            return Err(Claimed::NotNow(format!(/* words */ "Its sign-in is kept on {keeper}’s Token Manager, which claims its resets.")));
         }
         self.redeem_locked(id, credit, why, false, None, None, false).await.map(|_| ())
     }
@@ -2515,12 +2515,12 @@ impl Shared {
         reconcile_pending_only: bool,
     ) -> Result<RedeemedInfo, Claimed> {
         if self.drain.retired() {
-            return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
+            return Err(Claimed::NotNow(/* words */ "This copy of Token Manager has handed over.".into()));
         }
         let lock = self.lock_for(&format!("redeem:{id}"));
         let _held = lock.lock().await;
         if self.drain.retired() {
-            return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
+            return Err(Claimed::NotNow(/* words */ "This copy of Token Manager has handed over.".into()));
         }
         enum PendingCheck {
             Proceed(Provider, Option<String>, crate::model::ResetCredit, String, bool, u64),
@@ -2534,18 +2534,18 @@ impl Shared {
             // Astra's second reviews, 2026-11-28, #2 and #24: taken after
             // the sign-in and profile reads, A's grant was claimed as B's.)
             let claimed_as = p.identity(id);
-            let a = p.account(id).ok_or_else(|| Claimed::NotNow("No such account.".into()))?;
+            let a = p.account(id).ok_or_else(|| Claimed::NotNow(/* words */ "No such account.".into()))?;
             if !allow_legacy_borrowed && let Some(keeper) = &a.kept_on {
-                return Err(Claimed::NotNow(format!("This account’s reset credits are claimed by {keeper}, which keeps its sign-in.")));
+                return Err(Claimed::NotNow(format!(/* words */ "This account’s reset credits are claimed by {keeper}, which keeps its sign-in.")));
             }
             if reconcile_pending_only && a.redeeming.is_none() {
                 return Err(Claimed::NotNow("No pending reset claim remains for this account.".into()));
             }
             if a.redeeming.is_none() && p.saved.accounts.iter().any(|other| other.provider == a.provider && (other.kept_on.is_none() || allow_legacy_borrowed) && other.redeeming.is_some()) {
-                return Err(Claimed::Unclear("A previous reset claim still needs to be reconciled.".into()));
+                return Err(Claimed::Unclear(/* words */ "A previous reset claim still needs to be reconciled.".into()));
             }
             if why != Why::Asked && (!a.enabled || a.signed_out.is_some() || !p.usable(a)) {
-                return Err(Claimed::NotNow("This account is unavailable.".into()));
+                return Err(Claimed::NotNow(/* words */ "This account is unavailable.".into()));
             }
             let a = p.account_mut(id).expect("account checked under this lock");
             let t = now();
@@ -2592,7 +2592,7 @@ impl Shared {
                         (Some(c), Why::Asked) => a.credits.iter().find(|x| x.id == c && a.credit_claimable_now(x, t)).cloned(),
                         (None, _) => a.manual_credit(t).cloned(),
                     };
-                    let c = chosen.ok_or_else(|| Claimed::NotNow("No reset credit to use for it now.".into()))?;
+                    let c = chosen.ok_or_else(|| Claimed::NotNow(/* words */ "No reset credit to use for it now.".into()))?;
                     PendingCheck::Proceed(a.provider, a.org.clone(), c, crate::store::new_uuid(), false, claimed_as)
                 }
             }
@@ -2611,7 +2611,7 @@ impl Shared {
         // failure never leaves a stranded pending reset claim on disk. (Of
         // the identity the grant was chosen for: each write after, a
         // failure's throttle too, made only while the row is still its.)
-        let another = || Claimed::NotNow("It was signed in as another account as its reset was claimed.".into());
+        let another = || Claimed::NotNow(/* words */ "It was signed in as another account as its reset was claimed.".into());
         let mut cred = match self.fresh(id, provider, None, 60).await {
             Ok(_) if !self.still_as(id, claimed_as) => return Err(another()),
             Ok(c) => c,
@@ -2660,7 +2660,7 @@ impl Shared {
                 }
                 drop(p);
                 self.touch();
-                return Err(Claimed::NotNow("This account's Claude organization isn't known: sign in again.".into()));
+                return Err(Claimed::NotNow(/* words */ "This account's Claude organization isn't known: sign in again.".into()));
             }
         } else if provider == Provider::Antigravity {
             self.ensure_agy_project(id, &mut cred, self.like(id).as_ref(), 0).await;
@@ -2696,16 +2696,16 @@ impl Shared {
             }
             let mut p = self.pool.lock().unwrap();
             if self.drain.retired() {
-                return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
+                return Err(Claimed::NotNow(/* words */ "This copy of Token Manager has handed over.".into()));
             }
             if p.identity(id) != claimed_as {
                 return Err(another());
             }
             let Some(a) = p.account_mut(id) else {
-                return Err(Claimed::NotNow("No such account.".into()));
+                return Err(Claimed::NotNow(/* words */ "No such account.".into()));
             };
             if !allow_legacy_borrowed && let Some(keeper) = &a.kept_on {
-                return Err(Claimed::NotNow(format!("This account’s reset credits are claimed by {keeper}, which keeps its sign-in.")));
+                return Err(Claimed::NotNow(format!(/* words */ "This account’s reset credits are claimed by {keeper}, which keeps its sign-in.")));
             }
             a.start_claim(&credit, &request);
             a.redeem_tried = Some(now());
@@ -2849,7 +2849,7 @@ impl Shared {
     /// tests: kept enough).
     async fn save_checked(&self) -> Result<(), String> {
         let _write = self.writer()?;
-        tokio::task::block_in_place(|| self.write(true)).map_err(|e| format!("Token Manager couldn’t keep the claim before making it: {e}"))
+        tokio::task::block_in_place(|| self.write(true)).map_err(|e| format!(/* words */ "Token Manager couldn’t keep the claim before making it: {e}"))
     }
 
     /// Refresh reset credits (and missing Claude org, or usage for a Codex
@@ -2985,7 +2985,7 @@ impl Shared {
         };
         let Some((id, last_tried)) = pending else { return Ok(None) };
         if last_tried.is_some_and(|r| t - r < 10) {
-            return Err(Claimed::Unclear("A previous reset claim still needs to be reconciled.".into()));
+            return Err(Claimed::Unclear(/* words */ "A previous reset claim still needs to be reconciled.".into()));
         }
         match self.redeem_locked(&id, None, Why::Blocked(family.to_owned()), false, None, None, true).await {
             Ok(info) => Ok(Some(KeptOutcome::Redeemed(info))),

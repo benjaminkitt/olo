@@ -340,7 +340,13 @@ def self_test():
             "protocol": '/* words */ "Connected"',
             "armada-core": 'format!(/* words */ "`{handle}` is running: stop it first (oa stop {tree_id} {handle})")',
             "armada-proto": '/* words */\n"the host said no more"',
-            "pool": f'/* words */ "{refusal}"; /* words */ "{refusal}"',
+            "pool": (
+                'struct Watch { #[cfg(test)] checked: Option<Sender<()>>, }\n'
+                'impl Watch { fn wait() {\n'
+                '    let _ = Watch { #[cfg(test)] checked: None, };\n'
+                f'    /* words */ "{refusal}"; /* words */ "{refusal}";\n'
+                '} }'
+            ),
             "other": '/* words */ "not a producer"',
         }
         for crate, source in sources.items():
@@ -399,6 +405,14 @@ def self_test():
     print("words self-test: PASS (Setup carries the words its code asks for)")
 
 
+# A test field or its initializer ends at a comma. Looking for the
+# next opening brace can remove an entire impl after the struct.
+TEST_FIELD = re.compile(
+    r"#\[cfg\([^\]]*\)\]\s*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?\w+\s*:(?!:)"
+    r"[^\n]*?,[ \t]*(?=//|\n|}|$|(?:r#)?\w+\s*:(?!:))"
+)
+
+
 def without_test_blocks(src):
     """`src` less what only tests take: the item after each `#[cfg(test)]`
     or `#[cfg(all(test, …))]`
@@ -411,6 +425,11 @@ def without_test_blocks(src):
             out.append(src[i:])
             return "".join(out)
         at = min(found)
+        field = TEST_FIELD.match(src, at)
+        if field:
+            out.append(src[i:at])
+            i = field.end()
+            continue
         brace = src.find("{", at)
         semi = src.find(";", at) if src.startswith(("#[cfg(test)]", "#[cfg(all(test,"), at) else -1
         if 0 <= semi and (brace < 0 or semi < brace):

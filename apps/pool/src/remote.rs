@@ -222,11 +222,36 @@ pub fn read_probe(said: &str) -> PoolStands {
 /// what that program speaks, its stamped release (where present), and
 /// whether its service answers (with how many accounts). One command, of
 /// what every version of the program tolerates.
-const PROBE: &str = r#"d="$HOME"/.local/share/olo/pool; if [ ! -x "$d/olo-pool-host" ]; then echo none; exit 0; fi; echo "link $(readlink "$d/olo-pool-host" 2> /dev/null)"; echo "version $("$d/olo-pool-host" --version 2> /dev/null)"; if rel=$("$d/olo-pool-host" --release 2> /dev/null) && [ -n "$rel" ]; then echo "release $rel"; fi; if out=$(echo '{"do":"status"}' | "$d/olo-pool-host" ctl 2> /dev/null); then echo "status $out"; else echo stopped; fi"#;
+const PROBE: &str = r#"d="$HOME"/.local/share/olo/pool; if [ ! -x "$d/olo-pool-host" ]; then echo none; exit 0; fi; echo "link $(readlink "$d/olo-pool-host" 2> /dev/null)"; echo "version $("$d/olo-pool-host" --version 2> /dev/null)"; if rel=$("$d/olo-pool-host" --release 2> /dev/null) && [ -n "$rel" ]; then echo "release $rel"; fi; if out=$(echo '{"do":"status"}' | "$d/olo-pool-host" ctl 2> /dev/null); then printf 'status %s\n' "$out"; else echo stopped; exit 0; fi"#;
 
 pub async fn probe<R: Reach>(reach: &R) -> Result<PoolStands, String> {
     let (_, said) = run(reach, PROBE, None).await?;
     Ok(read_probe(&said))
+}
+
+/// Only the service window needs the host's logout policy. Give all
+/// three lookups one deadline so a stalled login service can't delay a
+/// working pool indefinitely. A missing tool or a timeout tells us nothing.
+fn service_probe() -> String {
+    let check = format!(r#"systemctl --user is-active --quiet {UNIT} &&
+        account=$(id -un) && [ -n "$account" ] &&
+        linger=$(loginctl show-user -p Linger -- "$account") &&
+        [ "$linger" = Linger=no ] && printf '%s' "$account""#);
+    format!(r#"{PROBE}
+if owner=$(timeout -k 1 2 /bin/sh -c {} 2>/dev/null) && [ -n "$owner" ]; then printf 'session-only %s\n' "$owner"; fi"#, shell_word(&check))
+}
+
+fn logout_warning(said: &str) -> Option<String> {
+    let owner = said.lines().find_map(|line| line.strip_prefix("session-only "))?;
+    if owner.is_empty() || owner.chars().any(char::is_control) {
+        return None;
+    }
+    Some(logout_notice(owner))
+}
+
+pub(crate) fn logout_notice(owner: &str) -> String {
+    let command = format!("loginctl enable-linger -- {}", shell_word(owner));
+    olo_kit::tr!("Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.", command).to_string()
 }
 
 /// Why an asking of a pool came to nothing: it said so itself (nothing
@@ -239,6 +264,13 @@ pub enum Failed {
 }
 
 impl Failed {
+    fn for_window(self) -> String {
+        match self {
+            Failed::Refused(why) => olo_kit::words::of_said(&why),
+            Failed::Unsure(diagnostic) => diagnostic,
+        }
+    }
+
     pub fn said(self) -> String {
         match self {
             Failed::Refused(why) | Failed::Unsure(why) => why,
@@ -519,7 +551,7 @@ impl<R: Reach> Giver<'_, R> {
 /// them: they stay marked given, and the same sync made again sends them
 /// again, which a taker that has them answers "already here".
 async fn hand_over<R: Reach>(giver: Giver<'_, R>, from_name: &str, ids: Vec<String>, to: &R, to_key: &str, to_name: &str) -> Result<Vec<Taken>, String> {
-    let given = giver.ask(Ask::Give { ids, to: to_key.to_owned() }).await.map_err(Failed::said)?;
+    let given = giver.ask(Ask::Give { ids, to: to_key.to_owned() }).await.map_err(Failed::for_window)?;
     let accounts: Vec<Synced> = serde_json::from_value(given["accounts"].clone()).map_err(|_| olo_kit::words::tr("Token Manager gave nothing to sync.").to_string())?;
     if accounts.is_empty() {
         return Ok(Vec::new());
@@ -634,12 +666,12 @@ pub fn open<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, spawn: 
 /// What became of something asked of the host, for the task's loop.
 enum Came {
     /// The host's pool asked how it stands.
-    Probed(Result<PoolStands, String>),
+    Probed(Result<PoolStands, String>, Option<String>),
     /// A line of the watch numbered so (none: it ended). One of a watch
     /// let go since is nothing.
     Watched(u64, Option<String>),
     /// An asking answered: what to say of it.
-    Answered(Act, Result<Value, String>),
+    Answered(Act, Result<Value, Failed>),
     /// The program put there or taken away, or its service started (what
     /// to say if it couldn't be): then asked again.
     Changed(String, Result<(), String>),
@@ -696,7 +728,7 @@ impl<R: Reach> Task<R> {
     }
 
     /// How the service stands, from what the host said of it.
-    fn stands(&mut self, probed: &Result<PoolStands, String>) {
+    fn stands(&mut self, probed: &Result<PoolStands, String>, logout: Option<String>) {
         let service = &mut self.told.service;
         service.doing = None;
         match probed {
@@ -710,7 +742,7 @@ impl<R: Reach> Task<R> {
             }
             Ok(p) if !p.running => (service.stands, service.detail) = (ServiceStands::Stopped, None),
             Ok(p) => {
-                (service.stands, service.detail) = (ServiceStands::Running, None);
+                (service.stands, service.detail) = (ServiceStands::Running, logout);
                 service.update = p.behind(carried());
             }
         }
@@ -723,7 +755,11 @@ impl<R: Reach> Task<R> {
             let (reach, tx) = (reach.clone(), tx.clone());
             tokio::spawn(async move {
                 tokio::time::sleep(wait).await;
-                drop(tx.send(Came::Probed(probe(&reach).await)));
+                let result = match run(&reach, &service_probe(), None).await {
+                    Ok((_, said)) => Came::Probed(Ok(read_probe(&said)), logout_warning(&said)),
+                    Err(why) => Came::Probed(Err(why), None),
+                };
+                drop(tx.send(result));
             });
         };
         let probe_now = |reach: &R, tx: &mpsc::UnboundedSender<Came>| probe_after(reach, tx, Duration::ZERO);
@@ -752,8 +788,8 @@ impl<R: Reach> Task<R> {
                     Some(Tell::Act(act)) => self.act(act, &came_tx),
                 },
                 Some(came) = came.recv() => match came {
-                    Came::Probed(probed) => {
-                        self.stands(&probed);
+                    Came::Probed(probed, logout) => {
+                        self.stands(&probed, logout);
                         self.probed = probed.as_ref().ok().cloned();
                         (self.stood)(probed.clone());
                         let runs = self.told.service.stands == ServiceStands::Running;
@@ -898,7 +934,7 @@ impl<R: Reach> Task<R> {
     /// takes its place.
     fn sign_in_separately(&mut self, p: Provider, target: Option<String>, came: &mpsc::UnboundedSender<Came>) {
         if let Err(why) = self.shared.check_sign_in(p) {
-            self.told.failed(olo_kit::words::of_said(&why));
+            self.told.failed(why);
             self.tell();
             return;
         }
@@ -929,7 +965,7 @@ impl<R: Reach> Task<R> {
     /// the same one given twice is one account).
     fn give(&mut self, found: Found, target: Option<String>, came: &mpsc::UnboundedSender<Came>) {
         if let Err(why) = self.shared.check_sign_in(found.provider) {
-            self.told.failed(olo_kit::words::of_said(&why));
+            self.told.failed(why);
             self.tell();
             return;
         }
@@ -988,7 +1024,8 @@ impl<R: Reach> Task<R> {
                 }
             }
             Err(Failed::Refused(why)) => {
-                self.told.failed(olo_kit::tr!("{} couldn’t take the sign-in ({}). Nothing was changed there: sign in again.", self.name, why.trim_end_matches('.')).to_string())
+                let why = olo_kit::words::of_said(&why);
+                self.told.failed(olo_kit::tr!("{} couldn’t take the sign-in ({}). Nothing was changed there: sign in again.", self.name, why.trim_end_matches(['.', '。', '।'])).to_string())
             }
             Err(Failed::Unsure(why)) => {
                 self.told.failed(
@@ -1005,7 +1042,7 @@ impl<R: Reach> Task<R> {
         let (reach, key, tx) = (self.reach.clone(), self.key.clone(), came.clone());
         tokio::spawn(async move {
             let rows = async {
-                let desk = Giver::<R>::Desktop.ask(Ask::View { running: false }).await.map_err(Failed::said)?;
+                let desk = Giver::<R>::Desktop.ask(Ask::View { running: false }).await.map_err(Failed::for_window)?;
                 let desk: View = serde_json::from_value(desk).map_err(|_| olo_kit::words::tr("Token Manager answered something else.").to_string())?;
                 let there: View =
                     serde_json::from_value(ask(&reach, &Ask::View { running: false }).await?).map_err(|_| olo_kit::words::tr("Token Manager there answered something else.").to_string())?;
@@ -1025,7 +1062,7 @@ impl<R: Reach> Task<R> {
         {
             cancel.cancel();
             self.told.waiting = None;
-            self.told.failed(olo_kit::words::of_said(&why));
+            self.told.failed(why);
             self.tell();
         }
         // (The Host window's row: "3 accounts", "Off". It said what the
@@ -1156,18 +1193,19 @@ impl<R: Reach> Task<R> {
             self.tell();
         }
         let (reach, tx) = (self.reach.clone(), came.clone());
-        tokio::spawn(async move { drop(tx.send(Came::Answered(act, ask(&reach, &asked).await))) });
+        tokio::spawn(async move { drop(tx.send(Came::Answered(act, ask_surely(&reach, &asked).await))) });
     }
 
     /// What the host's pool answered to `act`, said in the window.
-    fn answered(&mut self, act: Act, answer: Result<Value, String>) {
+    fn answered(&mut self, act: Act, answer: Result<Value, Failed>) {
         let name_of = |id: &str| self.shared.snapshot().account(id).map(|a| a.name.clone()).unwrap_or_default();
         match (act, answer) {
             (Act::Add(_) | Act::SignIn(_), answer) => {
                 self.told.importing = None;
                 match answer {
                     Ok(v) => self.told.signed_in(v["id"].as_str().unwrap_or_default(), v["name"].as_str().unwrap_or_default(), v["again"] == true),
-                    Err(why) => self.told.failed(why),
+                    Err(Failed::Refused(why)) => self.told.failed(why),
+                    Err(Failed::Unsure(why)) => self.told.failed_shown(crate::ui::failed_short(&why), why),
                 }
             }
             (Act::Remove(_), Ok(v)) => self.note(olo_kit::tr!("{} left Token Manager.", v["name"].as_str().unwrap_or_default()).to_string(), false),
@@ -1188,7 +1226,7 @@ impl<R: Reach> Task<R> {
                 self.told.restarting_codex = false;
                 self.told.codex_note = Some(match answer {
                     Ok(v) => (olo_kit::tr!("Restarted Codex service (pid {}).", v["pid"].as_i64().unwrap_or(0)).to_string(), false),
-                    Err(why) => (why, true),
+                    Err(why) => (why.for_window(), true),
                 });
             }
             // (Handed over to a copy of itself: the watch ends with the
@@ -1196,9 +1234,9 @@ impl<R: Reach> Task<R> {
             (Act::Restart, Ok(_)) => self.note(olo_kit::words::tr("Token Manager’s service started again; what it had under way finishes first.").to_string(), false),
             (Act::Restart, Err(why)) => {
                 self.told.service.doing = None;
-                self.note(why, true);
+                self.note(why.for_window(), true);
             }
-            (_, Err(why)) => self.note(why, true),
+            (_, Err(why)) => self.note(why.for_window(), true),
             (_, Ok(_)) => {}
         }
     }
@@ -1234,6 +1272,49 @@ async fn watch<R: Reach>(reach: R, came: mpsc::UnboundedSender<Came>, no: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_pool_reports_when_the_last_logout_can_stop_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = crate::test_dir::new("pool-logout-");
+        let home = root.path();
+        let bin = home.join("bin");
+        let pool = home.join(DIR);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&pool).unwrap();
+        let tool = |path, body: &str| {
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        for tool in ["readlink", "timeout"] {
+            std::os::unix::fs::symlink(format!("/usr/bin/{tool}"), bin.join(tool)).unwrap();
+        }
+        tool(pool.join("olo-pool-host"), &format!(r#"case "$1" in --version) echo 'olo-pool-host {}';; ctl) echo '{{"accounts":[]}}';; esac"#, host::VERSION));
+        tool(bin.join("id"), r#"echo "sam's team""#);
+        tool(bin.join("systemctl"), r#"[ "$ACTIVE" = yes ] && [ "$*" = "--user is-active --quiet olo-pool.service" ]"#);
+        tool(bin.join("loginctl"), r#"[ "$1" = show-user ] || exit 1
+echo "Linger=$LINGER"
+[ "$RESULT" = stall ] && exec /usr/bin/sleep 15
+exit "$RESULT""#);
+        let status = |active, linger, result| {
+            let out = std::process::Command::new("/usr/bin/timeout")
+                .env_clear().env("PATH", &bin).env("HOME", home)
+                .env("ACTIVE", active).env("LINGER", linger).env("RESULT", result)
+                .args(["-k", "1", "8", "/bin/sh", "-c", &service_probe()]).output().unwrap();
+            assert!(out.status.success(), "private host probe failed or stalled: {out:?}");
+            let said = String::from_utf8(out.stdout).unwrap();
+            let p = read_probe(&said);
+            assert!(p.running && p.speaks);
+            logout_warning(&said)
+        };
+        let notice = status("yes", "no", "0").expect("a running service hid the risk of signing out");
+        assert!(notice.contains(r#"loginctl enable-linger -- 'sam'\''s team'"#), "{notice}");
+        assert!(status("yes", "yes", "0").is_none());
+        assert!(status("yes", "unknown", "0").is_none());
+        assert!(status("yes", "no", "1").is_none(), "an unreadable setting is unknown");
+        assert!(status("yes", "no", "stall").is_none(), "a partial answer is unknown");
+        assert!(status("no", "no", "0").is_none(), "a standalone pool is independent of the user service");
+    }
 
     fn install_with_status(exit: Option<u8>) -> (Option<i32>, String, String, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt as _;

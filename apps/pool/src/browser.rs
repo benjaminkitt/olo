@@ -24,6 +24,7 @@ fn words() -> Words {
         done: tr("Signed in"),
         close: tr("Token Manager has this sign-in now. You can close this tab."),
         failed: tr("The sign-in wasn’t finished"),
+        reason: olo_kit::words::of_said,
         earlier: tr("This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager."),
     }
 }

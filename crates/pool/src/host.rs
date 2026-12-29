@@ -331,16 +331,16 @@ impl Shared {
     pub fn add_local(self: &Arc<Self>, provider: Provider, target: Option<&str>) -> Result<(String, String, bool), String> {
         let _work = crate::ownership::admit(provider)?;
         if !provider.is_served() {
-            return Err(format!("Token Manager doesn’t serve {}.", provider.client()));
+            return Err(format!(/* words */ "Token Manager doesn’t serve {}.", provider.client()));
         }
         let found = crate::import::this_computer(provider).found?;
         let said = SignedInAs { email: found.email.clone(), plan: found.plan.clone(), org: found.org.clone(), separate: false };
         let mut a = Account::new(crate::store::new_id(), found.name(), found.provider);
         (a.email, a.plan, a.org) = (found.email, found.plan, found.org);
-        let taken = self.take_sign_in(target, a, found.credential, said, |_| true)?.ok_or_else(|| "A newer sign-in for that account was taken meanwhile.".to_owned())?;
+        let taken = self.take_sign_in(target, a, found.credential, said, |_| true)?.ok_or_else(|| /* words */ "A newer sign-in for that account was taken meanwhile.".to_owned())?;
         // (Said added once the vault holds it: a sign-in only memory has
         // is lost with the process.)
-        self.keep(Duration::from_secs(10)).map_err(|e| format!("{} was read, but couldn’t be saved yet ({e}). It is tried again by itself.", taken.1))?;
+        self.keep(Duration::from_secs(10)).map_err(|e| format!(/* words */ "{} was read, but couldn’t be saved yet ({e}). It is tried again by itself.", taken.1))?;
         Ok(taken)
     }
 }
@@ -368,14 +368,14 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
             Err(why) => failed(why),
         },
         Ask::SignIn { id } => {
-            let Some(provider) = shared.pool.lock().unwrap().account(&id).map(|a| a.provider) else { return failed("That account isn’t in Token Manager any more.".into()) };
+            let Some(provider) = shared.pool.lock().unwrap().account(&id).map(|a| a.provider) else { return failed(/* words */ "That account isn’t in Token Manager any more.".into()) };
             match shared.add_local(provider, Some(&id)) {
                 Ok((id, name, _)) => json!({"ok": true, "id": id, "name": name, "again": true}),
                 Err(why) => failed(why),
             }
         }
         Ask::Remove { id } => {
-            let Some(name) = shared.pool.lock().unwrap().account(&id).map(|a| a.name.clone()) else { return failed("That account isn’t in Token Manager any more.".into()) };
+            let Some(name) = shared.pool.lock().unwrap().account(&id).map(|a| a.name.clone()) else { return failed(/* words */ "That account isn’t in Token Manager any more.".into()) };
             match shared.remove(&id) {
                 Ok(()) => json!({"ok": true, "name": name}),
                 Err(why) => failed(why),
@@ -384,20 +384,20 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
         Ask::Rename { id, name } => {
             let name = name.trim();
             if name.is_empty() {
-                return failed("An account needs a name.".into());
+                return failed(/* words */ "An account needs a name.".into());
             }
             shared.rename(&id, name).map_or_else(failed, |()| done())
         }
         Ask::Enable { id, on } => shared.set_enabled(&id, on).map_or_else(failed, |()| done()),
         Ask::Redeem { id, credit } => {
             if !shared.has_runtime() {
-                return failed("Token Manager’s gateway isn’t running yet.".into());
+                return failed(/* words */ "Token Manager’s gateway isn’t running yet.".into());
             }
             let s = shared.clone();
             match shared.wait(async move { s.redeem_credit(&id, credit.as_deref(), crate::gateway::Why::Asked).await }) {
                 Some(Ok(())) => done(),
                 Some(Err(e)) => failed(e.to_string()),
-                None => failed("The claim is taking longer than it should; look again in a minute.".into()),
+                None => failed(/* words */ "The claim is taking longer than it should; look again in a minute.".into()),
             }
         }
         Ask::Refresh => {
@@ -438,13 +438,13 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
         },
         Ask::Give { ids, to } => {
             if !shared.has_runtime() {
-                return failed("Token Manager’s gateway isn’t running yet.".into());
+                return failed(/* words */ "Token Manager’s gateway isn’t running yet.".into());
             }
             let s = shared.clone();
             match shared.wait(async move { s.give(&ids, &to).await }) {
                 Some(Ok(accounts)) => json!({"ok": true, "accounts": accounts}),
                 Some(Err(why)) => failed(why),
-                None => failed("Token Manager didn’t answer in time; nothing was given.".into()),
+                None => failed(/* words */ "Token Manager didn’t answer in time; nothing was given.".into()),
             }
         }
         Ask::Take { accounts, from } => match shared.take(accounts, &from) {

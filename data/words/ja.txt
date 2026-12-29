@@ -21154,6 +21154,306 @@ Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
 「{}」でToken Managerが動作中です。クリックして開きます。
 
+That account left Token Manager while its sign-in was read.
+サインイン情報の読み取り中にアカウントがToken Managerから削除されました。
+
+That account isn’t in Token Manager any more.
+このアカウントはすでにToken Managerから削除されています。
+
+The sign-in couldn’t be imported.
+サインイン情報を読み込めませんでした。
+
+The keyring is locked. Nothing was imported.
+キーリングがロックされています。何も読み込まれませんでした。
+
+An API key can’t be imported as a subscription.
+APIキーをサブスクリプションとして読み込むことはできません。
+
+The sign-in timed out. Nothing was imported.
+サインインがタイムアウトしました。何も読み込まれませんでした。
+
+The sign-in ended. Nothing was imported.
+サインインが終了しました。何も読み込まれませんでした。
+
+There’s no sign-in there: sign in first.
+サインイン情報がありません。先にサインインしてください。
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Codeはサブスクリプションの代わりにAPIキーでサインインしています。
+
+Codex is signed in with an API key, not ChatGPT.
+CodexはChatGPTの代わりにAPIキーでサインインしています。
+
+{} isn’t a sign-in this version understands.
+このバージョンでは{}のサインイン情報を認識できません。
+
+{} is too big to be a sign-in.
+{}はサインイン情報としては大きすぎます。
+
+{} isn’t a file.
+{}はファイルではありません。
+
+Token Manager doesn’t serve {}.
+Token Managerは{}に対応していません。
+
+A newer sign-in for that account was taken meanwhile.
+その間にこのアカウントの新しいサインイン情報が読み込まれました。
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{}を読み取りましたが、まだ保存できませんでした（{}）。自動で再試行します。
+
+An account needs a name.
+アカウント名を入力してください。
+
+It’s answering a request now; pause it and try again when that’s done.
+リクエストを処理中です。アカウントを一時停止し、処理が終わってからやり直してください。
+
+Token Manager’s accounts aren’t open yet.
+Token Managerはまだアカウントを開いていません。
+
+Token Manager’s accounts aren’t open.
+Token Managerのアカウントが開いていません。
+
+Token Manager’s gateway isn’t running yet.
+Token Managerのゲートウェイはまだ起動していません。
+
+Token Manager’s saver has stopped.
+Token Managerの保存処理が停止しました。
+
+Saving Token Manager’s accounts is taking longer than it should.
+Token Managerのアカウントの保存に予想以上の時間がかかっています。
+
+Couldn’t acquire the shared pool store lock.
+共有プールの保存領域をロックできませんでした。
+
+This copy of Token Manager has handed over.
+このToken Managerは別のインスタンスに処理を引き継ぎました。
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Managerはバックアップからアカウントを復元し、開き直しました。
+
+Token Manager’s folder can’t be read: {}
+Token Managerのフォルダーを読み取れません（{}）。
+
+Couldn’t read Token Manager’s accounts: {}
+Token Managerのアカウントを読み取れませんでした（{}）。
+
+Couldn’t save Token Manager’s accounts: {}
+Token Managerのアカウントを保存できませんでした（{}）。
+
+Couldn’t sync Token Manager’s folder: {}
+Token Managerのフォルダーを同期できませんでした（{}）。
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+ログインキーリングにToken Managerの鍵がないため、アカウントを開けません。
+
+Token Manager’s key is damaged.
+Token Managerの鍵が壊れています。
+
+Token Manager’s file is damaged.
+Token Managerのファイルが壊れています。
+
+Token Manager’s file can’t be opened with its key.
+Token Managerの鍵でファイルを開けません。
+
+No such account.
+このアカウントは存在しません。
+
+Its sign-in isn’t saved yet.
+サインイン情報がまだ保存されていません。
+
+Its sign-in is kept on {}’s Token Manager.
+サインイン情報は{}のToken Managerに保存されています。
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{}のToken Managerがサインイン情報を保存し、リセット用クレジットを使用します。
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{}がこのアカウントのリセット用クレジットを使用し、サインイン情報を保存しています。
+
+A previous reset claim still needs to be reconciled.
+前回のリセット申請の結果を確認する必要があります。
+
+This account is unavailable.
+このアカウントは利用できません。
+
+No reset credit to use for it now.
+このアカウントで今使えるリセット用クレジットはありません。
+
+It was signed in as another account as its reset was claimed.
+リセットの申請中に別のアカウントでサインインしました。
+
+This account's Claude organization isn't known: sign in again.
+このアカウントのClaude組織が不明です。もう一度サインインしてください。
+
+The claim is taking longer than it should; look again in a minute.
+申請に時間がかかっています。1分後にもう一度確認してください。
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Managerは申請の送信前に記録を保存できませんでした（{}）。
+
+One of those accounts isn’t in Token Manager any more.
+選択したアカウントの1つはすでにToken Managerにありません。
+
+One of those accounts left Token Manager meanwhile.
+その間にアカウントの1つがToken Managerから削除されました。
+
+{}’s sign-in is kept on {}.
+{}のサインイン情報は{}に保存されています。
+
+{} is signed out here: sign in to it first.
+ここでは{}からサインアウトしています。先にサインインしてください。
+
+A reset credit is being claimed for {}. Try again in a minute.
+{}のリセット用クレジットを使用中です。1分後にやり直してください。
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+ここには{}のサインイン情報がまだ保存されていません。しばらくしてからやり直してください。
+
+{} has no sign-in here that another pool could keep.
+ここには他のプールが保存できる{}のサインイン情報がありません。
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+ここに引き渡しの記録を保存できなかったため（{}）、何も引き渡しませんでした。
+
+This Token Manager doesn’t serve {}.
+このToken Managerは{}に対応していません。
+
+{} came with no sign-in.
+{}にはサインイン情報が含まれていませんでした。
+
+They couldn’t be saved here ({}), so nothing was taken.
+ここにアカウントを保存できなかったため（{}）、何も受け取りませんでした。
+
+Token Manager didn’t answer in time; nothing was given.
+Token Managerが時間内に応答しませんでした。何も引き渡しませんでした。
+
+Another sign-in to {} began on this computer, and took this one’s place.
+このコンピューターで{}への新しいサインインが始まり、今回の操作は取り消されました。
+
+The sign-in timed out: nothing came back from the browser.
+ブラウザーから応答がなく、サインインがタイムアウトしました。
+
+The sign-in to {} was declined in the browser.
+ブラウザーで{}へのサインインが拒否されました。
+
+{}’s sign-in page said: {}
+{}のサインインページに「{}」と表示されました。
+
+The sign-in page couldn’t be opened in your browser: {}
+ブラウザーでサインインページを開けませんでした（{}）。
+
+{}’s sign-in came back with no token.
+{}へのサインインでトークンが返されませんでした。
+
+{}’s sign-in came back with nothing to renew it by.
+{}へのサインインで更新用のトークンが返されませんでした。
+
+Paste the authorization code or callback URL first.
+先に認証コードまたはコールバックURLを貼り付けてください。
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+そのコールバックURLは別のサインインリンクのものです。上のリンクをコピーして、そこからサインインしてください。
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+そのURLに認証コードが見つかりません。ブラウザーのコールバックアドレス全体か、コードそのものを貼り付けてください。
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+そのコードは別のサインインリンクのものです。上のリンクをコピーして、そこからサインインしてください。
+
+That doesn’t contain an authorization code before ‘#’.
+「#」の前に認証コードがありません。
+
+That doesn’t look like an authorization code or callback URL.
+入力内容は認証コードやコールバックURLの形式ではありません。
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{}に{}でサインインしています。Token Managerでは{}に該当し、{}（{}）とは異なります。{}に{}でサインインしてから「再サインイン」を選択してください。
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{}に{}でサインインしています。{}でのサインインが必要です。{}に{}でサインインしてから、{}の「再サインイン」を選択してください。または「アカウントを追加」で{}を追加してください。
+
+The {} sign-in timed out.
+{}へのサインインがタイムアウトしました。
+
+{} ended in Terminal before it was signed in.
+サインインが完了する前にターミナルで{}が終了しました。
+
+The sign-in’s folder is gone: sign in again.
+サインイン用のフォルダーがありません。もう一度サインインしてください。
+
+Token Manager couldn’t follow the {} sign-in.
+Token Managerは{}へのサインイン状況を確認できませんでした。
+
+Token Manager couldn’t follow the sign-in: {}
+Token Managerはサインイン状況を確認できませんでした（{}）。
+
+Couldn’t wait for the sign-in: {}
+サインインの完了を待てませんでした（{}）。
+
+Couldn’t wait for the sign-in on this computer: {}
+このコンピューターでサインインの完了を待てませんでした（{}）。
+
+Couldn’t finish the sign-in: {}
+サインインを完了できませんでした（{}）。
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codexはこのコンピューターのポート{}でサインインの応答を受け取ります。このポートを使っているプログラムを閉じて、もう一度サインインしてください。多くの場合、ターミナルでCodexのサインインが待機中です。
+
+The sign-in was declined. Nothing was imported.
+サインインが拒否されました。何も読み込まれませんでした。
+
+Couldn’t read {}: {}
+{}を読み取れませんでした（{}）。
+
+Sign In to {} Again
+{}に再サインイン
+
+Sign In to {} with Link
+リンクで{}にサインイン
+
+Sign In to {} with Link…
+リンクで{}にサインイン…
+
+Paste code (code#state) or callback URL
+コード（code#state）かコールバックURLを貼り付けてください
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+コールバックURL（http://127.0.0.1:1455/…）かコードを貼り付けてください
+
+Paste authorization code or callback URL
+認証コードかコールバックURLを貼り付けてください
+
+Authorization code
+認証コード
+
+Signing In…
+サインイン中…
+
+You can’t sign in with the sample accounts in this preview.
+このプレビューのサンプルアカウントではサインインできません。
+
+Sign in to {} on {}
+{}にサインイン（ホストは{}）
+
+Sign in to {}
+{}にサインイン
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. リンクをコピーし、ブラウザーで開いてサインインします。プライベートウィンドウや別のプロファイルも使えます。
+
+2. After you sign in, paste the code shown in the browser.
+2. サインイン後、ブラウザーに表示されたコードを貼り付けます。
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. サインイン後にブラウザーが開くローカルアドレスではページが読み込まれません。アドレスバーのURL全体か、URL内のコードを貼り付けます。
+
+2. After you sign in, paste the authorization code or callback URL.
+2. サインイン後、認証コードかコールバックURLを貼り付けます。
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+サインアウトするとToken Managerが停止する場合があります。動作を続けるには、管理者にrootで{}を実行するよう依頼してください。
+
 Token Manager is stopping.
 Token Managerを終了しています。
 

@@ -21499,6 +21499,306 @@ Token Manager работает на «{}», учётных записей: {}. �
 Token Manager is running on “{}”. Click to open it.
 Token Manager работает на «{}». Нажмите, чтобы открыть его.
 
+That account left Token Manager while its sign-in was read.
+Пока Token Manager читал данные для входа, учётную запись удалили.
+
+That account isn’t in Token Manager any more.
+В Token Manager больше нет этой учётной записи.
+
+The sign-in couldn’t be imported.
+Не удалось импортировать данные для входа.
+
+The keyring is locked. Nothing was imported.
+Связка ключей заблокирована. Ничего не импортировано.
+
+An API key can’t be imported as a subscription.
+Ключ API нельзя импортировать как подписку.
+
+The sign-in timed out. Nothing was imported.
+Время для входа истекло. Ничего не импортировано.
+
+The sign-in ended. Nothing was imported.
+Вход завершён. Ничего не импортировано.
+
+There’s no sign-in there: sign in first.
+Данные для входа отсутствуют. Сначала войдите в учётную запись.
+
+Claude Code is signed in with an API key, not a subscription.
+Для входа в Claude Code использован ключ API вместо подписки.
+
+Codex is signed in with an API key, not ChatGPT.
+Для входа в Codex использован ключ API вместо ChatGPT.
+
+{} isn’t a sign-in this version understands.
+Эта версия не распознаёт данные для входа в {}.
+
+{} is too big to be a sign-in.
+Файл {} слишком велик для данных входа.
+
+{} isn’t a file.
+{} не является файлом.
+
+Token Manager doesn’t serve {}.
+Token Manager не поддерживает {}.
+
+A newer sign-in for that account was taken meanwhile.
+За это время для учётной записи импортировали более свежие данные для входа.
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+Удалось прочитать {}, но сохранить пока не удалось ({}). Попытка повторится автоматически.
+
+An account needs a name.
+Укажите имя учётной записи.
+
+It’s answering a request now; pause it and try again when that’s done.
+Сейчас учётная запись обрабатывает запрос. Приостановите её и повторите попытку, когда обработка завершится.
+
+Token Manager’s accounts aren’t open yet.
+Token Manager ещё не открыл учётные записи.
+
+Token Manager’s accounts aren’t open.
+Учётные записи Token Manager не открыты.
+
+Token Manager’s gateway isn’t running yet.
+Шлюз Token Manager ещё не запущен.
+
+Token Manager’s saver has stopped.
+Служба сохранения Token Manager остановлена.
+
+Saving Token Manager’s accounts is taking longer than it should.
+Сохранение учётных записей Token Manager занимает больше времени, чем ожидалось.
+
+Couldn’t acquire the shared pool store lock.
+Не удалось заблокировать общее хранилище пула.
+
+This copy of Token Manager has handed over.
+Эта копия Token Manager передала управление другой.
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager восстановил учётные записи из резервной копии и снова открыл их.
+
+Token Manager’s folder can’t be read: {}
+Не удаётся прочитать папку Token Manager ({}).
+
+Couldn’t read Token Manager’s accounts: {}
+Не удалось прочитать учётные записи Token Manager ({}).
+
+Couldn’t save Token Manager’s accounts: {}
+Не удалось сохранить учётные записи Token Manager ({}).
+
+Couldn’t sync Token Manager’s folder: {}
+Не удалось синхронизировать папку Token Manager ({}).
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+В связке ключей для входа нет ключа Token Manager. Открыть учётные записи невозможно.
+
+Token Manager’s key is damaged.
+Ключ Token Manager повреждён.
+
+Token Manager’s file is damaged.
+Файл Token Manager повреждён.
+
+Token Manager’s file can’t be opened with its key.
+Ключ Token Manager не подходит к его файлу.
+
+No such account.
+Такой учётной записи нет.
+
+Its sign-in isn’t saved yet.
+Данные для входа ещё не сохранены.
+
+Its sign-in is kept on {}’s Token Manager.
+Данные для входа хранятся в Token Manager на {}.
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+На {} программа Token Manager хранит данные для входа и использует кредиты сброса.
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} использует кредиты сброса этой учётной записи и хранит её данные для входа.
+
+A previous reset claim still needs to be reconciled.
+Нужно проверить результат предыдущего запроса на сброс.
+
+This account is unavailable.
+Эта учётная запись недоступна.
+
+No reset credit to use for it now.
+Сейчас у этой учётной записи нет доступных кредитов сброса.
+
+It was signed in as another account as its reset was claimed.
+Во время запроса на сброс выполнен вход в другую учётную запись.
+
+This account's Claude organization isn't known: sign in again.
+Организация Claude для этой учётной записи неизвестна. Войдите снова.
+
+The claim is taking longer than it should; look again in a minute.
+Обработка запроса заняла больше времени, чем ожидалось. Проверьте ещё раз через минуту.
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager не смог сохранить запрос перед отправкой ({}).
+
+One of those accounts isn’t in Token Manager any more.
+Одной из этих учётных записей больше нет в Token Manager.
+
+One of those accounts left Token Manager meanwhile.
+За это время одну из учётных записей удалили из Token Manager.
+
+{}’s sign-in is kept on {}.
+Данные для входа в {} хранятся на {}.
+
+{} is signed out here: sign in to it first.
+Здесь выполнен выход из {}. Сначала войдите в эту учётную запись.
+
+A reset credit is being claimed for {}. Try again in a minute.
+Для {} сейчас используется кредит сброса. Повторите попытку через минуту.
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+Данные для входа в {} здесь ещё не сохранены. Повторите попытку чуть позже.
+
+{} has no sign-in here that another pool could keep.
+Для {} здесь нет данных входа, которые мог бы сохранить другой пул.
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+Не удалось сохранить запись о передаче ({}). Ничего не передано.
+
+This Token Manager doesn’t serve {}.
+Эта копия Token Manager не поддерживает {}.
+
+{} came with no sign-in.
+Для {} не поступили данные для входа.
+
+They couldn’t be saved here ({}), so nothing was taken.
+Не удалось сохранить учётные записи здесь ({}). Ничего не принято.
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager не ответил вовремя. Ничего не передано.
+
+Another sign-in to {} began on this computer, and took this one’s place.
+На этом компьютере вместо текущего входа в {} начат новый.
+
+The sign-in timed out: nothing came back from the browser.
+Время для входа истекло. Браузер не ответил.
+
+The sign-in to {} was declined in the browser.
+В браузере отклонён вход в {}.
+
+{}’s sign-in page said: {}
+На странице входа в {} появилось сообщение «{}».
+
+The sign-in page couldn’t be opened in your browser: {}
+Не удалось открыть страницу входа в браузере ({}).
+
+{}’s sign-in came back with no token.
+При входе в {} не получен токен.
+
+{}’s sign-in came back with nothing to renew it by.
+При входе в {} не получен токен обновления.
+
+Paste the authorization code or callback URL first.
+Сначала вставьте код авторизации или URL обратного вызова.
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+Этот URL обратного вызова получен по другой ссылке для входа. Скопируйте ссылку выше и войдите по ней.
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+В этом URL нет кода авторизации. Вставьте полный адрес обратного вызова из браузера или сам код.
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+Этот код получен по другой ссылке для входа. Скопируйте ссылку выше и войдите по ней.
+
+That doesn’t contain an authorization code before ‘#’.
+Перед символом «#» нет кода авторизации.
+
+That doesn’t look like an authorization code or callback URL.
+Введённые данные не похожи на код авторизации или URL обратного вызова.
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+В {} выполнен вход как {}. В Token Manager это {} вместо {} ({}). Войдите в {} как {} и выберите «Войти снова».
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+В {} выполнен вход как {} вместо {}. Войдите в {} как {} и выберите «Войти снова» для {}. Чтобы добавить ещё одну учётную запись, выберите «Добавить учётную запись» и добавьте {}.
+
+The {} sign-in timed out.
+Время для входа в {} истекло.
+
+{} ended in Terminal before it was signed in.
+Программа {} завершила работу в Терминале до окончания входа.
+
+The sign-in’s folder is gone: sign in again.
+Папки для входа больше нет. Войдите снова.
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager не смог проследить за входом в {}.
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager не смог проследить за входом ({}).
+
+Couldn’t wait for the sign-in: {}
+Не удалось дождаться входа ({}).
+
+Couldn’t wait for the sign-in on this computer: {}
+Не удалось дождаться входа на этом компьютере ({}).
+
+Couldn’t finish the sign-in: {}
+Не удалось завершить вход ({}).
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Для ответа на запрос входа Codex нужен порт {} этого компьютера. Закройте программу, которая занимает этот порт, и войдите снова. Часто в терминале ещё ожидается вход в Codex.
+
+The sign-in was declined. Nothing was imported.
+Вход отклонён. Ничего не импортировано.
+
+Couldn’t read {}: {}
+Не удалось прочитать {} ({}).
+
+Sign In to {} Again
+Снова войти в {}
+
+Sign In to {} with Link
+Войти в {} по ссылке
+
+Sign In to {} with Link…
+Войти в {} по ссылке…
+
+Paste code (code#state) or callback URL
+Вставьте код (code#state) или URL обратного вызова
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Вставьте URL обратного вызова (http://127.0.0.1:1455/…) или код
+
+Paste authorization code or callback URL
+Вставьте код авторизации или URL обратного вызова
+
+Authorization code
+Код авторизации
+
+Signing In…
+Вход…
+
+You can’t sign in with the sample accounts in this preview.
+Войти с помощью демонстрационных учётных записей нельзя.
+
+Sign in to {} on {}
+Войти в {} на {}
+
+Sign in to {}
+Войти в {}
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. Скопируйте ссылку и откройте её в браузере, чтобы войти. Можно использовать приватное окно или другой профиль.
+
+2. After you sign in, paste the code shown in the browser.
+2. После входа вставьте код, показанный в браузере.
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. После входа браузер откроет локальный адрес. Страница не загрузится. Вставьте полный URL из адресной строки или код из этого URL.
+
+2. After you sign in, paste the authorization code or callback URL.
+2. После входа вставьте код авторизации или URL обратного вызова.
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+При выходе из системы Token Manager может остановиться. Чтобы он продолжал работать, попросите администратора выполнить {} от имени root.
+
 Token Manager is stopping.
 Token Manager завершает работу.
 

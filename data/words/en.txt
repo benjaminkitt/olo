@@ -7049,6 +7049,106 @@ Token Manager is on.
 Token Manager is running on “{}”, with 1 account. Click to open it.
 Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
+That account left Token Manager while its sign-in was read.
+That account isn’t in Token Manager any more.
+The sign-in couldn’t be imported.
+The keyring is locked. Nothing was imported.
+An API key can’t be imported as a subscription.
+The sign-in timed out. Nothing was imported.
+The sign-in ended. Nothing was imported.
+There’s no sign-in there: sign in first.
+Claude Code is signed in with an API key, not a subscription.
+Codex is signed in with an API key, not ChatGPT.
+{} isn’t a sign-in this version understands.
+{} is too big to be a sign-in.
+{} isn’t a file.
+Token Manager doesn’t serve {}.
+A newer sign-in for that account was taken meanwhile.
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+An account needs a name.
+It’s answering a request now; pause it and try again when that’s done.
+Token Manager’s accounts aren’t open yet.
+Token Manager’s accounts aren’t open.
+Token Manager’s gateway isn’t running yet.
+Token Manager’s saver has stopped.
+Saving Token Manager’s accounts is taking longer than it should.
+Couldn’t acquire the shared pool store lock.
+This copy of Token Manager has handed over.
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager’s folder can’t be read: {}
+Couldn’t read Token Manager’s accounts: {}
+Couldn’t save Token Manager’s accounts: {}
+Couldn’t sync Token Manager’s folder: {}
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+Token Manager’s key is damaged.
+Token Manager’s file is damaged.
+Token Manager’s file can’t be opened with its key.
+No such account.
+Its sign-in isn’t saved yet.
+Its sign-in is kept on {}’s Token Manager.
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+A previous reset claim still needs to be reconciled.
+This account is unavailable.
+No reset credit to use for it now.
+It was signed in as another account as its reset was claimed.
+This account's Claude organization isn't known: sign in again.
+The claim is taking longer than it should; look again in a minute.
+Token Manager couldn’t keep the claim before making it: {}
+One of those accounts isn’t in Token Manager any more.
+One of those accounts left Token Manager meanwhile.
+{}’s sign-in is kept on {}.
+{} is signed out here: sign in to it first.
+A reset credit is being claimed for {}. Try again in a minute.
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+{} has no sign-in here that another pool could keep.
+That they were given couldn’t be saved here ({}), so nothing was given.
+This Token Manager doesn’t serve {}.
+{} came with no sign-in.
+They couldn’t be saved here ({}), so nothing was taken.
+Token Manager didn’t answer in time; nothing was given.
+Another sign-in to {} began on this computer, and took this one’s place.
+The sign-in timed out: nothing came back from the browser.
+The sign-in to {} was declined in the browser.
+{}’s sign-in page said: {}
+The sign-in page couldn’t be opened in your browser: {}
+{}’s sign-in came back with no token.
+{}’s sign-in came back with nothing to renew it by.
+Paste the authorization code or callback URL first.
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+That code is from a different sign-in link. Copy the link above and sign in from it.
+That doesn’t contain an authorization code before ‘#’.
+That doesn’t look like an authorization code or callback URL.
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+The {} sign-in timed out.
+{} ended in Terminal before it was signed in.
+The sign-in’s folder is gone: sign in again.
+Token Manager couldn’t follow the {} sign-in.
+Token Manager couldn’t follow the sign-in: {}
+Couldn’t wait for the sign-in: {}
+Couldn’t wait for the sign-in on this computer: {}
+Couldn’t finish the sign-in: {}
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+The sign-in was declined. Nothing was imported.
+Couldn’t read {}: {}
+Sign In to {} Again
+Sign In to {} with Link
+Sign In to {} with Link…
+Paste code (code#state) or callback URL
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Paste authorization code or callback URL
+Authorization code
+Signing In…
+You can’t sign in with the sample accounts in this preview.
+Sign in to {} on {}
+Sign in to {}
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+2. After you sign in, paste the code shown in the browser.
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. After you sign in, paste the authorization code or callback URL.
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
 Token Manager is stopping.
 Token Manager isn’t running: its quotas are listed once it is.
 Token Manager isn’t on “{}”. Click to set it up.

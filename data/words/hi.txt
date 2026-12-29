@@ -21269,6 +21269,306 @@ Token Manager “{}” पर {} खातों के साथ चल रह�
 Token Manager is running on “{}”. Click to open it.
 Token Manager “{}” पर चल रहा है। खोलने के लिए क्लिक करें।
 
+That account left Token Manager while its sign-in was read.
+लॉगिन की जानकारी पढ़ते समय खाता Token Manager से हटा दिया गया।
+
+That account isn’t in Token Manager any more.
+यह खाता अब Token Manager में नहीं है।
+
+The sign-in couldn’t be imported.
+लॉगिन की जानकारी आयात नहीं हो सकी।
+
+The keyring is locked. Nothing was imported.
+कीरिंग लॉक है। कुछ आयात नहीं हुआ।
+
+An API key can’t be imported as a subscription.
+API कुंजी को सदस्यता के रूप में आयात नहीं कर सकते।
+
+The sign-in timed out. Nothing was imported.
+लॉगिन का समय समाप्त हुआ। कुछ आयात नहीं हुआ।
+
+The sign-in ended. Nothing was imported.
+लॉगिन समाप्त हुआ। कुछ आयात नहीं हुआ।
+
+There’s no sign-in there: sign in first.
+वहाँ लॉगिन की जानकारी नहीं है। पहले लॉगिन करें।
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code में सदस्यता की जगह API कुंजी से लॉगिन हुआ है।
+
+Codex is signed in with an API key, not ChatGPT.
+Codex में ChatGPT की जगह API कुंजी से लॉगिन हुआ है।
+
+{} isn’t a sign-in this version understands.
+यह संस्करण {} में दी गई लॉगिन जानकारी नहीं पहचानता।
+
+{} is too big to be a sign-in.
+{} लॉगिन की फ़ाइल के लिए बहुत बड़ी है।
+
+{} isn’t a file.
+{} कोई फ़ाइल नहीं है।
+
+Token Manager doesn’t serve {}.
+Token Manager में {} की सुविधा नहीं है।
+
+A newer sign-in for that account was taken meanwhile.
+इस बीच उस खाते की नई लॉगिन जानकारी आयात हो गई।
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{} को पढ़ लिया गया, लेकिन अभी सहेज नहीं सके ({})। अपने आप फिर कोशिश होगी।
+
+An account needs a name.
+खाते को एक नाम दें।
+
+It’s answering a request now; pause it and try again when that’s done.
+खाता अभी एक अनुरोध का जवाब दे रहा है। खाते को रोकें और अनुरोध पूरा होने के बाद फिर कोशिश करें।
+
+Token Manager’s accounts aren’t open yet.
+Token Manager ने अभी खाते नहीं खोले हैं।
+
+Token Manager’s accounts aren’t open.
+Token Manager के खाते खुले नहीं हैं।
+
+Token Manager’s gateway isn’t running yet.
+Token Manager का गेटवे अभी चालू नहीं हुआ है।
+
+Token Manager’s saver has stopped.
+Token Manager की सहेजने वाली सेवा बंद हो गई है।
+
+Saving Token Manager’s accounts is taking longer than it should.
+Token Manager के खाते सहेजने में उम्मीद से ज़्यादा समय लग रहा है।
+
+Couldn’t acquire the shared pool store lock.
+साझा पूल के संग्रह पर लॉक नहीं लग सका।
+
+This copy of Token Manager has handed over.
+Token Manager की इस प्रति ने काम दूसरी प्रति को सौंप दिया है।
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager ने बैकअप से खाते बहाल करके फिर खोले हैं।
+
+Token Manager’s folder can’t be read: {}
+Token Manager का फ़ोल्डर पढ़ नहीं सकते ({})।
+
+Couldn’t read Token Manager’s accounts: {}
+Token Manager के खाते पढ़ नहीं सके ({})।
+
+Couldn’t save Token Manager’s accounts: {}
+Token Manager के खाते सहेज नहीं सके ({})।
+
+Couldn’t sync Token Manager’s folder: {}
+Token Manager का फ़ोल्डर सिंक नहीं हो सका ({})।
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+लॉगिन कीरिंग में Token Manager की कुंजी नहीं है। इसलिए खाते नहीं खोल सकते।
+
+Token Manager’s key is damaged.
+Token Manager की कुंजी खराब है।
+
+Token Manager’s file is damaged.
+Token Manager की फ़ाइल खराब है।
+
+Token Manager’s file can’t be opened with its key.
+Token Manager की कुंजी से इसकी फ़ाइल नहीं खुलती।
+
+No such account.
+ऐसा कोई खाता नहीं है।
+
+Its sign-in isn’t saved yet.
+इसकी लॉगिन जानकारी अभी नहीं सहेजी गई है।
+
+Its sign-in is kept on {}’s Token Manager.
+इसकी लॉगिन जानकारी {} के Token Manager में सहेजी गई है।
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{} का Token Manager इसकी लॉगिन जानकारी रखता है और रीसेट क्रेडिट इस्तेमाल करता है।
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} इस खाते के रीसेट क्रेडिट इस्तेमाल करता है और इसकी लॉगिन जानकारी रखता है।
+
+A previous reset claim still needs to be reconciled.
+पिछले रीसेट अनुरोध के नतीजे की जाँच बाकी है।
+
+This account is unavailable.
+यह खाता उपलब्ध नहीं है।
+
+No reset credit to use for it now.
+इस खाते के लिए अभी कोई रीसेट क्रेडिट उपलब्ध नहीं है।
+
+It was signed in as another account as its reset was claimed.
+रीसेट का अनुरोध करते समय किसी दूसरे खाते से लॉगिन हुआ।
+
+This account's Claude organization isn't known: sign in again.
+इस खाते का Claude संगठन पता नहीं है। फिर लॉगिन करें।
+
+The claim is taking longer than it should; look again in a minute.
+अनुरोध पूरा होने में उम्मीद से ज़्यादा समय लग रहा है। एक मिनट बाद फिर देखें।
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager अनुरोध भेजने से पहले उसे सहेज नहीं सका ({})।
+
+One of those accounts isn’t in Token Manager any more.
+इनमें से एक खाता अब Token Manager में नहीं है।
+
+One of those accounts left Token Manager meanwhile.
+इस बीच इनमें से एक खाता Token Manager से हटा दिया गया।
+
+{}’s sign-in is kept on {}.
+{} की लॉगिन जानकारी {} पर रखी गई है।
+
+{} is signed out here: sign in to it first.
+यहाँ {} से लॉगआउट हो चुका है। पहले इस खाते में लॉगिन करें।
+
+A reset credit is being claimed for {}. Try again in a minute.
+{} के लिए रीसेट क्रेडिट इस्तेमाल हो रहा है। एक मिनट बाद फिर कोशिश करें।
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+यहाँ {} की लॉगिन जानकारी अभी तक नहीं सहेजी गई है। थोड़ी देर बाद फिर कोशिश करें।
+
+{} has no sign-in here that another pool could keep.
+यहाँ {} की ऐसी कोई लॉगिन जानकारी नहीं है जिसे दूसरा पूल सहेज सके।
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+यहाँ हस्तांतरण का रिकॉर्ड नहीं सहेज सके ({})। कोई खाता नहीं दिया गया।
+
+This Token Manager doesn’t serve {}.
+यह Token Manager {} का समर्थन नहीं करता।
+
+{} came with no sign-in.
+{} के साथ लॉगिन की जानकारी नहीं मिली।
+
+They couldn’t be saved here ({}), so nothing was taken.
+यहाँ खाते नहीं सहेज सके ({})। कोई खाता नहीं लिया गया।
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager ने समय पर जवाब नहीं दिया। कोई खाता नहीं दिया गया।
+
+Another sign-in to {} began on this computer, and took this one’s place.
+इस कंप्यूटर पर {} में नया लॉगिन शुरू हुआ और उसने इस लॉगिन की जगह ले ली।
+
+The sign-in timed out: nothing came back from the browser.
+ब्राउज़र से जवाब नहीं आया और लॉगिन का समय समाप्त हो गया।
+
+The sign-in to {} was declined in the browser.
+ब्राउज़र में {} का लॉगिन अस्वीकार हुआ।
+
+{}’s sign-in page said: {}
+{} के लॉगिन पेज पर यह संदेश मिला “{}”।
+
+The sign-in page couldn’t be opened in your browser: {}
+आपके ब्राउज़र में लॉगिन पेज नहीं खोल सके ({})।
+
+{}’s sign-in came back with no token.
+{} में लॉगिन करने पर टोकन नहीं मिला।
+
+{}’s sign-in came back with nothing to renew it by.
+{} में लॉगिन करने पर नवीनीकरण का टोकन नहीं मिला।
+
+Paste the authorization code or callback URL first.
+पहले प्राधिकरण कोड या कॉलबैक URL चिपकाएँ।
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+यह कॉलबैक URL किसी दूसरे लॉगिन लिंक से मिला है। ऊपर का लिंक कॉपी करें और उसी से लॉगिन करें।
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+इस URL में प्राधिकरण कोड नहीं मिला। ब्राउज़र से कॉलबैक का पूरा पता या सिर्फ़ कोड चिपकाएँ।
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+यह कोड किसी दूसरे लॉगिन लिंक से मिला है। ऊपर का लिंक कॉपी करें और उसी से लॉगिन करें।
+
+That doesn’t contain an authorization code before ‘#’.
+“#” से पहले प्राधिकरण कोड नहीं है।
+
+That doesn’t look like an authorization code or callback URL.
+यह प्राधिकरण कोड या कॉलबैक URL जैसा नहीं लगता।
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} में {} के रूप में लॉगिन हुआ है। Token Manager में यह {} है, {} ({}) नहीं। {} में {} के रूप में लॉगिन करें और “फिर लॉगिन करें” चुनें।
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{} में {} के रूप में लॉगिन हुआ है, {} के रूप में नहीं। {} में {} के रूप में लॉगिन करें और {} के लिए “फिर लॉगिन करें” चुनें। या “खाता जोड़ें” चुनकर {} जोड़ें।
+
+The {} sign-in timed out.
+{} में लॉगिन का समय समाप्त हो गया।
+
+{} ended in Terminal before it was signed in.
+लॉगिन पूरा होने से पहले टर्मिनल में {} बंद हो गया।
+
+The sign-in’s folder is gone: sign in again.
+लॉगिन का फ़ोल्डर अब नहीं है। फिर लॉगिन करें।
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager, {} के लॉगिन की प्रगति नहीं देख सका।
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager लॉगिन की प्रगति नहीं देख सका ({})।
+
+Couldn’t wait for the sign-in: {}
+लॉगिन पूरा होने का इंतज़ार नहीं कर सके ({})।
+
+Couldn’t wait for the sign-in on this computer: {}
+इस कंप्यूटर पर लॉगिन पूरा होने का इंतज़ार नहीं कर सके ({})।
+
+Couldn’t finish the sign-in: {}
+लॉगिन पूरा नहीं कर सके ({})।
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex को लॉगिन का जवाब इस कंप्यूटर के पोर्ट {} पर मिलता है। इस पोर्ट का इस्तेमाल कर रहा प्रोग्राम बंद करें और फिर लॉगिन करें। अक्सर टर्मिनल में कोई पिछला Codex लॉगिन जवाब का इंतज़ार कर रहा होता है।
+
+The sign-in was declined. Nothing was imported.
+लॉगिन अस्वीकार हुआ। कुछ आयात नहीं हुआ।
+
+Couldn’t read {}: {}
+{} पढ़ नहीं सके ({})।
+
+Sign In to {} Again
+{} में फिर लॉगिन करें
+
+Sign In to {} with Link
+लिंक से {} में लॉगिन करें
+
+Sign In to {} with Link…
+लिंक से {} में लॉगिन करें…
+
+Paste code (code#state) or callback URL
+कोड (code#state) या कॉलबैक URL चिपकाएँ
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+कॉलबैक URL (http://127.0.0.1:1455/…) या कोड चिपकाएँ
+
+Paste authorization code or callback URL
+प्राधिकरण कोड या कॉलबैक URL चिपकाएँ
+
+Authorization code
+प्राधिकरण कोड
+
+Signing In…
+लॉगिन हो रहा है…
+
+You can’t sign in with the sample accounts in this preview.
+इस पूर्वावलोकन के नमूना खातों से लॉगिन नहीं कर सकते।
+
+Sign in to {} on {}
+{} में लॉगिन करें (होस्ट {})
+
+Sign in to {}
+{} में लॉगिन करें
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. लॉगिन करने के लिए यह लिंक कॉपी करके किसी ब्राउज़र में खोलें। आप निजी विंडो या दूसरी प्रोफ़ाइल इस्तेमाल कर सकते हैं।
+
+2. After you sign in, paste the code shown in the browser.
+2. लॉगिन के बाद ब्राउज़र में दिखा कोड चिपकाएँ।
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. लॉगिन के बाद ब्राउज़र एक स्थानीय पता खोलेगा। पेज लोड नहीं होगा। पता बार से पूरा URL या उसमें दिया कोड चिपकाएँ।
+
+2. After you sign in, paste the authorization code or callback URL.
+2. लॉगिन के बाद प्राधिकरण कोड या कॉलबैक URL चिपकाएँ।
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+लॉगआउट करने पर Token Manager बंद हो सकता है। इसे चालू रखने के लिए व्यवस्थापक से root के रूप में {} चलाने को कहें।
+
 Token Manager is stopping.
 Token Manager बंद हो रहा है।
 
