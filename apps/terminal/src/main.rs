@@ -4115,7 +4115,9 @@ fn main() {
                     let text = olo_kit::text_system();
                     let mut catalogs = font_styles.borrow_mut();
                     let requested = if family.is_empty() { style::MONO_FONT } else { &family };
-                    if !catalogs.contains_key(requested) {
+                    // Ask again for a family that had no styles: it may have
+                    // been installed since.
+                    if catalogs.get(requested).is_none_or(|c: &olo_kit::FontFamilyStyles| c.styles.is_empty()) {
                         catalogs.insert(requested.to_owned(), text.monospaced_font_styles(requested).map_err(|error| error.to_string())?);
                     }
                     let Some(selected) = catalogs[requested].select(&selected_style, FontWeight(weight as u16 as f32)) else {
