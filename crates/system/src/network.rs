@@ -1037,6 +1037,7 @@ const EXTERNAL: u32 = 0x80;
 /// settings were saved (2026-12-22).
 pub fn reapply_all() -> Result<()> {
     let c = conn()?;
+    let mut first_error = None;
     for p in devices_paths()? {
         if !device(&p).is_ok_and(|d| d.connected()) {
             continue;
@@ -1050,11 +1051,15 @@ pub fn reapply_all() -> Result<()> {
         let Ok(flags) = bus::property::<u32>(c, DEST, active.as_str(), ACTIVE, "StateFlags") else {
             continue;
         };
-        if flags & EXTERNAL == 0 {
-            reapply(p.as_str())?;
+        if flags & EXTERNAL == 0
+            && let Err(e) = reapply(p.as_str())
+        {
+            // A refusal on Ethernet shouldn't stop Wi-Fi taking its
+            // new route metric. Tell Preferences about the failure.
+            first_error.get_or_insert(e);
         }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 /// Connect a wired link: with its saved connection, or a new one.
@@ -1211,7 +1216,18 @@ pub fn set_addressing_in(s: &mut Settings, v: &Addressing) -> Result<()> {
 /// Each Ethernet and Wi-Fi connection's search domains: `remove` taken
 /// out (what Olo gave them before), `add` put in.
 pub fn set_profile_searches(remove: &[String], add: &[String]) -> Result<()> {
-    for p in link_profiles()? {
+    let c = conn()?;
+    let mut profiles = link_profiles()?;
+    // NetworkManager lists Ethernet and Wi-Fi profiles for links set
+    // up by another program too. Check ownership before any updates.
+    let active: Vec<OwnedObjectPath> = bus::property(c, DEST, NM_PATH, NM, "ActiveConnections")?;
+    for link in active {
+        let profile: OwnedObjectPath = bus::property(c, DEST, link.as_str(), ACTIVE, "Connection")?;
+        if profiles.iter().any(|p| p == profile.as_str()) && bus::property::<u32>(c, DEST, link.as_str(), ACTIVE, "StateFlags")? & EXTERNAL != 0 {
+            profiles.retain(|p| p != profile.as_str());
+        }
+    }
+    for p in profiles {
         let s = profile_settings(&p)?;
         let mut changed = false;
         let mut next = s.clone();
@@ -1230,7 +1246,7 @@ pub fn set_profile_searches(remove: &[String], add: &[String]) -> Result<()> {
             }
         }
         if changed {
-            let _: HashMap<String, OwnedValue> = bus::call(conn()?, DEST, p.as_str(), CONNECTION, "Update2", &(next, 1u32, HashMap::<String, Value>::new()))?;
+            let _: HashMap<String, OwnedValue> = bus::call(c, DEST, p.as_str(), CONNECTION, "Update2", &(next, 1u32, HashMap::<String, Value>::new()))?;
         }
     }
     Ok(())
