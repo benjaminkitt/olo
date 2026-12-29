@@ -31117,6 +31117,15 @@ Enter your password
 Signing in
 Вход в систему
 
+Sign-in timed out after 10 minutes.
+Истекли 10 минут, отведённые на вход.
+
+The scheduler stopped sign-in.
+Планировщик прервал вход.
+
+The sign-in program couldn’t start.
+Не удалось запустить программу входа.
+
 No account added
 Аккаунт не добавлен
 

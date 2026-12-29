@@ -30172,6 +30172,15 @@ Enter your password
 Signing in
 正在登录
 
+Sign-in timed out after 10 minutes.
+登录已超时（10 分钟）。
+
+The scheduler stopped sign-in.
+调度器已中止登录。
+
+The sign-in program couldn’t start.
+无法启动登录程序。
+
 No account added
 未添加账号
 

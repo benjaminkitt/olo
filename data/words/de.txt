@@ -30487,6 +30487,15 @@ Geben Sie Ihr Passwort ein
 Signing in
 Anmeldung läuft
 
+Sign-in timed out after 10 minutes.
+Die Anmeldung wurde nach 10 Minuten abgebrochen.
+
+The scheduler stopped sign-in.
+Der Scheduler hat die Anmeldung beendet.
+
+The sign-in program couldn’t start.
+Das Anmeldeprogramm konnte nicht starten.
+
 No account added
 Kein Konto hinzugefügt
 

@@ -30172,6 +30172,15 @@ Enter your password
 Signing in
 サインイン中
 
+Sign-in timed out after 10 minutes.
+サインインが10分でタイムアウトしました。
+
+The scheduler stopped sign-in.
+スケジューラーがサインインを中断しました。
+
+The sign-in program couldn’t start.
+サインイン用のプログラムを起動できませんでした。
+
 No account added
 アカウントは追加されませんでした
 

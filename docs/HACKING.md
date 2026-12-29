@@ -44903,12 +44903,17 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     and `fork` and any argument starting with `-p`, even in prompt
     text. Codex CLI 0.177.4 lists both subcommands, the `-p` profile
     option and `--no-daemon` in its help.
-  - Private sign-in uses `ACCOUNT_LOGIN` version 1 on the people’s
-    socket, the SSH bridge’s `login` mode or an authenticated QUIC
-    stream. The opening line names the program, version, user and
-    connected app’s presence ticket. The bridges supply the identity
-    they verified. A shared key with a self-declared name cannot open
-    this terminal. Older peers close the stream. The app never falls
+  - Private sign-in uses `ACCOUNT_LOGIN` on the people’s socket,
+    the SSH bridge’s `login` mode or an authenticated QUIC stream.
+    The opening line names the program, version, user and connected
+    app’s presence ticket. The account list advertises `login_version`.
+    If it is missing, the app requests version 1 and `NoAccount` has
+    no payload. Version 2 can send one byte to distinguish timeout,
+    scheduler stop and failure to start. A refusal still sends no
+    details. Reattaching selects the reconnecting app’s version.
+    The bridges supply the identity they verified. A shared key with
+    a self-declared name cannot open this terminal. Peers without
+    private sign-in support close the stream. The app never falls
     back to a direct sign-in.
   - A byte names the message and two big-endian bytes give its
     length. Input and output carry at most 8192 bytes each. The

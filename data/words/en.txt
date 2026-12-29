@@ -10055,6 +10055,9 @@ May as a month
 Connecting to the login service…
 Enter your password
 Signing in
+Sign-in timed out after 10 minutes.
+The scheduler stopped sign-in.
+The sign-in program couldn’t start.
 No account added
 Account added
 This account is already active.

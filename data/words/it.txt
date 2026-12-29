@@ -30487,6 +30487,15 @@ Inserisci la password
 Signing in
 Accesso in corso
 
+Sign-in timed out after 10 minutes.
+Sono scaduti i 10 minuti per l’accesso.
+
+The scheduler stopped sign-in.
+Lo scheduler ha interrotto l’accesso.
+
+The sign-in program couldn’t start.
+Il programma di accesso non si è avviato.
+
 No account added
 Nessun account aggiunto
 

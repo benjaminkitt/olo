@@ -67,6 +67,9 @@ pub enum Conflict {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     pub revision: u32,
+    /// The highest private sign-in version the host understands. Older hosts omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_version: Option<u8>,
     pub programs: Vec<Program>,
 }
 

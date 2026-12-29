@@ -30487,6 +30487,15 @@ Digite sua senha
 Signing in
 Entrando
 
+Sign-in timed out after 10 minutes.
+O prazo de 10 minutos para fazer login expirou.
+
+The scheduler stopped sign-in.
+O escalonador interrompeu o login.
+
+The sign-in program couldn’t start.
+Não foi possível iniciar o programa de login.
+
 No account added
 Nenhuma conta adicionada
 

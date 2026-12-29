@@ -30487,6 +30487,15 @@ Typ uw wachtwoord
 Signing in
 Aanmelden
 
+Sign-in timed out after 10 minutes.
+De aanmeldtijd van 10 minuten is verstreken.
+
+The scheduler stopped sign-in.
+De scheduler heeft het aanmelden afgebroken.
+
+The sign-in program couldn’t start.
+Het aanmeldprogramma kon niet starten.
+
 No account added
 Geen account toegevoegd
 

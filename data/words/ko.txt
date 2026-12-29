@@ -30172,6 +30172,15 @@ Enter your password
 Signing in
 로그인 중
 
+Sign-in timed out after 10 minutes.
+로그인 제한 시간 10분이 지났습니다.
+
+The scheduler stopped sign-in.
+스케줄러가 로그인을 중단했습니다.
+
+The sign-in program couldn’t start.
+로그인 프로그램을 시작할 수 없습니다.
+
 No account added
 추가된 계정 없음
 

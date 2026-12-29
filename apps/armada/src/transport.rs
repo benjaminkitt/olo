@@ -1337,9 +1337,10 @@ impl ArmadaConn {
         }
     }
 
-    pub fn open_login(&self, ticket: String, program: olo_armada_proto::CliKind) -> Result<std::os::unix::net::UnixStream, String> {
-        use olo_armada_proto::account_login::{HEADER, Open, VERSION};
-        let open = Open { version: VERSION, ticket, program, user: self.user().clone() };
+    pub fn open_login(&self, ticket: String, program: olo_armada_proto::CliKind, supported: Option<u8>) -> Result<std::os::unix::net::UnixStream, String> {
+        use olo_armada_proto::account_login::{HEADER, Open, VERSION, WITH_REASON};
+        let version = if supported.is_some_and(|v| v >= WITH_REASON) { WITH_REASON } else { VERSION };
+        let open = Open { version, ticket, program, user: self.user().clone() };
         let header = serde_json::to_string(&open).map_err(|e| e.to_string())?;
         match self {
             Self::LocalUnix { sock_path, .. } => local_stream(sock_path, format!("{HEADER} {header}\n")),
@@ -4219,6 +4220,38 @@ pub fn unanswered(said: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn no_account_causes_require_a_supported_login_version() {
+        use olo_armada_proto::{
+            account_login::{HEADER, Open},
+            provider_accounts::Snapshot,
+        };
+        use std::{
+            io::{BufRead, BufReader},
+            os::unix::net::UnixListener,
+        };
+        let dir = crate::test_dir::TestDir::new("login-version");
+        let path = dir.join("daemon.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let conn = crate::activity_tab::tests::file_control_conn(path);
+        for (advertised, expected) in [(None, 1), (Some(1), 1), (Some(2), 2), (Some(3), 2)] {
+            let mut listing = serde_json::json!({"revision": 1, "programs": []});
+            if let Some(v) = advertised {
+                listing["login_version"] = v.into();
+            }
+            let listing: Snapshot = serde_json::from_value(listing).unwrap();
+            let _stream = conn.open_login("fixture".into(), olo_armada_proto::CliKind::Claude, listing.login_version).unwrap();
+            let (peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+            let mut line = String::new();
+            BufReader::new(peer).read_line(&mut line).unwrap();
+            let (header, open) = line.split_once(' ').unwrap();
+            assert_eq!(header, HEADER);
+            assert_eq!(serde_json::from_str::<Open>(open).unwrap().version, expected);
+        }
+    }
+
     /// A probe counted every ping but an answered one as the host lost: one not sent yet,
     /// during a key exchange, and one whose answer waited behind what SSH's road was
     /// loading. Each dropped a connection that worked.
@@ -6852,7 +6885,7 @@ pub(crate) mod test_rpc {
             }
         });
 
-        let mut stream = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude).unwrap();
+        let mut stream = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude, None).unwrap();
         hdr_seen_rx.recv_timeout(HANG).expect("ACCOUNT_LOGIN header reached QUIC server");
         Kind::Start.send(&mut stream, &[]).unwrap();
         Kind::Input.send(&mut stream, &vec![b'x'; 1024]).unwrap();
@@ -6913,7 +6946,7 @@ pub(crate) mod test_rpc {
             }
         });
 
-        let mut reader = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude).unwrap();
+        let mut reader = conn.open_login("tk-1".into(), olo_armada_proto::CliKind::Claude, None).unwrap();
         // Keep the local write half open, as keys_channel, file_manager, and presence do.
         let _keep_writer_open = reader.try_clone().unwrap();
         reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();

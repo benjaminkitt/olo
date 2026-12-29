@@ -30487,6 +30487,15 @@ Escribe tu contraseña
 Signing in
 Iniciando sesión
 
+Sign-in timed out after 10 minutes.
+Se agotaron los 10 minutos para iniciar sesión.
+
+The scheduler stopped sign-in.
+El planificador interrumpió el inicio de sesión.
+
+The sign-in program couldn’t start.
+No se pudo iniciar el programa de inicio de sesión.
+
 No account added
 No se añadió ninguna cuenta
 

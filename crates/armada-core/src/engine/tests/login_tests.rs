@@ -196,7 +196,7 @@ printf 'finished\n'
             break ticket;
         }
     };
-    for (i, cli) in [CliKind::Codex, CliKind::Claude, CliKind::Antigravity, CliKind::Codex, CliKind::Claude].into_iter().enumerate() {
+    for (i, cli) in [CliKind::Codex, CliKind::Claude, CliKind::Antigravity, CliKind::Codex, CliKind::Claude, CliKind::Claude].into_iter().enumerate() {
         eng.agy_auth.override_cli(cli, fake.clone());
         let mut open = Open { program: cli, version: VERSION, user: user.clone(), ticket: ticket.clone() };
         refused(connect(&eng, &open, Principal::Operator, false, None));
@@ -214,6 +214,10 @@ printf 'finished\n'
         let choice = eng.choose_account(cli).unwrap();
         refused(connect(&eng, &open, Principal::Operator, true, None));
         drop(choice);
+        // A newer client starts this sign-in. An older one reconnects.
+        if i == 5 {
+            open.version = 2;
+        }
         let mut app = connect(&eng, &open, Principal::Operator, true, None);
         let key = expect(&mut app, Kind::Key);
         assert!(expect(&mut app, Kind::Output).starts_with(b"fictional-display"));
@@ -241,6 +245,8 @@ printf 'finished\n'
         // SAFETY: getuid has no preconditions.
         open.user.auth_level = AuthLevel::LocalPeer { uid: unsafe { libc::getuid() } };
         open.user.handle = user.handle.clone();
+        // The reply must suit the connected client, even after an upgrade.
+        open.version = if matches!(i, 2 | 3) { 2 } else { VERSION };
         let mut app = connect(&eng, &open, Principal::Operator, true, Some(&key));
         assert!(expect(&mut app, Kind::Key) == key);
         assert!(expect(&mut app, Kind::Output).starts_with(b"fictional-display"));
@@ -270,11 +276,16 @@ printf 'finished\n'
             assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), b'C');
         } else {
             match i {
-                2 => eng.stop_private_login(cli),
+                2 | 5 => eng.stop_private_login(cli),
                 3 => eng.sign_ins.expire(cli),
                 _ => Kind::Cancel.send(&mut app, &[]).unwrap(),
             }
-            expect(&mut app, Kind::NoAccount);
+            let expected: &[u8] = match i {
+                2 => &[2],
+                3 => &[1],
+                _ => &[],
+            };
+            assert_eq!(expect(&mut app, Kind::NoAccount).as_slice(), expected);
             assert_eq!(captured.recv_timeout(pool_wait()).unwrap(), 0);
         }
         assert_eq!(woken.recv_timeout(pool_wait()).unwrap(), 1);
@@ -285,6 +296,15 @@ printf 'finished\n'
         until("deferred replacement went ahead", HANG_GUARD.as_secs(), &|| eng.replace_after_login(false).is_some());
         refused(connect(&eng, &open, Principal::Operator, true, Some(&key)));
     }
+    // A program removed after Add Account was offered does not create a
+    // sign-in session. Only a client that asked for a reason receives one.
+    eng.agy_auth.override_cli(CliKind::Claude, root.join("missing-program"));
+    let mut missing = Open { program: CliKind::Claude, version: VERSION, user: user.clone(), ticket: ticket.clone() };
+    refused(connect(&eng, &missing, Principal::Operator, true, None));
+    missing.version = 2;
+    let mut reply = connect(&eng, &missing, Principal::Operator, true, None);
+    assert_eq!(expect(&mut reply, Kind::NoAccount).as_slice(), &[3]);
+    eng.agy_auth.override_cli(CliKind::Claude, fake.clone());
     // (agy in line mode can save its sign-in before it fails. Only an exit
     // with 0 adds it, even with a Close sent before the exit.)
     eng.agy_auth.override_cli(CliKind::Antigravity, write_fake_script(&root, "refuser", r#"#!/bin/sh

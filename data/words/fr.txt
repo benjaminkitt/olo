@@ -30487,6 +30487,15 @@ Saisissez votre mot de passe
 Signing in
 Connexion en cours
 
+Sign-in timed out after 10 minutes.
+Le délai de connexion de 10 minutes a expiré.
+
+The scheduler stopped sign-in.
+L’ordonnanceur a interrompu la connexion.
+
+The sign-in program couldn’t start.
+Le programme de connexion n’a pas pu démarrer.
+
 No account added
 Aucun compte ajouté
 

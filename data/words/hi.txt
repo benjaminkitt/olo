@@ -30487,6 +30487,15 @@ Enter your password
 Signing in
 साइन इन हो रहा है
 
+Sign-in timed out after 10 minutes.
+साइन इन के लिए मिले 10 मिनट खत्म हो गए।
+
+The scheduler stopped sign-in.
+शेड्यूलर ने साइन इन रोक दिया।
+
+The sign-in program couldn’t start.
+साइन इन करने वाला प्रोग्राम शुरू नहीं हो सका।
+
 No account added
 कोई खाता नहीं जोड़ा गया
 
