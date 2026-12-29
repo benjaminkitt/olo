@@ -20,7 +20,7 @@ use std::{
         Condvar, Mutex, MutexGuard, Once,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -151,32 +151,58 @@ pub fn flush() {
     STORE.write_saved();
 }
 
+/// Keep the queue empty until the service has handed over to its new
+/// version. A writer can have taken the last job and still be saving it.
+pub(crate) struct Flushed {
+    _queue: MutexGuard<'static, Queue>,
+}
+
+pub(crate) fn hold_flushed_until(deadline: Instant) -> Option<Flushed> {
+    let queue = locked(&STORE.saved);
+    let left = deadline.saturating_duration_since(Instant::now());
+    let (queue, _) = STORE.drained.wait_timeout_while(queue, left, |q| q.writing || !q.jobs.is_empty()).unwrap_or_else(|e| e.into_inner());
+    (!queue.writing && queue.jobs.is_empty()).then_some(Flushed { _queue: queue })
+}
+
 /// The app's one store: what is saved and not yet written, and its thread.
 static STORE: Store = Store::new();
 
 /// What is saved and not yet written, and who writes it: the store's own
 /// thread, or [`flush`] on the thread that asks.
 struct Store {
-    /// Saved and not yet written, in the order saved.
-    saved: Mutex<Vec<Job>>,
+    saved: Mutex<Queue>,
     /// Something saved: its thread woken.
     more: Condvar,
-    /// Held by whoever writes, while it takes what is saved and writes it:
-    /// the two never cross, so nothing saved later is written over by
-    /// something saved before it.
-    pen: Mutex<()>,
+    /// The writer finished its batch. Another writer or an upgrade can proceed.
+    drained: Condvar,
     /// Its thread, started with the first save.
     thread: Once,
     #[cfg(test)]
     hold: tests::Hold,
 }
 
+struct Queue {
+    jobs: Vec<Job>,
+    /// The store thread and flush take turns. A later save never crosses
+    /// an earlier write, even while the queue lock is free during I/O.
+    writing: bool,
+}
+
+struct Writing<'a>(&'a Store);
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        locked(&self.0.saved).writing = false;
+        self.0.drained.notify_all();
+    }
+}
+
 impl Store {
     const fn new() -> Store {
         Store {
-            saved: Mutex::new(Vec::new()),
+            saved: Mutex::new(Queue { jobs: Vec::new(), writing: false }),
             more: Condvar::new(),
-            pen: Mutex::new(()),
+            drained: Condvar::new(),
             thread: Once::new(),
             #[cfg(test)]
             hold: tests::Hold::new(),
@@ -188,7 +214,7 @@ impl Store {
     }
 
     fn push(&'static self, job: Job) {
-        locked(&self.saved).push(job);
+        locked(&self.saved).jobs.push(job);
         self.more.notify_one();
         self.thread.call_once(|| {
             // (Without its thread, what's saved is written by the next flush.)
@@ -201,7 +227,7 @@ impl Store {
         loop {
             {
                 let mut saved = locked(&self.saved);
-                while saved.is_empty() {
+                while saved.jobs.is_empty() {
                     saved = self.more.wait(saved).unwrap_or_else(|e| e.into_inner());
                 }
             }
@@ -218,8 +244,14 @@ impl Store {
     }
 
     fn write_saved_by(&self, _thread: bool) {
-        let _pen = locked(&self.pen);
-        let mut jobs = std::mem::take(&mut *locked(&self.saved)).into_iter();
+        let mut queue = self.drained.wait_while(locked(&self.saved), |q| q.writing).unwrap_or_else(|e| e.into_inner());
+        if queue.jobs.is_empty() {
+            return;
+        }
+        queue.writing = true;
+        let mut jobs = std::mem::take(&mut queue.jobs).into_iter();
+        drop(queue);
+        let _writing = Writing(self);
         while let Some(job) = jobs.next() {
             let (path, bytes) = match job {
                 Job::Edit(edit) => {
