@@ -6812,6 +6812,7 @@ impl Service {
         let mut confirm_existing = false;
         for mut entry in deduped {
             entry.host_key = HOST.to_owned();
+            entry.forget_guessed_session();
             // Imported records never carry minder privileges or assignments:
             // strip them unconditionally so `adopt` cannot forge a minder.
             entry.shared_minder = false;
@@ -9453,6 +9454,41 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn an_adopted_codex_cannot_claim_another_tabs_thread_by_folder() {
+        use olo_rex_link::agents::AgentCli;
+        let target = MessageTarget::new(AgentCli::Command, None).await;
+        let service = &target.mock.service;
+        let file = service.paths.dir.join("rollout-sibling.jsonl");
+        std::fs::write(&file, "kept").unwrap();
+        let mut old = test_entry("sa-old", "old");
+        old.cli = AgentCli::Codex;
+        old.exited_at = Some(now_unix_ms() as i64);
+        old.session_confidence = Some("daemon".into());
+        old.cli_session_id = Some("sibling".into());
+        old.transcript_path = Some(file.display().to_string());
+        old.resume_id = Some("chosen".into());
+        let mut sibling = test_entry("sa-sibling", "other");
+        sibling.cli = AgentCli::Codex;
+        sibling.exited_at = old.exited_at;
+        sibling.cli_session_id = Some("sibling".into());
+        sibling.transcript_path = old.transcript_path.clone();
+        let mut legacy = json!(sibling);
+        legacy.as_object_mut().unwrap().remove("session_confidence");
+        let batch = json!({"agents": [old, legacy]});
+        let adopted = service.adopt(Some(&batch)).await;
+        assert!(adopted.ok, "{adopted:?}");
+        for reg in [service.lock().reg.clone(), SubagentRegistry::read_from(&service.paths.registry).unwrap()] {
+            let get = |sid| reg.resolve_target_scoped(HOST, Some("sess-1"), None, false, sid).unwrap();
+            let resumed = get("chosen");
+            assert_eq!(resumed.effective_session_id(), Some("chosen"));
+            assert!(resumed.transcript_path.is_none());
+            assert_eq!(get("sibling").id, "sa-sibling");
+            assert_eq!(get("sibling").transcript_path, sibling.transcript_path);
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "kept");
+    }
+
+    #[tokio::test]
     async fn an_adoption_acknowledges_only_the_children_saved_to_disk() {
         let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, None).await;
         let service = &target.mock.service;
@@ -11906,6 +11942,9 @@ mod box_tests {
         let unknown = mock.service.agent_op(&origin, &other).await;
         assert!(!unknown.ok && unknown.code == 69, "{unknown:?}");
         mock.service.lock().reg.entries.last_mut().unwrap().cli_session_id = Some("different-thread".into());
+        mock.service.lock().reg.entries.last_mut().unwrap().session_confidence = Some("daemon".into());
+        assert_eq!(mock.service.agent_op(&origin, &other).await.code, 69, "a folder match cannot identify the child that used the shared server");
+        mock.service.lock().reg.entries.last_mut().unwrap().session_confidence = Some("argv".into());
         let own = mock.service.agent_op(&origin, &other).await;
         assert!(own.ok && own.data["reply"] == false && own.data["desktop"].is_null(), "{own:?}");
         mock.service.lock().reserved_ids.insert("sa-new".into());

@@ -51301,8 +51301,9 @@ agents through the night, could not move to it.
   what is sure, and how is kept beside it (`session_confidence`): Claude
   Code's own record of its process (`record`), the lock an Antigravity
   holds on its own conversation (`lock`: `presence/ID.lock`), a Codex's
-  rollout held open (`open`) or its daemon's word (`daemon`), the
-  agent's command line (`argv`), or what it was started with (`known`).
+  rollout held open (`open`), the agent's command line (`argv`),
+  or an explicit resume ID (`known`). A shared Codex server’s list
+  of open threads gives their folders. It cannot identify the pane.
   Two things that looked like evidence and weren't: **an Antigravity
   that has just started opens the others' conversations** (their
   `conversations/ID.db`, to list them) and holds no lock until it has
@@ -51315,9 +51316,10 @@ agents through the night, could not move to it.
   and `transcript_path` with it. What its own process says now replaces
   what it said before (a conversation begun anew), a weaker word never
   replaces a surer one, and every guess an earlier build kept is
-  forgotten when the registry is read (`forget_guesses`: `written`,
-  `guess`, and an Antigravity's `open`); a child that runs is read again
-  at once, one that has exited has none. A child's process is the
+  forgotten when the registry is read (`forget_guesses`). This
+  includes older Codex matches by folder (`daemon`) and a later
+  inspection that called a guess `known`. An explicit resume ID
+  survives. Existing conversations stay on disk. A child's process is the
   agent under its own pane, never one found elsewhere by an id in its
   command line while the pane is known (`find_agent_proc`: with a wrong
   id kept, that took another agent's process for the child's and made
@@ -51359,23 +51361,15 @@ agents through the night, could not move to it.
     for the others only). It does not *take up* what the child was
     given (`in_turn` stays the screen's): Codex says "working" for a
     few milliseconds as it starts with nothing to do.
-  - A Codex that gives no word of its own (an older one; a service not
-    told yet) is asked of by its rollout: a task started and not
-    complete (`transcript_state` "working") is a turn on, to `list`,
-    `status`, `watch` and the events alike (`standing`, the one place
-    the screen and the file are settled), for as long as it shows
-    life: its screen or its file written within `TURN_ON_MS` (ten
-    seconds). While that holds no rest is told and both are read again
-    every half second (`TURN_ON_LOOK_MS`). Never by the file alone:
-    one left at "working" by a turn that was killed says so for ever
-    of a Codex that is at rest. And only of a turn begun in this
-    child's own life (the time on the rollout's last `task_started`,
-    against when the child was made): a conversation taken up again
-    brings its file with it, and a Codex started again with nothing to
-    do, slow on a loaded host to say "idle" itself, was "at work" by
-    the turn that was killed in its life before. Whether a Codex gives
-    a word of its own is whether it *ever* did (`Live::reported`): it
-    says "idle" by taking its record away, and then has none.
+  - When Codex has never reported its own state, Rex checks the
+    current rollout. A bare `task_started` gets ten seconds from the
+    last write to the file. Repainting the prompt cannot extend the
+    deadline. Once Codex speaks in that turn, even a long pause leaves
+    it working until the turn ends. A turn from a previous process
+    cannot keep the resumed child busy. A file watch catches replies
+    even when the terminal is quiet. Only a failed watch needs the
+    half-second retry. Once Codex has reported its state, removing
+    that report means idle (`Live::reported`).
   - A turn that failed ends in the rollout with `task_complete` and its
     error (a refused request, a stream cut short past its retries):
     read as an error, where it was "done".

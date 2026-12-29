@@ -24,7 +24,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::panes::{Places, agent_of, argv_session, base, claude_record, codex_rollouts, codex_threads, project_name, uuid};
+use crate::panes::{Places, agent_of, argv_session, base, claude_record, codex_rollouts, project_name, uuid};
 use crate::procs::{Proc, all_procs_stat, subtree_procs};
 
 const USAGE: &str = "usage: olo-rex-link agent <trust PATH...|inspect>";
@@ -719,9 +719,7 @@ fn resolve_session_and_transcript(
     args: &[String],
     known_sid: Option<&str>,
     known_transcript: Option<&str>,
-    rollouts: &HashMap<String, PathBuf>,
-    codex_open: &mut Option<Vec<(String, String)>>,
-    taken: &mut HashSet<String>,
+    rollouts: &mut Option<HashMap<String, PathBuf>>,
 ) -> (Option<String>, Option<PathBuf>, &'static str) {
     let mut sid: Option<String> = None;
     let mut confidence: &'static str = "none";
@@ -811,14 +809,17 @@ fn resolve_session_and_transcript(
         confidence = "known";
     }
 
-    if let Some(ref s) = sid {
-        taken.insert(s.clone());
-    }
-
     if let Some(tp) = known_transcript.filter(|s| !s.is_empty()) {
         let p = PathBuf::from(tp);
-        // Only trust cached transcript if it matches any newly discovered `sid`!
-        let matches_sid = sid.as_deref().is_none_or(|s| tp.contains(s));
+        // A folder name or a launch timestamp can contain the ID, too.
+        // A Codex rollout ends with its own conversation ID.
+        let matches_sid = sid.as_deref().is_none_or(|s| {
+            if cli == "codex" {
+                p.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem == s || stem.strip_suffix(s).is_some_and(|prefix| prefix.ends_with('-')))
+            } else {
+                tp.contains(s)
+            }
+        });
         if p.exists() && matches_sid {
             return (sid, Some(p), confidence);
         }
@@ -834,29 +835,10 @@ fn resolve_session_and_transcript(
             // 2026-11-26.)
             sid.as_ref().map(|id| proj.join(format!("{id}.jsonl"))).filter(|p| p.exists())
         }
-        "codex" => {
-            if let Some(ref id) = sid {
-                // A known conversation may have no rollout yet. A
-                // sibling in the same checkout cannot answer for it.
-                rollouts.get(id).filter(|p| p.exists()).cloned()
-            } else {
-                // Ask Codex's app-server daemon for open threads in `cwd` (excludes already-taken IDs!).
-                let threads = codex_open.get_or_insert_with(|| codex_threads(places));
-                let mut from_daemon: Option<PathBuf> = None;
-                for (tid, tcwd) in threads.iter() {
-                    if tcwd == cwd && !taken.contains(tid) {
-                        taken.insert(tid.clone());
-                        sid = Some(tid.clone());
-                        confidence = "daemon";
-                        from_daemon = rollouts.get(tid).filter(|p| p.exists()).cloned();
-                        break;
-                    }
-                }
-                // (No further: the newest rollout written since it
-                // started may be any other Codex's.)
-                from_daemon
-            }
-        }
+        // A shared Codex server lists open threads by folder. Even a
+        // single result can belong to another pane in this checkout.
+        // Look up a file only for a conversation this child identified.
+        "codex" => sid.as_ref().and_then(|id| rollouts.get_or_insert_with(|| codex_rollouts(places)).get(id)).filter(|p| p.exists()).cloned(),
         "agy" => {
             // (Its own, by the lock it holds or its command line, or
             // none until it has one: the newest written since it
@@ -1570,18 +1552,7 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
     // across the batch. Most calls only need the pane's own subtree.
     let global_procs = LazyCell::new(all_procs_stat);
     let global_index = LazyCell::new(|| build_index(&global_procs));
-    let need_codex = items.iter().any(|i| i.cli == "codex");
-    let rollouts = if need_codex { codex_rollouts(&places) } else { HashMap::new() };
-    let mut codex_open: Option<Vec<(String, String)>> = None;
-    let mut taken: HashSet<String> = HashSet::new();
-
-    for item in items {
-        if let Some(ref ks) = item.known_session_id
-            && !ks.is_empty()
-        {
-            taken.insert(ks.clone());
-        }
-    }
+    let mut rollouts = None;
 
     // Phase 1: locate each agent process (walking only `shell_pid`'s subtree
     // when known), resolve its session/transcript, and read its transcript.
@@ -1610,10 +1581,8 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
         let pid = process.map(|(pid, _)| pid);
         let cwd = if !proc_cwd.is_empty() { proc_cwd } else { item.cwd.clone() };
         let item_places = places_for_pid(pid, &places);
-        let item_rollouts = if item.cli == "codex" && item_places.codex != places.codex { Some(codex_rollouts(&item_places)) } else { None };
-        let active_rollouts = item_rollouts.as_ref().unwrap_or(&rollouts);
-        let mut custom_codex_open = item.exited.then(Vec::new);
-        let active_codex_open = if item.exited || item_places.codex != places.codex { &mut custom_codex_open } else { &mut codex_open };
+        let mut item_rollouts = None;
+        let active_rollouts = if item_places.codex != places.codex { &mut item_rollouts } else { &mut rollouts };
 
         let (cli_session_id, transcript_path, session_confidence) = resolve_session_and_transcript(
             &item_places,
@@ -1624,8 +1593,6 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
             item.known_session_id.as_deref(),
             item.known_transcript.as_deref(),
             active_rollouts,
-            active_codex_open,
-            &mut taken,
         );
 
         let inspected = read(&item.cli, transcript_path.as_deref());
@@ -1742,13 +1709,14 @@ mod tests {
     fn a_codex_rollout_missing_from_disk_is_not_a_siblings_in_the_same_folder() {
         let (_fixture, dir) = crate::scratch::new("codex-sibling");
         let places = Places { home: dir.clone(), codex: dir.join("codex"), claude: dir.join("claude") };
-        let sibling = dir.join("sibling.jsonl");
+        let sibling = dir.join("rollout-mine-sibling.jsonl");
         std::fs::write(&sibling, "{}\n").unwrap();
-        let rollouts = HashMap::from([("sibling".to_owned(), sibling)]);
-        let mut loaded = Some(vec![("sibling".to_owned(), "/work".to_owned())]);
-        let (sid, file, _) = resolve_session_and_transcript(&places, "codex", &[], "/work", &[], Some("mine"), None, &rollouts, &mut loaded, &mut HashSet::new());
-        assert_eq!(sid.as_deref(), Some("mine"));
-        assert!(file.is_none(), "{file:?}");
+        let mut rollouts = Some(HashMap::from([("sibling".to_owned(), sibling.clone())]));
+        for (known, cached) in [(Some("mine"), None), (None, None), (Some("mine"), sibling.to_str())] {
+            let (sid, file, _) = resolve_session_and_transcript(&places, "codex", &[], "/work", &[], known, cached, &mut rollouts);
+            assert_eq!(sid.as_deref(), known);
+            assert!(file.is_none(), "{file:?}");
+        }
     }
 
     /// When the last turn in a conversation's file began, by the file's own word.
