@@ -171,21 +171,6 @@ release candidate's layouts before publication.
   a tab strip's buttons read “New Tab” and “Close TITLE” to an agent,
   and a scroll bar's “Scroll Up” and “Scroll Down”, though the catalogs
   hold the words. The names are not put through the words layer.
-- **Test fixtures that fail in a populated home (found by pr-agent-3 on
-  2026-12-17 in `test-changed --populated-home`; one test-only commit
-  after Token Manager stage 0).** Rex's Git readiness test runs its
-  stand-in shell inside a linked checkout whose `.git` the private
-  namespace does not hold (`crates/rex/src/ready.rs:533`); it runs from
-  its own temporary home. Two session tests read their fake server's
-  socket before a child started beside them has let go of it
-  (`crates/session/src/passwords.rs:518`, `:544`); they shut the
-  server's end down before dropping it. A bridge test inherits
-  `XDG_RUNTIME_DIR` for its two stand-in commands
-  (`apps/rex/src/bridge.rs:1407`, `:1417`). And a Codex model-picker
-  test can see the message held for an approval where it expects it
-  stored, when the watcher records the menu first
-  (`crates/armada-core/src/engine/tests/codex_wait_tests.rs:1635`).
-  Confirm the order before changing that test.
 - **Armada words a failed save in the system's English (P3).** A
   save that fails shows the system's own text under the alert's
   first line, such as "File exists (os error 17)", in every
@@ -19907,11 +19892,9 @@ spaces when another filter changes. Four tests, each failing on main
 - P3 (pre-existing, `apps/armada/src/host_setup.rs:4435`): Live test `a_host_with_another_build_of_the_daemon_is_updated_and_keeps_its_agents` downloads `brush` from GitHub inside the test container under a 180 s remote timeout and can flake when GitHub is slow.
 - **P3 · `host_setup.rs:4435` live test downloads from GitHub with a 180 s limit:** Replace network dependency or isolate from standard live suites and keep hang guards within policy.
 - **P3 · Two pre-existing clippy warnings in `crates/armada-core` (`account_mode.rs:405`, `engine.rs:19376`):** Clean up so `jato dev clippy -p olo-armada-core` is warning-free.
-- **P3 · Palette tab-menu Close ▸ Others and Close ▸ All (`apps/palette/src/window_menu.rs:633`, `group_targets`):** Still sends `Request::Close` per window instead of `Client::close_all`; consider switching to `close_all` once Stage 1b lands.
 - **P3 · Pre-existing warnings/test noise:** Unused `mut` in `crates/app_server/src/felt.rs:253`, clippy warnings in `apps/deskbar` and `crates/kit/src/app.rs:1162`, and two `xdg_toplevel_icon_v1` protocol error messages printed during `app_server`'s existing icon unit test.
 - **P3 · StyledEdit & kit test clippy warnings:** `apps/styled-edit/src/doc/attributes.rs:56` (items after test module), `apps/styled-edit/src/doc.rs:1657` (single range in slice), `apps/styled-edit/src/doc.rs:1670` (needless range loop), and `crates/kit/src/widgets/text_field.rs:367` (`from_shown`).
 - **Stage 2 design note (not a bug) · `FolderMenu` `"Choose a Folder…"` as `MenuField::actions`:** design review recommends moving `"Choose a Folder…"` into `MenuField::actions` (after a separator line under choices) when Screenshot adopts `FolderMenu` in Stage 2 so both menus match (put on Decisions for Ben at Stage 2 since it adds a separator line to the menu Ben approved).
-- **Issue #146 follow-up (pending reporter logs, NOT a release blocker) · `crates/app_server/src/udev.rs:2344` rejects software-only EGL on live seats:** Hyper-V fresh Fedora VM (`hyperv_drm` / `simpledrm` with no 3D render node) hits `egl_device.is_software() && test_seat().is_none() => NoRenderNode => PrimaryGpuMissing` and bounces back to greeter. Waiting on reporter's `olo-app-server --probe-gpus` and `journalctl` logs (`issuecomment-7860862859`).
 - **P3 (feature) · Quick Look & Viewer omit all pictures from office documents (`.docx`, `.odt`, `.rtf`) without indication:** `crates/preview/src/doc.rs:544` skips picture paragraphs and inline pictures without showing them or noting figures are omitted.
 - **P3 · `crates/preview/src/kit/mod.rs:19,2743` pre-existing rustfmt formatting drift (introduced in `3a4182b52`):** Clean up the 2 formatting hunks separately.
 - **Armada upgrade tests in a guest (P3).** The two ignored VM
@@ -19927,7 +19910,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (pre-existing layout, review) · Folded Armada agent page `"Agent"` field (`x 22`) and agent name (`x 26`) sit 4 pt apart on the left:** Near-miss alignment on `main` in every folded layout (also noted beside Helm `"With open requests"` / `"Projects (3)"` 6 px offset).
 - **P3 (pre-existing, review) · Remaining `trim_end_matches(':')` label trims outside kit (`apps/activity/src/sections.rs:2263`, `apps/kache/src/data.rs:928`, `apps/preferences/src/lint.rs:208,277,328`):** Leave French narrow spaces and Chinese full-width colons (`：`); migrate to `olo_kit::words::label_name`.
 - **P3 (feature follow-up, design review) · Tracker confirmation before one request opens many folder windows:** Rather than capping at 256 in `RaiseGroup`, ask before a single reveal/open request opens more than a reasonable threshold of folder windows.
-- **P3 (pre-existing, design review, `crates/kit/src/widgets/alert/save_all.rs:953-958`) · Save All failure report caps its list by row count (8) rather than height, so up to 8 failed rows with multi-line reasons overflow a short/2× screen and scroll the outer window Frame (hiding OK); cap the list by height so the list scrolls and OK stays in sight.**
 - **SSH certificate authorities.** `known_hosts` still ignores
   `@cert-authority` records. Supporting certificate-authority
   trust would need its own design and tests.
@@ -19941,7 +19923,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
 - **P3 (German localization, live QA, `apps/kache`) · German Kache `"Builds nach Stunde"` graph X-axis ticks show English `"4 AM / 10 AM / 4 PM / 10 PM"` instead of 24-hour/localized German hour labels.**
-- **P3 (test hygiene, `apps/armada/src/board.rs:1233`) · Existing Status board test sleeps 300 ms to assert nothing was dismissed early:** Replace clock-based negative assertion with event/message ordering.
 - **P3 (UX design item, design review, `apps/browser`) · Reload during a stalled initial load could restart the requested address directly:** Today Stop then Reload retries a stalled initial load; consider letting Reload during an initial load restart the requested address in one key as other browsers do (separate behavioral design change).
 - **P3 (optional Browser C++ adapter refinement, review, `tools/browser/adapter/{Adapter.cpp,Commands.inc,Related.inc}`) · Replay unbound top-level commit on related-view adoption:** Next time `tools/browser/build-engine` rebuilds the pinned engine set, retain an unbound child's top-level commit in `Page` and emit `view_top_level_navigation_commit` on adoption so even an adopted child still loading subresources knows its committed address before `ViewLoadFinish`.
 - **P3 (pre-existing, code review, `apps/armada/src/pin_files.rs:225-244`) · Pin-file save drops a failed worker thread spawn after marking the pane busy:** Unlike `activity_tab.rs:1579-1581`, `pin_files.rs` discards the `thread::Builder::spawn` error after setting `self.pins_pane.files.saving = Some(...)`, leaving pin saves disabled forever if thread creation fails.
@@ -20018,15 +19999,11 @@ spaces when another filter changes. Four tests, each failing on main
 - **Extra windows for Armada's layout checks.** Add `--open`
   targets for End Vault Share, Edit Vault Item, Review Signing
   and the elevation sign-in window.
-- **Kit, Interface, and test utilities (P3, pre-existing).** (2) Kit
-  tooltips stay visible over a new view/terminal after keyboard
-  navigation and clip at the right edge after a scale change. (3)
-  `crates/kit-base/src/commands.rs:535` `Ask::Focus` returns `{"ok":
+- **Kit, Interface, and test utilities (P3, pre-existing).**
+  (3) `crates/kit-base/src/commands.rs:535` `Ask::Focus` returns `{"ok":
   true}` even when a protected window refuses focus. (4) After a `1x ->
-  2x -> 1x` scale round-trip, windows shrunk to fit 2x stay shrunk. (5)
-  `crates/agent-context/tests/live.rs:98-132` hard timeout covers only
-  the direct child while a descendant holding stdout/stderr blocks
-  `read_to_end`. (6) `opus-decoder` 0.1.1 emits full-scale samples on
+  2x -> 1x` scale round-trip, windows shrunk to fit 2x stay shrunk.
+  (6) `opus-decoder` 0.1.1 emits full-scale samples on
   PLC; any future live Opus caller (including Voice Assist) must not use
   its PLC. (7) Clean up ~130 pre-existing clippy warnings in
   `olo-interface` and `olo-kit`.
@@ -20397,11 +20374,6 @@ spaces when another filter changes. Four tests, each failing on main
   only when a person presses Update or the release changes, by design;
   a failure that was only the network stays failed after the route comes
   back. Try once more when a route returns, for a network failure alone.
-- **The tiled lint misses a panel collapsed to nothing (UI-LINT-HIDDEN-TEXT,
-  P3)**: in a quarter at 3024 × 1890 at 2× the lint flagged only a scroll
-  bar 4 points past Armada's Screens window while the tabs' panel was
-  12 points tall and blank, its text still in the tree. Flag text the
-  tree has that is laid out with no room to show it.
 - **Rex's Started column has 2 points to spare in Hindi (P3, a note)**:
   "12:00 अपराह्न" takes 78 of its 80 points. Widen the column if Started
   ever gains words.
@@ -23515,11 +23487,6 @@ spaces when another filter changes. Four tests, each failing on main
   - *One wording, "Auto-Approve", everywhere* (**Ben's to say**: the feature's name is his, "Auto Approve" in every menu, in Preferences and in the catalogs today; two looks asked for the hyphen. Not landed in halves, and not at all without his word. If yes: Terminal, Rex, the kit's countdown and marks (`crates/kit/src/agent.rs`, `widgets/banner.rs`, `widgets/agent_marks.rs`), Preferences, and the seven phrases of every catalog in `data/words` renamed with them, in one change; Terminal's half is in `land.patch` as the builder gave it.)
   - *Left out of what landed, by the lead's look:* an overdue date in red on a chosen row measures 3.40:1 light and 3.29:1 dark ("the fix is a theme value, not its file": a red for text on the selection's fill); Underline's new slate mark beside Bold, Italic and Strikeout in the older embossed style (the four redrawn as one family, or none).
   - *Telegram's least width*: one tile-fit error at 2208 points wide from main's least width of 400 (the builder's report; `telegram.patch` lowered it to 352).
-- **A banner's controls before its new size reaches the display.**
-  Check what other agents can click while a banner is still one
-  point high. The tree should exclude controls that the window
-  can't show, including after the resize arrives if the app is
-  still holding the new frame.
 - **An approval box's identity, and a Stop that is the pane's (found 2026-11-29; builder `box-identity`: three rounds, a rethink, the lead's cut and one confirming review; reviews `astra-bda993da11`, `agyrev-cb4187e87a`, `astra-1d7bf0a9db`, `agyrev-f0e4bf8a47`, `astra-dc8ac7ca08`, `agyrev-b1359e4d5d`, and of the landing `astra-b3ec7c84db`, `agyrev-619a65f89a`):** since `ff91be384` a box that shows no command of its own had nothing of what it asks about in its key; Auto Approve's side of that is fixed on main (`f917723c7`: the key takes what the box asks about; a Stop holds by the key it had before). **The larger change did not land** (the lead, 2026-11-29): "a box's identity is every row it shows, nothing counts down on one not seen whole, a Stop holds while any box stands", with 33 real captures of Claude Code 2.1.332. Asked whether it would answer a box main would not, or let go a Stop main keeps, the confirming review said yes to both, fourteen certain: "A saved Stop depends on the width at the first reading after restart" (the same MCP read at 60 and at 61 columns); "Typing while a box is cut no longer claims it"; "Terminal can discard a valid saved Stop by comparing two different screens"; "The changed leave-list check can turn a refusal into permission" (a fetch's reading now begins `WebFetch:`, so an exception anchored at `^url:` stops matching); "An empty fenced Bash body can still produce a whole command"; "An indented dashed payload row counts as a structural fence"; "Rex can overwrite a newer saved Stop with an older reading"; "The saved Stop can outlive an observed end of the question". Everything is kept in `/var/tmp/olo-hs/wave2-patches/box-identity/` (`land-set-held.patch`: the whole of it against main, the landing lines and the lead's one line in; `service-doors.patch`; `capture-tool/`; the reports; every review whole). What follows from it, each a change of its own:
   - *A Stop is the pane's, not a box's key* (brief `/var/tmp/olo-hs/pane-stop/brief.md`; Rex and Terminal only, the parser untouched): typing or Stop while the pane asks stops the pane, whatever box stands or is read; it ends only when the pane is seen not asking; saved and restored as that state, so no build's key is ever compared again. This is what the lost Stops of all four reviews have in common.
   - *Nothing counts down on a box not seen whole* (the parser's wholeness, from `land-set-held.patch`, with its real captures as test data): after the pane's Stop, and with the confirming review's parser findings answered first (4, 6, 7, 8, 9, 12, 14 of `confirming-astra.md`) and Astra's Round 3 ones ("Argument text can name the wrong tool", "A filename alone cannot bind an edit or write to the change being approved", "Finding a Yes and a No does not establish the last answer", "Folder trust bypasses the timer's new identity and completeness rules"). Rex and Terminal read a box's bottom 30 rows: one taller is then never counted down ("read up to the visible top when needed, both when arming and confirming").
@@ -24994,41 +24961,11 @@ spaces when another filter changes. Four tests, each failing on main
     apart at 1x: a 7 pt ring against a 7 pt dot. Consider a 1.5 pt ring
     stroke at 1x."
 
-- **Rex's Add Host confirm list, from the looks of 2026-11-25** (there
-  before that change; their words):
-  - Opus: "Heading sizes are flat. The window title, the group headers
-    and the step titles are all the same size (≈12 pt). Only weight and
-    a rule separate them. Make the window title 2 pt larger than the
-    group headers, so the eye starts at the top instead of on the first
-    dark well."
-  - Opus: "Paragraphs start with a lowercase name. 'alice can use sudo…'
-    and 'alice can't use sudo…' read as typos."
-  - Opus: "Awkward copy: 'Rex signs in as alice@build.example.com, as it
-    will to connect.' Change it to '…, the account it will connect
-    as.'"
-  - Astra and Opus: "The installer pipeline leaves `sh` (or `sh'`)
-    alone on the last line with room for it beside the pipe above.
-    Keep the pipe and its command together"; "wrap only at the well's
-    real width. Never break between `|` and the command that follows
-    it."
-  - Opus: "Early line break in step 2: the description breaks before
-    'to /etc/rex/accounts.jsonc:' with about 70 pt of the line still
-    empty."
-  - Opus: a 1920 × 1080 screen at 1.5× is 1280 × 720 points, under the
-    800 Olo lays out for: the sudo list (749 points) has its buttons
-    off it there. (Its fix, the sudo wrapper out of each well, undoes
-    the round before's must-fix: show what runs, as it runs. With the
-    item below.)
+- **Wording on Rex's Add Host confirmation.** Consider starting the
+  paragraph about sudo with the account label so a lowercase user
+  name reads naturally. Shorten the sentence about the account Rex
+  will use for later connections.
 
-- **Rex's setup: a confirm list of six steps or more scrolls the whole
-  window on a 1280 × 800 screen** (2026-11-25, a Fedora host's plan with
-  a stray copy of Rex besides: 933 points at 1×). Its steps should
-  shrink and scroll between the heading and the buttons, but a scroll
-  view brings no height of its own to a window that fits its content
-  (tried: `flex_1` and `flex_shrink` round it, `min_h_0`: the window
-  shrank to its heading and buttons). Wants the kit: a list as tall as
-  its content in a fitted window, shrinking only past the room; or the
-  list laid out again (each step's command folded under it).
 
 - **Rex: move an account from one host to another, whole and working**
   (Ben, 2026-11-25: "i want the ability to migrate a rex user from one
@@ -36062,6 +35999,29 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**A virtual display without a render node (`24334db8d`, #146).**~~
+  Olo now tries the software renderer on the display card. A Fedora
+  guest that stopped at `NoRenderNode` showed the test colours at
+  1280 × 800. The regression runs in QEMU. We still need a report
+  from Hyper-V.
+- ~~**Rex and Save All on short screens (`33cdb4da5`,
+  `420daaefe`).**~~ Only the list scrolls. Back and Set Up stay
+  visible through the last Rex step. A shell pipe stays beside its
+  command. Tab dismisses the last control's tip. The tip stayed
+  inside its window at all five display scales.
+- ~~**Palette and Calendar (`637e30bc5`, `be78132ed`).**~~
+  An app can handle a group of tabs in one Close request. Calendar
+  disables search and view changes until a calendar is available.
+- ~~**Agent clicks and Armada drafts (`9eb606e0a`, `f64103c21`).**~~
+  An agent cannot click a control on a banner that has yet to grow.
+  The layout check catches a collapsed page. Armada sends a delayed
+  paste to the original draft and preserves intervening edits.
+- ~~**Five populated-home cases and the board check.**~~ Focused
+  runs passed for Git setup (`bf5eced70`), both lost session sockets
+  (`6dad78df8`), the private Rex helper (`fbd54a1e3`) and both orders
+  of the Codex approval and message (`bd4bb0a49`). The board check
+  waits for the dismissal command to finish (`3dff5fb30`).
 
 - ~~**Busy Armada sessions (`523d2e69d`, `6e2e6e204`,
   `ac9fa34b6`).**~~ Ctrl+C reached the original live run while
