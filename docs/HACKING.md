@@ -64196,24 +64196,21 @@ folder). Its daemon has a runtime folder of its own
 `olo-armada` there), are never in the account's `/run/user/UID`, where
 the account's own `olo-screen` lists screens. Every scratch daemon is
 given an `XDG_RUNTIME_DIR` of its own beside its `OLO_ARMADA_STATE_DIR`
-and `OLO_ARMADA_SOCK`. Its agents' sockets are made 37 bytes past that
-folder (`olo-armada/e/RUN/d.sock`), and a socket's path has at most 107.
-Where they or the daemon's own socket wouldn't fit under HOME, the seed
-makes a folder of its own named for HOME (`al-` and 8 hex of its hash)
-in the first of `$XDG_RUNTIME_DIR`, `$TMPDIR` and `/run/user/UID` where
-they do: the daemon's socket and its runtime folder at once. It says
-which in `.armada-lint/sock` (the socket, which ui-lint hands the app)
-and `.armada-lint/run` (which `end` removes once the daemon has gone).
-An agent's own `TMPDIR` and `XDG_RUNTIME_DIR` under Olo Agent Armada are
-49 and 68 bytes, and ui-lint's homes 33 more under its work folder:
-from an agent's `TMPDIR` every seed stopped, and the lint said "29
-errors", each window "not linted" (2026-12-10). `armada-lint fits` says
-where the sockets would go for this HOME, or why no folder keeps them
-short enough; where none does, the seed refuses before it starts
-anything, and ui-lint refuses the run once, in those words, before it
-starts anything. (Deeper, the daemon started no agent and the seed went
-on without them, saying so in lines nobody read: lints in a deep folder
-looked at hosts none of whose agents had started, 2026-12-09.)
+and `OLO_ARMADA_SOCK`. Linux allows 107 bytes for a socket path.
+An agent's `olo-armada/e/RUN/d.sock` adds 37 bytes to the runtime
+folder. An Agent Screen adds 59. If HOME is too long, the seed looks
+for room in `$XDG_RUNTIME_DIR`, `$TMPDIR` and `/run/user/UID`, in that
+order. It makes a private folder named `al-` plus eight hex digits
+from a hash of HOME. The daemon uses it for both its socket and its
+runtime files. See `.armada-lint/sock` for the socket path and
+`.armada-lint/run` for the folder that `end` removes.
+
+`ui-lint` checks the longest test home with `armada-lint fits` before
+starting any app. If you set `TSESSION_DIR`, a path of 36 bytes or
+less leaves room for the seed's 12-byte suffix and a screen socket.
+A longer path can work if the test home is short enough. A check
+that fails names the folders it tried and the space each needs.
+
 The seed waits for its daemon to take a connection at its socket (not
 for the socket's file: the daemon binds it at its path, then listens,
 and an `oa` between the two is refused; a seed's first was, once in

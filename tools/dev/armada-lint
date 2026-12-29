@@ -60,18 +60,14 @@
 # the same name, and fails an Armada window that shows the account's.)
 set -u
 export USER=dana LOGNAME=dana
-# (Where its sockets go. A socket's path has at most 107 bytes: the daemon's
-# (`armadad.sock`) and its agents' (RUNTIME/olo-armada/e/RUN/d.sock, the run's name 16
-# bytes: 37 past its runtime folder). Under HOME where both fit there (`.armada-lint` and
-# `.al-run`, as before). Else in a folder of its own named for HOME (`al-` and 8 hex of its
-# hash), holding the daemon's socket and being its runtime folder, in the first of
-# XDG_RUNTIME_DIR, TMPDIR and the account's /run/user/UID where they fit. An agent's own
-# TMPDIR and XDG_RUNTIME_DIR under Olo Agent Armada are 49 and 68 bytes, and ui-lint's
-# homes 33 more under its work folder: with that folder in an agent's TMPDIR, every seed
-# stopped at 128 bytes and its 29 Armada windows were each "not linted", 2026-12-10.
-# What it chose is said in `$state/sock` (the daemon's socket, for whatever runs the app)
-# and `$state/run` (the runtime folder, which `end` removes where it isn't under HOME).)
+# Reserve room for an agent's screen as well as its daemon socket. With
+# a 16-byte run name the screen's session needs 59 bytes after the runtime
+# folder. LC_ALL=C makes the shell count bytes even in a UTF-8 home path.
+# Use HOME/.armada-lint and HOME/.al-run if both paths fit. Otherwise
+# put the daemon socket in a shorter runtime folder named for HOME.
+# The seed records the socket in $state/sock and the folder in $state/run.
 socket_most=107
+screen_socket=/olo-armada/r/0123456789abcdef/olo-session-wayland-256.sock
 # A private lint must never fall back to sockets in the account's runtime
 # directory. Try the shorter private path if the run directory is too deep.
 if [ -n "${TSESSION_DIR:-}" ]; then
@@ -86,7 +82,7 @@ fi
 place_sockets() {
   runtime="$HOME/.al-run"
   OLO_ARMADA_SOCK="$HOME/.armada-lint/armadad.sock"
-  if [ $((${#runtime} + 37)) -le $socket_most ] && [ ${#OLO_ARMADA_SOCK} -le $socket_most ]; then
+  if [ $((${#runtime} + ${#screen_socket})) -le $socket_most ] && [ ${#OLO_ARMADA_SOCK} -le $socket_most ]; then
     return 0
   fi
   tag="al-$(printf '%s' "$HOME" | sha256sum | cut -c1-8)"
@@ -95,7 +91,7 @@ place_sockets() {
     case "$base" in /*) ;; *) continue ;; esac
     base=${base%/}
     [ -d "$base" ] && [ -w "$base" ] || continue
-    if [ $((${#base} + 1 + ${#tag} + 37)) -le $socket_most ]; then
+    if [ $((${#base} + 1 + ${#tag} + ${#screen_socket})) -le $socket_most ]; then
       runtime="$base/$tag"
       OLO_ARMADA_SOCK="$runtime/armadad.sock"
       return 0
@@ -103,28 +99,28 @@ place_sockets() {
   done
   return 1
 }
-# (Why none fits, in words: each place tried, and how long its agents' sockets would be.)
+# Show how many bytes the screen socket would need in each folder.
 no_place() {
-  said="under HOME $((${#HOME} + 7 + 37))"
+  said="under HOME $((${#HOME} + 8 + ${#screen_socket}))"
   for base in "$socket_run" "$socket_tmp" "$socket_account"; do
     case "$base" in /*) ;; *) continue ;; esac
     base=${base%/}
     if [ -d "$base" ] && [ -w "$base" ]; then
-      said="$said, in $base $((${#base} + 12 + 37))"
+      said="$said, in $base $((${#base} + 12 + ${#screen_socket}))"
     else
       said="$said, $base not a folder it can write"
     fi
   done
   shorter="HOME, TMPDIR or XDG_RUNTIME_DIR"
   if [ -n "${TSESSION_DIR:-}" ]; then shorter="HOME or TSESSION_DIR"; fi
-  echo "armada-lint: no folder keeps its sockets within $socket_most bytes (its agents' would be, $said): give it a shorter $shorter" >&2
+  echo "armada-lint: no folder keeps the screen socket within $socket_most bytes ($said). Use a shorter $shorter." >&2
 }
 if [ "${1:-}" = fits ]; then
-  if place_sockets; then
+  if LC_ALL=C place_sockets; then
     echo "$OLO_ARMADA_SOCK"
     exit 0
   fi
-  no_place
+  LC_ALL=C no_place
   exit 1
 fi
 # (Never in the account's own home, nor with none: the daemon's state, its runtime folder,
@@ -170,7 +166,7 @@ fi
 if [ "${1:-}" = end ] && [ -s "$state/sock" ]; then
   OLO_ARMADA_SOCK=$(cat "$state/sock")
 else
-  place_sockets || OLO_ARMADA_SOCK="$state/armadad.sock"
+  LC_ALL=C place_sockets || OLO_ARMADA_SOCK="$state/armadad.sock"
 fi
 export OLO_ARMADA_SOCK
 if [ "${ARMADA_LINT_SEED:-full}" = screens ]; then
@@ -226,8 +222,8 @@ fi
 # (Deeper than 107 in all, the daemon starts no agent, and the seed went on with none,
 # saying so only in lines nobody read: a lint in /var/tmp/olo-builder-5/looks/work-in
 # looked at hosts whose agents had never started, 2026-12-09. Refused first, in words.)
-if ! place_sockets; then
-  no_place
+if ! LC_ALL=C place_sockets; then
+  LC_ALL=C no_place
   exit 1
 fi
 # (A runtime folder a seed before this one chose elsewhere goes with its state.)
