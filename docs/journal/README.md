@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Editing an end date clears the old warning
+
+*14:54*
+
+End Vault Share removes the previous warning as you type. Set checks the revised date before changing the share.
+
+![Editing an end date clears the old warning](2026-12-29/145406-editing-an-end-date-clears-the-old-warning.png)
+
+### Armada shows both MCP server errors
+
+*14:54*
+
+The project is unavailable and the host is busy. Each list has its own line above the table, so you can see why both failed.
+
+![Armada shows both MCP server errors](2026-12-29/145406-armada-shows-both-mcp-server-errors.png)
+
 ### Activity reports a refused stop in its own window
 
 *14:36*
