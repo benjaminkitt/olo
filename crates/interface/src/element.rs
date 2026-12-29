@@ -364,6 +364,7 @@ pub struct Interactivity {
     /// Return clicks it from anywhere in its window, when nothing that
     /// has the keyboard takes Return (a default button).
     pub(crate) default_key: bool,
+    pub(crate) return_to_focused_control: bool,
     pub(crate) agent: Option<AgentSpec>,
     pub(crate) field_label: Option<SharedString>,
 }
@@ -1147,6 +1148,14 @@ pub trait InteractiveElement: Sized {
     /// own): BeOS's default button.
     fn default_key(mut self) -> Self {
         self.interactivity().default_key = true;
+        self
+    }
+
+    /// Within this group Return presses the focused control if it takes
+    /// clicks. Fields and other controls still get to handle the key first.
+    /// A default button in the group never answers for the whole window.
+    fn return_to_focused_control(mut self) -> Self {
+        self.interactivity().return_to_focused_control = true;
         self
     }
 

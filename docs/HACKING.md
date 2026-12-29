@@ -8659,7 +8659,11 @@ it.
   as BeOS's (the field doesn't see it); `keeps_enter()` keeps it for a
   field whose Return means something else (a first password field going
   on to the second). A default button that can't be clicked takes no
-  Return.
+  Return. When a window has independent forms, use
+  `return_to_focused_control()` on each form's container. Fields still
+  handle Return first. Otherwise one press activates the focused
+  control. A default button in one form can't answer for another.
+  Armada uses this rule for pins on the same board.
 
 ## The session and in-place reload
 

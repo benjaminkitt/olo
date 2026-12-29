@@ -292,6 +292,7 @@ impl ArmadaApp {
             .id(format!("pin {} held", pin.name))
             .relative()
             .with_focus_handle(&scope)
+            .return_to_focused_control()
             .w_full()
             // (Where it is, told as it is laid out or moves: what is on screen is seen.)
             .on_bounds_changed(cx.listener(move |this: &mut Self, b: &Bounds<Pixels>, cx| this.pin_laid_out(&placed, b, cx)))

@@ -2123,7 +2123,7 @@ impl ArmadaApp {
         self.pins_pane.pictures.begin_drawing();
         let boxed = self.pins_pane.pin_box(cx, pin, box_w, false, false);
         self.pins_pane.make_pictures(cx);
-        boxed.into_element()
+        boxed.into_element().return_to_focused_control()
     }
 }
 
@@ -5458,6 +5458,60 @@ mod tests {
         };
         assert_eq!(first, ("changes".to_owned(), serde_json::json!({ "changes": "" })));
         window.close();
+    }
+
+    #[test]
+    fn return_follows_the_focused_pin_control_below_the_fold() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-return-focus");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host(&sock, Vec::new(), 0);
+        let conn = conn_to(&sock);
+        let standup = pin(
+            "standup",
+            "Standup",
+            true,
+            serde_json::json!({
+                "type":"column", "children":[
+                    {"type":"field","id":"note","label":"Note"},
+                    {"type":"button","label":"Send Note","action":"send","default":true}
+                ]
+            }),
+            Value::Null,
+            1,
+        );
+        let mut children = vec![text_block("A step in the plan"); 32];
+        children.push(serde_json::json!({"type":"section","id":"details","title":"Release details","children":[text_block("Deploy on Friday")]}));
+        children.push(serde_json::json!({"type":"button","label":"Decline","action":"decline"}));
+        let decision = pin("decision", "Decision", true, serde_json::json!({"type":"column","children":children}), Value::Null, 2);
+        let window = olo_kit::open_window(WindowOptions::new("Armada", 1060.0, 560.0), move |cx| on_pins(vec![standup, decision], Some(conn), cx));
+        let drawn = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        let press = |key: &'static str| ask(&window, move |_, cx| cx.headless_key(key)).recv_timeout(WAIT).unwrap();
+        let tab_to = |role: &str, name: &str| {
+            for _ in 0..60 {
+                let nodes = drawn();
+                if let Some(node) = named(&nodes, role, name).into_iter().find(|n| n.focused) {
+                    return node.clone();
+                }
+                press("tab");
+            }
+            panic!("Tab never reached {name}");
+        };
+        assert!(named(&drawn(), "Button", "Decline").first().is_none_or(|n| n.offscreen));
+        let latch = tab_to("DisclosureTriangle", "Release details");
+        assert!(!latch.offscreen);
+        press("enter");
+        let folded = named(&drawn(), "DisclosureTriangle", "Release details")[0].checked;
+        let button = tab_to("Button", "Decline");
+        assert!(!button.offscreen && button.height >= m::CONTROL_HEIGHT - 1.0, "Tab left the button clipped: {button:?}");
+        press("enter");
+        let first = loop {
+            if let Request::PinAction { name, action, .. } = asked.recv_timeout(WAIT).expect("the focused button's press") {
+                break (name, action);
+            }
+        };
+        window.close();
+        assert_eq!((folded, first), (Some(false), ("decision".into(), "decline".into())));
     }
 
     /// The keyboard reaches each row's buttons as their own: Tab to the second row's Approve
