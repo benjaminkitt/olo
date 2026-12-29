@@ -783,6 +783,7 @@ fn forward(ui: &mut Ui, st: &mut State, from: &[(String, String)]) {
     let enabled = ui.enabled();
     ui.bbox("Forward a Port", |ui| {
         ui.enabled_if(can, |ui| {
+            field.update(ui.cx, |f, cx| f.set_enabled(enabled && can, cx));
             let port = TextControl::new(ui.cx, field).label("Port:").divider(divider).width(divider + 96.0);
             let menu = MenuField::new("rex-forward-from", names, chosen).label("From:").divider(divider).enabled(enabled && can).on_change(on_from);
             ui.add(menu);

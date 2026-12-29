@@ -139,6 +139,10 @@ fn desktop_pool(host: &HostEntry) -> bool {
     !crate::transport::test_roads::answers_shell(host)
 }
 
+fn open_desktop_pool(mut program: std::process::Command) -> std::io::Result<u32> {
+    program.stdin(std::process::Stdio::null()).spawn().map(olo_xdg::reap_child)
+}
+
 /// What an answer of the pool's program is to: the `n`th asking of it, with a listing of
 /// its host, which reads what the daemon says of the pool too, or alone; or none, told
 /// by the pool's own window. An answer to an asking made again since is passed over: the
@@ -353,7 +357,7 @@ impl ArmadaApp {
                     #[cfg(test)]
                     let app = crate::transport::test_roads::program("the Token Manager app");
                     if let Some(app) = app
-                        && let Err(e) = std::process::Command::new(app).stdin(std::process::Stdio::null()).spawn()
+                        && let Err(e) = open_desktop_pool(std::process::Command::new(app))
                     {
                         self.toast = Some((olo_kit::tr!("Token Manager couldn’t be opened: {}", e), true));
                         cx.invalidate();
@@ -1420,6 +1424,39 @@ fn account_status(status: &str) -> (StatusMark, &'static str) {
 mod tests {
     use super::*;
     use olo_armada_proto::{AgentState, AgentView, PoolAccountInfo};
+
+    #[test]
+    fn opening_token_manager_reaps_the_child_when_it_closes() {
+        // A private copy of the test exits in place of Token Manager.
+        let test = "providers::tests::opening_token_manager_reaps_the_child_when_it_closes";
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ARMADA_TEST_POOL_CHILD", test, args: &["--exact", test] };
+        if invocation.is_child() {
+            return;
+        }
+        let dir = crate::test_dir::TestDir::new("pool-child");
+        let mut program = std::process::Command::new(std::env::current_exe().unwrap());
+        invocation.prepare(program.env_clear()).env("HOME", dir.as_path()).env("TMPDIR", dir.as_path()).stdout(std::process::Stdio::null());
+        let pid = open_desktop_pool(program).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            // WNOWAIT leaves the child for the launcher's own waiter.
+            let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+            // SAFETY: wait for this test's child only, with writable storage for its status.
+            if unsafe { libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT | libc::WNOHANG) } < 0 {
+                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+                return;
+            }
+            if std::time::Instant::now() >= until {
+                // SAFETY: reap the test child on failure if the launcher left it behind.
+                let status = unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+                assert_ne!(status, 0, "the test child did not exit");
+                assert_ne!(status, pid as libc::pid_t, "Armada left Token Manager unreaped");
+                assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
 
     /// What the tab is shown with.
     #[derive(Clone)]

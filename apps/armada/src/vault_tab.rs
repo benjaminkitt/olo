@@ -62,6 +62,8 @@ pub struct VaultPane {
     pub(crate) search: Child<SearchField>,
     query: String,
     rows: Vec<usize>,
+    /// Only items that share a title need a label of their own.
+    distinct_titles: HashMap<String, String>,
     tags: Vec<String>,
     uses: Vec<&'static str>,
     /// The item selected is to be brought into view at the next drawing (one just added,
@@ -93,6 +95,37 @@ pub struct VaultPane {
 }
 
 impl VaultPane {
+    /// Use the same part of an item's ID in the table and the Remove question.
+    /// Searching can hide the other copy, so compare the whole Vault first.
+    fn distinguish_titles(&mut self, items: &[VaultItemSummary]) {
+        fn suffix(id: &str, n: usize) -> &str {
+            id.char_indices().rev().nth(n - 1).map_or(id, |(at, _)| &id[at..])
+        }
+        let mut groups = HashMap::<&str, Vec<&str>>::new();
+        for item in items {
+            groups.entry(&item.title).or_default().push(&item.item_id);
+        }
+        self.distinct_titles.clear();
+        for (title, ids) in groups.iter().filter(|(_, ids)| ids.len() > 1) {
+            // Vault IDs end in twelve hex digits. Keep four unless two agree.
+            let width = (4..=12).find(|&n| {
+                let mut seen = HashSet::new();
+                ids.iter().all(|id| seen.insert(suffix(id, n)))
+            });
+            for &id in ids {
+                let label = (width.unwrap_or(4)..=12)
+                    .map(|n| format!("{title} ({})", suffix(id, n)))
+                    .find(|s| width.is_some() && !groups.contains_key(s.as_str()))
+                    .unwrap_or_else(|| format!("{title} ({id})"));
+                self.distinct_titles.insert(id.to_owned(), label);
+            }
+        }
+    }
+
+    pub(crate) fn display_title<'a>(&'a self, item: &'a VaultItemSummary) -> &'a str {
+        self.distinct_titles.get(&item.item_id).map_or(item.title.as_str(), String::as_str)
+    }
+
     /// The tab's main control: what takes the keyboard as it is shown.
     pub(crate) fn main_list(&self) -> &ListModel {
         &self.items
@@ -116,6 +149,7 @@ impl VaultPane {
             search,
             query: String::new(),
             rows: Vec::new(),
+            distinct_titles: HashMap::new(),
             tags: Vec::new(),
             uses: Vec::new(),
             items: ListModel::new(true),
@@ -409,6 +443,7 @@ impl ArmadaApp {
     /// what the table says of each, and the widths its short columns ask.
     pub(crate) fn vault_changed(&mut self) {
         crate::vault_by_name(&mut self.vault.items);
+        self.vault_pane.distinguish_titles(&self.vault.items);
         self.integrations.vault_changed(&self.vault);
         self.vault_pane.tags = self.vault.items.iter().map(|i| i.tags.join(", ")).collect();
         self.filter_vault_items();
@@ -440,7 +475,9 @@ impl ArmadaApp {
             .items
             .iter()
             .enumerate()
-            .filter_map(|(index, item)| (query.is_empty() || item.title.to_lowercase().contains(query) || pane.tags.get(index).is_some_and(|tags| tags.to_lowercase().contains(query))).then_some(index))
+            .filter_map(|(index, item)| {
+                (query.is_empty() || pane.display_title(item).to_lowercase().contains(query) || pane.tags.get(index).is_some_and(|tags| tags.to_lowercase().contains(query))).then_some(index)
+            })
             .collect();
         if !matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable) {
             let ids: HashSet<_> = pane.rows.iter().map(|&i| &self.vault.items[i].item_id).collect();
@@ -711,7 +748,7 @@ impl ArmadaApp {
             match title {
                 "Tags" => sort_text(pane.tags.get(row).map_or("", String::as_str)),
                 "Key Use" => sort_text(pane.uses.get(row).copied().unwrap_or("")),
-                "Title" => sort_text(&items[row].title),
+                "Title" => sort_text(pane.display_title(&items[row])),
                 "Shared" => SortKey::Time(match items[row].share {
                     VaultShare::Off => 0,
                     VaultShare::On => i64::MAX,
@@ -741,7 +778,12 @@ impl ArmadaApp {
             let or_none = |text: &str| if text.trim().is_empty() { "—".to_owned() } else { text.to_owned() };
             let said = match cell.column.checked_sub(1).and_then(|c| shown.get(c)) {
                 // (No key before each: every row had the same one, which says nothing.)
-                None => return cell.text(g, item.title.clone()),
+                None => {
+                    if let Some(tail) = this.vault_pane.distinct_titles.get(&item.item_id).and_then(|title| title.strip_prefix(item.title.as_str())) {
+                        return cell.text_keeping(g, &item.title, tail);
+                    }
+                    return cell.text(g, item.title.clone());
+                }
                 Some(&"Tags") => or_none(this.vault_pane.tags.get(row).map_or("", String::as_str)),
                 Some(&"Key Use") => or_none(this.vault_pane.uses.get(row).copied().unwrap_or("")),
                 Some(&"Shared") => or_none(this.vault_pane.sharing.get(row).map_or("", String::as_str)),
@@ -753,7 +795,12 @@ impl ArmadaApp {
             cell.text_with(g, said, style::ui_font(FontWeight::NORMAL), quiet);
         })
         .type_select(|this: &Self, row| {
-            this.vault_pane.rows.get(this.vault_pane.items.app_row(row)).and_then(|&i| this.vault.items.get(i)).map(|i| SharedString::from(i.title.clone())).unwrap_or_default()
+            this.vault_pane
+                .rows
+                .get(this.vault_pane.items.app_row(row))
+                .and_then(|&i| this.vault.items.get(i))
+                .map(|i| SharedString::from(this.vault_pane.display_title(i).to_owned()))
+                .unwrap_or_default()
         })
         .empty_text("No matching items")
         .on_open(cx.msg_with(|_: &usize| Msg::VaultEdit))
@@ -985,6 +1032,78 @@ impl View for CustomShare {
 mod tests {
     use super::*;
     use crate::projects::test_host::{ask, columns, folded_and_not};
+
+    #[test]
+    fn reimported_vault_items_keep_distinct_names_through_search_and_remove() {
+        const TITLE: &str = "Sam’s long signing key for the staging database";
+        let root = crate::test_dir::TestDir::new("vault-titles");
+        if !crate::projects::test_host::alone_with("en", "vault_tab::tests::reimported_vault_items_keep_distinct_names_through_search_and_remove", |child| {
+            child.env_clear().env("OLO_LANGUAGE", "en").env("HOME", &*root).env("XDG_RUNTIME_DIR", &*root).env("TMPDIR", &*root);
+        }) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Olo Agent Armada", 520., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, |app, cx| {
+            let item = |id: &str, title: &str| {
+                serde_json::from_value(serde_json::json!({
+                    "item_id": id, "tree_id": "t", "title": title, "source_op_ref": "op://work/key",
+                    "category": "login", "created_by": "sam", "created_at": 0, "updated_at": 0
+                }))
+                .unwrap()
+            };
+            app.connecting = true;
+            app.active_tree = Some("t".into());
+            app.vault = VaultSnapshot {
+                tree_id: "t".into(),
+                supports_key_use: true,
+                storage: VaultStorage::Service,
+                items: vec![item("vi-0000000a1234", TITLE), item("vi-0000000b1234", TITLE), item("vi-0000000c1234", "Single")],
+                ..Default::default()
+            };
+            app.vault_changed();
+            app.tab = MainTab::Vault;
+            app.side_pane.set_collapsed(true);
+            cx.invalidate();
+        });
+        let rows = || {
+            olo_kit::lint::drawn(&window, |cx| {
+                olo_kit::agent::tree(cx)
+                    .nodes
+                    .into_iter()
+                    .filter(|n| n.role == "Row")
+                    .filter_map(|n| {
+                        let title = n.name?.split("  ").next()?.to_owned();
+                        (title.starts_with(TITLE) || title.starts_with("Single")).then_some(title)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let search = |text: String| {
+            ask(&window, move |app, cx| {
+                app.vault_pane.search.update(cx, |s, cx| s.set_text(text, cx));
+                app.vault_filter(cx);
+            })
+        };
+        assert!(rows().contains(&"Single".to_owned()));
+        search(TITLE.to_owned());
+        let shown = rows();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert_ne!(shown[0], shown[1]);
+        search(shown[1].clone());
+        assert_eq!(rows(), [shown[1].clone()]);
+        ask(&window, |app, cx| {
+            app.vault_pane.items.state_mut().selected = [0].into_iter().collect();
+            app.message(Msg::VaultPicked, cx);
+            app.message(Msg::RemoveSelectedVaultItem, cx);
+            assert_eq!(app.selected_vault_items, ["vi-0000000b1234"]);
+            assert_eq!(app.vault.items[1].title, TITLE);
+        });
+        let question = format!("Remove “{}” from the Vault?", shown[1]);
+        assert!(olo_kit::lint::drawn(&window, move |cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some(question.as_str()))));
+        window.close();
+    }
 
     #[test]
     fn vault_footer_actions_stay_on_one_line_as_the_window_narrows() {

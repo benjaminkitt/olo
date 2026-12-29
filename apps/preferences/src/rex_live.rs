@@ -1379,7 +1379,51 @@ fn enrich_demo_backups(hosts: &mut HashMap<String, HostPage>, restore: &mut Opti
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn the_port_field_requires_a_host_with_a_session() {
+        use crate::{PanelView, panel::Panel};
+        use olo_kit::{WindowOptions, lint};
+
+        let mut profile = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            let root = profile.insert(super::test_dir::new("rex-ports-")).path();
+            cmd.env_clear()
+                .current_dir(root)
+                .env("HOME", root)
+                .env("TMPDIR", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env("OLO_SOCKET", root.join("no-display"))
+                .env("OLO_PREFS_DEMO_REX", "ordinary")
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_DATA", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        assert_eq!(super::live().demo, Some(true));
+        let panel = Panel::Rex;
+        let section = panel.section_called("Ports").unwrap();
+        let (w, h) = PanelView::design(panel);
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::at(panel, section, Default::default(), cx));
+        let enabled = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("Port")).expect("Port field").enabled);
+        assert!(enabled());
+        let hosts = std::mem::take(&mut super::live().ports.as_mut().unwrap().from);
+        window.update(|_, cx| cx.notify());
+        assert!(!enabled(), "Port still accepts input after the last session closes");
+        super::live().ports.as_mut().unwrap().from = hosts;
+        window.update(|_, cx| cx.notify());
+        assert!(enabled());
+        window.close();
+    }
+
     /// The pane's lint and its pictures draw a far host's page from
     /// copies of what the app's demo says (`fixtures/`). A record that
     /// changes shape without the copies written again would leave them

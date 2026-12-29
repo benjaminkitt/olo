@@ -5209,38 +5209,22 @@ mod tests {
 
     #[test]
     fn review2_f16_drop_returns_immediately_and_cancels_blocked_writer() {
-        struct StalledWriterOpener(Arc<AtomicBool>);
+        use crate::test_wait::{HANG_GUARD, guarded};
+        struct BlockedWriter(std::sync::mpsc::Sender<()>, Receiver<()>);
+        impl Write for BlockedWriter {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                self.0.send(()).unwrap();
+                self.1.recv_timeout(HANG_GUARD).expect("release the stalled writer");
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        struct StalledWriterOpener(Mutex<Option<LiveStream>>);
         impl StreamOpener for StalledWriterOpener {
-            fn open_live(&self, _name: &str, _cancelled: Arc<AtomicBool>) -> Result<LiveStream, String> {
-                struct BlockedReader(Arc<(Mutex<bool>, Condvar)>);
-                impl Read for BlockedReader {
-                    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
-                        let mut g = self.0.0.lock().unwrap();
-                        while !*g {
-                            g = self.0.1.wait(g).unwrap();
-                        }
-                        Ok(0)
-                    }
-                }
-                struct SlowWriter;
-                impl Write for SlowWriter {
-                    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-                        Ok(buf.len())
-                    }
-                    fn flush(&mut self) -> io::Result<()> {
-                        Ok(())
-                    }
-                }
-                let gate = Arc::new((Mutex::new(false), Condvar::new()));
-                let g2 = gate.clone();
-                let flag = self.0.clone();
-                Ok(LiveStream::with_cancel(BlockedReader(gate), SlowWriter, move || {
-                    flag.store(true, Ordering::SeqCst);
-                    // Simulate slow cancel teardown that must NEVER block UI drop!
-                    std::thread::sleep(Duration::from_millis(180));
-                    *g2.0.lock().unwrap() = true;
-                    g2.1.notify_all();
-                }))
+            fn open_live(&self, _: &str, _: Arc<AtomicBool>) -> Result<LiveStream, String> {
+                self.0.lock().unwrap().take().ok_or_else(|| "already opened".into())
             }
             fn open_history(&self, _: &str, _: Arc<AtomicBool>) -> Result<LiveStream, String> {
                 Err("unused".into())
@@ -5252,16 +5236,22 @@ mod tests {
                 Err("unused".into())
             }
         }
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let src = StreamScreenSource::new(remote_info("qa"), Arc::new(StalledWriterOpener(cancelled.clone())));
-        let handle = src.watch_live(Vec::new(), Box::new(|_| {}));
-        std::thread::sleep(Duration::from_millis(20));
+        let (mut stream, mut host, reading) = stream_with_prefix(Vec::new());
+        host.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        let (writing, blocked) = channel();
+        let (resume, wait) = channel();
+        stream.writer = Box::new(BlockedWriter(writing, wait));
+        let src = StreamScreenSource::new(remote_info("qa"), Arc::new(StalledWriterOpener(Mutex::new(Some(stream)))));
+        let mut handle = src.watch_live(Vec::new(), Box::new(|_| {}));
+        reading.recv_timeout(HANG_GUARD).expect("live reader");
         let ctrl = src.active.lock().unwrap().clone().unwrap();
-        // Cancel hook itself blocks 180 ms in our mock; verify UI drop finishes
-        // without waiting on `session_join` after cancel completes, and all threads exit.
-        drop(handle);
-        assert!(cancelled.load(Ordering::Acquire));
-        wait_threads_zero(&ctrl.live_threads, Duration::from_secs(2));
+        handle.set_paused(true);
+        blocked.recv_timeout(HANG_GUARD).expect("writer sending Pause");
+        // Closing the pane must disconnect the host before the writer can finish.
+        guarded(move || drop(handle));
+        assert_eq!(host.read(&mut [0]).unwrap(), 0);
+        resume.send(()).unwrap();
+        wait_threads_zero(&ctrl.live_threads, HANG_GUARD);
     }
 
     #[test]

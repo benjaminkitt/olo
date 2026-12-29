@@ -7810,7 +7810,7 @@ impl ArmadaApp {
                     [item_id] => {
                         let Some(it) = self.vault.items.iter().find(|i| i.item_id == *item_id) else { return };
                         let said = crate::vault_tab::removal_said(it);
-                        self.pending_confirm = Some(ConfirmAction::RemoveVaultItem { item_id: it.item_id.clone(), title: it.title.clone(), said });
+                        self.pending_confirm = Some(ConfirmAction::RemoveVaultItem { item_id: it.item_id.clone(), title: self.vault_pane.display_title(it).to_owned(), said });
                     }
                     many => self.pending_confirm = Some(ConfirmAction::RemoveVaultItems { tree_id, item_ids: many.to_vec() }),
                 }
