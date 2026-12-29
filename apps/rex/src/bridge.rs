@@ -1515,7 +1515,10 @@ mod present_tests {
         use tokio::time::timeout;
 
         let Some(server) = bridge_scratch::Scratch::start().await? else { return Ok(()) };
-        let (desktop, mut events) = server.connect().await?;
+        let old_client = "client:11111111-1111-7111-8111-111111111112";
+        let stream = tokio::net::UnixStream::connect(&server.sock).await?;
+        let identity = olo_rex_client::ClientIdentity::olo_rex(Some(old_client.into()));
+        let (desktop, mut events) = olo_rex_client::ControlClient::connect_unix(stream, identity).await?;
         let actions = [KeymapAction { name: "olo.op".into(), kind: Some("client".into()), args: Some(json!({"type":"object"})), ..Default::default() }];
         desktop.client_keymap(&actions, &[], &[]).await?;
         let (first, _, _) = server.session(&desktop, "First").await?;
@@ -1570,6 +1573,9 @@ mod present_tests {
             assert_eq!((request.session_id.as_deref(), request.block_id.as_deref()), (sid, Some(bid)));
         }
         assert_eq!(run(&block, Some(&first), None).await.status.code(), Some(69));
+        let unavailable = run(&block, None, Some(old_client)).await;
+        assert_eq!(unavailable.status.code(), Some(69), "{}", String::from_utf8_lossy(&unavailable.stderr));
+        assert!(calls.try_recv().is_err(), "an old desktop ID matched another desktop’s label");
         let (other, _events) = server.connect().await?;
         other.client_keymap(&actions, &[], &[]).await?;
         other.session_attach(&second).await?;

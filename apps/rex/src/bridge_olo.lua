@@ -48,7 +48,7 @@ end
 -- inherited from the shell must match the whole ID, never a label.
 local session = named(rex.session_id) or named(os.getenv("OLO_BRIDGE_SESSION")) or named(os.getenv("REX_SESSION"))
 local block = named(rex.block_id) or named(os.getenv("OLO_BRIDGE_BLOCK")) or named(os.getenv("REX_BLOCK"))
-local wanted = named(rex.client_id) or named(os.getenv("REX_CLIENT"))
+local wanted = named(rex.client_id) or named(os.getenv("OLO_BRIDGE_CLIENT")) or named(os.getenv("REX_CLIENT"))
 local function resolve(kind, id)
   local found, why = rex.call("target.resolve", { kinds = {kind}, queries = {id} })
   if not found then fail("couldn't check the Rex " .. kind .. ": " .. fmt_err(why), 69) end
@@ -63,7 +63,7 @@ end
 
 if session and not named(rex.session_id) then
   local target = resolve("session", session)
-  if not target or (target.session_id ~= session and target.label ~= session) then
+  if not target or (target.session_id ~= session and (session:match("^session:") or target.label ~= session)) then
     fail("the selected Rex session is unavailable. Check REX_SESSION.", 69)
   end
   session = target.session_id
@@ -85,7 +85,7 @@ end
 local function desktop(c)
   return c.connection_state == "connected" and c.info and c.info.kind == "app"
     and c.info.name == "Olo Rex" and named(c.client_id)
-    and (not wanted or c.client_id == wanted or (not named(rex.client_id) and c.info.label == wanted))
+    and (not wanted or c.client_id == wanted or (not named(rex.client_id) and not wanted:match("^client:") and c.info.label == wanted))
 end
 
 local function perform(client, name, with, timeout)

@@ -279,8 +279,9 @@ fi
 # and send the original pane ID to the desktop for its policy check.
 OLO_BRIDGE_BLOCK=${REX_BLOCK:-}
 OLO_BRIDGE_SESSION=${REX_SESSION:-}
-export OLO_BRIDGE_BLOCK OLO_BRIDGE_SESSION
-unset REX_BLOCK REX_SESSION
+OLO_BRIDGE_CLIENT=${REX_CLIENT:-}
+export OLO_BRIDGE_BLOCK OLO_BRIDGE_SESSION OLO_BRIDGE_CLIENT
+unset REX_BLOCK REX_SESSION REX_CLIENT
 # A split on a named server may have only its own server socket.
 # Never start a different server to handle a desktop command.
 if [ -z "${OLO_BRIDGE_REX:-}" ]; then
