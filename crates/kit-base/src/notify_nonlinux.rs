@@ -115,15 +115,74 @@ impl Notifier {
         let nid = id.unwrap_or_else(|| self.new_id());
         #[cfg(target_os = "macos")]
         if self.shows {
-            let title = note.title.replace('"', "\\\"");
-            let body = note.body.replace('"', "\\\"");
-            let script = format!("display notification \"{body}\" with title \"{title}\"");
-            let _ = std::process::Command::new("osascript").args(["-e", &script]).spawn();
+            macos::show(note);
         }
+        #[cfg(not(target_os = "macos"))]
         let _ = note;
         nid
     }
     pub fn close(&self, _id: NoteId) {}
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::Note;
+    use block2::RcBlock;
+    use dispatch2::{DispatchQueue, DispatchRetained};
+    use objc2::{rc::autoreleasepool, runtime::Bool};
+    use objc2_foundation::{NSBundle, NSError, NSString, NSUUID};
+    use objc2_user_notifications::{UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter};
+    use std::sync::LazyLock;
+
+    pub(super) fn show(note: Note) {
+        static QUEUE: LazyLock<DispatchRetained<DispatchQueue>> = LazyLock::new(|| DispatchQueue::new("olo.notifications", None));
+        QUEUE.exec_async(move || {
+            autoreleasepool(|_| {
+                // Asking for the notification center outside an app bundle can raise an exception.
+                if NSBundle::mainBundle().bundleIdentifier().is_none_or(|id| id.is_empty()) {
+                    return;
+                }
+                let authorized = on_authorization(note, |request| {
+                    UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(request, None);
+                });
+                UNUserNotificationCenter::currentNotificationCenter().requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &authorized);
+            })
+        });
+    }
+
+    fn on_authorization(note: Note, post: impl Fn(&UNNotificationRequest) + Send + Sync + 'static) -> RcBlock<dyn Fn(Bool, *mut NSError)> {
+        RcBlock::new(move |granted: Bool, error: *mut NSError| {
+            if !granted.as_bool() || !error.is_null() {
+                return;
+            }
+            autoreleasepool(|_| {
+                let content = UNMutableNotificationContent::new();
+                content.setTitle(&NSString::from_str(&note.title));
+                content.setBody(&NSString::from_str(&note.body));
+                post(&UNNotificationRequest::requestWithIdentifier_content_trigger(&NSUUID::UUID().UUIDString(), &content, None));
+            });
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn only_authorized_notifications_reach_macos_with_the_original_text() {
+            let title = r#"Saved \"Draft""#;
+            let body = "C:\\notes\\new\n\"Résumé\"";
+            let (tx, rx) = std::sync::mpsc::channel();
+            let callback = on_authorization(Note::new(title).body(body), move |request| {
+                let content = request.content();
+                tx.send((content.title().to_string(), content.body().to_string())).unwrap();
+            });
+            callback.call((Bool::NO, std::ptr::null_mut()));
+            assert!(rx.try_recv().is_err());
+            callback.call((Bool::YES, std::ptr::null_mut()));
+            assert_eq!(rx.try_recv().unwrap(), (title.to_owned(), body.to_owned()));
+        }
+    }
 }
 
 pub fn put_away(_desktop_entry: &str, _within: Duration) -> bool {
