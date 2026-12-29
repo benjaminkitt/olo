@@ -925,20 +925,14 @@ pub fn review(pid: u32) -> Option<Vec<WindowReview>> {
     serde_json::from_str(&ask(pid, &Ask::Review(true))?).ok()
 }
 
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../../../tools/dev/test_child.rs"]
-mod test_child;
-#[cfg(test)]
-#[path = "../../../tools/dev/test_invocation.rs"]
-mod test_invocation;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_invocation;
     use std::process::{Child, Command, Stdio};
 
     #[cfg(target_os = "linux")]
-    use super::test_child::wait;
+    use crate::test_child::wait;
 
     #[cfg(not(target_os = "linux"))]
     fn wait(app: &mut Child, deadline: Instant) -> std::process::ExitStatus {
