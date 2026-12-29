@@ -8,9 +8,10 @@
 
 use olo_rex_client::helper::Build;
 
-/// The builds carried. One that couldn't be built is empty, and a host
-/// of its kind goes without.
-pub const BUILDS: [Build; 2] = [
+/// Each desktop executable carries one copy of each helper. A constant
+/// put another copy of both programs at each use in debug builds.
+/// A missing build has empty bytes.
+pub static BUILDS: [Build; 2] = [
     Build { system: "Linux", machines: &["x86_64", "amd64"], bytes: include_bytes!(env!("OLO_REX_LINK_X86_64")) },
     Build { system: "Linux", machines: &["aarch64", "arm64"], bytes: include_bytes!(env!("OLO_REX_LINK_AARCH64")) },
 ];

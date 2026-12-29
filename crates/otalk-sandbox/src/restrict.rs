@@ -19,7 +19,9 @@ pub fn restrict() -> Result<()> {
     // No other code has opened files or started a looper.
     unsafe {
         checked(libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) as i32)?;
-        for (resource, n) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_AS, 512 << 20), (libc::RLIMIT_NOFILE, 3)] {
+        // The address space includes the entire OTalk executable, even
+        // the embedded programs and grammars the worker never reads.
+        for (resource, n) in [(libc::RLIMIT_CORE, 0), (libc::RLIMIT_AS, 2 << 30), (libc::RLIMIT_NOFILE, 3)] {
             let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
             checked(libc::getrlimit(resource, &mut limit))?;
             // A tighter inherited ceiling wins, including a soft limit.
