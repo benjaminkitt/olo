@@ -297,19 +297,25 @@ impl Program {
 
     /// Ask for the menu's position without committing its surface yet.
     fn place_menu(&self, parent: Option<&Menu>, at: (i32, i32), adjustment: Option<xdg_positioner::ConstraintAdjustment>) -> Menu {
+        self.position_menu(parent, |positioner| {
+            positioner.set_anchor_rect(0, 0, 1, 1);
+            positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+            positioner.set_offset(at.0, at.1);
+            if let Some(adjustment) = adjustment {
+                positioner.set_constraint_adjustment(adjustment);
+            }
+        })
+    }
+
+    fn position_menu(&self, parent: Option<&Menu>, place: impl FnOnce(&xdg_positioner::XdgPositioner)) -> Menu {
         let qh = self.queue.handle();
         let shell = self.client.shell.as_ref().unwrap();
         let positioner = shell.create_positioner(&qh, ());
         positioner.set_size(50, 50);
-        positioner.set_anchor_rect(0, 0, 1, 1);
-        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
         positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
-        positioner.set_offset(at.0, at.1);
+        place(&positioner);
         let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
         let xdg = shell.get_xdg_surface(&surface, &qh, ());
-        if let Some(adjustment) = adjustment {
-            positioner.set_constraint_adjustment(adjustment);
-        }
         let popup = xdg.get_popup(Some(parent.map_or(&self.xdg, |menu| &menu.xdg)), &positioner, &qh, ());
         positioner.destroy();
         Menu { surface, xdg, popup }
@@ -622,6 +628,40 @@ fn a_watch_is_shown_its_marked_commit_seen_and_loses_it_once_at_any_break() {
         rig.state.sight_tick();
         assert_eq!(amber.heard(&mut rig), [(a, Heard::Ended(End::SurfaceGone))]);
         assert_eq!(blue.heard(&mut rig), [], "another program's watchless window heard something");
+    });
+}
+
+#[test]
+fn a_third_menu_does_not_cover_the_first_after_move_flips_left() {
+    isolated("input_handler::sight_tests::a_third_menu_does_not_cover_the_first_after_move_flips_left", || {
+        use xdg_positioner::ConstraintAdjustment as Adjust;
+        let mut rig = Rig::start();
+        let mut app = Program::open(&mut rig, "olo.test.menus", (WIDTH - SIZE.0, 100));
+        let first = app.open_menu(&mut rig, (SIZE.0 - 75, 0));
+        let submenu = |app: &mut Program, rig: &mut Rig, parent: &Menu, adjustment| {
+            let menu = app.position_menu(Some(parent), |positioner| {
+                positioner.set_anchor_rect(1, 20, 46, 20);
+                positioner.set_anchor(xdg_positioner::Anchor::TopRight);
+                positioner.set_constraint_adjustment(adjustment);
+            });
+            app.configure_menu(rig, &menu);
+            app.draw_menu(rig, &menu);
+            menu
+        };
+        let flip = Adjust::FlipX | Adjust::FlipY | Adjust::SlideX | Adjust::SlideY;
+        let moves = submenu(&mut app, &mut rig, &first, flip);
+        let mut third = |adjustment| {
+            let screens = submenu(&mut app, &mut rig, &moves, adjustment);
+            let mut menus = rig.state.window_infos_with_frames().remove(0).popups;
+            menus.sort_by_key(|m| m.y);
+            let [first, moves, screens_at] = &menus[..] else { panic!("{menus:?}") };
+            assert!(moves.x < first.x, "Move must open to the left near the right edge");
+            assert!(screens_at.y < first.y + first.height, "the third menu reaches the last row");
+            screens.close(&mut app, &mut rig);
+            screens_at.x - moves.x
+        };
+        assert!(third(Adjust::SlideX) > 0, "a popup that forbids flipping must keep its requested side");
+        assert!(third(flip) < 0, "Agent Screen covered the first menu instead of continuing to the left");
     });
 }
 

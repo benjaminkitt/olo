@@ -1298,8 +1298,32 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {
-        let Some((root, popup_offset)) = popup_parent_origin(popup) else {
+        let Some(PopupParent { root, offset: popup_offset, previous }) = popup_parent_origin(popup) else {
             return;
+        };
+        let place = |target: Rectangle<i32, Logical>| {
+            use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_positioner::{Anchor, ConstraintAdjustment, Gravity};
+            popup.with_pending_state(|state| {
+                let p = state.positioner;
+                state.geometry = p.get_unconstrained_geometry(target);
+                // Near the right edge, Move opens to the left. If Agent
+                // Screen would then cover Quit on the first menu, keep
+                // going left when the client allows it and there's room.
+                if let Some(earlier) = previous
+                    && earlier.loc.x > 0
+                    && p.anchor_edges == Anchor::TopRight
+                    && p.gravity == Gravity::BottomRight
+                    && p.constraint_adjustment.contains(ConstraintAdjustment::FlipX)
+                    && state.geometry.overlaps(earlier)
+                {
+                    let flipped = PositionerState { anchor_edges: Anchor::TopLeft, gravity: Gravity::BottomLeft, ..p };
+                    let mut left = state.geometry;
+                    left.loc.x = flipped.get_geometry().loc.x;
+                    if target.contains_rect(left) && !left.overlaps(earlier) {
+                        state.geometry = left;
+                    }
+                }
+            });
         };
 
         // Popups of layer surfaces (Deskbar's menus): keep them on the
@@ -1318,9 +1342,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let mut target = smithay::utils::Rectangle::from_size(out_geo.size);
             target.loc -= layer_geo.loc;
             target.loc -= popup_offset;
-            popup.with_pending_state(|state| {
-                state.geometry = state.positioner.get_unconstrained_geometry(target);
-            });
+            place(target);
             return;
         }
 
@@ -1352,9 +1374,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         target.loc -= window_geo.loc;
         target.loc -= window.content_offset();
 
-        popup.with_pending_state(|state| {
-            state.geometry = state.positioner.get_unconstrained_geometry(target);
-        });
+        place(target);
     }
 }
 
@@ -1372,29 +1392,42 @@ pub(super) struct Taken {
     pub finger: bool,
 }
 
-/// The root surface and the origin of the popup's parent relative to it.
+struct PopupParent {
+    root: WlSurface,
+    /// The parent relative to the root.
+    offset: Point<i32, Logical>,
+    /// The popup the parent opened from, in the parent's coordinates.
+    previous: Option<Rectangle<i32, Logical>>,
+}
+
 /// A shortcut can open a whole menu chain before any menu draws. Smithay
 /// records the committed position only once a popup has a buffer. Until
 /// then use the position we sent it, or the one we're about to send.
-fn popup_parent_origin(popup: &PopupSurface) -> Option<(WlSurface, Point<i32, Logical>)> {
+fn popup_parent_origin(popup: &PopupSurface) -> Option<PopupParent> {
     let mut parent = popup.get_parent_surface()?;
-    let mut offset = Point::default();
+    let mut offset = Point::<i32, Logical>::default();
+    let mut previous = None;
+    let mut depth = 0;
     while parent.alive() {
         if compositor::get_role(&parent) != Some(XDG_POPUP_ROLE) {
-            return Some((parent, offset));
+            return Some(PopupParent { root: parent, offset, previous });
         }
-        let (next, position) = with_states(&parent, |states| {
+        let (next, geometry) = with_states(&parent, |states| {
             let role = states.data_map.get::<XdgPopupSurfaceData>()?.lock().ok()?;
-            let position = if let Some(committed) = states.cached_state.get::<PopupCachedState>().current().last_acked {
-                committed.state.geometry.loc
+            let geometry = if let Some(committed) = states.cached_state.get::<PopupCachedState>().current().last_acked {
+                committed.state.geometry
             } else if role.initial_configure_sent {
-                role.current_server_state().geometry.loc
+                role.current_server_state().geometry
             } else {
-                role.server_pending?.geometry.loc
+                role.server_pending?.geometry
             };
-            Some((role.parent.clone()?, position))
+            Some((role.parent.clone()?, geometry))
         })?;
-        offset += position;
+        if depth == 1 {
+            previous = Some(Rectangle::new((offset.x.saturating_neg(), offset.y.saturating_neg()).into(), geometry.size));
+        }
+        depth += 1;
+        offset += geometry.loc;
         parent = next;
     }
     None
