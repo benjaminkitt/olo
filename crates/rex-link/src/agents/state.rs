@@ -129,6 +129,9 @@ pub fn box_hash(ap: &olo_agent_screen::ApprovalPrompt) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     ap.tool.hash(&mut h);
+    if let Some(subject) = &ap.subject {
+        subject.hash(&mut h);
+    }
     ap.command.hash(&mut h);
     ap.folded_lines.hash(&mut h);
     ap.question.hash(&mut h);
@@ -156,16 +159,18 @@ pub fn legacy_box_hash(ap: &olo_agent_screen::ApprovalPrompt) -> u64 {
     h.finish()
 }
 
-/// Identity of an approval prompt independent of its rendered choice list
-/// (tool + command + question, to the letter): lets the service tell an
-/// incomplete repaint of the same prompt from a genuinely different
-/// replacement prompt.
+/// After Return, a change in wrapping or the list of choices alone
+/// cannot prove dismissal. A pane can even wrap in the middle of a
+/// word. Only use this comparison to withhold a second answer. Before
+/// any key is sent, [`box_hash`] still checks the exact text.
 pub fn prompt_hash(ap: &olo_agent_screen::ApprovalPrompt) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     ap.tool.hash(&mut h);
-    ap.command.hash(&mut h);
-    ap.question.hash(&mut h);
+    let joined = |text: &str| text.split_whitespace().collect::<String>();
+    ap.subject.as_deref().map(joined).hash(&mut h);
+    ap.command.as_deref().map(joined).hash(&mut h);
+    joined(&ap.question).hash(&mut h);
     h.finish()
 }
 
@@ -296,7 +301,7 @@ pub const UNDRAWN_MS: u64 = 15_000;
 /// follows answers it); until `until_ms` a rest is the rest *before*
 /// that turn; `given_ms` is when it was given; `transcript_len` is how
 /// long its conversation's file was then (where that was known).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Expected {
     pub cursor: u64,
     pub given_ms: u64,
@@ -755,7 +760,7 @@ pub fn classify_screen_rich(cli: AgentCli, activity: Activity, screen_text: &str
         // (Antigravity signing in is "starting" if it says "working" of itself
         // too: its spinner's words as a summary would count as work seen.)
         Activity::Working if agent == olo_agent_screen::Agent::Antigravity && olo_agent_screen::is_agy_signing_in(screen_text) => (SubagentLiveState::Working, Some(STARTING.into())),
-        Activity::Working if agent != olo_agent_screen::Agent::Codex && olo_agent_screen::at_prompt(agent, screen_text) => (SubagentLiveState::Idle, Some(AT_PROMPT.into())),
+        Activity::Working if agent != olo_agent_screen::Agent::Codex && (draft_in_front || olo_agent_screen::at_prompt(agent, screen_text)) => (SubagentLiveState::Idle, Some(AT_PROMPT.into())),
         Activity::Working => (SubagentLiveState::Working, doing_line_of(agent, screen_text)),
         Activity::Blocked => {
             if screen_text.trim().is_empty() || (agent == olo_agent_screen::Agent::Antigravity && olo_agent_screen::is_agy_signing_in(screen_text)) {
@@ -785,26 +790,16 @@ pub fn effective_state(cls: &ScreenClassification, tx_state: Option<&str>, tx_er
     if !alive || cls.state == SubagentLiveState::Exited {
         return (SubagentLiveState::Exited, None, false);
     }
-    // A turn its conversation's file says was cut short by the person is
-    // no failure, whatever notice of it stands on the screen (Codex's "■
-    // Conversation interrupted - use /feedback if something went wrong"
-    // read as an error, and a message "to every child that failed" would
-    // have started again what somebody had stopped on purpose: a second
-    // investigator and a code review, 2026-11-27).
-    if tx_state == Some("aborted") && cls.api_error.is_some() && cls.approval.is_none() {
-        return (SubagentLiveState::Idle, None, true);
-    }
-    // Screen-level API error takes precedence (except over an active approval dialog).
+    // The screen reader excludes Codex's interruption notice. A later
+    // error can reach the screen while the file still shows the abort.
     if let Some(ref err) = cls.api_error
         && cls.state != SubagentLiveState::WaitingApproval
     {
         return (SubagentLiveState::Error, Some(err.clone()), false);
     }
     // Transcript error is reported ONLY when the screen is NOT actively Working (retries!) or WaitingApproval (`M2`).
-    if let Some(err) = tx_error
-        && !matches!(cls.state, SubagentLiveState::Working | SubagentLiveState::WaitingApproval)
-    {
-        return (SubagentLiveState::Error, Some(err.to_owned()), false);
+    if (tx_error.is_some() || tx_state == Some("error")) && !matches!(cls.state, SubagentLiveState::Working | SubagentLiveState::WaitingApproval) {
+        return (SubagentLiveState::Error, tx_error.map(str::to_owned), false);
     }
     if cls.state == SubagentLiveState::WaitingApproval || cls.state == SubagentLiveState::WaitingQuestion {
         return (cls.state, None, false);
@@ -823,74 +818,39 @@ pub fn effective_state(cls: &ScreenClassification, tx_state: Option<&str>, tx_er
     (cls.state, None, false)
 }
 
-/// What a box asks leave for, as it is told: what the screen shows of
-/// it, with the whole command (and arguments) of the call in the
-/// agent's transcript that is **certainly** the box's own, and of no
-/// other.
-///
-/// A call is the box's own when its whole command is what the box
-/// shows (spaces apart: a long command is wrapped on the screen); or,
-/// where the box shows only the head of its command (folded, or cut
-/// with "…"), when it is the one call that begins so. Never by a
-/// likeness: this took any call whose first 24 characters were the
-/// box's, or that held the box's words anywhere, and the first such
-/// call it found. Every `git -C /a/long/worktree …` is every other's
-/// like by that; with the call before still listed as waiting, a box
-/// was told with the box before's command and its own choices (the
-/// ShiftUp lead, 2026-11-27, item 39: "a yes judged from that command
-/// would have been a yes to another command"). Where no call is
-/// certainly the box's: the command is the screen's, if the screen
-/// shows it whole; and none at all (`command_note` says why) if the
-/// screen shows only its head. `command_from` says which: "transcript",
-/// "screen", or null.
-///
-/// (`H14`: of several calls that wait, one that isn't the box's never
-/// lends it its command. A box that shows no command, an edit's, takes
-/// the one call that waits, if it is of the box's kind of tool.)
+/// Only a matching pending call can supply arguments or complete a
+/// folded command. A line wrap can split a word. Changing its case or
+/// dropping spaces inside a row can change which file the command uses.
 pub fn approval_to_json(ap: &olo_agent_screen::ApprovalPrompt, pending_tools: &[Value]) -> Value {
-    let squeezed = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
-    let screen = ap.command.as_deref().map(squeezed).unwrap_or_default();
-    // (The parser's one word of it: folded, cut, or hanging on an operator
-    // (`cargo test &&`): never told as a whole command from the screen.
-    // Astra, round 1.)
+    let screen = ap.command.as_deref().unwrap_or_default();
     let cut = !ap.command_whole || ap.folded_lines.is_some() || screen.ends_with('…') || screen.ends_with("...");
     let shown = screen.trim_end_matches('…').trim_end_matches("...");
-    let whole_of = |t: &Value| t.get("command").and_then(Value::as_str).map(squeezed).filter(|c| !c.is_empty());
-    let screen_tool_norm = ap.tool.as_deref().map(|s| s.to_ascii_lowercase());
-
-    let matched: Option<&Value> = if screen.is_empty() {
-        match pending_tools {
-            [only] => {
-                let tool_ok = screen_tool_norm.as_deref().is_none_or(|st| {
-                    only.get("tool").and_then(Value::as_str).is_some_and(|tt| {
-                        let ttl = tt.to_ascii_lowercase();
-                        ttl == st || (st == "bash" && matches!(ttl.as_str(), "bash" | "run_command" | "exec_command"))
-                    })
-                });
-                tool_ok.then_some(only)
-            }
-            _ => None,
+    let matches = |t: &&Value| {
+        if ap.tool.as_deref().is_some_and(|name| !t["tool"].as_str().is_some_and(|tool| name.eq_ignore_ascii_case(tool) || (name == "Bash" && matches!(tool, "run_command" | "exec_command")))) {
+            return false;
         }
-    } else if let Some(same) = pending_tools.iter().find(|t| whole_of(t).is_some_and(|c| c == screen || (cut && c == shown))) {
-        Some(same)
-    } else if cut && shown.len() >= 6 {
-        // (The one call that begins as the box's head does; several
-        // that do are one only if they are the same command.)
-        let begin: Vec<&Value> = pending_tools.iter().filter(|t| whole_of(t).is_some_and(|c| c.starts_with(shown))).collect();
-        match begin.as_slice() {
-            [first, rest @ ..] if rest.iter().all(|t| whole_of(t) == whole_of(first)) => Some(*first),
-            _ => None,
+        if screen.is_empty() {
+            return ap.subject.is_none() && ap.tool.is_some() && t["command"].is_null();
         }
-    } else {
-        None
+        let Some(mut rest) = t["command"].as_str() else { return false };
+        if cut && shown.len() < 6 {
+            return false;
+        }
+        for row in shown.lines() {
+            let Some(tail) = rest.strip_prefix(row.trim()) else { return false };
+            rest = tail.trim_start();
+        }
+        cut || rest.is_empty()
     };
+    let mut candidates = pending_tools.iter().filter(matches);
+    let matched = candidates.next().filter(|first| candidates.all(|other| other["command"] == first["command"] && other["tool"] == first["tool"] && other["arguments"] == first["arguments"]));
 
     let tx_tool = matched.and_then(|t| t.get("tool")).and_then(Value::as_str);
     let tx_cmd = matched.and_then(|t| t.get("command")).and_then(Value::as_str);
     let tx_args = matched.and_then(|t| t.get("arguments")).cloned();
 
     let (command, from, note): (Option<String>, Option<&str>, Option<&str>) = match (ap.command.as_deref(), tx_cmd) {
-        (Some(_), Some(full)) if cut || full.len() > ap.command.as_deref().map_or(0, str::len) => (Some(full.to_owned()), Some("transcript"), None),
+        (Some(_), Some(full)) if cut => (Some(full.to_owned()), Some("transcript"), None),
         // (Only its head on the screen, and no call certainly its own:
         // no command is better than a likely one.)
         (Some(_), None) if cut => (None, None, Some("the box shows only the head of its command, and no call in the agent's transcript is certainly its own: read the box itself")),

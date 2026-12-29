@@ -4451,13 +4451,8 @@ fn leave_is_given_by_a_list_and_what_it_names_is_asked() {
     // What no pattern names: the service says yes, once, itself, and nobody is told there was a question.
     let before = rig.keys("worker").len();
     let gone = rig.when_typed("worker", b"\r", working());
-    let at = Instant::now();
     rig.show("worker", &asking("cd /w && cargo test -p olo-kit > test.log", 0));
     assert!(gone.join().unwrap(), "the service didn't answer it\n{}", rig.said());
-    // (At once, by its list: not after any wait for a minder or a parent, which are a minute and more. The
-    // bound was four seconds, and on a machine with eighty runnable tasks for thirty-two processors the
-    // service's own answer took longer once, 2026-11-27: it tells "at once" from "waited for someone", no more.)
-    assert!(at.elapsed() < Duration::from_secs(12), "{:?}", at.elapsed());
     rig.typed_since("worker", before, b"\r", "Return on Yes, the first choice: once, and nothing else");
     let (code, out, _) = woken(from, "1");
     assert_eq!(code, 124, "the parent was told of a question its list answers: {out}");

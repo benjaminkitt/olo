@@ -42564,6 +42564,9 @@ Rex ने {1} में से {0} को बंद करने की पु�
 Rex could not verify the latest move.
 Rex आखिरी स्थानांतरण की पुष्टि नहीं कर सका।
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex आपका टाइप किया हुआ टेक्स्ट नए टैब में नहीं भेज सका। दोबारा टाइप करने से पहले देख लें कि कौन सा टैब खुला है।
+
 Rex couldn’t paste the text.
 Rex टेक्स्ट पेस्ट नहीं कर सका।
 

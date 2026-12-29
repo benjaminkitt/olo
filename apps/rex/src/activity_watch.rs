@@ -598,15 +598,6 @@ fn start_transcript_stream(hub: &Arc<RexHub>, bk: BlockKey, target: ViewTarget, 
     session.lock().unwrap_or_else(|e| e.into_inner()).abort = Some(abort);
 }
 
-/// Runs `olo-rex-link <args...>` on `host_key` (locally or over SSH via the
-/// deployed remote helper), piping optional `stdin_payload` and returning stdout.
-pub async fn run_host_link(state: &Arc<Mutex<crate::hub::HubState>>, host_key: &str, args: &[&str], stdin_payload: Option<&str>) -> Option<String> {
-    run_host_link_within(state, host_key, args, stdin_payload, std::time::Duration::from_secs(10)).await
-}
-
-/// [`run_host_link`], waited for as long as `within` (a host's agents
-/// service asked something that takes its time: a watch, a stop that
-/// saves a long scrollback).
 /// Whether Olo's helper may be run on a host at all: never by the
 /// demo (`OLO_REX_DEMO`), whose hosts and children are made up. Its
 /// "This computer" is the computer it runs on, and what it asked of its
@@ -618,14 +609,9 @@ fn may_ask_hosts() -> bool {
     !crate::server::demo_mode()
 }
 
-pub async fn run_host_link_within(state: &Arc<Mutex<crate::hub::HubState>>, host_key: &str, args: &[&str], stdin_payload: Option<&str>, within: std::time::Duration) -> Option<String> {
-    run_host_link_within_pinned(state, host_key, None, args, stdin_payload, within).await
-}
-
-/// Like [`run_host_link_within`], additionally pinning `(host_instance_id, conn_id)`
-/// (where `conn_id == 0` checks instance + endpoint only, e.g. for local hosts) so
-/// a queued or multi-step agent stop never executes on a replacement host or
-/// reconnected endpoint (Astra #5).
+/// Run `olo-rex-link` locally or over SSH and wait up to `within` for
+/// stdout. A pin keeps queued requests on the same host and connection.
+/// Local pins check the host instance and Rex endpoint.
 pub async fn run_host_link_within_pinned(
     state: &Arc<Mutex<crate::hub::HubState>>,
     host_key: &str,

@@ -114,6 +114,21 @@ pub struct Caller {
     pub child: Option<NativeSubagent>,
 }
 
+/// What the parent saw when it asked to retry a failed turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Failure {
+    began: Option<u64>,
+    why: Option<String>,
+}
+
+impl Failure {
+    fn current(entry: &NativeSubagent, looked: &super::service::Looked, info: Option<&Value>) -> Option<Self> {
+        let (state, error, _) = super::service::standing(entry, &looked.cls, info, true, (looked.last_output_at, looked.reports, looked.expects));
+        (state == SubagentLiveState::Error)
+            .then(|| Self { began: info.and_then(|v| v["turn_started_ms"].as_u64()), why: error_words(state, error, &looked.screen).or_else(|| looked.cls.summary.clone()) })
+    }
+}
+
 /// The arguments as the readers of them take them: as typed, with the
 /// folder they were typed in; or the structured form.
 fn raw_of(req: &Request) -> Value {
@@ -459,6 +474,29 @@ fn agent_in_pane(block: &str) -> Option<olo_agent_screen::Agent> {
     None
 }
 
+/// Write and sync a replacement before taking the registry lock.
+/// Publish it only after the ownership and name checks succeed.
+struct PreparedRules {
+    tmp: PathBuf,
+    path: PathBuf,
+}
+
+impl PreparedRules {
+    fn install(mut self) -> Result<PathBuf, String> {
+        std::fs::rename(&self.tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        self.tmp.clear();
+        Ok(std::mem::take(&mut self.path))
+    }
+}
+
+impl Drop for PreparedRules {
+    fn drop(&mut self) {
+        if !self.tmp.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
+}
+
 /// Reserves one live-agent slot under a shared minder while a new agent
 /// is launching or moving so concurrent bursts honor `minds_most` and
 /// empty-minder timers cannot race with selection. Disarmed only once
@@ -536,6 +574,14 @@ impl ReservedIdGuard {
 impl Drop for ReservedIdGuard {
     fn drop(&mut self) {
         self.service.lock().reserved_ids.remove(&self.id);
+    }
+}
+
+pub(super) struct OpeningMinder<'a>(&'a Service);
+
+impl Drop for OpeningMinder<'_> {
+    fn drop(&mut self) {
+        self.0.lock().opening_minder = None;
     }
 }
 
@@ -714,7 +760,8 @@ impl Service {
             "status" => self.status(&raw, caller).await,
             "read" | "tail" => self.read(&raw, caller).await,
             "watch" | "wait" => self.watch(req, &raw, caller).await,
-            "send" | "input" => self.send(req, &raw, caller).await,
+            "send" if raw["args"][0] == "--all-errored" => self.send_to_all_errored(req, &args_of(&raw).unwrap()[1..], caller).await,
+            "send" | "input" => self.send(req, &raw, caller, None).await,
             "approve" => self.approve(&raw, caller).await,
             "stop" | "close" | "kill" => self.stop(req, &raw, caller).await,
             "prune" => self.prune(&raw, caller),
@@ -768,6 +815,15 @@ impl Service {
             let st = self.lock();
             chain.iter().find_map(|pid| st.reg.entries.iter().rev().find(|e| e.exited_at.is_none() && st.live.get(&e.id).is_some_and(|l| l.pid == Some(*pid))).cloned())
         });
+        // The first watch may arrive while Rex is still opening the
+        // minder's tab. Resolve its role once registration finishes or
+        // fails. Existing panes and other sessions can watch immediately.
+        let new_pane = by_process.is_none()
+            && matches!(req.op.as_str(), "watch" | "wait")
+            && claimed.is_some_and(|block| self.lock().opening_minder.as_ref().is_some_and(|(sid, known)| (req.session.is_empty() || req.session == *sid) && !known.contains(block)));
+        if new_pane {
+            drop(self.minder_gate.lock().await);
+        }
         let child = by_process.or_else(|| claimed.and_then(|b| self.lock().reg.by_block_any(HOST, Some(req.session.as_str()).filter(|s| !s.is_empty()), b).cloned()));
         if let Some(child) = child {
             return Caller { session: Some(child.session_id.clone()), window: Some(child.window_id.clone()), window_from_block: true, block: Some(child.block_id.clone()), child: Some(child) };
@@ -795,6 +851,11 @@ impl Service {
                 None => (sess.active.clone(), false),
             }
         });
+        if new_pane && !window_from_block {
+            // A failed launch must not turn a watch from a vanished
+            // pane into a watch of the active tab.
+            session = None;
+        }
         Caller { session, window, window_from_block, block: claimed.map(str::to_owned), child: None }
     }
 
@@ -989,7 +1050,7 @@ impl Service {
         self.paths.dir.join("minders").join(agent_id).join("rules.md")
     }
 
-    fn write_agent_rules(&self, agent_id: &str, rules: &str) -> Result<PathBuf, String> {
+    fn prepare_agent_rules(&self, agent_id: &str, rules: &str) -> Result<PreparedRules, String> {
         use std::io::Write as _;
         use std::os::unix::fs::OpenOptionsExt as _;
         static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -998,19 +1059,10 @@ impl Service {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = dir.join(format!("rules.md.tmp.{}.{seq}", std::process::id()));
-        let written = (|| -> std::io::Result<()> {
-            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-            f.write_all(rules.as_bytes())?;
-            f.sync_all()?;
-            drop(f);
-            std::fs::rename(&tmp, &path)?;
-            Ok(())
-        })();
-        if let Err(e) = written {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("{}: {e}", path.display()));
-        }
-        Ok(path)
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| format!("{}: {e}", path.display()))?;
+        let staged = PreparedRules { tmp, path };
+        file.write_all(rules.as_bytes()).and_then(|()| file.sync_all()).map_err(|e| format!("{}: {e}", staged.path.display()))?;
+        Ok(staged)
     }
 
     /// Tells a shared minder on its own watch that an agent was added,
@@ -1092,6 +1144,15 @@ impl Service {
         }
     }
 
+    fn hold_parent(&self, session: &str, window: &str) -> Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>, Response> {
+        let st = self.lock();
+        st.reg
+            .by_window(HOST, session, window)
+            .and_then(|parent| st.live.get(&parent.id))
+            .map(|live| live.branch.clone().try_read_owned().map_err(|_| Response::err("start", "the parent tab is closing", 1)))
+            .transpose()
+    }
+
     async fn start(self: &Arc<Self>, req: &Request, raw: &Value, caller: &Caller) -> Response {
         let spec = match StartSpec::parse(Some(raw)) {
             Ok(s) => s,
@@ -1124,6 +1185,10 @@ impl Service {
             Ok(v) => v,
             Err(e) => return Response::err("start", e, 1),
         };
+        let _parent = match self.hold_parent(&sid, &asker_win) {
+            Ok(held) => held,
+            Err(refused) => return refused,
+        };
         let _name_guard = match &spec.name {
             Some(name) => match PendingNameGuard::try_reserve(self.clone(), &sid, &asker_win, name) {
                 Ok(g) => Some(g),
@@ -1154,7 +1219,7 @@ impl Service {
             let mut env = spec.env.clone();
             env.extend(spec.minder_env.iter().cloned());
             match self.find_or_start_minder(req, caller, &sid, &asker_win, &choice, env, spec.unset_env.clone(), None, spec.name.as_deref()).await {
-                Ok((minder, fresh, mut guard)) => match self.write_agent_rules(&worker_id, &rules) {
+                Ok((minder, fresh, mut guard)) => match self.prepare_agent_rules(&worker_id, &rules).and_then(PreparedRules::install) {
                     Ok(rules_path) => {
                         agent_spec.parent_window = Some(minder.window_id.clone());
                         agent_spec.minded_by = Some(minder.id.clone());
@@ -1217,6 +1282,8 @@ impl Service {
         }
         if let Some((minder, fresh, rules_path, _guard)) = chosen_minder
             && let Some(child) = answer.data["id"].as_str().and_then(|id| self.entry(id))
+            && child.exited_at.is_none()
+            && child.minded_by.as_deref() == Some(minder.id.as_str())
         {
             self.emit_minding_event(&minder, &child, "added", &rules_path);
             let minder_json = json!({
@@ -1392,6 +1459,15 @@ impl Service {
         }
     }
 
+    /// Only one launch can hold `minder_gate`. Drop this guard before
+    /// releasing it, including when Rex refuses the request.
+    pub(super) fn open_minder(&self, sid: &str) -> OpeningMinder<'_> {
+        let mut st = self.lock();
+        let known = st.sessions.get(sid).map(|s| s.blocks.keys().cloned().collect()).unwrap_or_default();
+        st.opening_minder = Some((sid.to_owned(), known));
+        OpeningMinder(self)
+    }
+
     /// Starts a new shared minder (`shared_minder: true`, `minds: None`) as
     /// a direct child tab of `asker_win`, with its own command at
     /// `minders/MINDER_ID/mind`.
@@ -1472,6 +1548,7 @@ impl Service {
             shared_minder: true,
             ..StartSpec::default()
         };
+        let _opening = self.open_minder(sid);
         let started = self.start_spec(req, spec, caller).await;
         if !started.ok {
             return Err(started.stderr.trim().trim_start_matches("olo agent start: ").to_owned());
@@ -1580,6 +1657,12 @@ impl Service {
             Some(e) => e,
             None => return err(format!("`{its_name}` is no longer known"), 1),
         };
+        let can_move = |st: &super::service::State| {
+            (!caller.window_from_block && caller.child.is_none()) || caller.window.as_ref().is_some_and(|win| st.reg.is_strict_descendant(HOST, &it.session_id, win, &it.window_id))
+        };
+        if (caller.child.is_some() || spec.with.is_some()) && !can_move(&self.lock()) {
+            return err(format!("`{its_name}` is no longer under your tab"), 1);
+        }
         let its_name = it.name.clone().unwrap_or_else(|| it.id.clone());
         let now = self.lock().reg.minder_of(&it.id).cloned();
 
@@ -1664,10 +1747,11 @@ impl Service {
                 Err(e) => return err(e, 2),
             };
             if m.is_shared_minder() {
-                let rules_path = match self.write_agent_rules(&it.id, &rules) {
+                let staged = match self.prepare_agent_rules(&it.id, &rules) {
                     Ok(p) => p,
                     Err(e) => return err(format!("couldn't write rules for `{its_name}`: {e}"), 1),
                 };
+                let rules_path;
                 let pre = self.cursor();
                 // Void any approval/question grant decided under the old rules
                 // and require delivery of the `minding` ("rules") revision before
@@ -1678,6 +1762,10 @@ impl Service {
                     if !still_minded {
                         return err(format!("`{its_name}` exited or is no longer minded by `{}`", m.name.as_deref().unwrap_or(&m.id)), 1);
                     }
+                    rules_path = match staged.install() {
+                        Ok(path) => path,
+                        Err(e) => return err(format!("couldn't write rules for `{its_name}`: {e}"), 1),
+                    };
                     let new_gen = {
                         let g = st.rules_gen.entry(it.id.clone()).or_insert(0);
                         *g += 1;
@@ -1726,37 +1814,7 @@ impl Service {
         {
             tokio::time::sleep(Duration::from_millis(ms.min(5000))).await;
         }
-        // Validate live state, cycles, and duplicate names BEFORE writing rules.
-        let pre_err: Option<(String, i32)> = {
-            let st = self.lock();
-            if !st.reg.entries.iter().rev().any(|e| e.id == it.id && e.exited_at.is_none()) {
-                Some((format!("`{its_name}` exited while attaching its minder"), 1))
-            } else if target_minder.window_id == it.window_id || st.reg.is_strict_descendant(HOST, &it.session_id, &it.window_id, &target_minder.window_id) {
-                Some((format!("cannot put `{its_name}` under `{}`: it is already below `{its_name}` (would form a cycle)", target_minder.name.as_deref().unwrap_or(&target_minder.id)), 1))
-            } else if let Some(it_name) = it.name.as_deref().filter(|n| !n.trim().is_empty())
-                && now.as_ref().map(|m| m.id.as_str()) != Some(target_minder.id.as_str())
-                && st.reg.entries.iter().any(|e| {
-                    e.id != it.id
-                        && e.exited_at.is_none()
-                        && e.session_id == it.session_id
-                        && (e.parent_window_id == target_minder.window_id || e.minded_by.as_deref() == Some(target_minder.id.as_str()))
-                        && e.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(it_name))
-                })
-            {
-                Some((format!("minder `{}` already minds a live child named `{it_name}`", target_minder.name.as_deref().unwrap_or(&target_minder.id)), 2))
-            } else {
-                None
-            }
-        };
-        if let Some((msg, code)) = pre_err {
-            if fresh {
-                self.cleanup_fresh_empty_minder(&target_minder, &mut guard).await;
-            } else {
-                drop(guard);
-            }
-            return err(msg, code);
-        }
-        let rules_path = match self.write_agent_rules(&it.id, &rules) {
+        let staged = match self.prepare_agent_rules(&it.id, &rules) {
             Ok(p) => p,
             Err(e) => {
                 if fresh {
@@ -1767,6 +1825,7 @@ impl Service {
                 return err(format!("couldn't write rules for `{its_name}`: {e}"), 1);
             }
         };
+        let rules_path = staged.path.clone();
         // Commit the assignment atomically under ONE lock hold: re-verify
         // worker & target minder are both still live and healthy, convert
         // `pending_minds` into the live assignment, bump `empty_gen` and
@@ -1780,23 +1839,23 @@ impl Service {
                     && st.live.get(&m.id).and_then(|l| l.last_state) != Some(SubagentLiveState::Error)
                     && st.sessions.get(&it.session_id).is_some_and(|s| s.windows.contains(&m.window_id))
             });
+            let mut others = st.sessions.get(&it.session_id).map(|s| s.windows.clone()).unwrap_or_default();
+            others.remove(&it.window_id);
             if !worker_live {
                 Err((format!("`{its_name}` exited while attaching its minder"), 1))
             } else if !target_live {
                 Err((format!("minder `{}` ended or became unavailable while attaching `{its_name}`", target_minder.name.as_deref().unwrap_or(&target_minder.id)), 1))
             } else if target_minder.window_id == it.window_id || st.reg.is_strict_descendant(HOST, &it.session_id, &it.window_id, &target_minder.window_id) {
                 Err((format!("cannot put `{its_name}` under `{}`: it is already below `{its_name}` (would form a cycle)", target_minder.name.as_deref().unwrap_or(&target_minder.id)), 1))
-            } else if let Some(it_name) = it.name.as_deref().filter(|n| !n.trim().is_empty())
-                && st.reg.minder_of(&it.id).map(|m| m.id.as_str()) != Some(target_minder.id.as_str())
-                && st.reg.entries.iter().any(|e| {
-                    e.id != it.id
-                        && e.exited_at.is_none()
-                        && e.session_id == it.session_id
-                        && (e.parent_window_id == target_minder.window_id || e.minded_by.as_deref() == Some(target_minder.id.as_str()))
-                        && e.name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(it_name))
-                })
+            } else if !can_move(&st) {
+                Err((format!("`{its_name}` is no longer under your tab"), 1))
+            } else if let Some(name) = it.name.as_deref().filter(|n| !n.trim().is_empty())
+                && st.reg.minder_of(&it.id).is_none_or(|m| m.id != target_minder.id)
+                && Self::is_live_name_taken_for_lead_locked(&st, &it.session_id, &target_minder.parent_window_id, name, &others)
             {
-                Err((format!("minder `{}` already minds a live child named `{it_name}`", target_minder.name.as_deref().unwrap_or(&target_minder.id)), 2))
+                Err((format!("this tab already has a live child named `{name}`"), 2))
+            } else if let Err(e) = staged.install() {
+                Err((format!("couldn't write rules for `{its_name}`: {e}"), 1))
             } else {
                 let actual_old = st.reg.minder_of(&it.id).cloned();
                 let same_minder = actual_old.as_ref().is_some_and(|m| m.id == target_minder.id);
@@ -2096,23 +2155,27 @@ impl Service {
         let message = format!("{said}\n{body}");
         // (Free to be typed into: not on a question, a feedback draft or a
         // draft of someone's own. Waited for, never typed over.)
+        let paste = self
+            .rex
+            .terminal(&session, &block, "modes", json!({}))
+            .await
+            .is_ok_and(|m| m["modes"].as_array().into_iter().flatten().any(|mode| mode["name"] == "bracketed_paste" && mode["set"].as_bool().unwrap_or(false)));
+        let blocked = |screen: &str| {
+            if olo_agent_screen::feedback_draft(agent.unwrap_or(olo_agent_screen::Agent::Claude), screen).is_some() {
+                Some("shows a feedback draft")
+            } else if agent.is_some_and(|a| olo_agent_screen::classify(a, screen) == olo_agent_screen::State::Blocked) {
+                Some("is asking a question")
+            } else {
+                None
+            }
+        };
         let until = tokio::time::Instant::now() + Duration::from_secs(wait);
         loop {
-            let screen = match self.rex.screen(&session, &block, 40).await {
+            let screen = match self.rex.screen(&session, &block, 0).await {
                 Ok(screen) => screen,
                 Err(e) => return err(format!("couldn't read `{name}`'s pane: {e}"), 1),
             };
-            let busy = agent.and_then(|agent| {
-                if olo_agent_screen::feedback_draft(agent, &screen).is_some() {
-                    Some("shows a feedback draft")
-                } else if olo_agent_screen::classify(agent, &screen) == olo_agent_screen::State::Blocked {
-                    Some("is asking a question")
-                } else if classify_input_field(&screen, "") == FieldState::VisibleDifferentDraft {
-                    Some("has words in its input field already")
-                } else {
-                    None
-                }
-            });
+            let busy = blocked(&screen).or_else(|| (agent.is_some() && classify_input_field(&screen, "") == FieldState::VisibleDifferentDraft).then_some("has words in its input field already"));
             match busy {
                 None => break,
                 Some(why) if tokio::time::Instant::now() >= until => {
@@ -2121,11 +2184,6 @@ impl Service {
                 Some(_) => tokio::time::sleep(Duration::from_millis(500)).await,
             }
         }
-        let paste = self
-            .rex
-            .terminal(&session, &block, "modes", json!({}))
-            .await
-            .is_ok_and(|m| m["modes"].as_array().into_iter().flatten().any(|mode| mode["name"] == "bracketed_paste" && mode["set"].as_bool().unwrap_or(false)));
         // (Not a paste, where the program takes none: on one line, so no
         // line of it is taken for a Return.)
         let chunk = if paste { format!("\x1b[200~{message}\x1b[201~") } else { message.replace('\n', " ") };
@@ -2133,6 +2191,14 @@ impl Service {
             return err(format!("couldn't type into `{name}`'s pane: {e}"), 1);
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
+        // A chooser or a report can open while the paste settles.
+        let screen = match self.rex.screen(&session, &block, 0).await {
+            Ok(screen) => screen,
+            Err(e) => return err(format!("couldn't check `{name}`'s pane before Return: {e}"), 1),
+        };
+        if let Some(why) = blocked(&screen) {
+            return err(format!("`{name}` {why}. The message was typed but Return wasn't pressed."), 1);
+        }
         if let Err(e) = self.rex.write(&session, &block, "\r").await {
             return err(format!("the message is in `{name}`'s input field, but Return couldn't be pressed there: {e}"), 1);
         }
@@ -2144,7 +2210,10 @@ impl Service {
             let mut again = false;
             for look in 0..14 {
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                let Ok(screen) = self.rex.screen(&session, &block, 40).await else { continue };
+                let Ok(screen) = self.rex.screen(&session, &block, 0).await else { continue };
+                if blocked(&screen).is_some() {
+                    break;
+                }
                 match classify_input_field(&screen, &message) {
                     FieldState::VisibleCleared => {
                         delivered = Some(true);
@@ -2281,6 +2350,12 @@ impl Service {
             } else if child.is_shared_minder() && about_agent {
                 let all_done = {
                     let mut st = self.lock();
+                    if let Some(reports) = st.pending_exits.get_mut(&child.id) {
+                        reports.remove(&about.id);
+                        if reports.is_empty() {
+                            st.pending_exits.remove(&child.id);
+                        }
+                    }
                     if let Some(pending) = st.pending_exit_reports.get_mut(&child.id) {
                         pending.remove(&about.id);
                         if pending.is_empty() {
@@ -2350,6 +2425,10 @@ impl Service {
                 Err(e2) => return err(e2, 1),
             },
             Err(e) => return err(e, 1),
+        };
+        let _parent = match self.hold_parent(&sid, &parent_win) {
+            Ok(held) => held,
+            Err(refused) => return (refused, None, None),
         };
         {
             let st = self.lock();
@@ -2748,10 +2827,12 @@ impl Service {
         // information from the registry and recorded event log without
         // consulting live PIDs, terminal screens, or a shared transcript
         // file that the lead may have resumed outside the roster.
-        if entry.exited_at.is_some() && caller.child.as_ref().is_some_and(|c| c.is_minder()) {
+        if entry.exited_at.is_some()
+            && let Some(me) = caller.child.as_ref().filter(|c| c.is_minder())
+        {
             let (summary, last_message, error, tail, cursor) = {
                 let st = self.lock();
-                let ev = st.log.last_state_of(&entry.id);
+                let ev = st.pending_exits.get(&me.id).and_then(|exits| exits.get(&entry.id)).or_else(|| st.log.last_state_of(&entry.id));
                 let sum = ev.and_then(|e| e.summary.clone()).unwrap_or_else(|| match entry.exit_code {
                     Some(code) => format!("exited (code {code})"),
                     None => "tab closed".into(),
@@ -2827,7 +2908,7 @@ impl Service {
         // (A feedback survey that wouldn't be set aside: what is read may be under it.)
         payload["survey"] = json!(looked.survey);
         // (Claude Code's offer to send a feedback report it drafted, where it shows: its line, as drawn.)
-        payload["feedback_draft"] = json!(entry.cli.screen_agent().and_then(|agent| olo_agent_screen::feedback_draft(agent, &screen)));
+        payload["feedback_draft"] = json!(entry.cli.feedback_draft(&screen));
         payload["exit_code"] = json!(entry.exit_code);
         payload["aborted"] = json!(aborted);
         payload["last_message"] = json!(last_message);
@@ -2998,7 +3079,16 @@ impl Service {
         }
         let looked = self.look(&entry, true).await;
         // (All it has, colours too where asked; else what it shows now.)
-        let mut text = if scrollback || ansi { self.rex.scrollback(&entry.session_id, &entry.block_id, if ansi { "vt" } else { "text" }).await.unwrap_or_default() } else { looked.screen.clone() };
+        let mut text = if scrollback || ansi {
+            match self.rex.scrollback(&entry.session_id, &entry.block_id, if ansi { "vt" } else { "text" }).await {
+                Ok(text) => text,
+                Err(e) => return Response::err("read", format!("couldn't read the terminal history: {e}"), 1),
+            }
+        } else if looked.rpc_failed {
+            return Response::err("read", "couldn't read the current screen", TRY_AGAIN);
+        } else {
+            looked.screen
+        };
         let all: Vec<&str> = text.lines().collect();
         if all.len() > lines {
             text = all[all.len() - lines..].join("\n");
@@ -3534,7 +3624,7 @@ impl Service {
                             let told_to = st.seen.get(&pair).copied().unwrap_or(0);
                             // Check BOTH the log ring and `live.latest_event` so a standing
                             // question is never lost after 2,000 newer host events evict the ring.
-                            let from_log = st.log.last_state_of(&agent.id);
+                            let from_log = st.pending_exits.get(&me.id).and_then(|exits| exits.get(&agent.id)).or_else(|| st.log.last_state_of(&agent.id));
                             let from_live = st.live.get(&agent.id).and_then(|l| l.latest_event.as_ref());
                             let latest = match (from_log, from_live) {
                                 (Some(a), Some(b)) => {
@@ -4572,15 +4662,108 @@ impl Service {
             .is_ok_and(|m| m["modes"].as_array().into_iter().flatten().any(|mode| mode["name"] == "bracketed_paste" && mode["set"].as_bool().unwrap_or(false)))
     }
 
-    async fn send(self: &Arc<Self>, req: &Request, raw: &Value, caller: &Caller) -> Response {
+    // A recovery request covers only a tab's own agents, including
+    // agents it put under one of its shared minders.
+    fn can_recover(st: &super::service::State, caller: &Caller, target: &NativeSubagent) -> bool {
+        let Some(parent) = &caller.window else { return false };
+        let Some(now) = st.reg.by_window(HOST, &target.session_id, &target.window_id) else { return false };
+        now.id == target.id
+            && now.block_id == target.block_id
+            && now.parent_window_id == target.parent_window_id
+            && now.minded_by == target.minded_by
+            && now.exited_at.is_none()
+            && now.cli.is_agent()
+            && !now.is_minder()
+            && caller.session.as_ref() == Some(&now.session_id)
+            && (now.parent_window_id == *parent || st.reg.minder_of(&now.id).is_some_and(|m| m.parent_window_id == *parent && m.window_id == now.parent_window_id))
+    }
+
+    /// Both the CLI and the desktop ask the service to recover failed
+    /// children. Older services reject the option before typing anything.
+    async fn send_to_all_errored(self: &Arc<Self>, req: &Request, args: &[String], caller: &Caller) -> Response {
+        let refuse = |msg: &str| Response::err("send --all-errored", msg, 2);
+        let (mut text, mut enter, mut as_json, mut literal) = (Vec::new(), false, false, false);
+        for word in args {
+            match word.as_str() {
+                _ if literal => text.push(word.as_str()),
+                "--" => literal = true,
+                "--json" => as_json = true,
+                "--enter" => enter = true,
+                "--paste" => {}
+                other if other.starts_with('-') => return refuse(&format!("expected only a message with --enter, --paste or --json, found `{other}`")),
+                _ => text.push(word.as_str()),
+            }
+        }
+        let text = sanitize_paste_text(&text.join(" "));
+        if text.trim().is_empty() {
+            return refuse("what to send is missing");
+        }
+        if caller.child.as_ref().is_some_and(|me| me.is_minder()) {
+            return Response::err("send --all-errored", "a minder must address one agent at a time", 69);
+        }
+        if !caller.window_from_block || caller.block.is_none() || caller.window.is_none() {
+            return refuse("whose children these are isn't certain. Run this from their parent tab.");
+        }
+        let targets: Vec<_> = {
+            let st = self.lock();
+            st.reg.entries.iter().filter(|t| t.exited_at.is_none() && Self::can_recover(&st, caller, t)).cloned().collect()
+        };
+        let inspected = self.inspect(&targets).await;
+        let mut sent = Vec::new();
+        let mut all_went = true;
+        for target in &targets {
+            let id = &target.id;
+            let name = target.name.as_deref().unwrap_or_default();
+            let looked = self.look(target, false).await;
+            let Some(failed) = Failure::current(target, &looked, inspected.get(id)) else { continue };
+            let mut args = vec![id.clone(), "--json".to_owned()];
+            if enter {
+                args.extend(["--enter".to_owned(), "--verify".to_owned()]);
+            }
+            args.extend(["--".to_owned(), text.clone()]);
+            let answer = self.send(req, &json!({ "args": args }), caller, Some((target, &failed))).await;
+            if let Some(reason) = answer.data["skipped"].as_str() {
+                sent.push(json!({ "id": id, "name": name, "ok": true, "skipped": reason }));
+                continue;
+            }
+            let (kind, status) = olo_rex_link::agents::state::error_cause(failed.why.as_deref().unwrap_or_default());
+            let went = answer.ok && (!enter || answer.data["delivered"] == true);
+            all_went &= went;
+            sent.push(json!({
+                "id": id, "name": name, "was": failed.why, "error_kind": kind, "error_status": status,
+                "ok": went, "delivered": answer.data["delivered"], "submitted": enter, "cursor": answer.data["cursor"],
+                "error": (!went).then(|| if answer.ok { "sent, but delivery could not be confirmed".to_owned() } else { answer.stderr.trim().to_owned() }),
+            }));
+        }
+        let count = sent.iter().filter(|one| one["skipped"].is_null() && one["ok"] == true).count();
+        let data = json!({ "ok": all_went, "count": count, "sent": sent });
+        let mut stdout = String::new();
+        if as_json {
+            stdout = format!("{data}\n");
+        } else if sent.is_empty() {
+            stdout.push_str("no child of this tab stands at an error\n");
+        } else {
+            for one in &sent {
+                let who = one["name"].as_str().filter(|n| !n.is_empty()).or(one["id"].as_str()).unwrap_or_default();
+                let result = one["skipped"].as_str().or(one["error"].as_str()).unwrap_or(if enter { "sent" } else { "typed into its field without pressing Return" });
+                stdout.push_str(&format!("{who}: {result}\n"));
+            }
+        }
+        Response { ok: all_went, stdout, stderr: String::new(), data, code: i32::from(!all_went) }
+    }
+
+    async fn send(self: &Arc<Self>, req: &Request, raw: &Value, caller: &Caller, recovery: Option<(&NativeSubagent, &Failure)>) -> Response {
         let err = |msg: String, code: i32| Response::err("send", msg, code);
         let spec = match parse_send_payload(&args_of(raw).unwrap_or_default(), Some(raw)) {
             Ok(v) => v,
             Err(e) => return err(e, 2),
         };
-        let entry = match self.resolve(caller, &spec.target) {
-            Ok(e) => e,
-            Err(e) => return err(e, 1),
+        let entry = match recovery {
+            Some((target, _)) => target.clone(),
+            None => match self.resolve(caller, &spec.target) {
+                Ok(e) => e,
+                Err(e) => return err(e, 1),
+            },
         };
         let as_minder = caller.child.as_ref().filter(|c| c.is_minder());
         // Service-side argument check for minders (enforced regardless of
@@ -4643,7 +4826,7 @@ impl Service {
         let out_at_before = before.pre_read_out_seq;
         let mut had_intervening_await = false;
         // What is typed into an agent is typed by its screen as read now, in order.
-        if entry.cli.is_agent() && !before.is_fresh_ordered() && before.cls.state != SubagentLiveState::Exited {
+        if !before.is_fresh_ordered() && before.cls.state != SubagentLiveState::Exited {
             // (75: nothing was done, and the same again may be: a caller
             // tells it from a refusal by its code, `TRY_AGAIN`.)
             return err(format!("`{}`'s screen couldn't be read reliably just now: nothing was sent; try again", entry.id), TRY_AGAIN);
@@ -4666,9 +4849,7 @@ impl Service {
         // not what the key would answer. A minder, who may press no
         // character key, is refused the same: the lead is told of the
         // box on its own watch (`Service::feedback_draft_seen`).
-        if let Some(agent) = entry.cli.screen_agent()
-            && let Some(shows) = olo_agent_screen::feedback_draft(agent, &before.screen)
-        {
+        if let Some(shows) = entry.cli.feedback_draft(&before.screen) {
             if !only_its_zero || as_minder.is_some() {
                 return err(
                     format!(
@@ -4679,9 +4860,12 @@ impl Service {
                 );
             }
             // (Its 0, and nothing of the checks a question's answer has: there is none under this key.)
+            let cursor = self.cursor();
             return match self.rex.write(&entry.session_id, &entry.block_id, "0").await {
                 Ok(()) => {
-                    let payload = json!({ "ok": true, "id": entry.id, "name": entry.name, "sent": "0", "feedback_draft": "set aside", "cursor": self.cursor() });
+                    self.reset_edge(&entry, false);
+                    self.poke(&entry.id);
+                    let payload = json!({ "ok": true, "id": entry.id, "name": entry.name, "sent": "0", "feedback_draft": "set aside", "cursor": cursor });
                     Response::ok(if spec.as_json { format!("{payload}\n") } else { format!("{}: its feedback draft is set aside\n", entry.id) }, payload)
                 }
                 Err(e) => err(format!("couldn't press 0 in `{}`: {e}", entry.id), 1),
@@ -4793,6 +4977,9 @@ impl Service {
             }
         }
         let minder_still_ok = || -> bool {
+            if recovery.is_some() {
+                return Self::can_recover(&self.lock(), caller, &entry);
+            }
             let Some(me) = as_minder else { return true };
             let Some(exp_gen) = minder_send_gen else { return false };
             let st = self.lock();
@@ -4811,7 +4998,7 @@ impl Service {
             if recheck.cls.state == SubagentLiveState::Exited {
                 return Err(format!("refusing to send to `{}`: child exited {phase}; nothing more was sent", entry.id));
             }
-            if entry.cli.screen_agent().is_some_and(|a| olo_agent_screen::feedback_draft(a, &recheck.screen).is_some()) {
+            if entry.cli.feedback_draft(&recheck.screen).is_some() {
                 return Err(format!("refusing to send to `{}`: Claude Code's feedback draft appeared {phase}; nothing more was sent", entry.id));
             }
             if as_minder.is_some() {
@@ -4832,12 +5019,12 @@ impl Service {
         };
         // Unconditional feedback-draft protection even when `--force` is set
         // (Astra #10: Ben's rule — "no feedback report is ever sent, `--force` or not").
-        let guard_feedback_draft = entry.cli.screen_agent().is_some() && (!only_its_zero || as_minder.is_some());
+        let guard_feedback_draft = !only_its_zero || as_minder.is_some();
         let check_feedback_draft_only = |recheck: &super::service::Looked, phase: &str| -> Result<(), String> {
             if !recheck.is_fresh_ordered() {
                 return Err(format!("refusing to send to `{}`: screen unreadable {phase}; nothing more was sent", entry.id));
             }
-            if entry.cli.screen_agent().is_some_and(|a| olo_agent_screen::feedback_draft(a, &recheck.screen).is_some()) {
+            if entry.cli.feedback_draft(&recheck.screen).is_some() {
                 return Err(format!("refusing to send to `{}`: Claude Code's feedback draft appeared {phase}; nothing more was sent", entry.id));
             }
             Ok(())
@@ -4863,6 +5050,35 @@ impl Service {
                     return err("rules, minder assignment, or survey state changed before dispatch; nothing was sent".into(), 1);
                 }
             }
+        }
+        if let Some((_, failed)) = recovery {
+            // The first failure may already have cleared while other
+            // children were being told. Check both sources again, then
+            // reserve this turn before yielding to a concurrent request.
+            let inspected = self.inspect(std::slice::from_ref(&entry)).await;
+            let now = self.look_ordered(&entry, None).await;
+            if let Err(msg) = check_foreground(&now, "before retrying") {
+                return err(msg, 1);
+            }
+            let skip = |why: &str| Response::ok(String::new(), json!({ "skipped": why }));
+            if Failure::current(&entry, &now, inspected.get(&entry.id)).as_ref() != Some(failed) {
+                return skip("no longer at the same error");
+            }
+            if !input_field_is_empty_or_placeholder(&now.screen) {
+                return err(format!("`{}` has no empty input field", entry.id), 1);
+            }
+            let mut st = self.lock();
+            if !Self::can_recover(&st, caller, &entry) {
+                return skip("no longer a child of this tab");
+            }
+            let Some(live) = st.live.get_mut(&entry.id) else { return skip("exited") };
+            if live.read_seq != now.seq || live.out_seq != now.pre_read_out_seq {
+                return err(format!("`{}` changed while checking its error", entry.id), TRY_AGAIN);
+            }
+            if live.recovered.as_ref() == Some(failed) {
+                return skip("already sent a message for this error");
+            }
+            live.recovered = Some(failed.clone());
         }
         // (From before the typing: a watch from this cursor has what follows it.)
         let pre_cursor = self.cursor();
@@ -6082,7 +6298,10 @@ impl Service {
         // All it showed, saved on this host before it is closed.
         let saved = match save.map(|p| if p.starts_with('/') || req.cwd.is_empty() { p } else { Path::new(&req.cwd).join(&p).display().to_string() }) {
             Some(dest) => {
-                let text = self.rex.scrollback(&entry.session_id, &entry.block_id, "text").await.unwrap_or_default();
+                let text = match self.rex.scrollback(&entry.session_id, &entry.block_id, "text").await {
+                    Ok(text) => text,
+                    Err(e) => return Response::err("stop", format!("couldn't read the terminal history: {e} (nothing was stopped)"), 1),
+                };
                 let write_to = dest.clone();
                 let written = tokio::task::spawn_blocking(move || {
                     let path = Path::new(&write_to);
@@ -6216,6 +6435,21 @@ impl Service {
     }
 
     async fn stop_target_list(self: &Arc<Self>, targets: &[NativeSubagent], force: bool, keep_tab: bool, quiet_minders: bool) -> (Vec<String>, Vec<Value>) {
+        // Reserve the entire branch before sending the first key.
+        // A second stop must leave the first one's minder marks alone.
+        let _closing = {
+            let st = self.lock();
+            let mut held = Vec::new();
+            for target in targets {
+                let Some(live) = st.live.get(&target.id) else { continue };
+                let Ok(guard) = live.branch.clone().try_write_owned() else {
+                    let failed = json!({ "id": target.id, "name": target.name, "window_id": target.window_id, "error": "the tab is closing or starting a child" });
+                    return (Vec::new(), vec![failed]);
+                };
+                held.push(guard);
+            }
+            held
+        };
         // Scope `let_go` and `closing_minders` strictly to this active
         // non-`keep_tab` close call so kept tabs and failed closes never
         // leave stale suppression marks behind.

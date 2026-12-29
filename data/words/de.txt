@@ -42564,6 +42564,9 @@ Rex hat {} von {} Schließvorgängen bestätigt. Prüfen Sie vor einem neuen Ver
 Rex could not verify the latest move.
 Rex konnte das letzte Verschieben nicht überprüfen.
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex konnte Ihre Eingabe nicht an den neuen Tab senden. Prüfen Sie vor der erneuten Eingabe, welcher Tab geöffnet ist.
+
 Rex couldn’t paste the text.
 Rex konnte den Text nicht einfügen.
 

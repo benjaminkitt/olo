@@ -42172,6 +42172,9 @@ Rex 已確認關閉 {0} 個項目，共 {1} 個。請先確認仍開啟的項目
 Rex could not verify the latest move.
 Rex 無法驗證上一次移動。
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex 無法將你輸入的內容傳送到新分頁。重新輸入前，請確認目前開啟的是哪個分頁。
+
 Rex couldn’t paste the text.
 Rex 無法貼上文字。
 

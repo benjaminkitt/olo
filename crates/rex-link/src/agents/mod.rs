@@ -51,11 +51,17 @@ mod tests {
     fn a_turn_cut_short_by_the_person_is_no_failure() {
         let screen = "› Do the thing.\n\n■ Conversation interrupted - use /feedback if something went wrong\n\n› Ask Codex to do anything\n\n  gpt-5.4-codex high · /var/tmp/work\n  ← for agents · ? for shortcuts\n";
         let cls = classify_screen_rich(AgentCli::Codex, Activity::Idle, screen, true);
-        // (By its screen alone the notice reads as an error; with its file's word that the turn was aborted, not.)
         assert_eq!(effective_state(&cls, Some("aborted"), None, true), (SubagentLiveState::Idle, None, true), "{:?}", cls.state);
-        if cls.api_error.is_some() {
-            assert_eq!(effective_state(&cls, Some("unknown"), None, true).0, SubagentLiveState::Error);
-        }
+        assert_eq!(effective_state(&cls, None, None, true).0, SubagentLiveState::Idle);
+        let failed = screen.replace("Conversation interrupted - use /feedback if something went wrong", "unexpected status 503");
+        let cls = classify_screen_rich(AgentCli::Codex, Activity::Idle, &failed, true);
+        assert_eq!(effective_state(&cls, Some("aborted"), None, true), (SubagentLiveState::Error, Some("unexpected status 503".into()), false));
+    }
+
+    #[test]
+    fn a_turn_can_fail_without_error_text() {
+        let cls = classify_screen_rich(AgentCli::Codex, Activity::Idle, "› Ask Codex to do anything\n", true);
+        assert_eq!(effective_state(&cls, Some("error"), None, true).0, SubagentLiveState::Error);
     }
 
     /// Why a turn failed, by its error's words (the ShiftUp lead's item 49).
@@ -157,6 +163,11 @@ mod tests {
         // With its transcript's word that the turn ended, it is done; with a question read there, it asks.
         assert_eq!(effective_state(&cls, Some("done"), None, true).0, SubagentLiveState::Done);
         assert_eq!(effective_state(&cls, Some("waiting"), None, true).0, SubagentLiveState::WaitingQuestion);
+        let draft = ended.replace(&named, &format!("  1 to review · 2 to send · 0 to dismiss\n{named}"));
+        assert!(!olo_agent_screen::at_prompt(olo_agent_screen::Agent::Claude, &draft));
+        let cls = classify_screen_rich(AgentCli::Claude, Activity::Working, &draft, true);
+        assert_eq!(effective_state(&cls, Some("done"), None, true).0, SubagentLiveState::Done);
+        assert_eq!(effective_state(&cls, Some("error"), Some("API Error"), true).0, SubagentLiveState::Error);
         // In a turn (its footer says so), with the same shell: working, by its own screen.
         let turning = format!("✢ Fermenting… (37s · ↓ 3.0k tokens)\n\n{named}\n❯ \n{rule}\n  ⏵⏵ auto mode on · 1 shell · esc to interrupt · ← 1 agent · ↓ to manage\n");
         let cls = classify_screen_rich(AgentCli::Claude, Activity::Working, &turning, true);
@@ -474,6 +485,11 @@ mod tests {
         let told = approval_to_json(&hanging, &[]);
         assert_eq!((&told["command"], &told["screen_command"]), (&serde_json::Value::Null, &json!("cargo test &&")), "{told}");
         assert!(told["command_note"].as_str().is_some_and(|n| n.contains("only the head")), "{told}");
+        for different in ["cat notes ", "cat N O T E S", "cat no tes"] {
+            let told = approval_to_json(&box_of("cat Notes", None), &[call(different)]);
+            assert_eq!(told["command"], "cat Notes");
+            assert!(told["transcript_candidates"].is_array(), "{told}");
+        }
 
         // Claude folder-trust dialog is WaitingQuestion (never WaitingApproval)
         let trust = "────────────────────\n Accessing workspace:\n /var/tmp/wt\n Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel\n";
@@ -1004,6 +1020,11 @@ mod tests {
         assert_eq!(log.find_since(c1, |_| true).unwrap().id, "sa-2");
         assert_eq!(log.find_since(c2, |_| true).unwrap().seq, 3);
         assert!(log.find_since(c3, |_| true).is_none());
+        let mut reply = mk_ev("sa-1", SubagentLiveState::Done, "msg:1");
+        reply.answers = Some(c1);
+        let next = log.push(reply.clone());
+        assert_eq!(log.find_since(c3, |_| true).and_then(|ev| ev.answers), Some(c1));
+        assert_eq!(log.push(reply), next);
 
         let ws = WatchSpec::parse(Some(&json!({"args": ["--all", "--since", "42", "--on", "done,approval", "--json"]}))).unwrap();
         assert!(ws.all);
@@ -1095,6 +1116,23 @@ mod tests {
         val["entries"][0]["some_future_field"] = json!("ignored");
         let parsed: SubagentRegistry = serde_json::from_value(val).unwrap();
         assert_eq!(parsed.entries.len(), 5);
+
+        // A worker's own child has no minder. If the worker exits, its
+        // child belongs under the lead even while the minder stays open.
+        let mut orphan = reg.clone();
+        let mut nested = orphan.entries[0].clone();
+        nested.id = "sa-n".into();
+        nested.window_id = "w-n".into();
+        nested.block_id = "b-n".into();
+        nested.parent_window_id = "w-c1".into();
+        orphan.register(nested);
+        let mut synced = orphan.clone();
+        orphan.mark_exited("local", "s1", "w-c1");
+        let windows = ["w-lead", "w-sm", "w-c2", "w-n"].map(str::to_owned).into_iter().collect();
+        synced.sync_live_windows("local", "s1", &windows, 1);
+        for registry in [orphan, synced] {
+            assert_eq!(registry.by_window("local", "s1", "w-n").unwrap().parent_window_id, "w-lead");
+        }
 
         // When the shared minder exits, its agents move back under `w-lead` and `minded_by` is cleared.
         assert!(reg.mark_exited_with_code("local", "s1", "w-sm", Some(1)));

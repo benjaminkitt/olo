@@ -158,6 +158,12 @@ pub struct TerminalDataStream<S> {
     ws: WebSocketStream<S>,
     pub welcome: DataWelcome,
     pub bytes_received: u64,
+    probe: Option<TerminalProbe>,
+}
+
+struct TerminalProbe {
+    by: tokio::time::Instant,
+    sent: bool,
 }
 
 /// Event yielded from reading a [`TerminalDataStream`].
@@ -183,7 +189,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TerminalUpgrade<S> {
     pub async fn hello(mut self, ticket: &str) -> Result<TerminalDataStream<S>, RexError> {
         let hello = encode_hello(ticket)?;
         let welcome = perform_data_handshake(&mut self.ws, &hello).await?;
-        Ok(TerminalDataStream { ws: self.ws, welcome, bytes_received: 0 })
+        Ok(TerminalDataStream { ws: self.ws, welcome, bytes_received: 0, probe: None })
     }
 }
 
@@ -213,12 +219,37 @@ impl<S: AsyncRead + AsyncWrite + Unpin> TerminalDataStream<S> {
         let mut ws = upgrade_data_ws_as(stream, host_header, DATA_TERMINAL_SUBPROTOCOL, account).await?;
         let resume = encode_resume(reconnect_token, bytes_received);
         let welcome = perform_data_handshake(&mut ws, &resume).await?;
-        Ok(Self { ws, welcome, bytes_received })
+        Ok(Self { ws, welcome, bytes_received, probe: None })
+    }
+
+    /// Ask this terminal's own connection to answer on the next read.
+    /// As on the control connection, any incoming frame proves it is alive.
+    /// Repeated requests leave an outstanding probe's deadline alone.
+    pub fn probe(&mut self) {
+        self.probe.get_or_insert_with(|| TerminalProbe { by: tokio::time::Instant::now() + std::time::Duration::from_secs(5), sent: false });
     }
 
     /// Read the next stream chunk (auto-answering pings) and advance `bytes_received`.
     pub async fn next_frame(&mut self) -> Result<TerminalStreamFrame, RexError> {
-        while let Some(msg) = self.ws.next().await {
+        loop {
+            let next = if let Some(probe) = &mut self.probe {
+                // The caller can suspend this read to handle another event.
+                // Keep the deadline and the sent ping with this stream.
+                let by = probe.by;
+                let answer = async {
+                    if !probe.sent {
+                        self.ws.send(Message::Ping(Vec::new().into())).await?;
+                        probe.sent = true;
+                    }
+                    Ok::<_, RexError>(self.ws.next().await)
+                };
+                let answer = tokio::time::timeout_at(by, answer).await.map_err(|_| RexError::Timeout)??;
+                self.probe = None;
+                answer
+            } else {
+                self.ws.next().await
+            };
+            let Some(msg) = next else { break };
             match msg? {
                 Message::Binary(b) => {
                     if !(1..=MAX_DATA_BYTES).contains(&b.len()) {
@@ -640,7 +671,7 @@ mod tests {
     #[tokio::test]
     async fn resume_counts_buffered_bytes_but_not_the_handshake_or_ping() {
         let (bytes, mut peer) = byte_pair().await;
-        let mut stream = TerminalDataStream { ws: bytes.into_inner(), welcome: welcome(), bytes_received: 0 };
+        let mut stream = TerminalDataStream { ws: bytes.into_inner(), welcome: welcome(), bytes_received: 0, probe: None };
         let prefix = format!("É\x1b_rex1;{};{{\"type\":\"child_", u64::MAX);
         peer.send(Message::Ping(b"ping".to_vec().into())).await.unwrap();
         peer.send(Message::Binary(prefix.as_bytes().to_vec().into())).await.unwrap();
@@ -666,7 +697,7 @@ mod tests {
         assert_eq!(frame[0], MSG_RESUME);
         assert_eq!(&frame[1..17], &old.reconnect_token);
         assert_eq!(&frame[17..], &count.to_le_bytes());
-        let mut stream = TerminalDataStream { ws, welcome: answer, bytes_received: count };
+        let mut stream = TerminalDataStream { ws, welcome: answer, bytes_received: count, probe: None };
         let suffix = b"exited\",\"exit_code\":17}\x1b\\";
         peer.send(Message::Binary(suffix.to_vec().into())).await.unwrap();
         let TerminalStreamFrame::Bytes(last) = stream.next_frame().await.unwrap() else { panic!("missing suffix") };

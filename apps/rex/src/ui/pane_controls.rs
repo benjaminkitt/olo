@@ -590,7 +590,7 @@ impl RexWindow {
                         workspace_actions::close_target(win_id, &hk, &sid, Some(id), None);
                     }
                 }
-                StripAction::New => request_new_tab(&hub, win_id, &hk, &sid),
+                StripAction::New => return WinMsg::NewTab(hk.clone(), sid.clone()),
                 StripAction::TearOff { tab, .. } if crate::alternate::profile().is_some() => {
                     if let Some(id) = shown_ids.get(*tab) {
                         quick_terminal::detach(win_id, &hk, &sid, id, true).local(win_id);

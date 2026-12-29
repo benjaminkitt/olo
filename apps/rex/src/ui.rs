@@ -59,6 +59,7 @@ mod embedded;
 mod host_tools;
 pub mod menu_provider;
 mod mode_status;
+mod new_tab;
 pub(crate) mod onboarding;
 mod pane_controls;
 mod pane_map;
@@ -1516,6 +1517,8 @@ fn next_win_id() -> WinId {
 
 #[derive(Clone)]
 pub enum WinMsg {
+    NewTab(String, String),
+    TabCreated(u64, Option<String>),
     Setup(onboarding::Message),
     AudioChosen(Box<(crate::audio::Target, olo_system::audio::Device)>),
     Redraw,
@@ -1880,6 +1883,7 @@ pub struct RexWindow {
     pub preedit: Option<String>,
     pub window_active: bool,
     pending_picker: Option<Box<automation::PalettePicker>>,
+    opening_tab: Option<Box<new_tab::Opening>>,
     terminal_focus: Option<terminal_actions::TerminalFocus>,
     covered_pane: Option<std::sync::Weak<Mutex<crate::hub::BlockRuntime>>>,
     copy_history: Option<Box<copy_history::Pending>>,
@@ -2705,15 +2709,12 @@ impl RexWindow {
             }
         };
         let show_location = !is_local || the_hub().state.lock().unwrap_or_else(|e| e.into_inner()).hosts.values().any(|h| !h.is_local);
-        let where_str = match &item.id.location {
-            olo_screen_pane::ScreenLocation::Host { host_label, .. } => format!(" on {host_label}"),
-            olo_screen_pane::ScreenLocation::Local if show_location => " on this computer".to_owned(),
-            olo_screen_pane::ScreenLocation::Local => String::new(),
+        let host = match &item.id.location {
+            olo_screen_pane::ScreenLocation::Host { host_label, .. } => Some(host_label.as_str()),
+            olo_screen_pane::ScreenLocation::Local => None,
         };
-        let message = format!(
-            "Stop the screen “{}”{where_str}? The agent’s programs on it are closed, and anything it hasn’t saved is lost. The screen is kept, with its history: Start Screen starts it again.",
-            item.display_title
-        );
+        let target = olo_screen_pane::pane::screen_target(&item.display_title, host, show_location);
+        let message = olo_screen_pane::pane::stop_confirmation(&target);
         let id = item.id.clone();
         let host_key = item.run_host_key.clone();
         let host_instance_id = item.host_instance_id;
@@ -3321,6 +3322,7 @@ impl RexWindow {
             preedit: None,
             window_active: cx.is_window_active(),
             pending_picker: None,
+            opening_tab: None,
             terminal_focus: None,
             covered_pane: None,
             copy_history: None,
@@ -3413,6 +3415,7 @@ impl RexWindow {
             preedit: None,
             window_active: cx.is_window_active(),
             pending_picker: None,
+            opening_tab: None,
             terminal_focus: None,
             covered_pane: None,
             copy_history: None,
@@ -4279,7 +4282,7 @@ impl RexWindow {
             "window.new" => {
                 self.exit_screen_for_navigation(cx);
                 if let Some((hk, sess)) = self.resolve_active_session() {
-                    request_new_tab(&hub, self.id, &hk, &sess.session_id);
+                    self.request_new_tab(&hk, &sess, cx);
                 } else {
                     hub.create_session(&self.active_host, None, None, Feedback::start(self.id));
                 }
@@ -7166,6 +7169,15 @@ impl View for RexWindow {
                 let (target, device) = *choice;
                 self.start_audio(target, device, cx);
             }
+            WinMsg::NewTab(host, session) => {
+                if let Some((hk, view)) = self.resolve_active_session()
+                    && hk == host
+                    && view.session_id == session
+                {
+                    self.request_new_tab(&host, &view, cx);
+                }
+            }
+            WinMsg::TabCreated(serial, tab) => self.tab_created(serial, tab, cx),
             WinMsg::StartFeedback(serial) => {
                 // (What Try Again started: the problem it is trying again
                 // stays shown until this says how it went.)
@@ -7270,6 +7282,7 @@ impl View for RexWindow {
                 the_hub().create_session(&hk, None, dir, Feedback::start(self.id).again(again));
             }
             WinMsg::Redraw => {
+                self.deliver_tab_input(cx);
                 self.window_requests.review.changed();
                 migration_review::changed(self, cx);
                 if self.pending_restored_screen.is_some() {
@@ -7287,6 +7300,7 @@ impl View for RexWindow {
                 cx.invalidate();
             }
             WinMsg::Screens => {
+                self.deliver_tab_input(cx);
                 if let Some(p) = &self.panes_view {
                     p.update(cx, |_, cx| cx.invalidate_at_frame());
                 } else {
@@ -7673,6 +7687,7 @@ impl View for RexWindow {
                 }
             }
             WinMsg::TabChanged => {
+                self.cancel_tab_input(cx);
                 self.went.stop_following();
                 self.pending_restored_screen = None;
                 self.close_screen(cx);
@@ -7684,6 +7699,7 @@ impl View for RexWindow {
                 cx.invalidate();
             }
             WinMsg::SelectHost(hk) => {
+                self.cancel_tab_input(cx);
                 self.pending_restored_screen = None;
                 self.close_screen(cx);
                 self.dismiss_overlay(cx);
@@ -7697,6 +7713,7 @@ impl View for RexWindow {
                 }
             }
             WinMsg::SelectSession(hk, sid) => {
+                self.cancel_tab_input(cx);
                 self.went.stop_following();
                 self.pending_restored_screen = None;
                 self.close_screen(cx);
@@ -8266,6 +8283,9 @@ impl TextInput for RexWindow {
         // (Nor behind an agent's screen shown in the pane's place: its
         // keys are the screen's, and the terminal under it gets none.)
         if self.role != WinRole::Workspace || self.overlay.is_some() || text.is_empty() || crate::activity_watch::active_view_target().is_some() || self.active_screen.is_some() {
+            return;
+        }
+        if self.hold_tab_input(text.len(), || new_tab::Input::Text(text.to_owned()), cx) {
             return;
         }
         if let Some(bk) = self.focused_block_key() {
@@ -13149,20 +13169,6 @@ pub(crate) fn rewrite_local_paths_for_remote(text: &str, home: Option<&std::path
         }
     }
     out
-}
-
-/// Request a new tab right of the active tab in the active pane's working
-/// directory, closing the initiating transcript viewer ONLY once creation
-/// succeeds and atomically only if the user is still viewing that exact
-/// transcript.
-fn request_new_tab(hub: &Arc<RexHub>, window: WinId, host_key: &str, session_id: &str) {
-    let started = crate::activity_watch::active_transcript();
-    let on_created: Option<Box<dyn FnOnce() + Send>> = started.map(|tr| {
-        Box::new(move || {
-            let _ = crate::activity_watch::close_viewer_if(&tr);
-        }) as Box<dyn FnOnce() + Send>
-    });
-    hub.create_window(host_key, session_id, None, Some(Feedback::start(window)), on_created);
 }
 
 #[cfg(test)]

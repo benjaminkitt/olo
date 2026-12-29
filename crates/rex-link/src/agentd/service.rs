@@ -243,6 +243,7 @@ fn layout_leaves(layout: &Value) -> Option<HashSet<&str>> {
 pub struct Reading {
     out_seq: u64,
     activity: Activity,
+    status_msg: Option<String>,
     pub cls: ScreenClassification,
     pub screen: String,
     /// What the child had been given and not yet been seen at when this
@@ -356,11 +357,27 @@ enum SurveyState {
     Stays,
 }
 
+struct CodexPrompt {
+    given: state::Expected,
+    scan: Arc<Mutex<crate::agent::CodexQueue>>,
+    looked_up: bool,
+}
+
+impl CodexPrompt {
+    fn new(given: state::Expected) -> Self {
+        Self { given, scan: Arc::default(), looked_up: false }
+    }
+}
+
 /// What is kept of a child while it lives (nothing of it is written
 /// down: a new service finds it out again).
 pub struct Live {
+    /// Siblings may start together. Closing a tab needs exclusive
+    /// access until Rex confirms the close or reports an error.
+    pub(super) branch: Arc<tokio::sync::RwLock<()>>,
+    empty_timer: Option<tokio::task::AbortHandle>,
     /// Counts what its program wrote: a reading is of one count.
-    out_seq: u64,
+    pub(super) out_seq: u64,
     pub last_output_at: u64,
     pub last_state_change_at: u64,
     read: Option<Reading>,
@@ -407,6 +424,9 @@ pub struct Live {
     expects: Option<olo_rex_link::agents::state::Expected>,
     /// The cursor of what the turn it is in, or last ended, answers.
     pub answers: Option<u64>,
+    codex_prompt: Option<CodexPrompt>,
+    /// The failed turn that already received a bulk recovery message.
+    pub(super) recovered: Option<super::ops::Failure>,
     /// Its rest is kept back until then (`state::Rest::Kept`): read
     /// again at whatever it shows meanwhile, and when that time comes.
     held_until: Option<u64>,
@@ -453,10 +473,6 @@ pub struct Live {
     survey: SurveyState,
     /// Monotonic owner token generator for `SurveyState::Claimed`.
     survey_seq: u64,
-    /// Claude Code's offer to send a feedback report it drafted stands
-    /// on its screen, and whoever looks after the child has been told
-    /// of this showing of it (`olo_agent_screen::feedback_draft`).
-    draft_told: bool,
     /// The model and effort its lead was last told it runs, where that
     /// isn't what it was started with (`Service::model_seen`).
     model_told: Option<(String, String)>,
@@ -634,7 +650,7 @@ impl AdoptedBox {
     /// Whether `ap` is this box (its hash `what`): by this build's identity,
     /// or by the build before's with what was recorded of it.
     fn is(&self, ap: &olo_agent_screen::ApprovalPrompt, what: u64) -> bool {
-        self.hash == what as u32 || (self.hash == state::legacy_box_hash(ap) as u32 && self.recorded.as_ref().is_some_and(|r| r.is(ap)))
+        self.hash == what as u32 || (ap.subject.is_none() && self.hash == state::legacy_box_hash(ap) as u32 && self.recorded.as_ref().is_some_and(|r| r.is(ap)))
     }
 }
 
@@ -926,6 +942,8 @@ impl Live {
     fn new() -> Self {
         let now = now_unix_ms();
         Self {
+            branch: Arc::new(tokio::sync::RwLock::new(())),
+            empty_timer: None,
             out_seq: 0,
             last_output_at: now,
             last_state_change_at: now,
@@ -945,6 +963,8 @@ impl Live {
             seen_working: false,
             expects: None,
             answers: None,
+            codex_prompt: None,
+            recovered: None,
             held_until: None,
             poke: Arc::new(Notify::new()),
             output_notify: Arc::new(Notify::new()),
@@ -961,7 +981,6 @@ impl Live {
             told: None,
             survey: SurveyState::Idle,
             survey_seq: 0,
-            draft_told: false,
             model_told: None,
             model_first: None,
             box_now: None,
@@ -987,6 +1006,20 @@ impl Live {
 
     pub(super) fn survey_active_locked(&self) -> bool {
         self.survey != SurveyState::Idle
+    }
+
+    /// Codex may run under another program which reports its own
+    /// activity. Only the agent's records can establish that it speaks
+    /// OSC 7501. Older versions sent an anonymous record.
+    fn program_status(cli: olo_rex_link::agents::AgentCli, id: &str, record: &Value) -> Option<(String, Activity, Option<String>)> {
+        if cli == olo_rex_link::agents::AgentCli::Codex {
+            let app = record["app"].as_str().filter(|s| !s.is_empty()).or_else(|| record["effective_app"].as_str().filter(|s| !s.is_empty()));
+            let codex = app.map_or_else(|| matches!(id, "" | "default" | "codex") || record["owner"]["name"] == "codex", |app| app.eq_ignore_ascii_case("codex"));
+            if !codex {
+                return None;
+            }
+        }
+        Some((id.to_owned(), Activity::of(record["state"].as_str().unwrap_or_default()), record["msg"].as_str().or_else(|| record["title"].as_str()).map(str::to_owned)))
     }
 
     fn activity(&self) -> (Activity, Option<String>) {
@@ -1084,6 +1117,10 @@ pub struct State {
     /// while a `start` is in flight so concurrent starts and auto-named
     /// minders never collide.
     pub pending_names: HashSet<(String, String, String)>,
+    /// A shared minder can ask to watch before Rex replies to
+    /// `session.new_window`. Keep the panes that were already open so
+    /// their watches never wait for a new minder.
+    pub(super) opening_minder: Option<(String, HashSet<String>)>,
     /// By `(minder_id, agent_id)`: the exact box instance or question of
     /// that agent this minder was last told of (a watch's answer, a
     /// status), bound to `rules_gen`. A minder answers that question and
@@ -1127,6 +1164,10 @@ pub struct State {
     /// via `escalate`. Early shutdown after a report waits until all
     /// pending exits for this minder have been reported.
     pub pending_exit_reports: HashMap<String, HashSet<String>>,
+    /// A worker's last confirmed answer may have left the event log
+    /// before its minder sends the exit report. Only that minder can
+    /// read this copy. Drop it when the report arrives or the minder ends.
+    pub pending_exits: HashMap<String, HashMap<String, SubagentEvent>>,
     /// By shared `minder_id`: number of agents currently mid-launch
     /// under this minder (so concurrent `start --minder` bursts honor
     /// [`minds_most`] without races).
@@ -1173,6 +1214,20 @@ fn transcript_written_ms(entry: &NativeSubagent, info: Option<&Value>) -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// A cursorless watch and a confirmed event use the same evidence
+/// that the turn started and finished between two screen reads.
+fn written_turn(entry: &NativeSubagent, info: Option<&Value>) -> Option<state::Written> {
+    let path = info.and_then(|v| v["transcript_path"].as_str()).or(entry.transcript_path.as_deref())?;
+    let file = std::fs::metadata(path).ok()?;
+    Some(state::Written {
+        len: file.len(),
+        over: matches!(info.and_then(|v| v["transcript_state"].as_str()), Some("done" | "idle" | "waiting" | "aborted")),
+        at_ms: file.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64),
+        said: info.is_some_and(|v| v["last_message"].is_string()),
+        turn_ms: info.and_then(|v| v["turn_started_ms"].as_u64()),
+    })
+}
+
 /// How a child stands, by its screen (`cls`) settled with its
 /// conversation's file (`info`: `effective_state`), and, where the screen
 /// reads as at rest, by whether the file says a turn is on all the same
@@ -1193,6 +1248,15 @@ pub(super) fn standing(
     let tx = info.and_then(|v| v["transcript_state"].as_str()).filter(|_| its_turn);
     let tx_error = info.and_then(|v| v["transcript_error"].as_str()).filter(|_| its_turn);
     let (state, error, aborted) = olo_rex_link::agents::effective_state(cls, tx, tx_error, alive);
+    if expects.is_some()
+        && matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done)
+        && matches!(
+            state::rest_now(now_unix_ms(), to_unix_ms(entry.started_at).max(0) as u64, false, cls.summary.as_deref() == Some(state::AT_PROMPT), expects, written_turn(entry, info)),
+            state::Rest::Kept { .. }
+        )
+    {
+        return (SubagentLiveState::Working, None, false);
+    }
     // (The file's own times last, and only where they are asked for: a
     // file is looked up for nobody else.)
     if state == SubagentLiveState::Idle
@@ -1914,6 +1978,9 @@ impl Service {
     }
 
     pub fn bump_empty_gen_locked(st: &mut State, minder_id: &str) -> u64 {
+        if let Some(timer) = st.live.get_mut(minder_id).and_then(|live| live.empty_timer.take()) {
+            timer.abort();
+        }
         let g = st.empty_gen.entry(minder_id.to_owned()).or_insert(0);
         *g = g.wrapping_add(1);
         *g
@@ -2062,7 +2129,7 @@ impl Service {
     }
 
     pub async fn look_until(&self, entry: &NativeSubagent, fresh: bool, deadline: Option<tokio::time::Instant>) -> Looked {
-        let (reading, out_seq, activity, status_msg, rows, expected) = {
+        let (reading, out_seq, activity, status_msg, rows, expected, start_expired) = {
             let st = self.lock();
             let alive = entry.exited_at.is_none() && st.reg.by_window(HOST, &entry.session_id, &entry.window_id).is_some();
             let Some(live) = st.live.get(&entry.id).filter(|_| alive) else {
@@ -2113,7 +2180,15 @@ impl Service {
                 };
             }
             let (activity, status_msg) = live.activity();
-            if !fresh && let Some(read) = live.read.as_ref().filter(|r| r.out_seq == live.out_seq && r.activity == activity) {
+            let start_expired = entry.cli == olo_rex_link::agents::AgentCli::Agy && live.expects.is_some_and(|x| now_unix_ms() >= x.until_ms);
+            if !fresh
+                && let Some(read) = live.read.as_ref().filter(|r| {
+                    r.out_seq == live.out_seq
+                        && r.activity == activity
+                        && (activity != Activity::Error || r.status_msg == status_msg)
+                        && !(start_expired && r.cls.summary.as_deref() == Some(state::STARTING))
+                })
+            {
                 let survey_pending = match live.survey {
                     SurveyState::Claimed { .. } => true,
                     SurveyState::Submitted { since, .. } => since.elapsed() < Self::SURVEY_GOES,
@@ -2139,7 +2214,7 @@ impl Service {
                     pre_read_out_seq: read.out_seq,
                 };
             }
-            (live.read.clone(), live.out_seq, activity, status_msg, live.rows, live.expects.map(|x| x.seq))
+            (live.read.clone(), live.out_seq, activity, status_msg, live.rows, live.expects.map(|x| x.seq), start_expired)
         };
         let mut survey = false;
         let mut live_read = false;
@@ -2150,8 +2225,18 @@ impl Service {
                 live_read = true;
                 my_seq = seq;
                 let mut cls = classify_screen_rich(entry.cli, activity, &screen, true);
-                if cls.summary.is_none() {
-                    cls.summary = status_msg;
+                if start_expired && cls.summary.as_deref() == Some(state::STARTING) && olo_agent_screen::is_agy_signing_in(&screen) {
+                    cls.state = SubagentLiveState::WaitingQuestion;
+                    cls.summary = Some("Antigravity is still signing in. Check its tab.".into());
+                }
+                if cls.state == SubagentLiveState::Error
+                    && cls.api_error.is_none()
+                    && let Some(why) = status_msg.as_ref().filter(|s| !s.trim().is_empty())
+                {
+                    cls.api_error = Some(why.clone());
+                    cls.summary = Some(why.clone());
+                } else if cls.summary.is_none() {
+                    cls.summary = status_msg.clone();
                 }
                 (cls, screen)
             }
@@ -2163,6 +2248,7 @@ impl Service {
                 reading.map(|r| (r.cls, r.screen)).unwrap_or_else(|| (starting(), String::new()))
             }
         };
+        let draft = entry.cli.feedback_draft(&screen);
         let mut st = self.lock();
         let (mut out, mut chg, mut pid, mut reports, mut expects) = (0, 0, entry.last_pid, false, None);
         let mut boxed = None;
@@ -2177,11 +2263,14 @@ impl Service {
             ordered = live_read && my_seq > live.accepted_seq;
             if ordered {
                 live.accepted_seq = my_seq;
+                if cls.state == SubagentLiveState::Working && cls.summary.as_deref() != Some(state::STARTING) {
+                    live.recovered = None;
+                }
                 // Recompute the child's current `out_seq` at the time this ordered
                 // reading is stored only if unchanged; keep the pre-RPC `out_seq`
                 // so any output arriving during the RPC invalidates the cache.
                 if cls.state != SubagentLiveState::Exited {
-                    live.read = Some(Reading { out_seq, activity, cls: cls.clone(), screen: screen.clone(), expected, survey, seq: my_seq });
+                    live.read = Some(Reading { out_seq, activity, status_msg, cls: cls.clone(), screen: screen.clone(), expected, survey, seq: my_seq });
                 }
             }
             // Only an ordered live reading can take up expected work and advance
@@ -2221,8 +2310,15 @@ impl Service {
         // (What it numbered, kept with the registry where it changed: a
         // new box, or one gone. Not its countdown, which is no box's.)
         let save = box_record.is_some_and(|rec| Self::box_recorded_locked(&mut st, &entry.id, rec));
+        // A status request can see the field clear before the watcher's
+        // next read. Only accepted frames can start or end a showing.
+        let opened = ordered && !st.frozen && draft.is_some() && st.reg.feedback_drafts.insert(entry.id.clone());
+        let cleared = ordered && !st.frozen && draft.is_none() && !screen.trim().is_empty() && st.reg.feedback_drafts.remove(&entry.id);
         drop(st);
-        if save {
+        if opened && let Some(keys) = draft {
+            self.feedback_draft_seen(entry, &screen, &keys, cls.state);
+        }
+        if save || cleared {
             self.saved();
         }
         if let Some(n) = notify_state {
@@ -3075,6 +3171,14 @@ impl Service {
         }
         let asked = super::leave::asked(ap.tool.as_deref(), ap.command.as_deref(), &ap.question)?;
         let list = st.leave.get(id)?.as_ref()?;
+        // Keep matching the original text too. An existing anchored
+        // exception may name the arguments without the tool heading.
+        if let Some(subject) = &ap.subject {
+            let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+            if list.excepts(&subject).is_some() {
+                return None;
+            }
+        }
         (list.excepts(&asked).is_none() && ap.choices.iter().filter(|c| c.kind == olo_agent_screen::ChoiceKind::Once).count() == 1).then_some(asked)
     }
 
@@ -3125,6 +3229,9 @@ impl Service {
             let turn_from_ms = if transcript_known { now } else { to_unix_ms(entry.started_at).max(0) as u64 };
             live.given += 1;
             live.expects = Some(state::Expected { cursor, given_ms: now, until_ms: now + within.as_millis() as u64, transcript_len, turn_from_ms, seq: live.given });
+            if entry.cli == olo_rex_link::agents::AgentCli::Codex {
+                live.codex_prompt = live.expects.map(CodexPrompt::new);
+            }
         }
     }
 
@@ -3171,6 +3278,7 @@ impl Service {
                 .map(|e| crate::agent::InspectItemRequest {
                     id: e.id.clone(),
                     cli: e.cli.binary().to_owned(),
+                    exited: e.exited_at.is_some(),
                     // Never feed an exited record's recycled `last_pid` into live process discovery.
                     shell_pid: if e.exited_at.is_some() { 0 } else { st.live.get(&e.id).and_then(|l| l.pid).or(e.last_pid).unwrap_or(0) },
                     cwd: e.cwd.clone().unwrap_or_default(),
@@ -3249,10 +3357,23 @@ impl Service {
     /// killed the moment after goes on from that event's number and
     /// never says it twice.
     pub fn record(&self, event: SubagentEvent) -> u64 {
+        self.record_turn(event, None, None)
+    }
+
+    fn record_turn(&self, event: SubagentEvent, queued: Option<state::Expected>, exit_reply: Option<String>) -> u64 {
         let seq = {
             let mut st = self.lock();
             if st.frozen {
                 return st.log.latest_seq();
+            }
+            if let Some(given) = queued {
+                let Some(live) = st.live.get_mut(&event.id).filter(|l| l.codex_prompt.as_ref().is_some_and(|p| p.given == given)) else { return st.log.latest_seq() };
+                // The later turn has its own answer. It cannot inherit
+                // the original request's cursor.
+                live.answers = None;
+                live.expects = None;
+                live.codex_prompt = None;
+                live.held_until = None;
             }
             let before = st.log.latest_seq();
             let seq = st.log.push(event.clone());
@@ -3260,6 +3381,14 @@ impl Service {
                 let mut event = event;
                 event.seq = seq;
                 st.reg.event_seq = seq;
+                if event.state == SubagentLiveState::Exited
+                    && let Some(minder) = st.reg.minder_of(&event.id).filter(|m| m.is_shared_minder()).map(|m| m.id.clone())
+                {
+                    let mut frozen = event.clone();
+                    frozen.last_message = exit_reply;
+                    st.pending_exit_reports.entry(minder.clone()).or_default().insert(event.id.clone());
+                    st.pending_exits.entry(minder).or_default().insert(event.id.clone(), frozen);
+                }
                 if let Some(live) = st.live.get_mut(&event.id) {
                     live.latest_event = Some(event.clone());
                     live.latest_event_gen = live.event_gen;
@@ -3307,6 +3436,9 @@ impl Service {
                 st.reg.event_seq = seq;
             }
             if let Some(live) = st.live.get_mut(id) {
+                if matches!(event.state, SubagentLiveState::Done | SubagentLiveState::Idle | SubagentLiveState::Error) {
+                    live.codex_prompt = None;
+                }
                 live.pending_handoff = false;
                 live.handoff_failures = 0;
                 live.unconfirmed = false;
@@ -3456,6 +3588,7 @@ impl Service {
 
     /// A child's program ended (`code`), or its tab closed (none).
     pub fn exit(self: &Arc<Self>, id: &str, code: Option<i32>) {
+        let last_reply;
         let moved: Vec<String>;
         let moved_tabs: Vec<String>;
         let orphaned_minded: Vec<String>;
@@ -3485,6 +3618,18 @@ impl Service {
                 live.confirm_in_flight = None;
             }
             let Some(entry) = st.reg.entries.iter().rev().find(|e| e.id == id).cloned() else { return };
+            // A transcript can be resumed in another tab after exit.
+            // Keep only what this worker had already confirmed.
+            last_reply = st.reg.minder_of(id).filter(|m| m.is_shared_minder()).and_then(|_| {
+                let live = st.live.get(id);
+                if live.is_some_and(|l| l.expects.is_some() || l.latest_event_gen != l.event_gen || l.last_state == Some(SubagentLiveState::Working)) {
+                    return None;
+                }
+                live.and_then(|l| l.latest_event.as_ref())
+                    .or_else(|| st.log.last_state_of(id))
+                    .filter(|ev| matches!(ev.state, SubagentLiveState::Done | SubagentLiveState::Idle | SubagentLiveState::Error))
+                    .and_then(|ev| ev.last_message.clone())
+            });
             // (Its own children go under its parent: said to followers too.)
             moved = st
                 .reg
@@ -3521,9 +3666,13 @@ impl Service {
                 st.told.retain(|(m, _), _| m != &entry.id);
                 st.pending_rules_rev.retain(|(m, _), _| m != &entry.id);
                 st.pending_exit_reports.remove(&entry.id);
+                st.pending_exits.remove(&entry.id);
                 st.unhealthy_minders.remove(&entry.id);
                 st.closing_minders.remove(&entry.id);
                 st.empty_gen.remove(&entry.id);
+                if let Some(timer) = st.live.get_mut(&entry.id).and_then(|live| live.empty_timer.take()) {
+                    timer.abort();
+                }
             }
             if code.is_none()
                 && let Some(live) = st.live.remove(id)
@@ -3545,7 +3694,7 @@ impl Service {
         };
         let mut event = self.event_of(&entry, SubagentLiveState::Exited, Some(summary), "exited".into());
         event.error = error;
-        self.record(event);
+        self.record_turn(event, None, last_reply);
         self.tell_entry(id);
         for child in &moved {
             self.tell_entry(child);
@@ -3587,10 +3736,11 @@ impl Service {
             st.told.retain(|(m, _), _| m != &minder.id);
             st.pending_rules_rev.retain(|(m, _), _| m != &minder.id);
             st.pending_exit_reports.remove(&minder.id);
+            st.pending_exits.remove(&minder.id);
             ids
         };
+        self.saved();
         if !released.is_empty() {
-            self.saved();
             for id in &released {
                 self.notify_child_state(id);
                 self.tell_entry(id);
@@ -3631,28 +3781,12 @@ impl Service {
     /// (`Service::send`). The ShiftUp lead's item 48, 2026-11-27, with
     /// Ben's rule there: "no feedback report is ever sent, and nothing
     /// answers that box by itself".
-    fn feedback_draft_seen(&self, entry: &NativeSubagent, screen: &str) {
-        let Some(agent) = entry.cli.screen_agent() else { return };
-        let shows = olo_agent_screen::feedback_draft(agent, screen);
-        let state = {
-            let mut st = self.lock();
-            let Some(live) = st.live.get_mut(&entry.id) else { return };
-            match (&shows, live.draft_told) {
-                (None, _) => {
-                    live.draft_told = false;
-                    return;
-                }
-                (Some(_), true) => return,
-                (Some(_), false) => live.draft_told = true,
-            }
-            live.last_state.unwrap_or(SubagentLiveState::Idle)
-        };
+    fn feedback_draft_seen(&self, entry: &NativeSubagent, screen: &str, keys: &str, state: SubagentLiveState) {
         // (By its id: a name may have a space in it, and "send worker
         // one --key 0" is another child and a word.)
         let msg = format!(
             "Feedback draft: Claude Code offers to send a feedback report it drafted ({}). Nothing answers it for you and nothing is typed into this child while it shows: `olo agent send {} --key 0` sets it aside.",
-            shows.unwrap_or_default(),
-            entry.id
+            keys, entry.id
         );
         let mut event = self.event_of(entry, state, Some(msg.clone()), String::new());
         event.event = olo_rex_link::agents::minder::ESCALATION.to_owned();
@@ -3754,11 +3888,6 @@ impl Service {
         }
         let Some(minder) = self.lock().reg.minder_of(&ended.id).cloned() else { return };
         if minder.is_shared_minder() {
-            {
-                let mut st = self.lock();
-                st.pending_exit_reports.entry(minder.id.clone()).or_default().insert(ended.id.clone());
-            }
-            self.saved();
             self.arm_empty_minder_if_idle(&minder.id, minder_reports());
             return;
         }
@@ -3814,6 +3943,9 @@ impl Service {
                 let idle = st.reg.minded_by(&minder.id).is_empty() && st.pending_minds.get(&minder.id).copied().unwrap_or(0) == 0;
                 if still && same_gen && idle && !st.closing_minders.contains(&minder.id) {
                     st.closing_minders.insert(minder.id.clone());
+                    if let Some(live) = st.live.get_mut(&minder.id) {
+                        live.empty_timer = None;
+                    }
                     st.doing += 1;
                     Some(TimerDoingGuard { service: service.clone() })
                 } else {
@@ -3826,6 +3958,16 @@ impl Service {
             }
         })
         .abort_handle();
+        {
+            let mut st = self.lock();
+            if st.empty_gen.get(minder_id) != Some(&epoch) {
+                handle.abort();
+                return;
+            }
+            if let Some(live) = st.live.get_mut(minder_id) {
+                live.empty_timer = Some(handle.clone());
+            }
+        }
         let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         timers.retain(|h| !h.is_finished());
         timers.push(handle);
@@ -3954,10 +4096,42 @@ impl Service {
         }
     }
 
-    /// Reads a child's screen and, where its state differs from what was
-    /// last made of it, writes that down once it has held ([`CONFIRM`]):
-    /// with its last message whole and the tool it waits on, from its
-    /// transcript.
+    /// Publish the requested turn before the state of a queued turn.
+    /// An active spinner can span both, with no idle frame between them.
+    async fn queued_codex_answer(self: &Arc<Self>, entry: &NativeSubagent) {
+        if entry.cli != olo_rex_link::agents::AgentCli::Codex {
+            return;
+        }
+        let (given, scan) = {
+            let mut st = self.lock();
+            let Some(live) = st.live.get_mut(&entry.id) else { return };
+            let Some(prompt) = &mut live.codex_prompt else { return };
+            if entry.transcript_path.is_none() && (live.pid.is_none() || std::mem::replace(&mut prompt.looked_up, true)) {
+                return;
+            }
+            (prompt.given, prompt.scan.clone())
+        };
+        let path = match &entry.transcript_path {
+            Some(path) => PathBuf::from(path),
+            None => {
+                let inspected = self.inspect(std::slice::from_ref(entry)).await;
+                let Some(path) = inspected.get(&entry.id).and_then(|v| v["transcript_path"].as_str()) else { return };
+                PathBuf::from(path)
+            }
+        };
+        let Ok(Ok(Some(reply))) = tokio::task::spawn_blocking(move || scan.lock().unwrap_or_else(|e| e.into_inner()).before_next(&path, given.turn_from_ms, given.transcript_len)).await else {
+            return;
+        };
+        let state = if reply.error.is_some() { SubagentLiveState::Error } else { SubagentLiveState::Done };
+        let mut event = self.event_of(entry, state, reply.error.clone(), format!("codex:{}", reply.id));
+        event.answers = Some(given.cursor);
+        event.last_message = reply.message;
+        event.error = reply.error;
+        self.record_turn(event, Some(given), None);
+    }
+
+    /// Record a change once it has held for [`CONFIRM`]. Include the
+    /// full last message and any pending tool from the transcript.
     async fn transition(self: &Arc<Self>, id: &str) {
         let (entry, force_fresh) = {
             let st = self.lock();
@@ -3971,6 +4145,7 @@ impl Service {
             let force = st.live.get(id).is_some_and(|l| l.confirm_in_flight.is_none() && (l.pending_handoff || l.unconfirmed));
             (entry, force)
         };
+        self.queued_codex_answer(&entry).await;
         let looked = self.look(&entry, force_fresh).await;
         if self.lock().frozen {
             return;
@@ -4007,7 +4182,6 @@ impl Service {
             return;
         }
         let read_expecting = looked.expected;
-        self.feedback_draft_seen(&entry, &looked.screen);
         self.model_seen(&entry, &looked.screen);
         let cls = looked.cls;
         // Its tab is gone (the server said so of its screen): its end is
@@ -4109,7 +4283,10 @@ impl Service {
                 live.answers = Some(given.cursor);
             }
             let kept = match cls.state {
-                SubagentLiveState::Idle => match state::rest_now(now_unix_ms(), started_ms, live.seen_working, at_prompt, live.expects, None) {
+                SubagentLiveState::Working if entry.cli == olo_rex_link::agents::AgentCli::Agy && cls.summary.as_deref() == Some(state::STARTING) => {
+                    live.expects.map(|x| x.until_ms).filter(|until| *until > now_unix_ms())
+                }
+                SubagentLiveState::Idle | SubagentLiveState::Done => match state::rest_now(now_unix_ms(), started_ms, live.seen_working, at_prompt, live.expects, None) {
                     state::Rest::Kept { until_ms } => Some(until_ms),
                     state::Rest::Told { .. } => None,
                 },
@@ -4157,7 +4334,7 @@ impl Service {
                 }
             });
         }
-        if !(entry.cli == olo_rex_link::agents::AgentCli::Codex && cls.state == SubagentLiveState::Idle && confirm_token.is_some()) && !asked_still {
+        if !(entry.cli == olo_rex_link::agents::AgentCli::Codex && matches!(cls.state, SubagentLiveState::Idle | SubagentLiveState::Done) && confirm_token.is_some()) && !asked_still {
             self.tell(id, cls.state, cls.summary.clone());
         }
         // (A question come or gone: who waits on that looks at once.)
@@ -4253,6 +4430,11 @@ impl Service {
             }
             let info = inspected.get(&id);
             let entry = service.lock().reg.entries.iter().rev().find(|e| e.id == id).cloned().unwrap_or(entry);
+            // Inspection may have discovered the rollout for the first time.
+            service.queued_codex_answer(&entry).await;
+            if !current(&service) {
+                return;
+            }
             let last_message = info.and_then(|v| v["last_message"].as_str()).map(str::to_owned);
             let pending = Self::pending_tools(info);
             // Label with the EXACT box key captured on `again`, never re-reading live `box_now`.
@@ -4316,14 +4498,7 @@ impl Service {
                 return;
             }
             if matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done) {
-                let over = matches!(info.and_then(|v| v["transcript_state"].as_str()), Some("done" | "idle" | "waiting" | "aborted"));
-                let written = info.and_then(|v| v["transcript_path"].as_str()).or(entry.transcript_path.as_deref()).and_then(|p| std::fs::metadata(p).ok()).map(|m| state::Written {
-                    len: m.len(),
-                    over,
-                    at_ms: m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64),
-                    said: last_message.is_some(),
-                    turn_ms: info.and_then(|v| v["turn_started_ms"].as_u64()),
-                });
+                let written = written_turn(&entry, info);
                 let mut st = service.lock();
                 if st.frozen {
                     return;
@@ -4437,8 +4612,6 @@ impl Service {
             } else {
                 format!("scr:{:x}", olo_agent_screen::fingerprint(&again.screen))
             };
-            let err_for_minder = error.clone();
-            let sum_for_minder = again.cls.summary.clone();
             let mut event = service.event_of(&entry, state, summary_of(state, &again.cls, info), dedupe);
             // (Of a box that couldn't be read, its question and its rows
             // are what there is to tell: the agent's last message, from
@@ -4457,13 +4630,13 @@ impl Service {
             // screen's own "at prompt". Astra and Neon, round 1.)
             let told = event.summary.clone();
             if service.record_confirmed(&id, generation, confirm_event_gen, &again.cls, again.boxed.as_ref(), event).is_some() {
-                service.tell(&id, state, told);
+                service.tell(&id, state, told.clone());
                 if entry.is_shared_minder() {
                     if state == SubagentLiveState::Error {
-                        let how = err_for_minder.as_deref().or(sum_for_minder.as_deref()).unwrap_or("API error");
+                        let how = told.as_deref().unwrap_or("API error");
                         service.release_minded_on_error(&entry, how);
-                    } else {
-                        service.lock().unhealthy_minders.remove(&entry.id);
+                    } else if service.lock().unhealthy_minders.remove(&entry.id) {
+                        service.saved();
                     }
                 }
             }
@@ -4725,14 +4898,7 @@ impl Service {
             if let Ok(s) = &status
                 && live.status_seq == said_before
             {
-                live.statuses = s["records"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|r| {
-                        (r["id"].as_str().unwrap_or_default().to_owned(), Activity::of(r["state"].as_str().unwrap_or_default()), r["msg"].as_str().or_else(|| r["title"].as_str()).map(str::to_owned))
-                    })
-                    .collect();
+                live.statuses = s["records"].as_array().into_iter().flatten().filter_map(|r| Live::program_status(entry.cli, r["id"].as_str().unwrap_or_default(), r)).collect();
                 live.reported |= !live.statuses.is_empty();
             }
         }
@@ -4783,7 +4949,7 @@ impl Service {
                         .iter()
                         .rev()
                         .find(|e| e.session_id == session && st.live.contains_key(&e.id) && (window.is_some_and(|w| e.window_id == w) || block.is_some_and(|b| e.block_id == b)))
-                        .map(|e| e.id.clone())
+                        .map(|e| (e.id.clone(), e.cli))
                 };
                 match kind.as_str() {
                     "window_closed" | "block_closed" => {
@@ -4806,7 +4972,7 @@ impl Service {
                         if let Some((tab, children, tabs)) = closed {
                             self.tabs_closed((vec![tab], children, tabs));
                         }
-                        if let Some(id) = id {
+                        if let Some((id, _)) = id {
                             self.exit(&id, None);
                         }
                     }
@@ -4882,30 +5048,31 @@ impl Service {
                     }
                     "block_event" => {
                         let name = payload["event"].as_str().or_else(|| payload["name"].as_str()).unwrap_or_default();
-                        let Some(id) = child_of(&self.lock(), None, payload["block_id"].as_str()) else { return };
+                        let Some((id, cli)) = child_of(&self.lock(), None, payload["block_id"].as_str()) else { return };
                         let inner = if payload["payload"].is_null() { &payload["data"] } else { &payload["payload"] };
                         match name {
                             "program_status_changed" => {
-                                let record = &inner["record"];
-                                let said = (
-                                    inner["id"].as_str().unwrap_or_default().to_owned(),
-                                    Activity::of(record["state"].as_str().unwrap_or_default()),
-                                    record["msg"].as_str().or_else(|| record["title"].as_str()).map(str::to_owned),
-                                );
-                                let before = {
+                                let name = inner["id"].as_str().unwrap_or_default();
+                                let said = Live::program_status(cli, name, &inner["record"]);
+                                let (before, after) = {
                                     let mut st = self.lock();
                                     let Some(live) = st.live.get_mut(&id) else { return };
-                                    let before = live.activity().0;
-                                    live.reported = true;
+                                    let before = live.activity();
+                                    live.reported |= said.is_some();
                                     live.status_seq += 1;
-                                    match live.statuses.iter_mut().find(|(name, _, _)| *name == said.0) {
-                                        Some(old) => *old = said,
-                                        None => live.statuses.push(said),
+                                    match (live.statuses.iter().position(|(key, _, _)| key == name), said) {
+                                        (Some(i), Some(value)) => live.statuses[i] = value,
+                                        (None, Some(value)) => live.statuses.push(value),
+                                        (Some(i), None) => {
+                                            live.statuses.remove(i);
+                                        }
+                                        (None, None) => {}
                                     }
-                                    (before, live.activity().0)
+                                    (before, live.activity())
                                 };
-                                // (What it does now, not each word it says of it.)
-                                if before.0 != before.1 {
+                                // A new error can replace the old one without any terminal output.
+                                // Other changes to the wording can wait for the next read.
+                                if before.0 != after.0 || (after.0 == Activity::Error && before.1 != after.1) {
                                     self.poke(&id);
                                 }
                             }
@@ -4913,7 +5080,7 @@ impl Service {
                                 let gone: Vec<&str> = inner["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                                 if let Some(live) = self.lock().live.get_mut(&id) {
                                     live.statuses.retain(|(name, _, _)| !gone.contains(&name.as_str()));
-                                    live.reported = true;
+                                    live.reported |= cli != olo_rex_link::agents::AgentCli::Codex || gone.iter().any(|id| matches!(*id, "" | "default" | "codex"));
                                     live.status_seq += 1;
                                 }
                                 self.poke(&id);
@@ -5304,6 +5471,9 @@ impl Service {
                     // (Astra R2 #5).
                     let logged = logged_box_of(&st.log, &entry.id);
                     live.restore_boxes(logged, st.reg.boxes.get(&entry.id).copied());
+                    if entry.is_shared_minder() && st.log.last_state_of(&entry.id).is_some_and(|ev| ev.state == SubagentLiveState::Error) {
+                        st.unhealthy_minders.insert(entry.id.clone());
+                    }
                     // The turn it was in, as the service before last wrote
                     // of it: its end, told by this one, answers what that
                     // turn answered. (Begun anew, the end of a turn that
@@ -5319,9 +5489,17 @@ impl Service {
                     // was answered with. (A service from before `turns`
                     // writes none: the last two are for its children.)
                     live.answers = st.reg.turns.get(&entry.id).copied().or_else(|| match st.log.last_state_of(&entry.id) {
+                        Some(ev) if ev.dedupe_key.starts_with("codex:") => None,
                         Some(ev) => ev.answers,
                         None => st.log.cursor_at(to_unix_ms(entry.started_at).max(0) as u64),
                     });
+                    if let Some(&given) = st.reg.codex_prompts.get(&entry.id) {
+                        live.codex_prompt = Some(CodexPrompt::new(given));
+                        live.given = given.seq;
+                        if live.answers != Some(given.cursor) {
+                            live.expects = Some(given);
+                        }
+                    }
                     if let Some(minder_id) = st.reg.minder_of(&entry.id).map(|m| m.id.clone())
                         && let Some((last_state, last_seq)) = st.log.last_recorded_of(&entry.id)
                         && (last_state == SubagentLiveState::WaitingApproval
@@ -5557,6 +5735,9 @@ impl Service {
                 let turn_from_ms = to_unix_ms(entry.started_at).max(0) as u64;
                 live.given = 1;
                 live.expects = Some(state::Expected { cursor, given_ms: now, until_ms: now + within.as_millis() as u64, transcript_len: None, turn_from_ms, seq: 1 });
+                if entry.cli == olo_rex_link::agents::AgentCli::Codex {
+                    live.codex_prompt = live.expects.map(CodexPrompt::new);
+                }
             }
             st.live.insert(entry.id.clone(), live);
             st.idle_since = None;
@@ -5657,6 +5838,11 @@ impl Service {
                 (None, false)
             }
         };
+        if minder_lost.is_some()
+            && let Some(mid) = consumed_minder
+        {
+            self.arm_empty_minder_if_idle(&mid, minder_reports());
+        }
         self.tell_entry(&entry.id);
         if let Some(code) = deferred_code {
             self.exit(&entry.id, Some(code));
@@ -6255,6 +6441,20 @@ impl Service {
             // (Box records go with their children, wherever those went:
             // pruned, trimmed, a start undone. Astra and Neon, round 1.)
             st.reg.drop_orphan_boxes();
+            // The registry limits how many exited workers a long-running
+            // minder can still name. Its private replies must expire too.
+            if !st.pending_exits.is_empty() {
+                let State { reg, pending_exit_reports, pending_exits, .. } = &mut *st;
+                let kept: HashSet<_> = reg.entries.iter().filter(|e| e.exited_at.is_some()).filter_map(|e| Some((e.minded_by.as_deref()?, e.id.as_str()))).collect();
+                pending_exit_reports.retain(|owner, workers| {
+                    workers.retain(|id| kept.contains(&(owner.as_str(), id.as_str())));
+                    !workers.is_empty()
+                });
+                pending_exits.retain(|owner, replies| {
+                    replies.retain(|id, _| pending_exit_reports.get(owner).is_some_and(|ids| ids.contains(id)));
+                    !replies.is_empty()
+                });
+            }
             let ms = MinderStateDisk::from_state(&st);
             let mut reg = st.reg.clone();
             // (Each live child's turn, as it stands now: `SubagentRegistry::turns`.)
@@ -6263,6 +6463,7 @@ impl Service {
                 reg.entries.retain(|e| !st.provisional_ids.contains(&e.id) || committing_ids.contains(&e.id.as_str()));
                 reg.drop_orphan_boxes();
             }
+            reg.codex_prompts = reg.entries.iter().filter(|e| e.exited_at.is_none()).filter_map(|e| Some((e.id.clone(), st.live.get(&e.id)?.codex_prompt.as_ref()?.given))).collect();
             let rec_ids: Vec<String> = reg.entries.iter().filter(|e| st.unsaved_recovery_ids.contains(&e.id)).map(|e| e.id.clone()).collect();
             (reg, ms, rec_ids)
         };
@@ -6371,11 +6572,11 @@ impl Service {
         }
     }
 
-    /// Builds a consistent `Frame::Snapshot` under a single lock acquisition
-    /// (avoiding the self-deadlock when a temporary guard lived across `views()`),
-    /// excluding ALL provisional uncommitted entries (both live and ended — Astra #3).
-    fn snapshot(&self) -> Frame {
+    /// Subscribe while the registry is locked so the first update after
+    /// a snapshot cannot show an older state. Leave out provisional entries.
+    fn snapshot(&self) -> (Frame, broadcast::Receiver<Frame>) {
         let st = self.lock();
+        let updates = self.frames.subscribe();
         let cursor = st.log.latest_seq();
         let agents = st
             .reg
@@ -6393,7 +6594,7 @@ impl Service {
             // (The tabs agents made, each under its parent: `tell_tab`.)
             .chain(st.reg.tabs.iter().map(|tab| AgentView { entry: tab.clone(), state: SubagentLiveState::Working, summary: None }))
             .collect();
-        Frame::Snapshot { proto: PROTO, cursor, agents }
+        (Frame::Snapshot { proto: PROTO, cursor, agents }, updates)
     }
 
     /// Validates that an adopted child ID is a single normal filesystem
@@ -6434,6 +6635,7 @@ impl Service {
         // Pre-validate every ID is a safe single path component AND check
         // batch-internal duplicates/conflicts BEFORE staging anything (Astra #3 / Addl #1).
         let mut deduped: Vec<NativeSubagent> = Vec::with_capacity(given.len());
+        let durable_ids: Vec<_> = given.iter().map(|e| e.id.clone()).collect();
         for entry in given {
             if !Self::is_safe_child_id(&entry.id) {
                 return Response::err("adopt", format!("invalid adopted child id `{}`: must be a single path component", entry.id), 2);
@@ -6453,6 +6655,7 @@ impl Service {
         let _adopt_guard = self.adopt_lock.lock().await;
         let mut taken = 0usize;
         let mut ended_added: Vec<String> = Vec::new();
+        let mut confirm_existing = false;
         for mut entry in deduped {
             entry.host_key = HOST.to_owned();
             // Imported records never carry minder privileges or assignments:
@@ -6495,7 +6698,10 @@ impl Service {
                 }
             };
             match dup_check {
-                DupOutcome::DurableDup => continue,
+                DupOutcome::DurableDup => {
+                    confirm_existing = true;
+                    continue;
+                }
                 DupOutcome::UnsavedRecoveryDup => {
                     // Astra #13: Never acknowledge a duplicate whose recovery
                     // record is not yet durably saved on disk!
@@ -6571,7 +6777,7 @@ impl Service {
                 taken += 1;
             }
         }
-        if !ended_added.is_empty() {
+        if !ended_added.is_empty() || confirm_existing {
             let commit_refs: Vec<&str> = ended_added.iter().map(String::as_str).collect();
             if let Err(e) = self.write_now_committing(&commit_refs).await {
                 let mut st = self.lock();
@@ -6587,7 +6793,7 @@ impl Service {
                 self.tell_entry(id);
             }
         }
-        Response::ok(format!("Took over {taken} child record(s).\n"), json!({ "ok": true, "adopted": taken }))
+        Response::ok(format!("Took over {taken} child record(s).\n"), json!({ "ok": true, "adopted": taken, "durable_ids": durable_ids }))
     }
 
     /// One connection: a request, and its answer (or, for `follow`,
@@ -6710,8 +6916,6 @@ impl Service {
                     return;
                 }
             };
-            // (Asked for before the picture is taken: nothing between the two is missed.)
-            let mut frames = self.frames.subscribe();
             // (Escalations beside the frames, for a follower that asked:
             // `wire::CAP_ESCALATION`. None for one of before.)
             let mut told = req.caps.iter().any(|c| c == olo_rex_link::agents::wire::CAP_ESCALATION).then(|| self.told.subscribe());
@@ -6720,7 +6924,8 @@ impl Service {
             // (The tabs agents made, for a follower that knows one from a
             // child: `wire::CAP_TABS`.)
             let tabs = req.caps.iter().any(|c| c == olo_rex_link::agents::wire::CAP_TABS);
-            let Some(first) = self.scoped_frame(self.snapshot(), &scope, tabs, &mut shown) else { return };
+            let (first, mut frames) = self.snapshot();
+            let Some(first) = self.scoped_frame(first, &scope, tabs, &mut shown) else { return };
             if write.write_all((serde_json::to_string(&first).unwrap_or_default() + "\n").as_bytes()).await.is_err() {
                 return;
             }
@@ -6753,8 +6958,11 @@ impl Service {
                     frame = frames.recv() => {
                         let frame = match frame {
                             Ok(frame) => frame,
-                            // (Fallen behind: everything again, under one lock.)
-                            Err(broadcast::error::RecvError::Lagged(_)) => self.snapshot(),
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                let (snapshot, updates) = self.snapshot();
+                                frames = updates;
+                                snapshot
+                            }
                             Err(broadcast::error::RecvError::Closed) => return,
                         };
                         if !self.scope_stands(&scope).await {
@@ -6985,6 +7193,8 @@ fn reap_stale_temps(dir: &std::path::Path) {
 /// pending exit reports without replaying already-delivered events.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct MinderStateDisk {
+    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
+    unhealthy_minders: HashSet<String>,
     #[serde(default)]
     seen: Vec<(String, String, u64)>,
     #[serde(default)]
@@ -6997,6 +7207,8 @@ struct MinderStateDisk {
     pending_rules_rev: Vec<(String, String, u64, String)>,
     #[serde(default)]
     pending_exit_reports: HashMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pending_exits: HashMap<String, HashMap<String, SubagentEvent>>,
 }
 
 impl MinderStateDisk {
@@ -7014,12 +7226,14 @@ impl MinderStateDisk {
             marks.iter().filter_map(|((w, a), s)| before_receipt(moved, w, a, *s).map(|s| (w.clone(), a.clone(), s))).collect()
         };
         Self {
+            unhealthy_minders: st.unhealthy_minders.clone(),
             seen: kept(Moved::Seen, &st.seen),
             minding_seen: kept(Moved::Minding, &st.minding_seen),
             watcher_seen: kept(Moved::Watcher, &st.watcher_seen),
             rules_gen: st.rules_gen.clone(),
             pending_rules_rev: st.pending_rules_rev.iter().map(|((m, a), (g, p))| (m.clone(), a.clone(), *g, p.clone())).collect(),
             pending_exit_reports: st.pending_exit_reports.iter().map(|(m, s)| (m.clone(), s.iter().cloned().collect())).collect(),
+            pending_exits: st.pending_exits.clone(),
         }
     }
 
@@ -7761,12 +7975,13 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
             new_windows: HashMap::new(),
             let_go: HashMap::new(),
             closing_minders: HashSet::new(),
-            unhealthy_minders: HashSet::new(),
+            unhealthy_minders: minder_disk.unhealthy_minders,
             empty_gen: HashMap::new(),
             reserved_ids: HashSet::new(),
             provisional_ids: HashSet::new(),
             unsaved_recovery_ids: HashSet::new(),
             pending_names: HashSet::new(),
+            opening_minder: None,
             told: HashMap::new(),
             rules_gen: minder_disk.rules_gen,
             pending_rules_rev: minder_disk.pending_rules_rev.into_iter().map(|(m, a, g, p)| ((m, a), (g, p))).collect(),
@@ -7776,6 +7991,7 @@ pub async fn serve(server: PathBuf, paths: Paths, signals: Option<std::os::fd::O
             pending_receipts: HashMap::new(),
             receipt_seq: 0,
             pending_exit_reports: minder_disk.pending_exit_reports.into_iter().map(|(m, v)| (m, v.into_iter().collect())).collect(),
+            pending_exits: minder_disk.pending_exits,
             pending_minds: HashMap::new(),
             leave: HashMap::new(),
         }),
@@ -8837,6 +9053,7 @@ mod box_tests {
                 provisional_ids: HashSet::new(),
                 unsaved_recovery_ids: HashSet::new(),
                 pending_names: HashSet::new(),
+                opening_minder: None,
                 told: HashMap::new(),
                 rules_gen: HashMap::new(),
                 pending_rules_rev: HashMap::new(),
@@ -8846,6 +9063,7 @@ mod box_tests {
                 pending_receipts: HashMap::new(),
                 receipt_seq: 0,
                 pending_exit_reports: HashMap::new(),
+                pending_exits: HashMap::new(),
                 pending_minds: HashMap::new(),
                 leave: HashMap::new(),
             }),
@@ -8872,6 +9090,497 @@ mod box_tests {
             clear_serving_build: std::sync::atomic::AtomicBool::new(false),
         });
         MockRex { service, _task: task, _scratch: scratch }
+    }
+
+    struct MessageTarget {
+        mock: MockRex,
+        screen: Arc<Mutex<Value>>,
+        writes: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl MessageTarget {
+        async fn new(cli: olo_rex_link::agents::AgentCli, after_write: Option<&'static str>) -> Self {
+            let screen = Arc::new(Mutex::new(json!({ "content": "● Done.\n────────────────────────\n❯ \n────────────────────────\n" })));
+            let writes = Arc::new(Mutex::new(Vec::new()));
+            let (seen, typed) = (screen.clone(), writes.clone());
+            let mock = spawn_mock_service(
+                "message-target",
+                Arc::new(move |_, method, payload| {
+                    let reply = match method {
+                        "session.list" => json!({ "sessions": [{ "session_id": "sess-1" }] }),
+                        "session.view" => json!({ "session_id": "sess-1", "windows": [
+                            { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "block:blk-lead" }] }] },
+                            { "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }
+                        ] }),
+                        "com.superlogical.terminal.format" => seen.lock().unwrap().clone(),
+                        "com.superlogical.terminal.blob_read" => json!({ "id": 1, "total": 100, "data": "x", "eof": false }),
+                        "com.superlogical.terminal.write" => {
+                            typed.lock().unwrap().push(payload["args"]["data"].as_str().unwrap().to_owned());
+                            if let Some(text) = after_write {
+                                *seen.lock().unwrap() = json!({ "content": text });
+                            }
+                            json!({})
+                        }
+                        _ => json!({}),
+                    };
+                    Box::pin(async move { Ok(reply) })
+                }),
+            )
+            .await;
+            let mut worker = test_entry("sa-w", "worker");
+            worker.cli = cli;
+            worker.started_at -= 60_000;
+            {
+                let mut st = mock.service.lock();
+                st.live.insert(worker.id.clone(), Live::new());
+                st.reg.register(worker);
+            }
+            Self { mock, screen, writes }
+        }
+
+        async fn ask(&self, op: &str, args: &[&str]) -> Response {
+            let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:blk-lead".into()), child: None };
+            self.mock.service.agent_op(&Request { op: op.into(), args: args.iter().map(|s| (*s).to_owned()).collect(), ..Default::default() }, &lead).await
+        }
+    }
+
+    const DRAFT: &str = "● Done.\n  1 to review · 2 to send · 0 to dismiss\n────────────────────────\n❯ \n────────────────────────\n";
+
+    #[tokio::test]
+    async fn a_stop_with_an_unreadable_history_keeps_the_file_and_tab() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, None).await;
+        let file = target.mock.service.paths.dir.join("saved.txt");
+        std::fs::write(&file, "previous history").unwrap();
+        *target.screen.lock().unwrap() = json!({});
+        let read = target.ask("read", &["worker", "--scrollback"]).await;
+        let stop = target.ask("stop", &["worker", "--force", "--save", file.to_str().unwrap()]).await;
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "previous history");
+        assert!(!read.ok && !stop.ok, "{read:?} {stop:?}");
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(status.data["running"], true);
+    }
+
+    #[tokio::test]
+    async fn a_stop_in_progress_prevents_another_close_and_new_starts_under_that_tab() {
+        let closing = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let closes = Arc::new(AtomicUsize::new(0));
+        let starts = Arc::new(AtomicUsize::new(0));
+        let mock = spawn_mock_service(
+            "closing",
+            Arc::new({
+                let (closing, release, closes, starts) = (closing.clone(), release.clone(), closes.clone(), starts.clone());
+                move |_, method, _| {
+                    let first = method == "session.close_window" && closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+                    if method == "session.new_window" {
+                        starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    let (closing, release) = (closing.clone(), release.clone());
+                    Box::pin(async move {
+                        if first {
+                            closing.notify_one();
+                            tokio::time::timeout(Duration::from_secs(5), release.notified()).await.expect("release the first close");
+                        }
+                        Ok(json!({}))
+                    })
+                }
+            }),
+        )
+        .await;
+        let mut worker = test_entry("sa-w", "worker");
+        worker.cli = olo_rex_link::agents::AgentCli::Command;
+        {
+            let mut st = mock.service.lock();
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.extend(["win-lead".into(), worker.window_id.clone()]);
+            st.sessions.insert("sess-1".into(), sess);
+            st.live.insert(worker.id.clone(), Live::new());
+            st.reg.register(worker);
+        }
+        let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("blk-lead".into()), child: None };
+        let stop = Request { op: "stop".into(), args: vec!["worker".into(), "--tree".into(), "--force".into()], ..Default::default() };
+        let start = Request { op: "start".into(), args: ["--command", "--parent", "win-sa-w", "--", "echo"].map(str::to_owned).to_vec(), ..Default::default() };
+        let first = mock.service.agent_op(&stop, &lead);
+        let during = async {
+            tokio::time::timeout(Duration::from_secs(3), closing.notified()).await.expect("first stop reached Rex");
+            let started = mock.service.agent_op(&start, &lead).await;
+            let stopped = mock.service.agent_op(&stop, &lead).await;
+            release.notify_one();
+            (started, stopped)
+        };
+        let (closed, (started, stopped)) = tokio::join!(first, during);
+        assert!(closed.ok && !started.ok && !stopped.ok, "{closed:?} {started:?} {stopped:?}");
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_adoption_acknowledges_only_the_children_saved_to_disk() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, None).await;
+        let service = &target.mock.service;
+        let mut old = test_entry("sa-old", "old");
+        old.exited_at = Some(now_unix_ms() as i64);
+        let batch = json!({ "agents": [old] });
+        let legacy = service.paths.dir.join("legacy.json");
+        let kept = SubagentRegistry { entries: vec![old.clone()], ..Default::default() };
+        kept.save_to(&legacy).unwrap();
+        for reply in [json!({"ok": true, "adopted": 1}), json!({"ok": true, "adopted": 1, "durable_ids": ["another"]})] {
+            SubagentRegistry::finish_adoption(&legacy, &batch, &reply).unwrap();
+            assert_eq!(SubagentRegistry::load_from(&legacy).entries, kept.entries);
+        }
+        for newly_taken in [1, 0] {
+            let answer = service.adopt(Some(&batch)).await;
+            assert!(answer.ok && answer.data["adopted"] == newly_taken, "{answer:?}");
+            assert_eq!(answer.data["durable_ids"], json!(["sa-old"]));
+            let saved: SubagentRegistry = serde_json::from_slice(&std::fs::read(&service.paths.registry).unwrap()).unwrap();
+            assert!(saved.entries.iter().any(|e| e.id == "sa-old"));
+            if newly_taken == 0 {
+                // An overlapping handover or a newer local edit must
+                // survive a late receipt for a different snapshot.
+                let mut edited = kept.clone();
+                edited.entries[0].title.push_str(" (renamed)");
+                edited.save_to(&legacy).unwrap();
+                SubagentRegistry::finish_adoption(&legacy, &batch, &answer.data).unwrap();
+                assert_eq!(SubagentRegistry::load_from(&legacy).entries, edited.entries);
+                kept.save_to(&legacy).unwrap();
+                SubagentRegistry::finish_adoption(&legacy, &batch, &answer.data).unwrap();
+                assert!(!legacy.exists());
+            }
+        }
+        // The former registry is gone. An in-memory duplicate cannot
+        // confirm that the desktop can remove its only remaining copy.
+        std::fs::remove_file(&service.paths.registry).unwrap();
+        std::fs::create_dir(&service.paths.registry).unwrap();
+        let failed = service.adopt(Some(&batch)).await;
+        assert!(!failed.ok && failed.data["durable_ids"].is_null(), "{failed:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_keeps_a_workers_last_confirmed_reply_when_its_tab_closes() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let worker = {
+            let mut st = service.lock();
+            st.log = SubagentEventLog::default().with_max(1);
+            st.reg.entries[0].minded_by = Some(minder.id.clone());
+            st.reg.entries[0].parent_window_id = minder.window_id.clone();
+            st.live.insert(minder.id.clone(), Live::new());
+            st.reg.register(minder.clone());
+            st.reg.entries[0].clone()
+        };
+        let caller = crate::agentd::ops::Caller {
+            session: Some(minder.session_id.clone()),
+            window: Some(minder.window_id.clone()),
+            window_from_block: true,
+            block: Some(minder.block_id.clone()),
+            child: Some(minder),
+        };
+        let mut done = service.event_of(&worker, SubagentLiveState::Done, None, "answer".into());
+        done.last_message = Some("The fix is in patch.diff".into());
+        service.record(done);
+        service.exit(&worker.id, None);
+        let status = Request { op: "status".into(), args: vec![worker.id.clone(), "--json".into()], ..Default::default() };
+        let first = service.agent_op(&status, &caller).await;
+        assert_eq!(first.data["last_message"], "The fix is in patch.diff", "{first:?}");
+        let other = test_entry("sa-other", "other");
+        service.record(service.event_of(&other, SubagentLiveState::Done, None, "other".into()));
+        let watch = Request { op: "watch".into(), args: ["sa-w", "--on", "exit", "--since", "0", "--timeout", "1", "--json"].map(str::to_owned).to_vec(), ..Default::default() };
+        let exit = service.agent_op(&watch, &caller).await;
+        assert_eq!(exit.data["last_message"], first.data["last_message"], "{exit:?}");
+        let reported = service.agent_op(&Request { op: "escalate".into(), args: vec![worker.id, "Reported".into()], ..Default::default() }, &caller).await;
+        assert!(reported.ok, "{reported:?}");
+        let after = service.agent_op(&status, &caller).await;
+        assert!(after.ok && after.data["last_message"].is_null(), "{after:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_watching_before_registration_gets_its_first_worker() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let req = Request {
+            op: "watch".into(),
+            session: minder.session_id.clone(),
+            block: minder.block_id.clone(),
+            args: ["--all", "--on", "minding", "--since", "0", "--timeout", "1", "--json"].map(str::to_owned).to_vec(),
+            ..Default::default()
+        };
+        // Rex has opened the pane. Its program runs before the service
+        // gets the window id back and registers the minder.
+        let mut sess = Sess { fresh: true, ..Sess::default() };
+        sess.windows.extend(["win-lead".into(), "win-sa-w".into()]);
+        sess.blocks.insert("blk-lead".into(), "win-lead".into());
+        service.lock().sessions.insert(minder.session_id.clone(), sess);
+        let launch = service.minder_gate.lock().await;
+        let opening = service.open_minder(&req.session);
+        let ordinary = Request { op: "watch".into(), session: req.session.clone(), block: "blk-lead".into(), args: req.args.clone(), ..Default::default() };
+        let lead = tokio::time::timeout(Duration::from_secs(2), service.caller(&ordinary, None)).await.expect("the lead can watch during a launch");
+        assert_eq!(lead.window.as_deref(), Some("win-lead"));
+        // Failure releases the wait without registering a minder.
+        let (failed, ()) = tokio::join!(biased; service.caller(&req, None), async { drop(opening); drop(launch); });
+        let reply = service.agent_op(&req, &failed).await;
+        assert!(!reply.ok && reply.code != 124, "{reply:?}");
+        let launch = service.minder_gate.lock().await;
+        let opening = service.open_minder(&req.session);
+        {
+            let mut st = service.lock();
+            let sess = st.sessions.get_mut(&req.session).unwrap();
+            sess.windows.insert(minder.window_id.clone());
+            sess.blocks.insert(minder.block_id.clone(), minder.window_id.clone());
+        }
+        let (caller, ()) = tokio::join!(biased; service.caller(&req, None), async {
+            let mut st = service.lock();
+            st.live.insert(minder.id.clone(), Live::new());
+            st.reg.register(minder);
+            drop(st);
+            drop(opening);
+            drop(launch);
+        });
+        let attached = target.ask("mind", &["worker", "--with", "minder", "--json"]).await;
+        assert!(attached.ok, "{attached:?}");
+        let reply = service.agent_op(&req, &caller).await;
+        assert!(reply.ok && reply.data["event"] == "minding" && reply.data["id"] == "sa-w", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_move_checks_the_whole_leads_name_scope_before_replacing_rules() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let mut minder = test_entry("sa-m", "minder");
+        minder.shared_minder = true;
+        let mut nested = test_entry("sa-n", "worker");
+        nested.parent_window_id = "win-sa-w".into();
+        {
+            let mut st = service.lock();
+            let mut sess = Sess { fresh: true, ..Sess::default() };
+            sess.windows.extend(["win-lead".into(), "win-sa-w".into(), minder.window_id.clone(), nested.window_id.clone()]);
+            st.sessions.insert("sess-1".into(), sess);
+            st.live.insert(minder.id.clone(), Live::new());
+            st.reg.register(minder);
+            st.live.insert(nested.id.clone(), Live::new());
+            st.reg.register(nested);
+        }
+        let reply = target.ask("mind", &["sa-n", "--with", "minder", "--rules-text", "new rules", "--json"]).await;
+        assert!(!reply.ok && reply.code == 2, "{reply:?}");
+        let state = target.ask("mind", &["sa-n", "--json"]).await;
+        assert!(state.ok && state.data["rules"].is_null() && state.data["minder"].is_null(), "{state:?}");
+    }
+
+    #[tokio::test]
+    async fn a_minder_that_failed_stays_unavailable_across_handover() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let minder = {
+            let mut st = service.lock();
+            st.reg.entries[0].shared_minder = true;
+            st.reg.entries[0].clone()
+        };
+        service.record(service.event_of(&minder, SubagentLiveState::Error, Some("API Error: 529".into()), "failed".into()));
+        service.reconcile().await.unwrap();
+        {
+            let mut st = service.lock();
+            st.live.insert("sa-n".into(), Live::new());
+            st.reg.register(test_entry("sa-n", "new"));
+        }
+        let reply = target.ask("mind", &["sa-n", "--with", "sa-w", "--json"]).await;
+        assert!(!reply.ok, "{reply:?}");
+        let state = target.ask("mind", &["sa-n", "--json"]).await;
+        assert!(state.ok && state.data["minder"].is_null(), "{state:?}");
+    }
+
+    #[tokio::test]
+    async fn a_codex_program_report_takes_precedence_over_a_launcher() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({ "content": "• All done.\n› Ask Codex to do anything\n" });
+        let entry = service.lock().reg.entries[0].clone();
+        for (id, app, state) in [("launcher", "build", "working"), ("job", "codex", "done")] {
+            service
+                .on_event(Event::Session {
+                    session: entry.session_id.clone(),
+                    kind: "block_event".into(),
+                    payload: json!({ "block_id": entry.block_id, "event": "program_status_changed",
+                    "payload": { "id": id, "record": { "app": app, "state": state } } }),
+                })
+                .await;
+        }
+        let read = service.look(&entry, false).await;
+        assert_eq!(read.cls.state, SubagentLiveState::Done);
+    }
+
+    #[tokio::test]
+    async fn a_queued_codex_turn_cannot_replace_the_requested_answer() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        let path = service.paths.dir.join("rollout-private.jsonl");
+        let entry = {
+            let mut st = service.lock();
+            st.live.get_mut("sa-w").unwrap().statuses.push(("codex".into(), Activity::Working, None));
+            let worker = &mut st.reg.entries[0];
+            worker.transcript_path = Some(path.display().to_string());
+            worker.started_at = 1_700_000_000_000;
+            worker.clone()
+        };
+        service.expect_work(&entry, 0, Duration::from_secs(90), false);
+        *target.screen.lock().unwrap() = json!({ "content": "• Working (1s • esc to interrupt)\n› Ask Codex to do anything\n" });
+        let event = |ts: &str, payload: Value| json!({ "timestamp": ts, "type": "event_msg", "payload": payload }).to_string();
+        let rows = [
+            event("2020-01-01T00:00:00Z", json!({"type":"task_started", "turn_id":"earlier"})),
+            event("2020-01-01T00:00:01Z", json!({"type":"task_complete", "turn_id":"earlier", "last_agent_message":"Before resume"})),
+            event("2026-01-01T00:00:00Z", json!({"type":"task_started", "turn_id":"first"})),
+            json!({"type":"response_item", "payload":{"type":"function_call_output", "output":"x".repeat(600_000)}}).to_string(),
+            event("2026-01-01T00:00:00.100Z", json!({"type":"task_complete", "turn_id":"earlier", "last_agent_message":"Late duplicate"})),
+            event("2026-01-01T00:00:00.500Z", json!({"type":"task_complete", "turn_id":"first", "last_agent_message":"Requested answer"})),
+            event("2026-01-01T00:00:00.561Z", json!({"type":"task_started", "turn_id":"queued"})),
+        ];
+        let bytes = rows.join("\n") + "\n";
+        // Split the first completion across the two reads. Its start
+        // has already fallen out of the normal 512 KiB transcript tail.
+        let split = bytes.find("Requested answer").unwrap();
+        std::fs::write(&path, &bytes[..split]).unwrap();
+        service.transition(&entry.id).await;
+        std::fs::write(&path, bytes).unwrap();
+        service.transition(&entry.id).await;
+        let reply = target.ask("watch", &["worker", "--since", "0", "--on", "done", "--timeout", "1", "--json"]).await;
+        assert!(reply.ok && reply.data["answers"] == 0 && reply.data["last_message"] == "Requested answer", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_watch_cannot_finish_a_prompt_with_the_previous_turns_done_status() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({ "content": "• Previous answer.\n› Ask Codex to do anything\n" });
+        let entry = service.lock().reg.entries[0].clone();
+        service.lock().live.get_mut(&entry.id).unwrap().statuses.push(("codex".into(), Activity::Done, None));
+        service.expect_work(&entry, 7, Duration::from_secs(60), true);
+        let reply = target.ask("watch", &["worker", "--on", "done", "--timeout", "1", "--json"]).await;
+        assert_eq!(reply.code, 124, "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_watch_reports_stalled_sign_in_after_the_start_deadline() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Agy, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({ "content": " Welcome to the Antigravity CLI. You are currently not signed in.\n ⣷  Signing in...\n" });
+        let entry = service.lock().reg.entries[0].clone();
+        service.lock().live.get_mut(&entry.id).unwrap().statuses.push(("antigravity".into(), Activity::Blocked, Some("Sign in required".into())));
+        service.expect_work(&entry, 7, Duration::ZERO, false);
+        let reply = target.ask("watch", &["worker", "--on", "question", "--timeout", "2", "--json"]).await;
+        assert!(reply.ok && reply.data["state"] == "waiting_question", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_to_errored_children_is_typed_once_for_each_failure() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let retry = ["--all-errored", "Continue", "--json"];
+        *target.screen.lock().unwrap() = json!({ "content": "  ⎿  API Error: 529 Overloaded\n────────────────────────\n❯ \n────────────────────────\n" });
+        let (one, two) = tokio::join!(target.ask("send", &retry), target.ask("send", &retry));
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["Continue"], "{one:?} {two:?}");
+        assert_eq!(one.data["count"].as_u64().unwrap() + two.data["count"].as_u64().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_message_from_a_failed_program_survives_the_prompt_footer() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        target.mock.service.lock().live.get_mut("sa-w").unwrap().statuses.push(("claude".into(), Activity::Error, Some("API Error: 401 Unauthorized".into())));
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(status.data["error_status"], 401, "{status:?}");
+        target
+            .mock
+            .service
+            .on_event(Event::Session {
+                session: "sess-1".into(),
+                kind: "block_event".into(),
+                payload: json!({ "block_id": "blk-sa-w", "event": "program_status_changed",
+                "payload": { "id": "claude", "record": { "state": "error", "msg": "API Error: 503 Unavailable" } } }),
+            })
+            .await;
+        let updated = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(updated.data["error_status"], 503, "{updated:?}");
+    }
+
+    #[tokio::test]
+    async fn an_approval_for_one_file_cannot_answer_the_next_files_question() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let reads = |name: &str| json!({ "content": format!("● Read({name})\n────────────────────────\n Read outside the working directories\n {name}\n Allow this read outside the working directories?\n ❯ 1. Yes\n   2. No (esc)\n") });
+        *target.screen.lock().unwrap() = reads("/work/one");
+        let status = target.ask("status", &["worker", "--json"]).await;
+        let token = status.data["approval"]["box"].as_str().expect("the first file's approval");
+        *target.screen.lock().unwrap() = reads("/work/two");
+        let answer = target.ask("approve", &["worker", "--box", token, "--once", "--json"]).await;
+        assert!(!answer.ok && target.writes.lock().unwrap().is_empty(), "{answer:?}");
+    }
+
+    #[tokio::test]
+    async fn an_approval_still_on_screen_after_rewrapping_has_not_been_dismissed() {
+        const WRAPPED: &str =
+            "● Read(/work/receipt)\n────────────────────────\n Read outside the working directories\n /work/rec\n eipt\n Allow this read outside the working directories?\n ❯ 1. Yes\n   2. No (esc)\n";
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some(WRAPPED)).await;
+        *target.screen.lock().unwrap() = json!({ "content": WRAPPED.replace("rec\n eipt", "receipt") });
+        let answer = target.ask("approve", &["worker", "--once", "--json"]).await;
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["\r"], "{answer:?}");
+        assert_eq!(answer.data["dismissed"], false, "{answer:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_needs_a_complete_screen() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        for reply in [json!({}), json!({ "content": "", "id": 1, "total": 100, "eof": false })] {
+            *target.screen.lock().unwrap() = reply.clone();
+            let sent = target.ask("send", &["worker", "--force", "--key", "2"]).await;
+            assert!(!sent.ok && target.writes.lock().unwrap().is_empty(), "{reply}: {sent:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_stops_at_a_feedback_draft_even_in_a_command_tab() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, Some(DRAFT)).await;
+        let sent = target.ask("send", &["worker", "--force", "--key", "x", "--key", "2"]).await;
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["x"], "{sent:?}");
+        assert!(!sent.ok);
+        let sent = target.ask("send", &["worker", "2 checks remain"]).await;
+        assert!(!sent.ok && target.writes.lock().unwrap().len() == 1, "{sent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_by_reference_does_not_press_return_into_a_feedback_draft() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some(DRAFT)).await;
+        let sent = target.ask("tell", &["block:blk-sa-w", "Please check the logs.", "--wait", "0"]).await;
+        let writes = target.writes.lock().unwrap();
+        assert_eq!(writes.len(), 1, "{sent:?} {writes:?}");
+        assert!(writes[0].contains("Please check the logs.") && !sent.ok);
+    }
+
+    #[tokio::test]
+    async fn a_message_reports_each_feedback_draft_once_across_handover() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let clear = target.screen.lock().unwrap().clone();
+        *target.screen.lock().unwrap() = json!({ "content": DRAFT });
+        service.transition("sa-w").await;
+        let alerts = || service.lock().log.after_seq(0).iter().filter(|e| e.event == olo_rex_link::agents::minder::ESCALATION).count();
+        assert_eq!(alerts(), 1);
+        service.write_now().await.unwrap();
+        let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+        {
+            let mut st = service.lock();
+            st.live.clear();
+            st.reg = saved;
+        }
+        service.reconcile().await.unwrap();
+        service.transition("sa-w").await;
+        assert_eq!(alerts(), 1, "the draft stayed open");
+        *target.screen.lock().unwrap() = clear;
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        let seen = target.ask("status", &["worker", "--json"]).await;
+        assert!(seen.ok && seen.data["feedback_draft"].is_null(), "{seen:?}");
+        *target.screen.lock().unwrap() = json!({ "content": DRAFT });
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        service.transition("sa-w").await;
+        assert_eq!(alerts(), 2, "status saw the first draft go away");
     }
 
     /// Test Finding 1 (hardened in Round 3): Hold a REAL minder `status` RPC
@@ -9429,7 +10138,7 @@ mod box_tests {
         std::fs::write(&svc.paths.registry, serde_json::to_vec(&seeded).unwrap()).unwrap();
         svc.lock().reg = SubagentRegistry::read_from(&svc.paths.registry).unwrap();
         svc.reconcile().await.unwrap();
-        let reported = |svc: &Arc<super::Service>| match svc.snapshot() {
+        let reported = |svc: &Arc<super::Service>| match svc.snapshot().0 {
             olo_rex_link::agents::wire::Frame::Snapshot { agents, .. } => agents.into_iter().find(|a| a.entry.id == entry.id).map(|a| a.state),
             _ => None,
         };
@@ -10739,7 +11448,7 @@ mod box_tests {
             st.provisional_ids.insert("sa-prov".into());
             st.reg.register(test_entry("sa-prov", "prov"));
         }
-        if let Frame::Snapshot { agents, .. } = mock.service.snapshot() {
+        if let Frame::Snapshot { agents, .. } = mock.service.snapshot().0 {
             assert!(!agents.iter().any(|a| a.entry.id == "sa-prov"), "Astra #3: follower snapshot must exclude provisional entries");
         }
         mock.service.write_now().await.unwrap();
@@ -11184,6 +11893,16 @@ mod box_tests {
         if !more.contains("\"sa-ours\"") {
             wrong.push(format!("the following, after what its follower sent: {more}"));
         }
+        // Fill the follower's 64 slots without yielding. Its next update
+        // must follow the replacement snapshot, even with old frames queued.
+        for i in 0..80 {
+            mock.service.tell("sa-ours", SubagentLiveState::WaitingQuestion, Some(format!("question {i}")));
+        }
+        let (_, snapshot) = line(&mut r).await;
+        assert!(snapshot.contains("\"agents\"") && snapshot.contains("question 79"), "{snapshot}");
+        mock.service.tell("sa-ours", SubagentLiveState::Idle, Some("answered".into()));
+        let (_, next) = line(&mut r).await;
+        assert!(next.contains("answered"), "after a replacement snapshot: {next}");
         // A watch whose asker sends a line with no end before its answer: let go at once.
         let began = Instant::now();
         let (mut r, mut w) = open(Request {

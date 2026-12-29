@@ -42172,6 +42172,9 @@ Rex에서 {1}개 중 {0}개의 닫기를 확인했습니다. 다시 시도하기
 Rex could not verify the latest move.
 Rex에서 마지막 이동을 확인하지 못했습니다.
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex에서 입력한 내용을 새 탭으로 보내지 못했습니다. 다시 입력하기 전에 어떤 탭이 열려 있는지 확인하세요.
+
 Rex couldn’t paste the text.
 Rex에서 텍스트를 붙여넣지 못했습니다.
 

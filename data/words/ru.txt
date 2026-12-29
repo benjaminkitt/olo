@@ -43348,6 +43348,9 @@ Rex подтвердил закрытие {} из {}. Перед повторн�
 Rex could not verify the latest move.
 Rex не удалось проверить последнее перемещение.
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex не удалось отправить введённый текст в новую вкладку. Прежде чем вводить текст заново, проверьте, какая вкладка открыта.
+
 Rex couldn’t paste the text.
 Rex не удалось вставить текст.
 

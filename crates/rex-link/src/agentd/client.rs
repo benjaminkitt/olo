@@ -192,8 +192,7 @@ pub fn run(mut args: Vec<String>) -> i32 {
             let has_wait_flag = req.args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--wait");
             match sub.as_str() {
                 "run" => one_shot(req.args.clone(), &asked, &asked_turn_watch),
-                "send" if req.args.first().is_some_and(|a| a == "--all-errored") => send_to_all_errored(req.args[1..].to_vec(), &asked),
-                "send" if has_wait_flag => send_and_wait(req.args.clone(), &asked_send_wait, &asked, &asked_turn_watch),
+                "send" if !bulk && has_wait_flag => send_and_wait(req.args.clone(), &asked_send_wait, &asked, &asked_turn_watch),
                 "watch" | "wait" if req.args.iter().any(|a| a == "--follow") => follow_watch(req.args.clone(), &asked, &asked_watch),
                 _ => {
                     let (answer, receipt) = ask_held(&server, &paths, &req, retriable(&sub));
@@ -202,121 +201,6 @@ pub fn run(mut args: Vec<String>) -> i32 {
             }
         }
     }
-}
-
-/// `olo agent send --all-errored TEXT… [--enter] [--json]`: the same
-/// message to every child of the asking tab whose turn ended in an error
-/// and that still runs, each as `send NAME …` would send it (the ShiftUp
-/// lead's item 49, 2026-11-27, after an outage ended every child's turn
-/// at once: "one command that says 'continue' to every child of mine
-/// that ended that way"). Says which it sent to and how each went; 0
-/// where all went (or none had failed), 1 where any didn't.
-fn send_to_all_errored(rest: Vec<String>, asked: &dyn Fn(&str, Vec<String>) -> Response) -> i32 {
-    // What to send, and how: a message and `--enter`, `--paste`,
-    // `--json`, nothing else (not `--ctrl=c`, not a file made into
-    // text on the way here); after `--` everything is the message.
-    let (mut text, mut flags, mut as_json, mut literal) = (Vec::new(), Vec::new(), false, false);
-    for word in &rest {
-        match word.as_str() {
-            _ if literal => text.push(word.clone()),
-            "--" => literal = true,
-            "--json" => as_json = true,
-            "--enter" | "--paste" => flags.push(word.clone()),
-            other if other.starts_with('-') => {
-                eprintln!("olo agent send --all-errored: only a message, with --enter, --paste, --json (not `{other}`): each child is watched as any other");
-                return 2;
-            }
-            _ => text.push(word.clone()),
-        }
-    }
-    let text = text.join(" ");
-    // (As it would be typed: a message of control bytes alone is none,
-    // and its `--enter` would be a bare Return to every child.)
-    if olo_rex_link::agents::spec::sanitize_paste_text(&text).trim().is_empty() {
-        eprintln!("usage: olo agent send --all-errored TEXT… [--enter] [--paste] [--json]: what to send is missing");
-        return 2;
-    }
-    // (Submitted, each is seen to be taken before it is said to be.)
-    let submits = flags.iter().any(|f| f == "--enter");
-    if submits {
-        flags.push("--verify".into());
-    }
-    // From a tab's own pane: whose children they are is that tab's to
-    // say, never the tab that happens to be in front.
-    if std::env::var("REX_BLOCK").map_or(true, |b| b.trim().is_empty()) {
-        eprintln!("olo agent send --all-errored: only from a tab's own pane (REX_BLOCK): whose children they are must be certain");
-        return 2;
-    }
-    let listed = asked("list", vec!["--json".into()]);
-    if !listed.ok {
-        return print_answer(listed);
-    }
-    // (And the pane must be one the service knows: for one it doesn't, a
-    // pane closed since, it answers for the tab in front, which may be
-    // another lead's. The confirming review.)
-    if listed.data["parent_certain"] != true {
-        eprintln!("olo agent send --all-errored: the agents service doesn't know this pane (REX_BLOCK), so whose children these are isn't certain: nothing sent");
-        return 2;
-    }
-    // The asking tab's own children: its direct ones, and those minded
-    // for it under a minder of its own; not a child's children (theirs
-    // to look after), and no minder.
-    let rows: Vec<&Value> = listed.data["subagents"].as_array().into_iter().flatten().collect();
-    let depth = |c: &Value| c["depth"].as_u64().unwrap_or(0);
-    let is_minder = |c: &Value| c["shared_minder"] == true || !c["minds"].is_null();
-    let my_minders: Vec<&str> = rows.iter().filter(|c| depth(c) == 1 && is_minder(c)).filter_map(|c| c["id"].as_str()).collect();
-    let mine = |c: &&&Value| !is_minder(c) && (depth(c) == 1 || (depth(c) == 2 && c["minded_by"].as_str().is_some_and(|m| my_minders.contains(&m))));
-    let failed: Vec<(String, String)> =
-        rows.iter().filter(mine).filter(|c| c["state"] == "error").filter_map(|c| Some((c["id"].as_str()?.to_owned(), c["name"].as_str().unwrap_or_default().to_owned()))).collect();
-    let mut sent = Vec::new();
-    let mut all_went = true;
-    for (id, name) in failed {
-        // (As it stands now: one that has gone on meanwhile, by itself or
-        // by somebody's hand, is not told to go on in the middle of it.)
-        let now = asked("status", vec![id.clone(), "--json".into()]);
-        // (A check that failed is not a child that recovered.)
-        if !now.ok {
-            all_went = false;
-            sent.push(json!({ "id": id, "name": name, "ok": false, "error": format!("its state couldn't be read ({}): not sent", now.stderr.trim()) }));
-            continue;
-        }
-        if now.data["state"] != "error" {
-            sent.push(json!({ "id": id, "name": name, "ok": true, "skipped": "no longer at an error", "state": now.data["state"] }));
-            continue;
-        }
-        let was = now.data["error"].as_str().or(now.data["summary"].as_str()).map(str::to_owned);
-        let mut args = vec![id.clone()];
-        args.extend(flags.iter().cloned());
-        args.extend(["--json".to_owned(), "--".to_owned(), text.clone()]);
-        let answer = asked("send", args);
-        // (Sent, and taken: text left in its field unsubmitted is not, and
-        // an answer that doesn't say is not a yes.)
-        let went = answer.ok && if submits { answer.data["delivered"] == true } else { answer.data["delivered"] != false };
-        all_went &= went;
-        sent.push(json!({
-            "id": id, "name": name, "was": was, "error_kind": now.data["error_kind"], "error_status": now.data["error_status"],
-            "ok": went, "delivered": answer.data["delivered"], "submitted": submits, "cursor": answer.data["cursor"],
-            "error": (!went).then(|| if answer.ok { "sent, and not seen to be taken: look at it".to_owned() } else { answer.stderr.trim().to_owned() }),
-        }));
-    }
-    let told = sent.iter().filter(|one| one["skipped"].is_null() && one["ok"] == true).count();
-    if as_json {
-        println!("{}", json!({ "ok": all_went, "count": told, "sent": sent }));
-    } else if sent.is_empty() {
-        println!("no child of this tab stands at an error");
-    } else {
-        for one in &sent {
-            let who = one["name"].as_str().filter(|n| !n.is_empty()).or(one["id"].as_str()).unwrap_or_default();
-            match (one["skipped"].as_str(), one["error"].as_str()) {
-                (Some(why), _) => println!("{who}: {why}"),
-                (None, Some(why)) => println!("{who}: not sent ({why})"),
-                (None, None) if one["submitted"] == false => println!("{who}: typed into its field, not submitted (no --enter)"),
-                (None, None) => println!("{who}: sent"),
-            }
-        }
-    }
-    let _ = std::io::stdout().flush();
-    i32::from(!all_went)
 }
 
 pub const RUN_USAGE: &str = "usage: olo agent run <claude|codex|agy> --model MODEL --effort EFFORT (--prompt TEXT | --prompt-file FILE) [--name NAME] [--out FILE] [--keep-tab] [--timeout SECS] [--json] [what `olo agent start` takes: --cwd, --trust, --env, --minder … --rules …]\n\nOne agent for one prompt: starts it, waits for the prompt's own turn to end, prints its whole last message (and writes it to --out), and stops its tab (unless --keep-tab).\nStatus: 0 its turn ended; 1 it failed or exited before that; 3 it stands on a question or asks leave (its tab is kept: answer it, or look); 124 --timeout passed (its tab is kept).";
@@ -1065,6 +949,10 @@ fn exchange_within(mut stream: UnixStream, req: &Request, within: Duration) -> A
         taken.as_str()
     };
     match serde_json::from_str::<Response>(said.trim()) {
+        Ok(answer) if req.op == "adopt" && answer.ok && (answer.code != 0 || !said.ends_with('\n')
+            || !req.obj.as_ref().is_some_and(|batch| olo_rex_link::agents::SubagentRegistry::adoption_confirmed(batch, &answer.data))) => {
+            Asked::Answer(Response::err("adopt", "the host did not confirm saving every child. Keep the local records and retry after the service updates.", 69))
+        }
         Ok(mut answer) => match answer.data["receipt"].as_u64() {
             // (A delivery the service keeps for this asker until it is
             // known to have arrived, its line not ended: not known to be
@@ -1555,6 +1443,21 @@ fn follow(server: &Path, paths: &Paths, escalations: bool, tabs: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adoption_needs_a_durable_reply_even_for_duplicates() {
+        let req = Request { op: "adopt".into(), obj: Some(json!({"agents": [{"id": "sa-old"}]})), ..Default::default() };
+        for (data, accepted) in
+            [(json!({"ok": true, "adopted": 0}), false), (json!({"ok": true, "adopted": 0, "durable_ids": ["sa-other"]}), false), (json!({"ok": true, "adopted": 0, "durable_ids": ["sa-old"]}), true)]
+        {
+            let (ours, mut peer) = UnixStream::pair().unwrap();
+            let reply = Response::ok("Took over 0 child record(s).\n".into(), data);
+            writeln!(peer, "\n{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            let Asked::Answer(answer) = exchange_within(ours, &req, Duration::from_secs(2)) else { panic!("expected a reply") };
+            assert_eq!(answer.ok, accepted, "{answer:?}");
+            assert_eq!(answer.stdout.contains("Took over"), accepted);
+        }
+    }
 
     /// The held build is started through the very file that was checked: a
     /// file put over its name after the look is never the one started

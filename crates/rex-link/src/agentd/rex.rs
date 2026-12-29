@@ -211,57 +211,72 @@ impl Rex {
 
     /// [`Self::screen`] bounded by a total wall-clock budget `within`.
     pub async fn screen_within(&self, session: &str, block: &str, rows: usize, within: Duration) -> Result<String, RexErr> {
-        let deadline = tokio::time::Instant::now() + within;
-        let rem = || deadline.saturating_duration_since(tokio::time::Instant::now());
-        let first_rem = rem();
-        if first_rem.is_zero() {
-            return Err(RexErr::Timeout);
-        }
-        let first = self.terminal_within(session, block, "format", json!({ "format": "text", "trim": true, "max_bytes": SCREEN_MOST }), first_rem).await?;
-        let mut text = first["content"].as_str().unwrap_or_default().to_owned();
-        if let Some(id) = first["id"].as_u64() {
-            // (More than was sent: the end of it, from a place that
-            // begins a character. The history before it isn't the
-            // screen's.)
-            let total = first["total"].as_u64().unwrap_or(0) as usize;
-            let mut offset = total.saturating_sub(SCREEN_MOST / 4).max(text.len().min(total));
-            let mut end = String::new();
-            for _ in 0..8 {
-                let left = rem();
-                if left.is_zero() {
-                    return Err(RexErr::Timeout);
-                }
-                let piece = self.terminal_within(session, block, "blob_read", json!({ "id": id, "offset": offset }), left).await?;
-                let data = piece["data"].as_str().unwrap_or_default();
-                offset += data.len();
-                end.push_str(data);
-                if piece["eof"].as_bool().unwrap_or(true) || data.is_empty() {
-                    break;
-                }
-            }
-            // (From the first whole line of it.)
-            text = end.split_once('\n').map(|(_, rest)| rest.to_owned()).unwrap_or(end);
-        }
+        let text = self.capture(session, block, "text", Some(tokio::time::Instant::now() + within)).await?;
         Ok(last_lines(&text, rows))
     }
 
     /// All a terminal has, history too (`read --scrollback`, `stop
     /// --save`).
     pub async fn scrollback(&self, session: &str, block: &str, format: &str) -> Result<String, RexErr> {
-        let most = self.max_message.saturating_sub(1024).clamp(1, 960 * 1024);
-        let first = self.terminal(session, block, "format", json!({ "format": format, "trim": true, "max_bytes": most })).await?;
-        let mut text = first["content"].as_str().unwrap_or_default().to_owned();
-        if let Some(id) = first["id"].as_u64() {
-            loop {
-                let piece = self.terminal(session, block, "blob_read", json!({ "id": id, "offset": text.len() })).await?;
-                let data = piece["data"].as_str().unwrap_or_default();
-                text.push_str(data);
-                if piece["eof"].as_bool().unwrap_or(true) || data.is_empty() {
-                    break;
-                }
-            }
+        self.capture(session, block, format, None).await
+    }
+
+    /// A screen read must reach the last row before any key can be
+    /// sent. A scrollback export needs the entire capture.
+    async fn capture(&self, session: &str, block: &str, format: &str, screen_deadline: Option<tokio::time::Instant>) -> Result<String, RexErr> {
+        #[derive(serde::Deserialize)]
+        struct Capture {
+            content: String,
+            id: Option<u64>,
+            total: Option<usize>,
+            eof: Option<bool>,
         }
-        Ok(text)
+        let invalid = || RexErr::Protocol("incomplete terminal capture".into());
+        let remaining = || {
+            let left = screen_deadline.map_or(ANSWER_WITHIN, |by| by.saturating_duration_since(tokio::time::Instant::now()));
+            if left.is_zero() { Err(RexErr::Timeout) } else { Ok(left) }
+        };
+        let screen = screen_deadline.is_some();
+        let most = if screen { SCREEN_MOST } else { self.max_message.saturating_sub(1024).clamp(1, 960 * 1024) };
+        let first = self.terminal_within(session, block, "format", json!({ "format": format, "trim": true, "max_bytes": most }), remaining()?).await?;
+        let Capture { mut content, id, total, eof } = serde_json::from_value(first).map_err(|_| invalid())?;
+        let Some(total) = total else {
+            return if id.is_none() && eof != Some(false) { Ok(content) } else { Err(invalid()) };
+        };
+        if content.len() > total || eof.is_some_and(|end| end != (content.len() == total)) {
+            return Err(invalid());
+        }
+        if content.len() == total {
+            return Ok(content);
+        }
+        let id = id.ok_or_else(invalid)?;
+        let mut offset = content.len();
+        let skip_history = screen && total - offset > SCREEN_MOST / 4;
+        if skip_history {
+            offset = total - SCREEN_MOST / 4;
+            content.clear();
+        }
+        let mut chunks = 0;
+        while offset < total {
+            if screen && chunks == 8 {
+                return Err(invalid());
+            }
+            let piece = self.terminal_within(session, block, "blob_read", json!({ "id": id, "offset": offset }), remaining()?).await?;
+            let data = piece["data"].as_str().ok_or_else(invalid)?;
+            if piece["id"] != id || piece["total"] != total || data.is_empty() || data.len() > total - offset {
+                return Err(invalid());
+            }
+            offset += data.len();
+            if piece["eof"] != (offset == total) {
+                return Err(invalid());
+            }
+            content.push_str(data);
+            chunks += 1;
+        }
+        if skip_history && let Some((_, tail)) = content.split_once('\n') {
+            return Ok(tail.to_owned());
+        }
+        Ok(content)
     }
 
     /// A terminal's stream, for a session this connection has attached

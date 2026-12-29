@@ -42564,6 +42564,9 @@ Rex heeft {} van {} sluitingen bevestigd. Controleer wat er nog openstaat voorda
 Rex could not verify the latest move.
 Rex kon de laatste verplaatsing niet verifiëren.
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex kon je invoer niet naar het nieuwe tabblad sturen. Controleer welk tabblad open is voordat je de tekst opnieuw typt.
+
 Rex couldn’t paste the text.
 Rex kon de tekst niet plakken.
 

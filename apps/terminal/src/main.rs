@@ -2394,7 +2394,12 @@ impl Terminal {
         // agent at all: not now. Nor anything but its own prompt showing
         // (read now): a chooser would take the Return as a choice.
         let at_prompt = match tab.agent {
-            Some((agent, State::Idle)) => agent::at_prompt(agent, &agent::screen_text(&tab.session.term.lock())),
+            Some((agent, State::Idle)) => {
+                let Some(term) = tab.session.term.try_lock_unfair() else {
+                    return Some(std::time::Duration::from_millis(150));
+                };
+                agent::can_continue(agent, &term)
+            }
             _ => false,
         };
         if !at_prompt {
@@ -2406,13 +2411,16 @@ impl Terminal {
         let k = tab.keep_going.as_mut()?;
         k.said = Some(now);
         k.since = Instant::now();
+        let foreground = tab.session.shared.foreground();
         tab.session.write(says.as_bytes().to_vec());
-        tracing::info!(shell, "keep it going: said \"{says}\"");
+        tracing::info!(shell, "keep it going: sent a message");
         // Its Return a moment after, as a person types it (all at once, a
         // TUI may take it as pasted text, the Return a new line in it).
         cx.later(std::time::Duration::from_millis(150), move |t, _| {
             if let Some((win, i)) = t.find_shell(shell)
                 && let Some(Win::Term(w)) = t.windows.get(&win)
+                && w.tabs[i].keep_going.as_ref().is_some_and(|k| k.said == Some(now))
+                && w.tabs[i].session.shared.foreground() == foreground
             {
                 w.tabs[i].session.write(b"\r".to_vec());
             }

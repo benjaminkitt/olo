@@ -42172,6 +42172,9 @@ Rex が {1} 件中 {0} 件の終了を確認しました。再試行する前に
 Rex could not verify the latest move.
 Rex は直前の移動を確認できませんでした。
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex は入力内容を新しいタブに送信できませんでした。もう一度入力する前に、どのタブが開いているか確認してください。
+
 Rex couldn’t paste the text.
 Rex はテキストをペーストできませんでした。
 

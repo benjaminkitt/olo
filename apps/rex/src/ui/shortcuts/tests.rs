@@ -273,6 +273,21 @@ fn a_shell_broadcast_skips_browser_and_viewer_input_in_a_mixed_tab() {
         .unwrap();
     });
     assert_eq!(writes(), [json!(["S", "B", "j"]), json!(["S", "later", "j"]), json!(["S", "B", "雪"]), json!(["S", "later", "雪"]),]);
+
+    // The focused shell uses plain keys. Its sibling requested application
+    // cursor keys and kitty reports for modified keys.
+    desk.hub.state.lock().unwrap().blocks[&key("later")].lock().unwrap().terminal.vt_write(b"\x1b[?1h\x1b[>1u");
+    drawn(&desk.window, |cx| {
+        cx.update_main_view(|v: &mut RexWindow, cx| {
+            for chord in ["ctrl-enter", "up"] {
+                let press = KeyDownEvent { keystroke: olo_kit::Keystroke::parse(chord).unwrap(), is_held: false };
+                v.handle_terminal_key(&press, cx);
+            }
+        })
+        .unwrap();
+    });
+    let enter = json!({"key":"enter","mods":"ctrl","action":"press","text":"","consumed_mods":"","composing":false,"unshifted_codepoint":0});
+    assert_eq!(writes(), [json!(["S", "B", "\r"]), json!(["S", "later", enter]), json!(["S", "B", "\x1b[A"]), json!(["S", "later", "\x1bOA"])]);
 }
 
 #[test]

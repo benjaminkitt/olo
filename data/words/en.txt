@@ -14055,6 +14055,7 @@ Rex Diagnostics…
 Rex confirmed {} of {} closes. Check what is still open before trying again.
 Rex confirmed {} of {} closes. Check what is still open before trying again. Use Undo Close to restore the last one.
 Rex could not verify the latest move.
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
 Rex couldn’t paste the text.
 Rex server {}
 Running programs ({})  {}

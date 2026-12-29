@@ -897,6 +897,17 @@ impl RexHub {
     }
 
     // Capture the FIFO entries before a transport or a server encoder sees them.
+    pub(crate) fn test_tab_creation(&self, host: &str) -> impl FnMut(Option<&str>) {
+        let (send, mut queue) = tokio::sync::mpsc::unbounded_channel();
+        self.state.lock().unwrap().hosts.get_mut(host).unwrap().window_tx = Some(send);
+        move |id| {
+            let HostWindowOp::CreateWindow { on_created, .. } = queue.try_recv().expect("the New Tab request") else { panic!("expected New Tab") };
+            if let Some(completed) = on_created {
+                completed(id.map(str::to_owned));
+            }
+        }
+    }
+
     pub(crate) fn test_terminal_writes(&self, host: &str) -> impl FnMut() -> Vec<Value> {
         let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
         self.state.lock().unwrap().hosts.get_mut(host).unwrap().input_tx = Some(send);
@@ -3318,6 +3329,114 @@ fn a_turn_that_is_over_is_not_work_whatever_the_server_says() {
     let mut b = BlockRuntime::new(100, 12, &themes::from_olo_terminal(&olo_theme::Palette::light().terminal));
     b.program_statuses = vec![ProgramStatusRecord { state: "done".into(), ..Default::default() }];
     assert_eq!(b.recompute_activity(), AgentActivity::Done);
+
+    // Codex shows a prompt while it streams its answer. Its working
+    // report still applies when the clock has scrolled out of view.
+    let mut b = BlockRuntime::new(100, 12, &themes::from_olo_terminal(&olo_theme::Palette::light().terminal));
+    b.program_statuses = working();
+    b.terminal.vt_write("OpenAI Codex\r\n› Ask Codex to do anything\r\n\r\n  GPT-6.2-Astra max · /work · Context 52% left".as_bytes());
+    assert_eq!(b.recompute_activity(), AgentActivity::Working);
+}
+
+fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
+    let key = BlockKey { host_key: host.into(), session_id: "s".into(), block_id: "b".into() };
+    let mut live = HostRuntime::test_connected(host, HashMap::new());
+    live.control = Some(ctrl);
+    let mut pane = BlockRuntime::new(90, 10, &TerminalTheme::default());
+    pane.data_connected = true;
+    pane.input_ready = true;
+    pane.terminal.vt_write("Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+    let mut state = hub.state.lock().unwrap();
+    state.hosts.insert(host.into(), live);
+    state.blocks.insert(key.clone(), Arc::new(Mutex::new(pane)));
+    HELP.lock().unwrap().insert(key.clone(), Help { auto_approve: true, ..Help::default() });
+    key
+}
+
+#[test]
+fn a_key_on_a_new_question_stops_approval_before_the_first_timer() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, _wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "first-draw", ctrl);
+        let mut writes = hub.test_terminal_writes(&key.host_key);
+        hub.send_rex_key(&key, crate::keymap::parse_send_key("escape").unwrap(), None);
+        hub.inner.agent_look(&key);
+        assert_eq!(writes().len(), 1);
+        assert!(hub.help(&key).theirs.is_some());
+        HELP.lock().unwrap().remove(&key);
+    });
+}
+
+#[test]
+fn a_paste_from_the_previous_connection_cannot_stop_the_current_countdown() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (old, _old_wire) = hub.test_requests().await;
+        let (ctrl, _wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "old-paste", ctrl.clone());
+        let mut writes = hub.test_terminal_writes(&key.host_key);
+        hub.inner.agent_look(&key);
+        hub.write_input(&key, b"old".to_vec(), Some(&old));
+        assert!(writes().is_empty());
+        assert!(hub.help(&key).theirs.is_none());
+        hub.write_input(&key, b"current".to_vec(), Some(&ctrl));
+        assert_eq!(writes(), [json!(["s", "b", "current"])]);
+        assert!(hub.help(&key).theirs.is_some());
+        HELP.lock().unwrap().remove(&key);
+    });
+}
+
+#[test]
+fn a_click_can_cancel_an_approval_waiting_in_the_input_queue() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = approval_pane(&hub, "delayed-return", ctrl);
+        let (tx, mut input) = tokio::sync::mpsc::unbounded_channel();
+        let block = {
+            let mut state = hub.state.lock().unwrap();
+            state.hosts.get_mut(&key.host_key).unwrap().input_tx = Some(tx);
+            state.blocks[&key].clone()
+        };
+        hub.inner.agent_look(&key);
+        block.lock().unwrap().watch.pending.as_mut().expect("shown question").due = Instant::now();
+        // Hold the writer while the timer fires. A click before the answer
+        // goes out makes the choice the person's.
+        let owner = block.lock().unwrap().frame.owner;
+        hub.inner.agent_due(&key, &block, owner, None);
+        hub.send_pointer_press(&key, b"click".to_vec(), true);
+        let mut issued = Vec::new();
+        while let Ok(op) = input.try_recv() {
+            match op {
+                HostInputOp::Write { text, .. } => issued.push(text),
+                HostInputOp::Otalk(action) => tokio::select! {
+                    _ = action => {},
+                    _ = wire.recv() => panic!("approval sent after a click"),
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("approval stayed queued"),
+                },
+                _ => panic!("unexpected input"),
+            }
+        }
+        assert_eq!(issued, ["click"]);
+        assert!(hub.help(&key).theirs.is_some());
+
+        // A fresh question with no intervening click still gets its
+        // answer. Check the actual terminal request and its destination.
+        block.lock().unwrap().terminal.vt_write("\x1b[2J\x1b[HClaude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+        hub.inner.agent_look(&key);
+        block.lock().unwrap().watch.pending.as_mut().expect("new question").due = Instant::now();
+        hub.inner.agent_due(&key, &block, owner, None);
+        let HostInputOp::Otalk(action) = input.try_recv().unwrap() else { panic!("the approval skipped the queue") };
+        let server = async {
+            let (request, answer) = wire.recv().await.unwrap();
+            assert_eq!(request["method"], "com.superlogical.terminal.write");
+            assert_eq!(request["payload"], json!({"session_id": "s", "block_id": "b", "args": {"data": "\r"}}));
+            answer.send(json!({})).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(action, server) }).await.expect("the new question got no answer");
+        HELP.lock().unwrap().remove(&key);
+    });
 }
 
 /// What a look at a pane's activity costs (`cargo test --release -p
@@ -4233,7 +4352,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 &sid,
                 None,
                 None,
-                Some(Box::new(move || {
+                Some(Box::new(move |_| {
                     let _ = created_tx.send(());
                 })),
             );
@@ -4278,7 +4397,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 &sid,
                 Some(sub_dir.to_string_lossy().into_owned()),
                 None,
-                Some(Box::new(move || {
+                Some(Box::new(move |_| {
                     let _ = r1_tx.send(());
                 })),
             );
@@ -4287,7 +4406,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 &sid,
                 Some(sub_dir.to_string_lossy().into_owned()),
                 None,
-                Some(Box::new(move || {
+                Some(Box::new(move |_| {
                     let _ = r2_tx.send(());
                 })),
             );
@@ -4310,7 +4429,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 &sid,
                 Some(stale.to_string_lossy().into_owned()),
                 None,
-                Some(Box::new(move || {
+                Some(Box::new(move |_| {
                     let _ = stale_tx.send(());
                 })),
             );
@@ -4357,6 +4476,7 @@ fn test_inner_with_state(state: Arc<Mutex<HubState>>, rt: &tokio::runtime::Runti
         notify,
         spares: Mutex::new(HashMap::new()),
         stream_gen: std::sync::atomic::AtomicU64::new(0),
+        stream_network: tokio::sync::watch::channel(()).0,
         streams_left: Mutex::new(HashMap::new()),
         listeners: Mutex::new(HashMap::new()),
         shown_sessions: Mutex::new(HashMap::new()),

@@ -3,6 +3,118 @@
 use super::*;
 
 #[test]
+fn input_after_new_tab_waits_for_that_tabs_terminal() {
+    let Some(desk) = Desk::open("key_input::input_after_new_tab_waits_for_that_tabs_terminal") else { return };
+    select_copy_test_pane(&desk);
+    let mut finish = desk.hub.test_tab_creation("work");
+    let mut writes = desk.hub.test_terminal_writes("work");
+    {
+        let mut st = desk.hub.state.lock().unwrap();
+        let view = st.hosts.get_mut("work").unwrap().sessions.get_mut("S").unwrap();
+        view.active_window_id = Some("W".into());
+        view.windows[0].focused_block_id = Some("B".into());
+    }
+    let publish = |window: &str, block: &str, ready: bool| {
+        let mut st = desk.hub.state.lock().unwrap();
+        let mut pane = crate::hub::BlockRuntime::new(80, 24, &st.active_theme());
+        pane.data_connected = ready;
+        pane.input_ready = ready;
+        let pane = Arc::new(Mutex::new(pane));
+        let view = st.hosts.get_mut("work").unwrap().sessions.get_mut("S").unwrap();
+        let mut tab = view.windows[0].clone();
+        tab.window_id = window.into();
+        tab.focused_block_id = Some(block.into());
+        tab.layers[0].blocks[0].block_id = block.into();
+        tab.layers[0].layer_id = format!("layer-{window}");
+        view.windows.push(tab);
+        view.active_window_id = Some(window.into());
+        st.blocks.insert(BlockKey { host_key: "work".into(), session_id: "S".into(), block_id: block.into() }, pane.clone());
+        pane
+    };
+    let type_early = || {
+        drawn(&desk.window, |cx| {
+            cx.update_main_view(|v: &mut RexWindow, cx| {
+                v.execute_action("window.new", None, cx);
+                v.insert_text("echo test", cx);
+                v.handle_terminal_key(&KeyDownEvent { keystroke: olo_kit::Keystroke::parse("enter").unwrap(), is_held: false }, cx);
+            })
+            .unwrap();
+        });
+    };
+    let refresh = || drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.message(WinMsg::Redraw, cx)).unwrap());
+    type_early();
+    assert!(writes().is_empty(), "the old pane received input for the new tab");
+    let new_pane = publish("W2", "new", false);
+    finish(Some("W2"));
+    refresh();
+    assert!(writes().is_empty());
+    {
+        let mut pane = new_pane.lock().unwrap();
+        pane.input_ready = true;
+        pane.data_connected = true;
+    }
+    refresh();
+    refresh();
+    assert_eq!(writes(), [json!(["S", "new", "echo test"]), json!(["S", "new", "\r"])]);
+    // Switching away while the new terminal attaches cancels delivery,
+    // including if the person later returns to that tab.
+    type_early();
+    let late = publish("W3", "late", false);
+    finish(Some("W3"));
+    refresh();
+    let select = |window: &str| {
+        desk.hub.state.lock().unwrap().hosts.get_mut("work").unwrap().sessions.get_mut("S").unwrap().active_window_id = Some(window.into());
+        refresh();
+    };
+    select("W");
+    {
+        let mut pane = late.lock().unwrap();
+        pane.input_ready = true;
+        pane.data_connected = true;
+    }
+    select("W3");
+    assert!(writes().is_empty(), "switching away left a command queued");
+
+    // An oversized input discards its prefix and Return as well.
+    type_early();
+    drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.insert_text(&"x".repeat(65_536), cx)).unwrap());
+    publish("W4", "large", true);
+    finish(Some("W4"));
+    refresh();
+    assert!(writes().is_empty(), "a partial command was sent");
+
+    type_early();
+    let (replacement, _wire) = desk.hub.rt.block_on(desk.hub.test_requests());
+    desk.hub.state.lock().unwrap().hosts.get_mut("work").unwrap().control = Some(replacement);
+    publish("W5", "replacement", true);
+    finish(Some("W5"));
+    refresh();
+    assert!(writes().is_empty(), "another connection inherited a command");
+
+    type_early();
+    finish(None);
+    refresh();
+    assert!(writes().is_empty(), "a failed creation replayed the input");
+
+    // A stream can disappear and come back under the same block ID.
+    type_early();
+    let pending = publish("W6", "reused", false);
+    finish(Some("W6"));
+    refresh();
+    {
+        let mut st = desk.hub.state.lock().unwrap();
+        let mut pane = crate::hub::BlockRuntime::new(80, 24, &st.active_theme());
+        pane.data_connected = true;
+        pane.input_ready = true;
+        let key = BlockKey { host_key: "work".into(), session_id: "S".into(), block_id: "reused".into() };
+        let prior = st.blocks.insert(key, Arc::new(Mutex::new(pane))).unwrap();
+        assert!(Arc::ptr_eq(&prior, &pending));
+    }
+    refresh();
+    assert!(writes().is_empty(), "a replacement terminal inherited a command");
+}
+
+#[test]
 fn the_focused_pane_receives_word_keys_or_structured_keys_as_requested() {
     let Some(desk) = Desk::open_otalk("key_input::the_focused_pane_receives_word_keys_or_structured_keys_as_requested") else { return };
     olo_kit_base::keys::set(&olo_protocol::KeyboardProfile::builtin(olo_protocol::Platform::Mac));

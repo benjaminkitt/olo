@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 pub use olo_agent_screen::{AUTO_APPROVE_AFTER, Agent, State};
-use olo_agent_screen::{approvable_for, at_prompt, classify, field_empty, fingerprint};
+use olo_agent_screen::{approvable_for, classify, field_empty_drawn, fingerprint};
 use olo_rex_client::{ProgramPriority, ProgramStatusRecord};
 
 /// High-level agent state shown on tab icons, pane headers, Activity sidebar,
@@ -246,10 +246,6 @@ pub struct Watch {
     /// agent's session in all.
     row: u32,
     session: u32,
-    /// The person typed here and what they typed has not been seen to
-    /// go (the agent set to work, or its field empty again): the field
-    /// may hold words of theirs, which Keep It Going's Return would send.
-    draft: bool,
     /// The person typed here since Keep It Going last spoke, and the
     /// agent has not been seen at work since: the work that follows is
     /// for them, and the times in a row are counted from nothing by it.
@@ -274,7 +270,7 @@ pub enum Do {
 
 impl Watch {
     pub fn new(now: Instant) -> Watch {
-        Watch { agent: None, state: None, print: 0, since: now, looked: None, said: None, worked: None, row: 0, session: 0, draft: false, person_typed: false, pending: None, approved: 0 }
+        Watch { agent: None, state: None, print: 0, since: now, looked: None, said: None, worked: None, row: 0, session: 0, person_typed: false, pending: None, approved: 0 }
     }
 
     /// Its screen read again (`agent`: which agent runs there): what it
@@ -292,17 +288,11 @@ impl Watch {
         }
         self.agent = agent;
         self.state = agent.map(|a| classify(a, screen));
-        match (agent, self.state) {
-            (_, Some(State::Working)) => {
-                self.worked = Some(now);
-                self.draft = false;
-                // (Set to work by the person: counted from nothing.)
-                if std::mem::take(&mut self.person_typed) {
-                    self.row = 0;
-                }
+        if self.state == Some(State::Working) {
+            self.worked = Some(now);
+            if std::mem::take(&mut self.person_typed) {
+                self.row = 0;
             }
-            (Some(a), _) if self.draft && field_empty(a, screen) => self.draft = false,
-            _ => {}
         }
         let print = fingerprint(screen);
         if print != self.print {
@@ -374,14 +364,13 @@ impl Watch {
     pub fn typed(&mut self, now: Instant) -> Option<u64> {
         self.since = now;
         self.person_typed = true;
-        self.draft = true;
         self.stop()
     }
 
     /// Keep It Going's counts from nothing: turned on by the person, or
     /// another agent's session in the pane.
     pub fn begin_again(&mut self) {
-        (self.row, self.session, self.said, self.worked, self.looked, self.draft, self.person_typed) = (0, 0, None, None, None, false, false);
+        (self.row, self.session, self.said, self.worked, self.looked, self.person_typed) = (0, 0, None, None, None, false);
     }
 
     /// Whether the agent did nothing for what Keep It Going last said:
@@ -462,6 +451,12 @@ impl Watch {
     /// them); at most `going.row` times in a row to an agent that does
     /// nothing for it, and `going.session` times to one session.
     pub fn due(&mut self, help: &Help, screen: &str, going: &Going, now: Instant) -> Option<Do> {
+        self.due_drawn(help, screen, screen, going, now)
+    }
+
+    /// A client can reconnect to an existing draft. Only text the
+    /// program draws faintly can be treated as a Claude suggestion.
+    pub fn due_drawn(&mut self, help: &Help, screen: &str, unfaint: &str, going: &Going, now: Instant) -> Option<Do> {
         if let Some(p) = self.pending.as_mut().filter(|p| help.auto_approve && !p.stopped && now >= p.due) {
             match self.agent.and_then(|a| approvable_for(a, screen)).filter(|a| a.key == p.key) {
                 Some(ask) if ask.down == 0 => {
@@ -493,7 +488,7 @@ impl Watch {
             // worked on after the last one is counted from nothing.)
             let row = if self.idle_since_said(going) { self.row } else { 0 };
             let says = going.says.trim();
-            let free = self.agent.is_some_and(|a| classify(a, screen) == State::Idle && at_prompt(a, screen) && !(self.draft && !field_empty(a, screen)));
+            let free = self.agent.is_some_and(|a| classify(a, screen) == State::Idle && field_empty_drawn(a, screen, unfaint));
             if free && row < going.row && !says.is_empty() {
                 (self.row, self.session) = (row + 1, self.session + 1);
                 // (What it does next is for this, not for what was typed before.)
@@ -959,11 +954,20 @@ mod tests {
         w.typed(cleared);
         w.looked(Some(Agent::Claude), &claude_at_rest("Done."), &help, AUTO_APPROVE_AFTER, cleared);
         assert_eq!(w.due(&help, &claude_at_rest("Done."), &go, cleared + quiet), Some(Do::Say("go on".into())));
-        // (Words in the field that nobody typed here, the agent's own
-        // suggestion of what to say next, are typed over as before.)
         let mut w = Watch::new(t0);
         w.looked(Some(Agent::Claude), &draft, &help, AUTO_APPROVE_AFTER, t0);
-        assert_eq!(w.due(&help, &draft, &go, t0 + quiet), Some(Do::Say("go on".into())));
+        assert_eq!(w.due_drawn(&help, &draft, &claude_at_rest("Done."), &go, t0 + quiet), Some(Do::Say("go on".into())), "dim suggestion");
+
+        // A reconnected client never saw the person type this draft.
+        for (agent, screen) in [
+            (Agent::Claude, draft),
+            (Agent::Antigravity, format!("● Done.\n{RULE}\n> Draft for later\n{RULE}\n? for shortcuts        accept-edits · gemini-4-neon\n")),
+            (Agent::Codex, "• Did it.\n\n› Draft for later\n\n  GPT-6.2-Astra max · /work · Context 52% left\n".to_owned()),
+        ] {
+            let mut w = Watch::new(t0);
+            w.looked(Some(agent), &screen, &help, AUTO_APPROVE_AFTER, t0);
+            assert_eq!(w.due(&help, &screen, &go, t0 + quiet), None, "{agent:?}");
+        }
     }
 
     /// Which agent a pane's program is: by its name or its arguments,

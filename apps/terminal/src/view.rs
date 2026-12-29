@@ -2726,6 +2726,39 @@ mod tests {
         assert_eq!(terminal.find_shell(shell), Some((WindowId(100), 0)));
     }
 
+    #[test]
+    fn keep_it_going_leaves_drafts_alone_and_can_type_over_a_faint_hint() {
+        use crate::agent::{Agent, State};
+
+        let rule = "─".repeat(40);
+        let claude = |field: &str| format!("{rule}\r\n❯ {field}\r\n{rule}\r\n  ? for shortcuts");
+        let keys = "  1 to review · 2 to send · 0 to dismiss";
+        let run = |agent, screen: &str| {
+            let (link, sent) = Link::test_recording();
+            let size = Size { cols: 80, rows: 31 };
+            let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+            let shell = session.id;
+            crate::io::Feeder::default().feed(&mut session.term.lock(), &session.shared, screen.as_bytes(), &mut Vec::new());
+            let mut tab = Tab::new(session);
+            tab.agent = Some((agent, State::Idle));
+            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, _timer: crate::ui::Timer::none() });
+            let mut terminal = terminal_for_undo(link);
+            terminal.keep_going_says = "2 checks remain".into();
+            terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
+            terminal.keep_going_turn(&mut Cx, shell);
+            sent.drain()
+        };
+        let agy = |field: &str| format!("\x1b[28;1H{rule}\r\n> {field}\r\n{rule}\r\n? for shortcuts        accept-edits · gemini-4-neon");
+        let sent = [
+            run(Agent::Antigravity, &agy("Plan mode")),
+            run(Agent::Claude, &claude("\x1b[2mReview the change\x1b[22m")),
+            run(Agent::Antigravity, &agy("Draft for later")),
+            run(Agent::Claude, &format!("\r\n{}", claude("Review the change"))),
+            run(Agent::Claude, &format!("{keys}\r\n{}", claude(""))),
+        ];
+        assert_eq!(sent, [b"2 checks remain".to_vec(), b"2 checks remain".to_vec(), vec![], vec![], vec![]]);
+    }
+
     fn terminal_for_undo(link: Link) -> Terminal {
         Terminal {
             link,

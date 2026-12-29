@@ -42564,6 +42564,9 @@ Rex a confirmé {} fermetures sur {}. Vérifiez ce qui reste ouvert avant de r�
 Rex could not verify the latest move.
 Rex n’a pas pu vérifier le dernier déplacement.
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex n’a pas pu envoyer votre saisie au nouvel onglet. Vérifiez quel onglet est ouvert avant de saisir à nouveau le texte.
+
 Rex couldn’t paste the text.
 Rex n’a pas pu coller le texte.
 

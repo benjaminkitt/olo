@@ -42172,6 +42172,9 @@ Rex 已确认关闭 {0} 项，共 {1} 项。请先检查仍打开的项目再重
 Rex could not verify the latest move.
 Rex 无法验证上一次移动。
 
+Rex couldn’t send what you typed to the new tab. Check which tab is open before you type it again.
+Rex 无法将你输入的内容发送到新标签页。重新输入前，请确认当前打开的是哪个标签页。
+
 Rex couldn’t paste the text.
 Rex 无法粘贴文本。
 

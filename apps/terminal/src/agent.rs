@@ -13,9 +13,9 @@ use alacritty_terminal::{
     grid::Dimensions,
     index::{Column, Line},
     sync::FairMutex,
-    term::Term,
+    term::{Term, cell::Flags},
 };
-pub use olo_agent_screen::{Agent, Ask, State, approvable_for, at_prompt, classify, fingerprint};
+pub use olo_agent_screen::{Agent, Ask, State, approvable_for, classify, fingerprint};
 use olo_agent_screen::{identify, shared_server};
 use olo_kit_base::Proxy;
 
@@ -54,16 +54,35 @@ const LOOK: usize = 30;
 /// The bottom of `term`'s screen (where an agent's prompt, dialogs and
 /// status line are), as text.
 pub fn screen_text(term: &Term<Listener>) -> String {
+    rows_text(term, LOOK, false)
+}
+
+fn rows_text(term: &Term<Listener>, count: usize, omit_dim: bool) -> String {
     let grid = term.grid();
     let (rows, cols) = (term.screen_lines(), term.columns());
     let mut text = String::new();
-    for l in rows.saturating_sub(LOOK)..rows {
+    for l in rows.saturating_sub(count)..rows {
         let row = &grid[Line(l as i32)];
-        let line: String = (0..cols).map(|c| row[Column(c)].c).collect();
+        let line: String = (0..cols)
+            .map(|c| {
+                let cell = &row[Column(c)];
+                if omit_dim && cell.flags.contains(Flags::DIM) { ' ' } else { cell.c }
+            })
+            .collect();
         text.push_str(line.trim_end());
         text.push('\n');
     }
     text
+}
+
+/// Only the timer needs the entire visible grid. A feedback prompt can
+/// be above the last 30 rows, and Claude draws suggestions in dim text.
+pub fn can_continue(agent: Agent, term: &Term<Listener>) -> bool {
+    let screen = rows_text(term, term.screen_lines(), false);
+    if classify(agent, &screen) != State::Idle {
+        return false;
+    }
+    if agent == Agent::Claude { olo_agent_screen::field_empty_drawn(agent, &screen, &rows_text(term, term.screen_lines(), true)) } else { olo_agent_screen::field_empty(agent, &screen) }
 }
 
 /// A change: shell `.0` now runs `.1` (or no agent).

@@ -343,6 +343,9 @@ pub struct BlockRuntime {
     /// the timer for the next thing either waits for, and the one that
     /// redraws a countdown each second while a question waits.
     pub watch: Watch,
+    /// A key or click between Keep It Going's message and its Return
+    /// leaves submission to the person.
+    input_epoch: u64,
     /// The mouse as its program asked for it (`mouse_report`): Ghostty's
     /// encoder, made the first time, and the button held down, reported.
     mouse: Option<olo_rex_vt::input::MouseEncoder>,
@@ -758,6 +761,7 @@ impl BlockRuntime {
             last_output: Instant::now(),
             created_at: Instant::now(),
             watch: Watch::new(Instant::now()),
+            input_epoch: 0,
             mouse: None,
             mouse_held: None,
             watch_timer: None,
@@ -1435,8 +1439,10 @@ impl BlockRuntime {
     fn turn_is_over(&self) -> bool {
         let screen = self.screen_bottom(ACTIVITY_LOOK);
         let (name, exe, args) = self.agent_program();
+        // Codex keeps a prompt visible during a turn. Its working
+        // report still applies when the clock scrolls out of view.
         which_agent(name.as_deref(), &exe, &args, &screen)
-            .is_some_and(|agent| olo_agent_screen::classify(agent, &screen) == olo_agent_screen::State::Idle && olo_agent_screen::at_prompt(agent, &screen))
+            .is_some_and(|agent| agent != crate::agent::Agent::Codex && olo_agent_screen::classify(agent, &screen) == olo_agent_screen::State::Idle && olo_agent_screen::at_prompt(agent, &screen))
     }
 
     /// The bottom of its screen, as text: where an agent's prompt, its
@@ -1595,7 +1601,7 @@ impl FocusTarget {
 
 /// Ordered terminal input operation serialized strictly FIFO per host so fast typing never reorders.
 enum HostInputOp {
-    /// A reviewed paste must follow all the keys typed before it.
+    /// A paste or an agent action runs after earlier input has reached the host.
     Otalk(std::pin::Pin<Box<dyn Future<Output = ()> + Send>>),
     /// (`seq`: its number among what was typed in that terminal, given
     /// back to the terminal's predictions when the host has answered.)
@@ -4169,6 +4175,9 @@ struct RexHubInner {
     /// ([`RexHubInner::spawn_block_data_stream`]): each one's is higher
     /// than any before it ([`StreamLeft::task`]).
     stream_gen: std::sync::atomic::AtomicU64,
+    /// A network change wakes the terminal readers, including those on
+    /// a different connection from the host's control channel.
+    stream_network: tokio::sync::watch::Sender<()>,
     /// The host and session each workspace window shows, as chosen
     /// there: kept while its host is disconnected (the window then shows
     /// none), for the order a connection made again attaches in.
@@ -5276,6 +5285,7 @@ impl RexHub {
             notify: notify.clone(),
             spares: Mutex::new(HashMap::new()),
             stream_gen: std::sync::atomic::AtomicU64::new(0),
+            stream_network: tokio::sync::watch::channel(()).0,
             streams_left: Mutex::new(HashMap::new()),
             listeners: Mutex::new(HashMap::new()),
             shown_sessions: Mutex::new(HashMap::new()),
@@ -5686,6 +5696,7 @@ impl RexHub {
             notify: notify.clone(),
             spares: Mutex::new(HashMap::new()),
             stream_gen: std::sync::atomic::AtomicU64::new(0),
+            stream_network: tokio::sync::watch::channel(()).0,
             streams_left: Mutex::new(HashMap::new()),
             listeners: Mutex::new(HashMap::new()),
             shown_sessions: Mutex::new(HashMap::new()),
@@ -5800,6 +5811,7 @@ impl RexHub {
                 for ctrl in to_ask {
                     ctrl.probe();
                 }
+                h.inner.stream_network.send_replace(());
                 // Probe any SSH session keeping a forwarded agent alive so a
                 // route switch that QUIC survives still detects a dead TCP SSH
                 // channel within 5 s and re-forwards automatically.
@@ -7278,9 +7290,8 @@ impl RexHub {
         }
     }
 
-    pub fn create_window(&self, host_key: &str, session_id: &str, cwd: Option<String>, feedback: Option<Feedback>, on_created: Option<Box<dyn FnOnce() + Send>>) {
-        let callback = on_created.map(|f| Box::new(move |_: Option<String>| f()) as Box<dyn FnOnce(Option<String>) + Send>);
-        self.queue_window(host_key, session_id, cwd, feedback, callback, None);
+    pub fn create_window(&self, host_key: &str, session_id: &str, cwd: Option<String>, feedback: Option<Feedback>, on_created: Option<Box<dyn FnOnce(Option<String>) + Send>>) {
+        self.queue_window(host_key, session_id, cwd, feedback, on_created, None);
     }
 
     pub(crate) fn new_workspace_tab(&self, host: &str, view: &SessionView) -> impl Future<Output = Result<String, String>> + Send + 'static + use<> {
@@ -7957,7 +7968,7 @@ impl RexHub {
     /// with the mark seen on Yes, so a click or an arrow that moves the
     /// mark is no danger: it waits while the mark is elsewhere.
     pub fn send_pointer(&self, key: &BlockKey, data: Vec<u8>) {
-        self.write(key, data, None);
+        self.write(key, data, None, false);
     }
 
     /// The same for a button pressed or let go, which a chooser may
@@ -7978,7 +7989,7 @@ impl RexHub {
             let _in = self.rt.enter();
             self.inner.agent_touched(key);
         }
-        self.write(key, data, None);
+        self.write(key, data, None, false);
     }
 
     /// Whether a pane is the one typed into, in the tab in front of its
@@ -8194,8 +8205,7 @@ impl RexHub {
     }
 
     pub fn write_input(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>) {
-        self.typed(key);
-        self.write(key, data, connection);
+        self.write(key, data, connection, true);
     }
 
     /// Typed by the person in a pane (a key, text, a paste): a question
@@ -8205,8 +8215,13 @@ impl RexHub {
         self.inner.agent_typed(key);
     }
 
-    fn write(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>) {
+    fn write(&self, key: &BlockKey, data: Vec<u8>, connection: Option<&ControlClient>, typed: bool) {
         if let Some(tx) = self.writer_for_key(key, connection) {
+            // A late clipboard reply for a dropped connection has no
+            // effect on a question shown by its replacement.
+            if typed {
+                self.typed(key);
+            }
             let seq = self.input_typed(key, &data);
             let text = String::from_utf8_lossy(&data).into_owned();
             let _ = tx.send(HostInputOp::Write { session_id: key.session_id.clone(), block_id: key.block_id.clone(), text, seq });
@@ -8245,15 +8260,15 @@ impl RexHub {
         predict_wake(self.rt.handle(), &self.state, block, held, key, &self.notify, at);
     }
 
-    pub fn send_rex_key(&self, key: &BlockKey, event: RexKeyEvent) {
+    pub fn send_rex_key(&self, key: &BlockKey, event: RexKeyEvent, connection: Option<&ControlClient>) {
         // (A key is typed whichever way it goes: these, the keys the
         // server encodes (all of a program's that asked for the kitty
         // protocol's, Escape among them, and every key with Control or
         // Alt), left a question counting down under the person's own
         // key until 2026-11-27: Escape pressed at a question, and
         // Return was still pressed for it four seconds later.)
-        self.typed(key);
-        if let Some(tx) = self.writer_for_key(key, None) {
+        if let Some(tx) = self.writer_for_key(key, connection) {
+            self.typed(key);
             // (A key the host's own bindings are asked about: not one to predict.)
             let seq = self.input_typed(key, &[0x1b]);
             let _ = tx.send(HostInputOp::Key { session_id: key.session_id.clone(), block_id: key.block_id.clone(), event, seq });
@@ -10798,7 +10813,12 @@ impl RexHubInner {
         if let Some(at) = g.watch.next(help, &going()) {
             let (inner, key) = (self.clone(), bk.clone());
             let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
-            g.watch_timer = Some(at_its_time(&rt, at, async move { inner.agent_due(&key).await }));
+            let (pane, owner, pid) = (Arc::downgrade(br), g.frame.owner, g.agent_pid());
+            g.watch_timer = Some(at_its_time(&rt, at, async move {
+                if let Some(br) = pane.upgrade() {
+                    inner.agent_due(&key, &br, owner, pid);
+                }
+            }));
         }
         if g.watch.counting(Instant::now()).is_some() && g.watch_ticker.is_none() {
             let (notify, block) = (self.notify.clone(), br.clone());
@@ -10821,26 +10841,56 @@ impl RexHubInner {
         }
     }
 
-    /// A pane's timer went: what is due, read from its screen as it is
-    /// now, sent as the person would type it (Keep It Going's message,
-    /// then its Return a moment after: all at once, a program may take
-    /// it as pasted text, the Return a new line in it).
-    async fn agent_due(self: &Arc<Self>, bk: &BlockKey) {
-        let help = help_of(bk);
-        let (br, ctrl) = {
+    /// Read the question at the front of the same queue that delivers
+    /// clicks and keys. Until then a click can still stop the countdown.
+    fn agent_due(self: &Arc<Self>, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, owner: u64, pid: Option<u32>) {
+        let (ctrl, tx) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            (st.blocks.get(bk).cloned(), st.hosts.get(&bk.host_key).and_then(|h| h.control.clone()))
+            let Some(host) = st.hosts.get(&bk.host_key) else { return };
+            let (Some(ctrl), Some(tx)) = (&host.control, &host.input_tx) else { return };
+            (ctrl.clone(), tx.clone())
         };
-        let Some(br) = br else { return };
+        let (inner, bk, br) = (Arc::downgrade(self), bk.clone(), br.clone());
+        let _ = tx.send(HostInputOp::Otalk(Box::pin(async move {
+            if let Some(inner) = inner.upgrade() {
+                inner.agent_send(&bk, &br, &ctrl, owner, pid).await;
+            }
+        })));
+    }
+
+    fn same_input_target(&self, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, ctrl: &ControlClient) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.blocks.get(bk).is_some_and(|live| Arc::ptr_eq(live, br)) && st.hosts.get(&bk.host_key).and_then(|h| h.control.as_ref()).is_some_and(|live| live.same_connection(ctrl))
+    }
+
+    async fn agent_send(self: &Arc<Self>, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, ctrl: &ControlClient, owner: u64, pid: Option<u32>) {
+        if !self.same_input_target(bk, br, ctrl) {
+            return;
+        }
+        let help = help_of(bk);
         let todo = {
             let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
-            g.watch_timer = None;
-            let screen = g.agent_screen();
+            if !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() {
+                return;
+            }
             let question = g.watch.pending.as_ref().map(|p| p.question.clone());
-            g.watch.due(&help, &screen, &going(), Instant::now()).map(|todo| (todo, question))
+            let due = if help.keep_going && g.watch.agent == Some(crate::agent::Agent::Claude) {
+                // The feedback draft keys can be above the last 30 rows.
+                let (screen, unfaint) = g.terminal.active_bottom_text_unfaint(u16::MAX);
+                g.watch.due_drawn(&help, &screen, &unfaint, &going(), Instant::now())
+            } else {
+                let screen = g.agent_screen();
+                g.watch.due(&help, &screen, &going(), Instant::now())
+            };
+            due.map(|todo| {
+                let now = Instant::now();
+                let (seq, _) = g.predict.typed(&[0x1b], None, now);
+                g.predict.went(seq, now);
+                g.predict.answered(seq, now);
+                (todo, question, g.input_epoch)
+            })
         };
-        if let (Some((todo, question)), Some(ctrl)) = (todo, ctrl) {
-            self.input_by_itself(bk);
+        if let Some((todo, question, epoch)) = todo {
             match todo {
                 Do::Return => {
                     tracing::info!(pane = bk.block_id, question = question.unwrap_or_default(), "auto approve: answered Yes");
@@ -10848,35 +10898,66 @@ impl RexHubInner {
                 }
                 Do::Down(answers) => {
                     tracing::info!(pane = bk.block_id, question = question.unwrap_or_default(), answers, "auto approve: its yes for this once is further down; the mark moved to it");
-                    for _ in 0..answers {
-                        let _ = ctrl.terminal_write(&bk.session_id, &bk.block_id, "\x1b[B").await;
-                        tokio::time::sleep(Duration::from_millis(45)).await;
+                    for step in 0..answers {
+                        if step > 0 {
+                            tokio::time::sleep(Duration::from_millis(45)).await;
+                            let g = br.lock().unwrap_or_else(|e| e.into_inner());
+                            if g.input_epoch != epoch || !g.input_ready || g.frame.owner != owner || g.agent_pid() != pid || !g.watch.pending.as_ref().is_some_and(|p| !p.stopped) {
+                                break;
+                            }
+                        }
+                        if ctrl.terminal_write(&bk.session_id, &bk.block_id, "\x1b[B").await.is_err() {
+                            break;
+                        }
                     }
                 }
                 Do::Say(message) => {
-                    tracing::info!(pane = bk.block_id, "keep it going: said \"{message}\"");
-                    let _ = ctrl.terminal_write(&bk.session_id, &bk.block_id, &message).await;
-                    tokio::time::sleep(Duration::from_millis(150)).await;
-                    let _ = ctrl.terminal_write(&bk.session_id, &bk.block_id, "\r").await;
-                    // (Said once more: counted beside the pane on its host,
-                    // for a window that starts again.)
-                    self.keep_panes(&bk.host_key);
+                    if ctrl.terminal_write(&bk.session_id, &bk.block_id, &message).await.is_ok() {
+                        self.keep_panes(&bk.host_key);
+                        // Keep the delay out of the host's input queue. A
+                        // Return sent alongside text can become a newline.
+                        let (inner, bk, br, ctrl) = (Arc::downgrade(self), bk.clone(), br.clone(), ctrl.clone());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(150)).await;
+                            let Some(inner) = inner.upgrade() else { return };
+                            if !inner.same_input_target(&bk, &br, &ctrl) || !help_of(&bk).keep_going {
+                                return;
+                            }
+                            let answer = {
+                                let g = br.lock().unwrap_or_else(|e| e.into_inner());
+                                if g.input_epoch != epoch || !g.input_ready || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() {
+                                    return;
+                                }
+                                // Enqueue while the check still holds. A click that
+                                // reaches the pane first cancels this Return.
+                                ctrl.send_terminal_write(&bk.session_id, &bk.block_id, "\r")
+                            };
+                            if let Ok(answer) = answer {
+                                let _ = answer.await;
+                            }
+                        });
+                    }
                 }
             }
         }
         (self.notify)(HubNotice::StateChanged);
-        self.agent_schedule(bk, &br, &help);
+        self.agent_schedule(bk, br, &help_of(bk));
     }
 
     /// The pointer pressed in a pane, or its wheel's arrows went to it:
     /// a question counting down there waits for the screen to settle.
     fn agent_touched(self: &Arc<Self>, bk: &BlockKey) {
         let help = help_of(bk);
-        if !help.auto_approve {
+        if !help.any() {
             return;
         }
         let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned() else { return };
-        if br.lock().unwrap_or_else(|e| e.into_inner()).watch.touched(Instant::now()) {
+        let moved = {
+            let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
+            g.input_epoch = g.input_epoch.wrapping_add(1);
+            g.watch.touched(Instant::now())
+        };
+        if moved {
             self.agent_schedule(bk, &br, &help);
         }
     }
@@ -10890,7 +10971,20 @@ impl RexHubInner {
             return;
         }
         let Some(br) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(bk).cloned() else { return };
-        let stopped = br.lock().unwrap_or_else(|e| e.into_inner()).watch.typed(Instant::now());
+        let stopped = {
+            let mut g = br.lock().unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
+            g.input_epoch = g.input_epoch.wrapping_add(1);
+            // The pane can already display a chooser while its 150 ms
+            // output timer still holds the previous reading.
+            if help.auto_approve && (g.guess_wanted || g.watch.agent.is_none()) {
+                let screen = g.agent_screen();
+                let (name, exe, args) = g.agent_program();
+                let agent = which_agent(name.as_deref(), &exe, &args, &screen);
+                g.watch.looked(agent, &screen, &help, auto_approve_after(), now);
+            }
+            g.watch.typed(now)
+        };
         if let Some(key) = stopped.filter(|_| help.auto_approve) {
             if let Some(h) = HELP.lock().unwrap_or_else(|e| e.into_inner()).get_mut(bk) {
                 h.theirs = Some(key);
@@ -10898,20 +10992,6 @@ impl RexHubInner {
             (self.notify)(HubNotice::StateChanged);
         }
         self.agent_schedule(bk, &br, &help_of(bk));
-    }
-
-    /// Something the app itself writes into a terminal (a nudge to an
-    /// agent to keep going): not typed, and not predicted, but the
-    /// terminal's predictions are told that the screen will change by
-    /// it.
-    fn input_by_itself(&self, key: &BlockKey) {
-        if let Some(block) = self.state.lock().unwrap_or_else(|e| e.into_inner()).blocks.get(key).cloned() {
-            let mut b = block.lock().unwrap_or_else(|e| e.into_inner());
-            let now = Instant::now();
-            let (seq, _) = b.predict.typed(&[0x1b], None, now);
-            b.predict.went(seq, now);
-            b.predict.answered(seq, now);
-        }
     }
 
     fn search_on_worker(&self, block: Arc<Mutex<BlockRuntime>>, generation: u64) {
@@ -13500,6 +13580,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     route = Some(selected);
                 }
                 let ep = &route.as_ref().unwrap().endpoint;
+                let remote = !matches!(ep, RexEndpoint::Unix(_) | RexEndpoint::Local { .. });
+                let mut network = inner.stream_network.subscribe();
                 let tell = Self::tell_colours(&ctrl, &bk, &br, colours.clone());
                 tokio::pin!(tell);
                 let got = tokio::select! {
@@ -13607,7 +13689,11 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                             break StreamEnd::LetGo;
                         }
                         _ = &mut tell => break StreamEnd::LetGo,
-                        res=stream.next_frame()=>res,
+                        Ok(()) = network.changed(), if remote => {
+                            stream.probe();
+                            continue;
+                        }
+                        res = stream.next_frame() => res,
                         _ = tokio::time::sleep_until(first_screen_by), if attachment.is_some() => {
                             tracing::info!("Rex: {}'s first screen brought nothing for {:?}: had again", bk.block_id, first_screen_quiet());
                             inner.leave_stream(&bk, &owner, task, &stream);
@@ -15846,26 +15932,17 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     async fn hand_over_kept_children(&self, host_key: &str) {
         let path = crate::subagents::kept_before();
         let Ok(raw) = std::fs::read_to_string(&path) else { return };
-        let Ok(mut kept) = serde_json::from_str::<crate::subagents::SubagentRegistry>(&raw) else {
-            let _ = std::fs::remove_file(&path);
-            return;
-        };
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.entries).into_iter().partition(|e| e.host_key == host_key);
+        let Ok(kept) = serde_json::from_str::<crate::subagents::SubagentRegistry>(&raw) else { return };
+        let mine: Vec<_> = kept.entries.into_iter().filter(|e| e.host_key == host_key).collect();
         if mine.is_empty() {
             return;
         }
-        let payload = format!("{}\n", json!({ "agents": mine }));
-        let taken = crate::activity_watch::run_host_link(&self.state, host_key, &["agent", "adopt"], Some(&payload)).await.is_some_and(|out| out.contains("Took over"));
-        if !taken {
-            return;
-        }
-        if rest.is_empty() {
-            let _ = std::fs::remove_file(&path);
-        } else {
-            kept.entries = rest;
-            if let Err(e) = kept.save_to(&path) {
-                eprintln!("rex: couldn't rewrite legacy subagents at {}: {e}", path.display());
-            }
+        let request = json!({ "agents": mine });
+        let Some(pin) = self.host_live_pin(host_key) else { return };
+        let reply = self.ask_agents_pinned(host_key, Some(pin), "adopt", Some(request.clone()), None, None, Some(Duration::from_secs(10))).await;
+        let Some(proof) = reply.data.filter(|_| reply.ok && self.host_matches_pin(host_key, pin.0, pin.1)) else { return };
+        if let Err(e) = crate::subagents::SubagentRegistry::finish_adoption(&path, &request, &proof) {
+            eprintln!("rex: couldn't update legacy subagents at {}: {e}", path.display());
         }
     }
 
