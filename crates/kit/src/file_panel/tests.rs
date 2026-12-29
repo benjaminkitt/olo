@@ -1291,18 +1291,26 @@ fn the_replace_question_fits_beside_or_above_its_buttons_for_a_backup_name() {
         let dir = crate::test_dir::new("panel-backup-replace-");
         let name = "Olo Settings 2026-12-29 19.45.30.olo-backup";
         std::fs::write(dir.path().join(name), "backup").unwrap();
-        let panel = FilePanel::save(dir.path(), name);
-        let window = crate::open_window(window_options("Save As"), move |cx| PanelView::new(panel, Box::new(|_| {}), cx));
-        crate::lint::until_drawn(&window, "the save folder", |v, _| !v.loading);
-        window.update(|v, cx| v.message(PanelMsg::Save, cx));
-        let question = olo_kit_base::tr!("“{}” already exists. Replace it?", name);
-        let (asked, cut) = crate::lint::drawn(&window, move |cx| {
-            let asked = cx.agent_nodes().iter().any(|n| n.role == "Alert" && n.name.as_ref().is_some_and(|name| name.as_ref() == question.as_str()));
-            let cut = cx.cut_texts().iter().any(|(_, text)| text.as_ref() == question.as_str());
-            (asked, cut)
-        });
-        window.close();
-        assert_eq!((asked, cut), (true, false));
+        for width in [440.0, PANEL_SIZE.0] {
+            let panel = FilePanel::save(dir.path(), name);
+            let mut options = window_options("Save As");
+            options.size.0 = width;
+            let window = crate::open_window(options, move |cx| PanelView::new(panel, Box::new(|_| {}), cx));
+            crate::lint::until_drawn(&window, "the save folder", |v, _| !v.loading);
+            window.update(|v, cx| v.message(PanelMsg::Save, cx));
+            let question = olo_kit_base::tr!("“{}” already exists. Replace it?", name);
+            let (asked, cut, room, needed) = crate::lint::drawn(&window, move |cx| {
+                let nodes = cx.agent_nodes();
+                let asked = nodes.iter().any(|n| n.role == "Alert" && n.name.as_ref().is_some_and(|name| name.as_ref() == question.as_str()));
+                let cut = cx.cut_texts().iter().any(|(_, text)| text.as_ref() == question.as_str());
+                let field = nodes.iter().find(|n| n.role == "TextInput" && n.value.as_ref().is_some_and(|v| v.as_ref() == name)).unwrap();
+                let needed = style::text_width(name, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+                (asked, cut, field.bounds.size.width, needed)
+            });
+            window.close();
+            assert_eq!((asked, cut), (true, false), "panel width {width}");
+            assert!(room >= needed, "panel width {width}, backup name needs {needed:?} in a field with {room:?}");
+        }
     });
 }
 

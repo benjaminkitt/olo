@@ -21,7 +21,7 @@ mod signature;
 mod video_edit;
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
@@ -146,7 +146,7 @@ pub(crate) enum DocMsg {
     /// What the disk says of the file since it told of a change, for the
     /// load it was asked in: the file and what was known of it when it was
     /// asked, and what it is now (None: it isn't there).
-    Now(u64, (PathBuf, Option<Stamp>), Option<Stamp>),
+    Now(u64, (PathBuf, Option<files::Identity>), Option<files::Identity>),
     /// The copy a look that only shows wrote of its file (Save As), for the
     /// load it was asked in: where to, and the file written, or why not.
     Written(u64, PathBuf, Result<files::Identity, String>),
@@ -314,7 +314,7 @@ struct Hub {
     /// The open files and their folders, followed as they change: a file
     /// another program changed is shown again unless it has changes here,
     /// and Previous / Next know new files.
-    watch: Option<olo_kit::watch::Watch>,
+    watch: Option<FileWatch>,
     next: u64,
     /// Save All's act over the windows (Quit, Close All).
     save_all: save_all::HubAct,
@@ -324,6 +324,51 @@ struct Open {
     id: u64,
     path: PathBuf,
     window: WindowHandle<Doc>,
+}
+
+/// Adding a watch can wait on a mount. The same worker owns and drops
+/// the watch, and takes only the latest list of files when it returns.
+struct FileWatch {
+    worker: olo_kit::LooperHandle,
+    files: olo_kit::app_kit::Latest<BTreeSet<PathBuf>>,
+}
+
+impl FileWatch {
+    fn new() -> Self {
+        Self { worker: olo_kit::app_kit::Looper::spawn("viewer-watch", |_| {}), files: Default::default() }
+    }
+
+    fn follow(&self, files: BTreeSet<PathBuf>) {
+        self.files.put(&self.worker, files, |worker, files| {
+            let mut paths = files.clone();
+            paths.extend(files.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
+            #[cfg(test)]
+            for path in &paths {
+                key_tests::answers(path);
+            }
+            if let Some(watch) = worker.state::<olo_kit::watch::Watch>() {
+                watch.set(paths);
+            } else if let Some(watch) = olo_kit::watch::watch(paths, |changed| to_hub(ToHub::OnDisk(changed.to_vec()))) {
+                worker.set_state(watch);
+            }
+            // Check for a replacement between opening the file (or Save
+            // As) and installing its watch.
+            let added: Vec<_> = match worker.state::<BTreeSet<PathBuf>>() {
+                Some(previous) => files.difference(previous).cloned().collect(),
+                None => files.iter().cloned().collect(),
+            };
+            worker.set_state(files);
+            if !added.is_empty() {
+                to_hub(ToHub::OnDisk(added));
+            }
+        });
+    }
+}
+
+impl Drop for FileWatch {
+    fn drop(&mut self) {
+        self.worker.quit();
+    }
 }
 
 struct Doc {
@@ -388,7 +433,7 @@ struct Doc {
     edit: Option<ImageEdit>,
     /// The file as last opened or saved here (when it was written, how
     /// long), to tell another program's change from our own save.
-    on_disk: Option<Stamp>,
+    on_disk: Option<files::Identity>,
     focus: FocusHandle,
     /// A press on the picture while cropping, and whether it has dragged.
     crop_press: Option<bool>,
@@ -411,8 +456,7 @@ struct Doc {
     /// `act`, so a row being written keeps its report.
     count_owed: Option<olo_kit::save_all::Turn>,
     /// The file as its edits were read from it or it was last written
-    /// here, from the descriptors that did it: a Save All row writes only
-    /// over that file.
+    /// here. A save in place may replace only that file.
     read_as: Option<files::Identity>,
 }
 
@@ -424,9 +468,6 @@ struct PendingSave {
 struct QueuedWrite {
     target: SaveTarget,
     edits: SaveEdits,
-    /// Written in place only over the file read or last written here (a
-    /// save Save All's question asked for), never over another put there.
-    checked: bool,
 }
 
 enum SaveTarget {
@@ -534,22 +575,15 @@ fn at_least(size: (f32, f32), least: (f32, f32)) -> (f32, f32) {
     (size.0.max(least.0), size.1.max(least.1))
 }
 
-/// When a file was last written and how long it is.
-type Stamp = (std::time::SystemTime, u64);
-
 /// Of the file at `path`, asked on a thread as [`look_at`] is.
-fn stamp(path: &Path) -> Option<Stamp> {
+fn stamp(path: &Path) -> Option<files::Identity> {
     #[cfg(test)]
     key_tests::answers(path);
-    std::fs::metadata(path).ok().map(|meta| stamp_of(&meta))
-}
-
-fn stamp_of(meta: &std::fs::Metadata) -> Stamp {
-    (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len())
+    std::fs::metadata(path).ok().map(|meta| files::Identity::of(&meta))
 }
 
 /// Of a file as a save here wrote it.
-fn stamp_of_saved(file: files::Identity) -> Stamp {
+fn stamp_of_saved(file: files::Identity) -> (std::time::SystemTime, u64) {
     let (secs, nanos) = file.written;
     let since = std::time::Duration::new(secs.try_into().unwrap_or(0), nanos.try_into().unwrap_or(0));
     (std::time::UNIX_EPOCH + since, file.size)
@@ -696,17 +730,7 @@ impl Hub {
 
     /// Follow the open files and their folders (as they are now).
     fn follow_files(&mut self) {
-        let mut paths: Vec<PathBuf> = Vec::new();
-        for d in &self.docs {
-            paths.push(d.path.clone());
-            paths.extend(d.path.parent().map(Path::to_path_buf));
-        }
-        paths.sort();
-        paths.dedup();
-        match &self.watch {
-            Some(w) => w.set(paths),
-            None => self.watch = olo_kit::watch::watch(paths, |changed| to_hub(ToHub::OnDisk(changed.to_vec()))),
-        }
+        self.watch.get_or_insert_with(FileWatch::new).follow(self.docs.iter().map(|d| d.path.clone()).collect());
     }
 
     /// Open…, with no document to ask from (started with no file): the
@@ -962,7 +986,7 @@ impl Doc {
     /// (None: it isn't there), before anything of it is read. What the
     /// disk told of it meanwhile is heard again now.
     fn found(&mut self, meta: Option<&std::fs::Metadata>, cx: &mut Cx<Self>) {
-        self.on_disk = meta.map(stamp_of);
+        self.on_disk = meta.map(files::Identity::of);
         self.loaded_as = meta.filter(|meta| meta.is_file()).map(files::Identity::of);
         if self.looking.take() == Some(true) {
             cx.send(DocMsg::OnDisk(vec![self.path.clone()]));
@@ -1201,7 +1225,7 @@ impl Doc {
     /// what was known of it then: shown again where another program changed
     /// it. What was saved here since, or the disk told of, is asked about
     /// again.
-    fn is_now(&mut self, known: (PathBuf, Option<Stamp>), now: Option<Stamp>, cx: &mut Cx<Self>) {
+    fn is_now(&mut self, known: (PathBuf, Option<files::Identity>), now: Option<files::Identity>, cx: &mut Cx<Self>) {
         let changed = self.looking.take() == Some(true);
         let saved = known.0 != self.path || known.1 != self.on_disk;
         let theirs = !saved && now.is_some() && now != self.on_disk;
@@ -1297,7 +1321,6 @@ impl Doc {
             _ => self.edits_to_save(cx),
         };
         let Some(edits) = edits else { return };
-        let checked = matches!(after, After::Act(_)) && matches!(target, SaveTarget::InPlace);
         if after != After::Nothing {
             self.leave_after_writes.get_or_insert(PendingDeparture { after, discard: None });
         }
@@ -1307,16 +1330,16 @@ impl Doc {
             self.leave_after_writes.get_or_insert(PendingDeparture { after: question.after, discard: None });
             question.window.close(cx);
         }
-        self.write_queue.push_back(QueuedWrite { target, edits, checked });
+        self.write_queue.push_back(QueuedWrite { target, edits });
         self.advance_writes(cx);
     }
 
     /// Apply each write's reply before resolving the next write's destination.
     fn advance_writes(&mut self, cx: &mut Cx<Self>) {
         while self.writing.is_none()
-            && let Some(QueuedWrite { target, edits, checked }) = self.write_queue.pop_front()
+            && let Some(QueuedWrite { target, edits }) = self.write_queue.pop_front()
         {
-            let checked = checked.then(|| self.read_as.map_or(edit::Put::OverRead, edit::Put::OverOnly));
+            let checked = matches!(target, SaveTarget::InPlace).then(|| self.read_as.map_or(edit::Put::OverRead, edit::Put::OverOnly));
             let to = match &target {
                 SaveTarget::InPlace | SaveTarget::Row => self.path.clone(),
                 SaveTarget::SaveAs(path) | SaveTarget::Flatten(path) | SaveTarget::Copy(path) => path.clone(),
@@ -1408,7 +1431,7 @@ impl Doc {
         let Some(save) = self.writing.take_if(|save| save.id == id) else { return };
         let adopted = adopted && !matches!(save.target, SaveTarget::Copy(_));
         if adopted || self.path == to {
-            self.on_disk = identity.map(stamp_of_saved);
+            self.on_disk = identity;
             self.read_as = identity;
         }
         if adopted {
@@ -1426,7 +1449,7 @@ impl Doc {
             if let Content::Other(prev) = &self.content {
                 let path = to.clone();
                 let name = file_name(&path);
-                let stamp = self.on_disk;
+                let stamp = self.on_disk.map(stamp_of_saved);
                 prev.update(cx, move |p, _| {
                     p.item.path = path;
                     p.item.name = name;
@@ -1437,6 +1460,9 @@ impl Doc {
                 });
             }
             self.siblings.clear();
+            // Another writer could already have replaced the new file
+            // while the worker's reply was on its way.
+            self.on_disk_changed(std::slice::from_ref(&to), cx);
             let sending = cx.messenger();
             std::thread::spawn(move || {
                 let siblings = list_siblings(&to);
@@ -3411,6 +3437,75 @@ mod key_tests {
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
 
     #[test]
+    fn ordinary_save_keeps_a_replacement_picture_and_pdf() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-replaced-");
+        let replace = |path: &Path| {
+            let other = path.with_extension("new");
+            std::fs::copy(path, &other).unwrap();
+            std::fs::File::open(&other).unwrap().set_modified(path.metadata().unwrap().modified().unwrap()).unwrap();
+            std::fs::rename(other, path).unwrap();
+            files::Identity::at(path).unwrap()
+        };
+        let picture = dir.path().join("Photo.png");
+        picture_fixture(&picture);
+        let window = open(picture.clone(), false);
+        loaded(&window, "Photo.png");
+        let (events, deliver) = hold_picture_replies(&window);
+        window.update(|d, cx| d.run("rotate-right", cx));
+        let shown = events.recv_timeout(HANG_GUARD).unwrap();
+        assert!(matches!(shown, EditEvent::Shown { .. }));
+        deliver(shown);
+        let other = replace(&picture);
+        window.update(|d, cx| d.run("save", cx));
+        let refused = matches!(picture_save_reply(&events), EditEvent::SaveFailed { why: SaveWhy::Changed, .. });
+        let kept = files::Identity::at(&picture).unwrap() == other;
+        window.close();
+
+        let form = dir.path().join("Form.pdf");
+        std::fs::write(&form, pdfdoc::tests::sample_form()).unwrap();
+        let window = open(form.clone(), false);
+        let (events, _) = hold_pdf_replies(&window, form.clone());
+        window.update(|d, cx| edit_pdf_text(d, "A new address", cx));
+        assert!(shown_document(&window).1);
+        let other = replace(&form);
+        window.update(|d, cx| d.run("save", cx));
+        let pdf_refused = matches!(pdf_write_reply(&events), Event::SaveFailed { why: Some(SaveWhy::Changed), .. });
+        window.close();
+        assert_eq!((refused, kept, pdf_refused, files::Identity::at(&form).unwrap() == other), (true, true, true, true));
+    }
+
+    #[test]
+    fn save_as_shows_the_file_replaced_before_the_reply_in_another_folder() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-save-as-watch-");
+        let source = dir.path().join("Original.png");
+        let folder = dir.path().join("Copies");
+        std::fs::create_dir(&folder).unwrap();
+        let copy = folder.join("Copy.png");
+        picture_fixture(&source);
+        let window = open(source, false);
+        loaded(&window, "Original.png");
+        let (events, deliver) = hold_picture_replies(&window);
+        let to = copy.clone();
+        window.update(move |d, cx| d.chosen(Purpose::SaveAs, to, After::Nothing, cx));
+        let saved = picture_save_reply(&events);
+        expect_picture_write(&saved, &copy, Some(0));
+        let other = folder.join("new");
+        std::fs::copy(&copy, &other).unwrap();
+        std::fs::File::open(&other).unwrap().set_modified(copy.metadata().unwrap().modified().unwrap()).unwrap();
+        std::fs::rename(other, &copy).unwrap();
+        let replacement = files::Identity::at(&copy).unwrap();
+        deliver(saved);
+        olo_kit::lint::until_drawn(&window, "the saved picture in its new folder", move |d, cx| {
+            d.path == copy && d.looking.is_none() && !d.siblings.is_empty() && matches!(&d.content, Content::Other(p) if p.read(cx).body().is_some())
+        });
+        let shown = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.shown_file(cx)).unwrap());
+        window.close();
+        assert_eq!(shown, replacement);
+    }
+
+    #[test]
     fn viewer_ignores_retired_picture_save_results() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = tempfile::tempdir().unwrap();
@@ -4381,7 +4476,8 @@ mod key_tests {
         std::fs::copy(&src, &replacement).unwrap();
         let old = src.metadata().unwrap();
         std::fs::File::open(&replacement).unwrap().set_modified(old.modified().unwrap()).unwrap();
-        assert_eq!(stamp_of(&old), stamp_of(&replacement.metadata().unwrap()));
+        let replaced = replacement.metadata().unwrap();
+        assert_eq!((old.modified().unwrap(), old.len()), (replaced.modified().unwrap(), replaced.len()));
         assert_ne!(files::Identity::at(&src).unwrap(), files::Identity::at(&replacement).unwrap());
         let window = open(src.clone(), false);
         loaded(&window, "Trip.mp4");
@@ -4430,7 +4526,8 @@ mod key_tests {
         std::fs::copy(&src, &replacement).unwrap();
         let old = src.metadata().unwrap();
         std::fs::File::open(&replacement).unwrap().set_modified(old.modified().unwrap()).unwrap();
-        assert_eq!(stamp_of(&old), stamp_of(&replacement.metadata().unwrap()));
+        let replaced = replacement.metadata().unwrap();
+        assert_eq!((old.modified().unwrap(), old.len()), (replaced.modified().unwrap(), replaced.len()));
         let (asked, answer) = stall(&src);
         let window = open(src.clone(), false);
         asked();
@@ -4723,7 +4820,7 @@ mod key_tests {
     /// The disk `path` is on doesn't answer from here on: a wait until it is asked, and what lets
     /// it answer once dropped. (The window draws nothing as its worker asks, so
     /// [`olo_kit::lint::until_drawn`] alone could wait for that for good.)
-    fn stall(path: &Path) -> (impl Fn(), std::sync::mpsc::Sender<()>) {
+    pub(super) fn stall(path: &Path) -> (impl Fn(), std::sync::mpsc::Sender<()>) {
         let (told, asked) = std::sync::mpsc::channel();
         let (answer, waits) = std::sync::mpsc::channel();
         *STALLED.lock().unwrap() = Some(Stalled { path: path.to_owned(), told, waits });
@@ -5307,7 +5404,8 @@ mod key_tests {
         });
         let worker = rx.recv_timeout(HANG_GUARD).unwrap();
         // A Save As as b.pdf, adopted: the document is b.pdf now.
-        worker(Event::Saved { id: 0, to: b, adopted: Some(pdfdoc::Model::default()), identity: None });
+        let identity = files::Identity::at(&b).unwrap();
+        worker(Event::Saved { id: 0, to: b, adopted: Some(pdfdoc::Model::default()), identity });
         assert_eq!(pages(&window, "b.pdf"), 1, "a.pdf saved as b.pdf");
         let c = dir.path().join("c.pdf");
         window.update(move |d, cx| d.load(c, cx));

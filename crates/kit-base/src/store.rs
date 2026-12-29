@@ -36,17 +36,17 @@ static WRITES: AtomicU64 = AtomicU64::new(0);
 /// calling thread. The new file has the mode of the one it replaces.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mode = std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o7777);
-    write_with_mode(path, bytes, mode, &WRITES)
+    write_with_mode(path, bytes, mode, &WRITES, false)
 }
 
 /// As [`write`], for a file only its owner may read, whatever the mode of
 /// the one it replaces (a copy brought from elsewhere). The mode is set
 /// before the rename, so a failure leaves the old file as it was.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with_mode(path, bytes, 0o600, &WRITES)
+    write_with_mode(path, bytes, 0o600, &WRITES, false)
 }
 
-fn write_with_mode(path: &Path, bytes: &[u8], mode: u32, writes: &AtomicU64) -> io::Result<()> {
+fn write_with_mode(path: &Path, bytes: &[u8], mode: u32, writes: &AtomicU64, sync: bool) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| io::Error::other(format!("{}: no file name", path.display())))?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -69,6 +69,9 @@ fn write_with_mode(path: &Path, bytes: &[u8], mode: u32, writes: &AtomicU64) -> 
         // The umask may have removed permissions we need to preserve.
         f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.write_all(bytes)?;
+        if sync {
+            f.sync_all()?;
+        }
         std::fs::rename(&tmp, path)
     })();
     if written.is_err() {
@@ -108,6 +111,18 @@ pub fn save<T: Serialize + ?Sized>(path: impl Into<PathBuf>, value: &T) {
     if let Ok(bytes) = serde_json::to_vec_pretty(value) {
         save_bytes(path, bytes);
     }
+}
+
+/// Queue a JSON file for its owner alone, even when replacing a public
+/// file. The store syncs the private file before renaming it into place.
+pub fn save_private<T: Serialize + ?Sized>(path: impl Into<PathBuf>, value: &T) {
+    let path = path.into();
+    let Ok(bytes) = serde_json::to_vec_pretty(value) else { return };
+    edit(move || {
+        if let Err(e) = write_with_mode(&path, &bytes, 0o600, &WRITES, true) {
+            tracing::warn!("keeping {}: {e}", path.display());
+        }
+    });
 }
 
 /// `bytes` in place of `path`, soon, off this thread (JSON an app lays
@@ -402,7 +417,7 @@ mod tests {
         // A previous process with the same PID left this name in use.
         let sibling = dir.path().join(format!(".settings.json.saving.{}.0", std::process::id()));
         std::os::unix::fs::symlink(&target, &sibling).unwrap();
-        write_with_mode(&path, b"new", 0o600, &AtomicU64::new(0)).unwrap();
+        write_with_mode(&path, b"new", 0o600, &AtomicU64::new(0), false).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"unrelated");
         assert_eq!(std::fs::read_link(&sibling).unwrap(), target);
         assert!(std::fs::symlink_metadata(&path).unwrap().is_file());
@@ -411,7 +426,7 @@ mod tests {
         // If the rename fails, only the new temporary file should disappear.
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(write_with_mode(&path, b"later", 0o600, &AtomicU64::new(0)).is_err());
+        assert!(write_with_mode(&path, b"later", 0o600, &AtomicU64::new(0), false).is_err());
         assert_eq!(std::fs::read_link(&sibling).unwrap(), target);
         assert_eq!(std::fs::read(&target).unwrap(), b"unrelated");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);

@@ -9856,6 +9856,7 @@ dependencies = [
  "liblzma",
  "lofty",
  "matroska-demuxer",
+ "memmap2",
  "mp4",
  "olo-archive",
  "olo-color",

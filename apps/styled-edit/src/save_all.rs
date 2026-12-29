@@ -127,8 +127,8 @@ type Promised = (PathBuf, String);
 #[derive(Debug, Clone)]
 pub(crate) struct RowPlan {
     dest: Dest,
-    /// Where it goes: the name the row shows.
-    to: PathBuf,
+    /// Where it goes, or why the question couldn't offer a name.
+    to: Result<PathBuf, String>,
     /// An untitled row's number in that name.
     number: Option<usize>,
     /// The other open windows' numbers.
@@ -255,7 +255,7 @@ pub(crate) struct FolderRead {
     chosen: Option<PathBuf>,
     folder: SaveFolder,
     pub(crate) language: &'static str,
-    taken: BTreeSet<usize>,
+    taken: std::io::Result<BTreeSet<usize>>,
 }
 
 /// A run whose act gave way to the session's while its question was up
@@ -465,12 +465,11 @@ impl Hub {
         }
     }
 
-    /// Window `id` opened. While the session's end asks, it joins the act
-    /// and is counted with the rest before StyledEdit agrees; after
-    /// StyledEdit agreed, the agreement is withdrawn, and the session asks
-    /// again.
+    /// Quit and session shutdown count new windows too. Close All applies
+    /// only to the windows Deskbar named. If StyledEdit has already
+    /// agreed to end the session, opening a window withdraws that agreement.
     pub(crate) fn act_opened(&mut self, id: u64) {
-        if let Some(a) = self.save_all.act.as_mut().filter(|a| a.session.is_some() && !a.docs.contains(&id)) {
+        if let Some(a) = self.save_all.act.as_mut().filter(|a| a.others.is_none() && !a.docs.contains(&id)) {
             a.docs.push(id);
             let (act, round) = (a.serial, a.round);
             match &mut a.stage {
@@ -1021,7 +1020,12 @@ impl Hub {
             self.save_all.chosen = Some(read.chosen);
             #[cfg(test)]
             tests_seam::send(&tests_seam::FOLDERS, (read.folder.dir.clone(), read.language));
-            *lock(&self.shared.folder) = Folder { dir: read.folder.dir, language: read.language, taken: read.taken };
+            // Window titles can use the last complete list. Save All
+            // checks again before it offers any of those names.
+            let mut folder = lock(&self.shared.folder);
+            if read.taken.is_ok() || folder.dir != read.folder.dir || folder.language != read.language {
+                *folder = Folder { dir: read.folder.dir, language: read.language, taken: read.taken.unwrap_or_default() };
+            }
             self.shared.folder_stale.store(false, std::sync::atomic::Ordering::Relaxed);
         }
         if std::mem::take(&mut self.save_all.read_again) {
@@ -1222,7 +1226,7 @@ impl Settle {
         });
         // The numbers taken there, read once for each language a row's
         // name is in.
-        let mut taken: std::collections::HashMap<UntitledWords, BTreeSet<usize>> = std::collections::HashMap::new();
+        let mut taken = std::collections::HashMap::new();
         // Fixed names first: an in-place row's file, gone or not, and each
         // original kept beside a new file, by the name shown and its entry.
         let mut promised: Vec<(Promised, Option<u64>)> = Vec::new();
@@ -1243,37 +1247,46 @@ impl Settle {
         };
         let mut plans = BTreeMap::new();
         let mut docs = Vec::new();
+        let mut beside = 0;
         for r in &rows {
             let others: BTreeSet<usize> = open.iter().filter(|(id, _)| **id != r.id).map(|(_, n)| *n).collect();
-            let (to, number) = match &r.count.dest {
-                Dest::InPlace { path, .. } => (path.clone(), None),
+            let choice = match &r.count.dest {
+                Dest::InPlace { path, .. } => Ok((path.clone(), None)),
                 Dest::Beside { base, .. } => {
                     let name = base.file_name().unwrap_or_default();
-                    let to = std::iter::once(name.to_os_string())
-                        .chain(saving::numbered(name))
-                        .take(entry::NAMES_TRIED)
-                        .map(|n| base.with_file_name(n))
-                        .find(|p| !given(&promised, p, r.id) && std::fs::symlink_metadata(p).is_err())
-                        .unwrap_or_else(|| base.clone());
-                    (to, None)
+                    let names = std::iter::once(name.to_os_string()).chain(saving::numbered(name)).map(|n| base.with_file_name(n));
+                    save_folder::free_name_from(names, |p| given(&promised, p, r.id)).map(|to| (to, None)).map_err(|e| save_folder::name_error(base.parent().unwrap_or(base), &e))
                 }
                 Dest::NewFile { number, ending, words, .. } => {
                     let dir = folder.as_ref().map_or_else(PathBuf::new, |f| f.dir.clone());
                     let folder_real = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-                    let taken = taken.entry(words.clone()).or_insert_with(|| words.taken(&dir));
-                    let free = |n: usize| {
-                        let stem = words.name(n).to_lowercase();
-                        !taken.contains(&n) && !others.contains(&n) && !promised.iter().any(|((f, p), _)| *f == folder_real && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem))
-                    };
-                    let n = if free(*number) { *number } else { (1..).find(|n| free(*n)).unwrap_or(*number) };
-                    (dir.join(format!("{}.{ending}", words.name(n))), Some(n))
+                    let taken = taken.entry(words.clone()).or_insert_with(|| words.taken(&dir).map_err(|e| save_folder::name_error(&dir, &e)));
+                    taken.as_ref().map_err(Clone::clone).map(|taken| {
+                        let free = |n: usize| {
+                            let stem = words.name(n).to_lowercase();
+                            !taken.contains(&n)
+                                && !others.contains(&n)
+                                && !promised.iter().any(|((f, p), _)| *f == folder_real && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem))
+                        };
+                        let n = if free(*number) { *number } else { (1..).find(|n| free(*n)).unwrap_or(*number) };
+                        (dir.join(format!("{}.{ending}", words.name(n))), Some(n))
+                    })
                 }
             };
-            promised.push((real(&to), Some(r.id)));
-            let goes = match &r.count.dest {
-                Dest::InPlace { .. } => Goes::InPlace(to.clone()),
-                Dest::Beside { .. } => Goes::Beside(to.clone()),
-                Dest::NewFile { .. } => Goes::NewFile(to.clone()),
+            let (to, number, goes) = match choice {
+                Ok((to, number)) => {
+                    promised.push((real(&to), Some(r.id)));
+                    let goes = match &r.count.dest {
+                        Dest::InPlace { .. } => Goes::InPlace(to.clone()),
+                        Dest::Beside { .. } => {
+                            beside += 1;
+                            Goes::Beside(to.clone())
+                        }
+                        Dest::NewFile { .. } => Goes::NewFile(to.clone()),
+                    };
+                    (Ok(to), number, goes)
+                }
+                Err(why) => (Err(why.clone()), None, Goes::To(why.into())),
             };
             docs.push(UnsavedDoc { id: r.id, name: r.count.name.clone().into(), goes, bytes: None });
             plans.insert(r.id, (r.count.dest.clone(), to, number, others));
@@ -1282,7 +1295,6 @@ impl Settle {
         let plans = plans.into_iter().map(|(id, (dest, to, number, open))| (id, RowPlan { dest, to, number, open, promised: promised.clone() })).collect();
         // Why some go beside their originals (their own files, or the
         // files copies were read from), said once for all of them.
-        let beside = rows.iter().filter(|r| matches!(r.count.dest, Dest::Beside { .. })).count();
         let note = (beside > 0).then(|| {
             olo_kit::words::count(
                 beside as u64,
@@ -1553,12 +1565,16 @@ impl DocView {
         if !self.doc.edited() || self.work != Work::Idle || self.saving.is_some() || self.asking || self.dest() != plan.dest {
             return report.left();
         }
+        let path = match plan.to {
+            Ok(path) => path,
+            Err(why) => return report.failed_as(why),
+        };
         let promised = Arc::new(plan.promised.iter().filter(|(_, owner)| *owner != Some(self.id)).map(|(p, _)| p.clone()).collect());
         let to = match &plan.dest {
             Dest::InPlace { path, .. } => saving::RowTo::InPlace { path: path.clone(), known: self.known.clone() },
-            Dest::Beside { base, .. } => saving::RowTo::New { to: plan.to.clone(), next: saving::NextName::Numbered { base: base.file_name().unwrap_or_default().to_os_string() } },
+            Dest::Beside { base, .. } => saving::RowTo::New { to: path.clone(), next: saving::NextName::Numbered { base: base.file_name().unwrap_or_default().to_os_string() } },
             Dest::NewFile { ending, words, .. } => saving::RowTo::New {
-                to: plan.to.clone(),
+                to: path.clone(),
                 next: saving::NextName::Untitled { number: plan.number.unwrap_or(self.untitled), ending: (*ending).to_owned(), open: plan.open.clone(), words: words.clone() },
             },
         };
@@ -1567,9 +1583,8 @@ impl DocView {
         let document = self.document();
         let generation = document.generation;
         let own = self.own_file();
-        self.start_writing(plan.to.clone(), generation, crate::After::Row(act, round), cx);
+        self.start_writing(path.clone(), generation, crate::After::Row(act, round), cx);
         let to = cx.messenger();
-        let path = plan.to;
         #[cfg(test)]
         let held = self.held.take();
         #[cfg(test)]
@@ -1668,7 +1683,7 @@ impl DocView {
             self.copied_entry = None;
             self.set_title(cx);
         }
-        self.real_folder = doc::real_folder(&written.entry).filter(|real| Some(*real) != at.parent()).map(Path::to_path_buf);
+        self.real_folder = written.entry.parent().filter(|real| Some(*real) != at.parent()).map(Path::to_path_buf);
         self.latin1 = false;
         self.doc.saved_generation = generation;
         if self.mode.is_styled() {

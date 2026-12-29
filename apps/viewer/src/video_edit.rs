@@ -973,7 +973,7 @@ impl Doc {
     /// (`Choices::default`: MP4, as recorded, full size, high quality) to
     /// the name its row shows, on a worker, its progress the row's. Left
     /// when there is nothing to export or an export is under way already.
-    pub(crate) fn export_row(&mut self, turn: olo_kit::save_all::Turn, report: Report, plan: Plan, cx: &mut Cx<Self>) {
+    pub(crate) fn export_row(&mut self, turn: olo_kit::save_all::Turn, report: Report, dst: PathBuf, plan: Plan, cx: &mut Cx<Self>) {
         let Some(e) = self.video_edit.as_mut().filter(|e| e.exporting.is_none() && e.unsaved()) else { return report.left() };
         let opts = e.options(Choices::default());
         let cancel = Arc::new(AtomicBool::new(false));
@@ -983,7 +983,7 @@ impl Doc {
         let (stop, words) = (report.stop_check(), report.words());
         // (Stop stops the export at once, not at its next word of progress.)
         stop.also_cancels(cancel.clone());
-        let (dst, promised, kind) = (plan.to.clone(), plan.promised.clone(), plan.kind);
+        let (promised, kind) = (plan.promised, plan.kind);
         // (The row's report goes with the export, whose worker ends the
         // row: a video it published is told to the question even once this
         // window has closed or shows another file.)

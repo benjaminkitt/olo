@@ -258,11 +258,11 @@ fn place_words(page: &mut Page, l: &Laid, r: usize, text: &str, styles: &[Style]
 }
 
 /// A picture file's bytes as a PDF takes them (each read once a setting).
-fn picture_bytes(path: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+fn picture_bytes(path: &std::path::Path) -> Option<std::sync::Arc<Vec<u8>>> {
     thread_local! {
-        static READ: std::cell::RefCell<std::collections::HashMap<String, Option<std::sync::Arc<Vec<u8>>>>> = Default::default();
+        static READ: std::cell::RefCell<std::collections::HashMap<std::path::PathBuf, Option<std::sync::Arc<Vec<u8>>>>> = Default::default();
     }
-    READ.with(|r| r.borrow_mut().entry(path.to_owned()).or_insert_with(|| crate::pictures::export_bytes(std::path::Path::new(path), true).map(std::sync::Arc::new)).clone())
+    READ.with(|r| r.borrow_mut().entry(path.to_owned()).or_insert_with(|| crate::pictures::export_bytes(path, true).map(std::sync::Arc::new)).clone())
 }
 
 fn text_item(x: f32, y: f32, text: String, s: &Style, width: f32) -> Item {

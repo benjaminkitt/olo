@@ -57,6 +57,24 @@ fn opened(path: &Path) -> WindowHandle<Doc> {
     showing(path)
 }
 
+#[test]
+fn a_slow_watch_does_not_prevent_quitting_viewer() {
+    if !own_program("a_slow_watch_does_not_prevent_quitting_viewer") {
+        return;
+    }
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-watch-");
+    let picture = dir.path().join("Photo.png");
+    picture_fixture(&picture);
+    let (asked, answer) = key_tests::stall(dir.path());
+    to_hub(ToHub::Open(picture));
+    asked();
+    to_hub(ToHub::Quit);
+    let quit = ended.recv_timeout(std::time::Duration::from_secs(5));
+    drop(answer);
+    assert_eq!(quit, Ok(()), "Viewer waited for the disk before handling Quit");
+}
+
 /// The window that shows `path`, once it shows it.
 fn showing(path: &Path) -> WindowHandle<Doc> {
     let wanted = path.to_owned();
@@ -315,6 +333,41 @@ fn a_picture_another_program_replaced_is_not_saved_over() {
     assert_eq!(shown_document(&windows[0]), ("Harbour.png".into(), true), "the failed window lost its edit");
     assert_eq!(shown_document(&windows[1]), ("Lighthouse.png".into(), false));
     for window in &windows {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+#[test]
+fn save_all_does_not_offer_a_copy_in_an_unavailable_folder() {
+    if !own_program("save_all_does_not_offer_a_copy_in_an_unavailable_folder") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-copy-folder-");
+    let folder = dir.path().join("Badges");
+    std::fs::create_dir(&folder).unwrap();
+    let ico = folder.join("Badge.ico");
+    let png = dir.path().join("Harbour.png");
+    ico_fixture(&ico);
+    picture_fixture(&png);
+    let windows = [edited(&ico), edited(&png)];
+    let away = dir.path().join("Moved");
+    std::fs::rename(&folder, &away).unwrap();
+    std::fs::write(&folder, "not a folder").unwrap();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(!shows(&question, "Badge copy.png"), "{:?}", shown(&question));
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&away, &folder).unwrap();
+    press(&question, "Save All");
+    until_shown(&question, "OK");
+    assert_eq!(names_in(&folder), ["Badge.ico"]);
+    assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30));
+    assert_eq!(shown_document(&windows[0]), ("Badge.ico".into(), true));
+    press(&question, "OK");
+    for window in windows {
         window.close();
     }
     ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");

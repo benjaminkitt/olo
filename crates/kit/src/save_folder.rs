@@ -18,6 +18,7 @@
 use std::{
     collections::BTreeSet,
     ffi::OsString,
+    io,
     os::unix::ffi::{OsStrExt as _, OsStringExt as _},
     path::{Path, PathBuf},
 };
@@ -208,24 +209,17 @@ impl UntitledWords {
     /// 3.rtf”, “Untitled 3”), so a new “Untitled 3.md” never stands
     /// beside another “Untitled 3”. Reads the folder: call it from a
     /// worker.
-    pub fn taken(&self, dir: &Path) -> BTreeSet<usize> {
-        let Ok(entries) = std::fs::read_dir(dir) else { return BTreeSet::new() };
-        entries
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let name = name.as_bytes();
-                // (Its last ending, as Tracker splits one: “Untitled 3.tar.gz”
-                // is no “Untitled 3”, “Untitled 3.md” is. Split before the
-                // name is read as text: an ending that isn't UTF-8 still
-                // takes the number.)
-                let stem = match name.iter().rposition(|&b| b == b'.') {
-                    Some(dot) if dot > 0 => &name[..dot],
-                    _ => name,
-                };
-                self.number(std::str::from_utf8(stem).ok()?)
-            })
-            .collect()
+    pub fn taken(&self, dir: &Path) -> io::Result<BTreeSet<usize>> {
+        let mut numbers = BTreeSet::new();
+        for entry in std::fs::read_dir(dir)? {
+            let name = entry?.file_name();
+            // Split off the last ending before reading the stem as text.
+            // An ending that isn't UTF-8 still takes the number.
+            if let Some(n) = Path::new(&name).file_stem().and_then(|s| s.to_str()).and_then(|s| self.number(s)) {
+                numbers.insert(n);
+            }
+        }
+        Ok(numbers)
     }
 }
 
@@ -234,7 +228,7 @@ impl UntitledWords {
 /// language's tag (“de”): all in that one language however long the
 /// folder takes to read, so numbers kept for later count only while it is
 /// still the language chosen. Reads the folder: call it from a worker.
-pub fn untitled_taken(dir: &Path) -> (&'static str, BTreeSet<usize>) {
+pub fn untitled_taken(dir: &Path) -> (&'static str, io::Result<BTreeSet<usize>>) {
     let (language, words) = UntitledWords::now();
     (language, words.taken(dir))
 }
@@ -269,17 +263,40 @@ pub fn beside(file: &Path, ending: &str) -> PathBuf {
 /// already, saved or waiting. Tracker's rule
 /// (`olo_files::trash::unique`). A name to try: what puts a file there
 /// must refuse a name that is taken meanwhile. Looks at the disk.
-pub fn free_name(path: &Path, promised: &[PathBuf]) -> PathBuf {
-    let free = |p: &Path| std::fs::symlink_metadata(p).is_err() && !promised.iter().any(|q| q == p);
-    if free(path) {
-        return path.to_owned();
+pub fn free_name(path: &Path, promised: &[PathBuf]) -> io::Result<PathBuf> {
+    free_name_from(std::iter::once(path.to_owned()).chain(olo_files::file::numbered(path)), |p| promised.iter().any(|q| q == p))
+}
+
+/// Check an app's own sequence of copy names, in order. A missing
+/// folder gives the same error as a free name, so check the folder too.
+pub fn free_name_from(names: impl Iterator<Item = PathBuf>, promised: impl Fn(&Path) -> bool) -> io::Result<PathBuf> {
+    for name in names.take(crate::files::entry::NAMES_TRIED) {
+        if promised(&name) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&name) {
+            Ok(_) => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let parent = name.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+                if !std::fs::metadata(parent)?.is_dir() {
+                    return Err(io::ErrorKind::NotADirectory.into());
+                }
+                return Ok(name);
+            }
+            Err(e) => return Err(e),
+        }
     }
-    let name = path.file_name().map(|n| n.as_bytes()).unwrap_or_default();
-    let (stem, ending) = match name.iter().rposition(|&b| b == b'.') {
-        Some(dot) if dot > 0 => name.split_at(dot),
-        _ => (name, &[][..]),
-    };
-    (2..).map(|n| path.with_file_name(OsString::from_vec([stem, format!(" {n}").as_bytes(), ending].concat()))).find(|p| free(p)).expect("a number is free")
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// What a Save All row says in place of a name it couldn't check.
+pub fn name_error(folder: &Path, error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => tr("You don’t have permission to read that folder.").to_owned(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => tr("The folder no longer exists.").to_owned(),
+        io::ErrorKind::AlreadyExists => crate::tr!("New files can’t be saved in “{}” without the risk of replacing another file.", crate::style::one_line(&places::label(folder))),
+        _ => crate::tr!("It couldn’t be written ({}).", error),
+    }
 }
 
 /// How many names a note about new files gives before “and 6 more”.
@@ -434,6 +451,7 @@ mod tests {
             std::fs::write(d.join(std::ffi::OsStr::from_bytes(b"Untitled 7.\xff")), "").unwrap();
             std::os::unix::fs::symlink(d.join("gone"), d.join("Report 4.rtf")).unwrap();
             let (language, taken) = untitled_taken(d);
+            let taken = taken.unwrap();
             assert_eq!((language, &taken), ("en", &BTreeSet::from([1, 3, 4, 7])));
             assert_eq!(free_number(&BTreeSet::from([2]), &taken), 5, "2 is open, 1, 3 and 4 are on the disk");
             assert_eq!(free_number(&BTreeSet::new(), &BTreeSet::new()), 1);
@@ -443,10 +461,13 @@ mod tests {
             let report = beside(&d.join("Report.docx"), "rtf");
             assert_eq!(report, d.join("Report.rtf"));
             assert_eq!(beside(&d.join("README"), ".rtf"), d.join("README.rtf"));
-            let first = free_name(&report, &[]);
+            let first = free_name(&report, &[]).unwrap();
             assert_eq!(first, d.join("Report 3.rtf"));
-            assert_eq!(free_name(&beside(&d.join("Report.odt"), "rtf"), &[first]), d.join("Report 5.rtf"), "3 promised, 4 a link that leads nowhere");
-            assert_eq!(free_name(&d.join("Trip plan.rtf"), &[]), d.join("Trip plan.rtf"));
+            assert_eq!(free_name(&beside(&d.join("Report.odt"), "rtf"), &[first]).unwrap(), d.join("Report 5.rtf"), "3 promised, 4 a link that leads nowhere");
+            assert_eq!(free_name(&d.join("Trip plan.rtf"), &[]).unwrap(), d.join("Trip plan.rtf"));
+            assert!(untitled_taken(&report).1.is_err());
+            assert!(free_name(&report.join("Notes.md"), &[]).is_err());
+            assert!(free_name(&d.join("gone/Notes.md"), &[]).is_err());
         });
     }
 

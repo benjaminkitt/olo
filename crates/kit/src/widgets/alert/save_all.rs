@@ -649,7 +649,8 @@ impl Asked {
         let buttons = [tr("Cancel"), tr("Don’t Save"), tr("Save All")];
         let each = alert_button_width(&buttons);
         let width = row_width(buttons.iter().map(|_| each)).max(WIDTH);
-        let usual = save_folder::Usual::read();
+        // Mail's drafts and copies beside the original show no folder.
+        let usual = if ask.docs.iter().any(|d| matches!(d.goes, Goes::NewFile(_) | Goes::InPlace(_))) { save_folder::Usual::read() } else { save_folder::Usual::default() };
         let words = asking_words(&ask, &usual);
         let goes = ask
             .docs

@@ -610,13 +610,15 @@ fn new_file(body: &Body<'_>, to: &Path, next: &NextName, promised: &[(PathBuf, S
         }
         // (An untitled number taken under another ending meanwhile, or
         // promised to another row of another type: the next.)
-        let number_taken = |n: usize| {
-            let NextName::Untitled { words, .. } = next else { return false };
+        let number_taken = || -> io::Result<bool> {
+            let (Some(n), NextName::Untitled { words, .. }) = (number, next) else { return Ok(false) };
             let stem = words.name(n).to_lowercase();
-            words.taken(folder).contains(&n) || promised.iter().any(|(f, p)| f == entry.folder() && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem))
+            Ok(words.taken(folder)?.contains(&n) || promised.iter().any(|(f, p)| f == entry.folder() && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem)))
         };
-        if number.is_some_and(number_taken) {
-            continue;
+        match number_taken() {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => return failed(RowWhy::Said(olo_kit::save_folder::name_error(folder, &e))),
         }
         let at = folder.join(&name);
         let (draft, page, identity) = match drafted(&entry, body, &at, stopped) {
@@ -628,8 +630,10 @@ fn new_file(body: &Body<'_>, to: &Path, next: &NextName, promised: &[(PathBuf, S
         if number.is_some() {
             calls.before(Step::Look);
         }
-        if number.is_some_and(number_taken) {
-            continue;
+        match number_taken() {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => return failed(RowWhy::Said(olo_kit::save_folder::name_error(folder, &e))),
         }
         // (Stop pressed while the folder was looked at: the draft goes.)
         if stopped() {
@@ -667,7 +671,7 @@ mod tests {
     const PRINTER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png");
 
     fn picture(path: &Path, alt: &str) -> Run {
-        let picture = Picture { path: path.to_string_lossy().into_owned(), width: 48.0, height: 48.0, alt: alt.into() };
+        let picture = Picture { path: path.to_path_buf(), width: 48.0, height: 48.0, alt: alt.into() };
         Run { len: '\u{FFFC}'.len_utf8(), style: Style { picture: Some(picture), ..Style::default() } }
     }
 
@@ -814,7 +818,7 @@ mod tests {
             let mut runs = runs.to_vec();
             for r in &mut runs {
                 if let Some(p) = &mut r.style.picture {
-                    p.path = format!("{:?}", std::fs::read(&p.path).unwrap());
+                    p.path = format!("{:?}", std::fs::read(&p.path).unwrap()).into();
                 }
             }
             runs

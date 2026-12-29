@@ -437,6 +437,42 @@ fn a_file_changed_outside_is_never_written_over() {
 }
 
 #[test]
+fn save_all_does_not_guess_untitled_numbers_when_the_folder_cannot_be_listed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if !own_program("save_all_does_not_guess_untitled_numbers_when_the_folder_cannot_be_listed") {
+        return;
+    }
+    let app = App::start();
+    let folder = app.dir.join("Drafts");
+    std::fs::create_dir(&folder).unwrap();
+    app.new_documents_in(&folder);
+    let ideas = new_document("Ideas");
+    let notes = app.file("Notes.md", "Notes");
+    on(&opened(&notes), |d, _| typed(d, " for today"));
+    std::fs::write(folder.join("Untitled.rtf"), "Another file").unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let can_list = std::fs::read_dir(&folder).is_ok();
+    to_hub(ToHub::Quit);
+    let question = app.question();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if can_list {
+        assert!(shows(&question, "→ Untitled 2.md"), "{:?}", shown(&question));
+        press(&question, "Don’t Save");
+    } else {
+        assert!(!shows(&question, "→ Untitled.md"), "{:?}", shown(&question));
+        press(&question, "Save All");
+        app.reported();
+        assert_eq!(names_in(&folder), ["Untitled.rtf"]);
+        assert_eq!(text_in(&notes), "Notes for today");
+        assert!(on(&ideas, |d, _| d.doc.edited()));
+        press(&question, "OK");
+        assert_eq!(app.act_ended(), "ended");
+        close_what_is_left();
+    }
+    app.quit_done();
+}
+
+#[test]
 fn quit_counts_an_exporting_document_after_its_export() {
     if !own_program("quit_counts_an_exporting_document_after_its_export") {
         return;
@@ -1513,7 +1549,7 @@ fn new_documents_are_numbered_by_their_folder_in_the_language_chosen() {
     let first = new_document("");
     let second = new_document("");
     assert_eq!((title(&first), title(&second)), ("Untitled".to_owned(), "Untitled 3".to_owned()));
-    assert_eq!(on(&first, |d, _| d.proposed()), (app.dir.clone(), "Untitled.md".to_owned()));
+    assert_eq!(on(&first, |d, _| d.proposed()), (app.dir.clone(), std::ffi::OsString::from("Untitled.md")));
 
     // German, with only a named window open.
     let german = app.dir.join("Deutsch");
@@ -1535,7 +1571,7 @@ fn new_documents_are_numbered_by_their_folder_in_the_language_chosen() {
     assert_eq!(title(&first), "Unbenannt");
     let second = new_document("");
     assert_eq!(title(&second), "Unbenannt 3");
-    assert_eq!(on(&second, |d, _| d.proposed()), (german.clone(), "Unbenannt 3.md".to_owned()));
+    assert_eq!(on(&second, |d, _| d.proposed()), (german.clone(), std::ffi::OsString::from("Unbenannt 3.md")));
     close_what_is_left();
     app.quit_done();
 }
@@ -2239,6 +2275,27 @@ fn files_named_from_the_starting_folder_are_saved_where_they_are() {
     app.quit_done();
 }
 
+#[test]
+fn quit_asks_about_a_document_opened_under_the_first_question() {
+    if !own_program("quit_asks_about_a_document_opened_under_the_first_question") {
+        return;
+    }
+    let app = App::start();
+    let notes = app.file("Notes.md", "Notes");
+    let plan = app.file("Plan.md", "Plan");
+    on(&opened(&notes), |d, _| typed(d, " for today"));
+    to_hub(ToHub::Quit);
+    app.asked_about("Notes.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Notes.md"));
+    on(&opened(&plan), |d, _| typed(d, " for June"));
+    let heard = tests_seam::listen(&tests_seam::HEARD);
+    press_in_own_question("Save");
+    assert_eq!(heard.recv_timeout(HANG_GUARD).unwrap(), "asked Plan.md");
+    app.asked_about("Plan.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Plan.md"));
+    press_in_own_question("Save");
+    app.quit_done();
+    assert_eq!((text_in(&notes), text_in(&plan)), ("Notes for today".into(), "Plan for June".into()));
+}
+
 /// Don't Save in a document's own question on Quit, given after the
 /// document itself changed under it, asks once more, then closes it.
 /// Before, the window asked again by itself, and the act, still at the
@@ -2586,6 +2643,37 @@ fn a_header_and_footer_not_yet_said_stay_through_a_change_read_in() {
     assert_eq!(minutes(&plan), (Some("Minutes".to_owned()), true), "the alert owed was dropped by the read");
     assert_eq!(said_times(&alert), 1, "{:?}", said());
     close_what_is_left();
+    app.quit_done();
+}
+
+/// A failed live read leaves a copy in the window. A reload must keep
+/// it even before the first edit. Save and Save All both need to
+/// protect the original if it comes back under the same name.
+#[test]
+fn a_failed_live_read_keeps_the_text_and_protects_the_original() {
+    if !own_program("a_failed_live_read_keeps_the_text_and_protects_the_original") {
+        return;
+    }
+    let app = App::start();
+    let notes = opened(&app.file("Notes.md", "Notes"));
+    on(&notes, |d, _| typed(d, " for today"));
+    let path = app.file("Plan.md", "Plan for June");
+    let plan = opened(&path);
+    on(&plan, |d, _| d.select_bytes(0..4));
+    let put_back = folder_at(&path);
+    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
+    settled(&plan, "the file became a folder");
+    let contents = |window: &WindowHandle<DocView>| answer(window, |d| (d.doc.text().to_owned(), d.bytes(), d.doc.edited()));
+    assert_eq!(contents(&plan), Some(("Plan for June".into(), 0..4, false)));
+    press_in_alert_saying(cant_open_said("Plan.md"), "OK");
+    let plan = reloaded(plan, || ());
+    settled(&plan, "restored the copy while its file was unreadable");
+    assert_eq!(contents(&plan), Some(("Plan for June".into(), 0..4, false)));
+    writes_nothing_at(&app, &plan, &path, put_back, false);
+    assert_eq!(text_in(&app.dir.join("Notes.md")), "Notes for today");
+    to_hub(ToHub::Quit);
+    app.asked_about("Plan.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Plan.md"));
+    press_in_own_question("Don’t Save");
     app.quit_done();
 }
 

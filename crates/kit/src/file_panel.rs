@@ -239,7 +239,7 @@ pub enum Verdict {
     Refuse(SharedString),
     /// As [`Verdict::Refuse`], and this name put in the field in place of
     /// the one typed, its stem selected to type over, as the panel opens.
-    RefuseAs(SharedString, String),
+    RefuseAs(SharedString, OsString),
 }
 
 /// How a Save panel opened again asks about its name: the question about
@@ -260,7 +260,7 @@ type OnChange = Arc<dyn Fn(&Path, &[Choice]) + Send + Sync>;
 pub struct FilePanel {
     mode: Mode,
     dir: PathBuf,
-    name: String,
+    name: OsString,
     /// Lowercase extensions to offer ("pdf"); empty means everything.
     types: Vec<String>,
     filters: Arc<Vec<Filter>>,
@@ -296,23 +296,23 @@ const COLUMNS: [&str; 4] = ["Name", "Kind", "Size", "Modified"];
 
 impl FilePanel {
     pub fn open(dir: impl Into<PathBuf>) -> Self {
-        Self::new(Mode::Open, dir.into(), String::new())
+        Self::new(Mode::Open, dir.into(), OsString::new())
     }
 
     /// A Save panel in `dir`, proposing `name`.
-    /// Save keeps spaces in typed names and uses the exact basename of
-    /// a selected file until the field is edited. The format can add an
-    /// extension as described in [`Extensions`].
-    pub fn save(dir: impl Into<PathBuf>, name: impl Into<String>) -> Self {
+    /// Save keeps the exact basename of a proposed or selected file until
+    /// the field is edited. The format can add an extension as described
+    /// in [`Extensions`].
+    pub fn save(dir: impl Into<PathBuf>, name: impl Into<OsString>) -> Self {
         Self::new(Mode::Save, dir.into(), name.into())
     }
 
     /// A panel that picks a folder, starting in `dir`.
     pub fn folder(dir: impl Into<PathBuf>) -> Self {
-        Self::new(Mode::Folder, dir.into(), String::new())
+        Self::new(Mode::Folder, dir.into(), OsString::new())
     }
 
-    fn new(mode: Mode, dir: PathBuf, name: String) -> Self {
+    fn new(mode: Mode, dir: PathBuf, name: OsString) -> Self {
         FilePanel {
             mode,
             dir,
@@ -758,7 +758,7 @@ pub enum Checked {
     /// looked at), saying why.
     Refused(SharedString),
     /// The app refuses the name, saying why, and proposes this one.
-    RefusedAs(SharedString, String),
+    RefusedAs(SharedString, OsString),
 }
 
 /// What is at `path` for a Save panel's check, its links followed: the
@@ -947,8 +947,8 @@ impl PanelView {
             }
         })
         .detach();
-        let shown = files::display_basename(OsStr::new(&panel.name));
-        let row_name = (shown != panel.name).then(|| OsString::from(&panel.name));
+        let shown = files::display_basename(&panel.name);
+        let row_name = (OsStr::new(&shown) != panel.name.as_os_str()).then(|| panel.name.clone());
         let name = (panel.mode == Mode::Save).then(|| {
             // The name without its extension selected, to type over: a
             // new name keeps the extension that says how it is written.
@@ -1974,13 +1974,13 @@ impl PanelView {
     /// typed or opened from the list (`Verdict::RefuseAs`), its stem
     /// selected to type over. The refusal stays until the name changes
     /// again.
-    fn propose(&mut self, name: String, cx: &mut Cx<Self>) {
+    fn propose(&mut self, name: OsString, cx: &mut Cx<Self>) {
         let Some(field) = &self.name else { return };
-        let shown = files::display_basename(OsStr::new(&name));
+        let shown = files::display_basename(&name);
         let stem = extension_at(&shown).unwrap_or(shown.len());
         // (The name it is now: taken as it, the refusal isn't cleared.)
-        self.row_name = (shown != name).then(|| OsString::from(&name));
-        self.last_name = Some(name.into());
+        self.row_name = (OsStr::new(&shown) != name.as_os_str()).then(|| name.clone());
+        self.last_name = Some(name);
         field.update(cx, |f, cx| {
             f.set_text(shown, cx);
             f.set_selection(0..stem, cx);
@@ -2567,12 +2567,15 @@ impl View for PanelView {
             .chain((formats && self.name.is_some()).then(|| crate::words::of("Save as:")))
             .collect();
         let divider = labels.iter().map(|l| f32::from(style::text_width(l.clone(), style::PLAIN_SIZE, font.clone())).ceil()).fold(0.0, f32::max) + m::LABEL_GAP;
+        // Narrow panels give up the space beside the name before they
+        // shorten the field. Keep the format note aligned with its edge.
+        let name_width = (0.7 * width.max(PANEL_SIZE.0 - 2.0 * m::WINDOW_INSET)).min(width);
         if let Some(field) = &self.name {
-            let mut control = TextControl::new(cx, field).label("Save as:").width(width * 0.7);
+            let mut control = TextControl::new(cx, field).label("Save as:").width(name_width);
             if formats {
                 control = control.divider(divider);
             }
-            panel = panel.child(div().w(px(width * 0.7)).child(control));
+            panel = panel.child(div().w(px(name_width)).child(control));
         }
         if let Some(message) = &self.panel.message {
             panel = panel.child(StringView::new(message.clone()).wrap(true));
@@ -2603,7 +2606,7 @@ impl View for PanelView {
                     Note::Checking(text) | Note::Keeps(text) => quiet(text),
                     Note::Loses(text) => crate::widgets::inline_warning(text.clone()),
                 };
-                panel = panel.child(div().w(px(width * 0.7)).pl(px(divider)).mt(px(m::TIGHT - m::SPACING)).child(note));
+                panel = panel.child(div().w(px(name_width)).pl(px(divider)).mt(px(m::TIGHT - m::SPACING)).child(note));
             }
         }
         let gap = m::SPACING + 2.0;

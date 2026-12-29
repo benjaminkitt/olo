@@ -27,6 +27,7 @@ mod test_dir;
 
 use std::{
     cell::RefCell,
+    ffi::{OsStr, OsString},
     ops::Range,
     path::{Path, PathBuf},
     sync::{
@@ -417,6 +418,7 @@ fn indent_unit(text: &str) -> String {
 /// from its folder when relative, `%20` and the like decoded. None: on
 /// the web (not fetched).
 fn markdown_picture(src: &str, folder: Option<&Path>) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
     if src.contains("://") && !src.starts_with("file://") {
         return None;
     }
@@ -435,7 +437,7 @@ fn markdown_picture(src: &str, folder: Option<&Path>) -> Option<PathBuf> {
         bytes.push(b[i]);
         i += 1;
     }
-    let p = PathBuf::from(String::from_utf8(bytes).ok()?);
+    let p = PathBuf::from(OsString::from_vec(bytes));
     Some(match folder {
         Some(f) if p.is_relative() => f.join(p),
         _ => p,
@@ -556,6 +558,9 @@ struct DocView {
     /// How many documents the window has held (`reset`): a worker's
     /// answer about one it no longer holds is dropped.
     documents: u64,
+    /// A first open or a reload from disk starts with an empty placeholder.
+    /// A failed reread must keep the document the window already shows.
+    has_document: bool,
     /// The calls a test's save makes in place of the system's.
     #[cfg(test)]
     calls: Option<Box<dyn entry::Calls + Send>>,
@@ -1041,6 +1046,7 @@ impl DocView {
             id,
             shared,
             saving_said,
+            has_document: path.is_none(),
             path,
             untitled,
             untitled_name: untitled_words.name(untitled),
@@ -1211,6 +1217,7 @@ impl DocView {
     /// A new document (loaded, restored), selecting `select`.
     fn reset(&mut self, doc: Doc, select: Range<usize>) {
         self.doc = doc;
+        self.has_document = true;
         // (What the formats kept of the one before is no answer for it.)
         self.documents += 1;
         self.keeps = None;
@@ -1364,16 +1371,16 @@ impl DocView {
     /// name, so a copy made Markdown or code is never proposed over the
     /// Rich Text it came from; untitled, the folder for new documents as
     /// last read (`save_all::Folder`) and its title.
-    fn proposed(&self) -> (PathBuf, String) {
+    fn proposed(&self) -> (PathBuf, OsString) {
         if let Some(path) = &self.path {
-            return (path.parent().map_or_else(home, Path::to_path_buf), file_name(path));
+            return (path.parent().map_or_else(home, Path::to_path_buf), path.file_name().unwrap_or_default().to_owned());
         }
         let extension = self.text_extension();
         if let Some(source) = &self.copied_from {
-            let stem = source.file_stem().map_or_else(|| self.title(), |s| s.to_string_lossy().into_owned());
-            return (source.parent().map_or_else(home, Path::to_path_buf), format!("{stem}.{extension}"));
+            let name = Path::new(source.file_name().unwrap_or_default()).with_extension(extension).into_os_string();
+            return (source.parent().map_or_else(home, Path::to_path_buf), name);
         }
-        (lock(&self.shared.folder).dir.clone(), format!("{}.{extension}", self.title()))
+        (lock(&self.shared.folder).dir.clone(), format!("{}.{extension}", self.title()).into())
     }
 
     /// What it's printed and exported as, if not its own styles
@@ -2143,13 +2150,14 @@ impl View for DocView {
     /// The document, kept for an upgrade (unsaved work too).
     fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
         let d = self;
-        let dirty = d.doc.edited() || d.path.is_none();
+        // A failed reread can leave this window with the only copy.
+        let keep_text = d.doc.edited() || d.path.is_none() || d.unread;
         serde_json::to_string(&SavedDoc {
             path: d.path.clone(),
             untitled: d.untitled,
             known: d.known.as_ref().is_some_and(|(identity, entry)| d.identity == Some(*identity) && d.own_entry.as_ref() == Some(entry)),
-            edited: dirty.then(|| (d.doc.text().to_owned(), d.doc.runs().to_vec())),
-            paras: if dirty { d.doc.paras().to_vec() } else { Vec::new() },
+            edited: keep_text.then(|| (d.doc.text().to_owned(), d.doc.runs().to_vec())),
+            paras: if keep_text { d.doc.paras().to_vec() } else { Vec::new() },
             align: d.doc.align,
             wrap: d.doc.wrap,
             selection: (d.bytes().start, d.bytes().end),
@@ -2486,15 +2494,19 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// of the format's (in any case: “Notes.mdown”, “Notes.MD”), in place of
 /// another format's, else added (Plain Text keeps a name with none as it
 /// is).
-fn named_for(name: &str, format: keeps::Saved) -> String {
-    let says = |dot: usize, f: keeps::Saved| f.extensions().iter().any(|e| name[dot + 1..].eq_ignore_ascii_case(e));
-    let stem = match name.rfind('.').filter(|&dot| dot > 0) {
-        Some(dot) if says(dot, format) => return name.to_owned(),
-        Some(dot) if keeps::Saved::ALL.into_iter().any(|f| says(dot, f)) => &name[..dot],
-        _ if format == keeps::Saved::Plain => return name.to_owned(),
-        _ => name,
-    };
-    format!("{stem}.{}", format.extensions()[0])
+fn named_for(name: &OsStr, format: keeps::Saved) -> OsString {
+    let path = Path::new(name);
+    let current = keeps::Saved::of_name(path);
+    if current == Some(format) || (current.is_none() && format == keeps::Saved::Plain) {
+        return name.to_owned();
+    }
+    if current.is_some() || olo_richtext::format_of(path).is_some() {
+        return path.with_extension(format.extensions()[0]).into_os_string();
+    }
+    let mut proposed = name.to_owned();
+    proposed.push(".");
+    proposed.push(format.extensions()[0]);
+    proposed
 }
 
 /// What the Save panel makes of `path` before it answers with it
@@ -2656,7 +2668,7 @@ fn dangling_said(name: &str) -> String {
 /// kind of document (Rich Text, Word, OpenDocument), in any case. With
 /// it, the name proposed in its place: the same with `extension`, the
 /// one the document's own kind takes.
-fn text_name_refused(path: &Path, extension: &str) -> Option<(String, String)> {
+fn text_name_refused(path: &Path, extension: &str) -> Option<(String, OsString)> {
     olo_richtext::format_of(path)?;
     let typed = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let said = olo_kit::tr!(
@@ -2664,8 +2676,8 @@ fn text_name_refused(path: &Path, extension: &str) -> Option<(String, String)> {
         file_name(path),
         typed
     );
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    Some((said, format!("{stem}.{extension}")))
+    let name = Path::new(path.file_name()?).with_extension(extension);
+    Some((said, name.into_os_string()))
 }
 
 /// Says what happened, in an alert of the app's own with the info icon:
@@ -3047,17 +3059,14 @@ fn whole(path: PathBuf) -> PathBuf {
 /// way to keep a name with other bytes in it, and a snapshot that can't
 /// be written loses the window's unsaved work at an upgrade.)
 mod snapshot_path {
-    use std::{ffi::OsString, os::unix::ffi::OsStrExt as _, os::unix::ffi::OsStringExt as _, path::PathBuf};
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt as _, path::PathBuf};
 
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(path: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
         match path.as_deref() {
             None => s.serialize_none(),
-            Some(path) => match path.to_str() {
-                Some(text) => s.serialize_some(text),
-                None => s.serialize_some(path.as_os_str().as_bytes()),
-            },
+            Some(path) => file::serialize(path, s),
         }
     }
 
@@ -3069,10 +3078,32 @@ mod snapshot_path {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PathBuf>, D::Error> {
-        Ok(Option::<Kept>::deserialize(d)?.map(|kept| match kept {
-            Kept::Text(text) => PathBuf::from(text),
-            Kept::Bytes(bytes) => PathBuf::from(OsString::from_vec(bytes)),
-        }))
+        Ok(Option::<Kept>::deserialize(d)?.map(Kept::into_path))
+    }
+
+    impl Kept {
+        fn into_path(self) -> PathBuf {
+            match self {
+                Kept::Text(text) => PathBuf::from(text),
+                Kept::Bytes(bytes) => PathBuf::from(OsString::from_vec(bytes)),
+            }
+        }
+    }
+
+    pub mod file {
+        use super::*;
+        use std::os::unix::ffi::OsStrExt as _;
+
+        pub fn serialize<S: Serializer>(path: &std::path::Path, s: S) -> Result<S::Ok, S::Error> {
+            match path.to_str() {
+                Some(text) => s.serialize_str(text),
+                None => s.serialize_bytes(path.as_os_str().as_bytes()),
+            }
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PathBuf, D::Error> {
+            Kept::deserialize(d).map(Kept::into_path)
+        }
     }
 }
 
@@ -3337,7 +3368,7 @@ impl Hub {
                         None => {
                             // (Its pictures from its own folder, through a
                             // link.)
-                            let folder = doc::real_folder(&at).or_else(|| path.parent());
+                            let folder = at.parent().or_else(|| path.parent());
                             let (text, runs, paras) = convert::from_markdown_in(&String::from_utf8_lossy(&bytes), folder);
                             Ok((text, runs, paras, None, true))
                         }
@@ -3858,7 +3889,7 @@ impl DocView {
                 let (width, height) = pictures::fit(px, PICTURE_ROOM.0, PICTURE_ROOM.1);
                 let alt = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 let sel = self.bytes();
-                let pic = doc::Picture { path: path.to_string_lossy().into_owned(), width, height, alt };
+                let pic = doc::Picture { path, width, height, alt };
                 let change = self.doc.insert_picture(sel.clone(), pic, sel.clone());
                 let after = sel.start + change.inserted;
                 self.changed(change, after..after);
@@ -4103,7 +4134,7 @@ impl DocView {
                 self.editor.set_view(self.doc.text(), view);
                 self.latin1 = l.latin1;
                 self.read_only = l.read_only;
-                self.real_folder = l.real.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+                self.real_folder = l.entry.as_deref().and_then(Path::parent).map(Path::to_path_buf);
                 self.identity = l.identity;
                 // (Only a mark that stands says StyledEdit wrote it.)
                 self.unmarked = doc::is_rich_text(&path) && l.marked != Some(true);
@@ -4146,49 +4177,46 @@ impl DocView {
         self.work = Work::Idle;
         cx.invalidate();
         match now {
-                // Still nothing: a new file, made on the first save.
-                // (Nothing is left then of styles that couldn't be
-                // read: a window restored over a file that has gone
-                // doesn't go on saying so.)
-                Ok(Stamp::Missing) => {
-                    self.on_disk = Stamp::Missing;
-                    if std::mem::take(&mut self.styles_unreadable) {
-                        self.read_only = false;
-                    }
-                    // (A header and footer the read was to take back are
-                    // all there is of them: the window keeps them, and a
-                    // reload's alert about them is said.)
-                    if let Some(page) = self.page_to_restore.take() {
-                        self.doc.page = Some(page);
-                        self.page_only_here = true;
-                        cx.invalidate();
-                    }
-                    if std::mem::take(&mut self.say_page_when_read) {
-                        self.act_over(false, cx);
-                    }
+            // Still nothing: a new file, made on the first save.
+            // (Nothing is left then of styles that couldn't be
+            // read: a window restored over a file that has gone
+            // doesn't go on saying so.)
+            Ok(Stamp::Missing) => {
+                self.on_disk = Stamp::Missing;
+                if std::mem::take(&mut self.styles_unreadable) {
+                    self.read_only = false;
                 }
-                // A file is there by now, put there while the answer
-                // was on its way (when changes aren't followed): that
-                // file is read. (Straight away, whatever the window
-                // holds: the read was asked for, and nothing could be
-                // typed since.)
-                Ok(_) => self.load(path, cx),
-                Err(e) => self.cant_read(&path, read_at, &e, cx),
+                // (A header and footer the read was to take back are
+                // all there is of them: the window keeps them, and a
+                // reload's alert about them is said.)
+                if let Some(page) = self.page_to_restore.take() {
+                    self.doc.page = Some(page);
+                    self.page_only_here = true;
+                    cx.invalidate();
+                }
+                if std::mem::take(&mut self.say_page_when_read) {
+                    self.act_over(false, cx);
+                }
+            }
+            // A file is there by now, put there while the answer
+            // was on its way (when changes aren't followed): that
+            // file is read. (Straight away, whatever the window
+            // holds: the read was asked for, and nothing could be
+            // typed since.)
+            Ok(_) => self.load(path, cx),
+            Err(e) => self.cant_read(&path, read_at, &e, cx),
         }
     }
 
-    /// The file couldn't be read again (not a file that isn't there). A
-    /// window holding a header and footer its file doesn't (only here,
-    /// to be taken back by the read, or with their alert still owed)
-    /// stays: with what it shows and them in it, saying why, and with no
-    /// right to write over what is at that name now (it knows no file it
-    /// read; `unread`). The alert about them comes after this one's OK:
-    /// at once after a reload, or when the run ends or a Close comes.
-    /// Any other window closes (`cant_open`).
+    /// A failed read closes a window that has nothing to show. Keep an
+    /// existing document or a restored header and footer, and withdraw
+    /// permission to overwrite the file. The read error comes before
+    /// any alert about the header and footer.
     fn cant_read(&mut self, path: &Path, read_at: Stamp, e: &std::io::Error, cx: &mut Cx<Self>) {
-        if !self.page_only_here && self.page_to_restore.is_none() && self.page_alert.is_none() {
+        if !self.has_document && !self.doc.edited() && !self.page_only_here && self.page_to_restore.is_none() && self.page_alert.is_none() {
             return self.cant_open(path, e);
         }
+        self.has_document = true;
         if let Some(page) = self.page_to_restore.take() {
             self.doc.page = Some(page);
         }
@@ -4220,6 +4248,13 @@ impl DocView {
             return;
         }
         if let Some(said) = self.read_error_waits.take() {
+            // Quit may close a clean window as soon as the reader
+            // answers. Keep its error open until the person sees it.
+            // A pending page alert keeps the window itself open.
+            let quit = self.shared.quitting.load(Ordering::Acquire);
+            if quit != 0 && !self.doc.edited() && self.page_alert.is_none() {
+                return file_alert(quit, &said, || {});
+            }
             let doc = cx.view_ref();
             self.read_error_up = open_alert(cx, "StyledEdit", "warning", &said, &["OK"], move |_, cx| doc.update(cx, |d, cx| d.alert_put_away(cx))).is_some();
             if self.read_error_up {
@@ -4514,6 +4549,7 @@ impl DocView {
     /// Its own file written whole by this window: a look that failed, or
     /// styles that couldn't be read, no longer keep it read-only.
     fn wrote_own_file(&mut self) {
+        self.has_document = true;
         // (Its file is the one it wrote, whose mark stands.)
         self.unmarked = false;
         self.unread = false;
@@ -4774,7 +4810,7 @@ impl DocView {
         let state = s.state.clone();
         let text = matches!(again, Some(Again::Text));
         let (dir, mut name, format) = match &last {
-            Some(c) => (c.dir.clone(), file_name(&c.path), c.format),
+            Some(c) => (c.dir.clone(), c.path.file_name().unwrap_or_default().to_owned(), c.format),
             None => {
                 let (dir, name) = self.proposed();
                 let format = styled.then(|| if text { keeps::Saved::Plain } else { self.start_format() });
@@ -4789,7 +4825,7 @@ impl DocView {
             Some(Again::Reason(refused, next)) => {
                 reason = Some(file_panel::Reason::Refused(refused.into()));
                 if let Some(next) = next {
-                    name = next.to_string_lossy().into_owned();
+                    name = next;
                 }
             }
             Some(Again::Check | Again::Text) => check = true,
@@ -5138,9 +5174,7 @@ impl DocView {
                 // Its pictures and links are found where the file is, its
                 // links followed (a save through a link writes the file it
                 // leads to, and leaves the link).
-                // (As when it was read: a folder whose name isn't UTF-8
-                // isn't used, `doc::real_folder`.)
-                self.real_folder = doc::real_folder(&written.entry).filter(|real| Some(*real) != path.parent()).map(Path::to_path_buf);
+                self.real_folder = written.entry.parent().filter(|real| Some(*real) != path.parent()).map(Path::to_path_buf);
                 self.latin1 = false;
                 match text {
                     // A styled document saved as Markdown or Plain Text: the
@@ -5463,7 +5497,6 @@ impl DocView {
         if let Purpose::SaveAs(after) = purpose {
             return self.save_panel(after, Why::Asked, None, cx);
         }
-        let title = self.title();
         let dir = self.path.as_deref().and_then(Path::parent).map_or_else(home, Path::to_path_buf);
         let (name, panel) = match purpose {
             Purpose::Open => ("Open", FilePanel::open(dir)),
@@ -5504,8 +5537,8 @@ impl DocView {
             ),
             Purpose::Export(f) => {
                 // The document's name, in the format's extension.
-                let stem = Path::new(&title).file_stem().map_or(title.clone(), |s| s.to_string_lossy().into_owned());
-                ("Export", FilePanel::save(dir, format!("{stem}.{}", f.extension())))
+                let name = self.path.as_deref().and_then(Path::file_name).unwrap_or_else(|| OsStr::new(&self.untitled_name));
+                ("Export", FilePanel::save(dir, Path::new(name).with_extension(f.extension()).into_os_string()))
             }
         };
         let (id, answer, answered) = self.panel_answer(cx);
@@ -7080,11 +7113,8 @@ mod tests {
         }
     }
 
-    /// A Markdown document saved through a link into a folder whose name
-    /// isn't UTF-8 still takes its pictures from beside the link, as it
-    /// did when it was read. Before, the save took the real folder, and
-    /// an export read the picture from the name that folder's bytes make
-    /// as UTF-8, another file.
+    /// A Markdown document saved through a link still uses the pictures
+    /// in its real folder even when its name isn't UTF-8.
     #[test]
     fn a_document_saved_through_a_link_into_a_folder_named_beyond_utf8_keeps_its_picture() {
         use std::os::unix::ffi::OsStrExt as _;
@@ -8154,6 +8184,33 @@ mod tests {
     }
 
     #[test]
+    fn a_save_retry_keeps_the_bytes_of_the_selected_name() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let Some(_lint) = panel_lint() else { return };
+        let scratch = tempfile::tempdir().unwrap();
+        let selected = scratch.path().join(std::ffi::OsStr::from_bytes(b"Caf\xe9.md"));
+        let other = scratch.path().join("Caf\u{fffd}.md");
+        std::fs::write(&selected, "First").unwrap();
+        std::fs::write(&other, "Other").unwrap();
+        let window = open(None);
+        on(&window, |d, cx| {
+            d.choose_language("markdown");
+            typed(d, "New text");
+            d.command("save-as", cx);
+        });
+        let panel = panel_settled(&window).unwrap();
+        to_panel(&window, &panel, file_panel::PanelMsg::GoTo(selected.clone()));
+        to_panel(&window, &panel, file_panel::PanelMsg::Save);
+        put_theirs(&selected, "Changed")();
+        to_panel(&window, &panel, file_panel::PanelMsg::Replace(true));
+        let again = reopened(&window);
+        to_panel(&window, &again, file_panel::PanelMsg::Replace(true));
+        settled(&window, "confirmed the changed file");
+        assert_eq!((text_in(&selected), text_in(&other)), ("New text".into(), "Other".into()));
+        window.close();
+    }
+
+    #[test]
     fn a_direct_save_asks_before_replacing_changed_text() {
         let _lint = olo_kit::lint::Lint::new();
         let scratch = tempfile::tempdir().unwrap();
@@ -8549,6 +8606,18 @@ mod tests {
             assert!(!says(&replace_said("Notes.docx.rtf")), "rich {rich}: asked about another file: {:?}", said());
             assert_eq!(std::fs::read(&notes).unwrap(), b"# Notes", "rich {rich}: text was written over a Word document’s name");
             assert_eq!(std::fs::read(&other).unwrap(), b"{\\rtf1 Other}");
+            // With styles, Save As proposes the new extension in place
+            // of the old one. A name typed into the panel is left alone.
+            to_panel(window, &save_panel(window), file_panel::PanelMsg::Cancel);
+            settled(window, "cancelled the plain text save");
+            on(window, |d, cx| {
+                d.command("select-all", cx);
+                d.command("bold", cx);
+                d.command("save-as", cx);
+            });
+            panel_settled(window);
+            let proposed = if rich { "Notes.rtf" } else { "Notes.md" };
+            assert!(shows_value(proposed), "expected {proposed}: {:?}", values());
             window.close();
         }
     }
@@ -8857,7 +8926,7 @@ mod tests {
     /// What a document is, and where its Save As starts: its mode, the
     /// name proposed, and the first item of its Language menu.
     fn kind_of(window: &WindowHandle<DocView>) -> (String, String, String) {
-        on(window, |d, _| (d.mode.id(), d.proposed().1, first_language(d)))
+        on(window, |d, _| (d.mode.id(), d.proposed().1.into_string().unwrap(), first_language(d)))
     }
 
     /// File ▸ New (and Deskbar's and Tracker's new document) makes
@@ -8918,7 +8987,7 @@ mod tests {
         let (shown, window) = documents().into_iter().next().expect("the copy’s window");
         assert_eq!(shown, None, "a copy is shown as the file it came from");
         let as_copy = |window: &WindowHandle<DocView>| on(window, |d, _| (d.doc.edited(), d.proposed(), first_language(d)));
-        let untouched = (false, (dir.clone(), "Report.rtf".to_owned()), "Rich Text".to_owned());
+        let untouched = (false, (dir.clone(), std::ffi::OsString::from("Report.rtf")), "Rich Text".to_owned());
         assert_eq!(as_copy(&window), untouched);
         // Reloaded, as it was; from an older build, unsaved.
         let state: serde_json::Value = serde_json::from_str(&on(&window, |d, cx| d.save_state(cx)).unwrap()).unwrap();
@@ -8988,7 +9057,7 @@ mod tests {
             typed(d, "# Agenda");
             d.proposed()
         });
-        assert_eq!(proposed, (dir.clone(), "Report.md".to_owned()), "a copy made Markdown was proposed as Rich Text");
+        assert_eq!(proposed, (dir.clone(), std::ffi::OsString::from("Report.md")), "a copy made Markdown was proposed as Rich Text");
         let to = proposed.0.join(&proposed.1);
         on(&markdown, move |d, cx| d.save(Some(to), After::Nothing, cx));
         settled(&markdown, "saved as Markdown");
@@ -9250,29 +9319,18 @@ mod tests {
         );
         window.close();
 
-        // A name chosen in Save As while the file is read again isn't
-        // written, and StyledEdit says it was still reading. The read
-        // then fails (its folder can't be searched any more) and the
-        // window, still open with the text it had, waits for the app
-        // to close it. A name chosen in Save As or in Export in that
-        // moment is refused too, and the alert says the file couldn't
-        // be read: it is no longer being read, and the window isn't
-        // empty. Nothing is written or held for an upgrade. (Skipped
-        // for an account that may search any folder.)
+        // Save As during a first read has nothing to write. If the
+        // read fails, Save As and Export must still refuse to write
+        // while the window waits for the app to close it.
         let shut = dir.join("Shut");
         std::fs::create_dir(&shut).unwrap();
         let inside = shut.join("Inside.txt");
         std::fs::write(&inside, "Agenda").unwrap();
-        let window = open(Some(&inside));
-        settled(&window, "opened");
+        let (window, release) = open_reading(&inside);
         let guard = on(&window, |d, _| d.saving_said.clone());
-        let release = hold_next(&window);
         let (during, after, exported) = (dir.join("During the read.txt"), dir.join("After it failed.txt"), dir.join("Exported after it failed.md"));
-        let (again, name) = (inside.clone(), during.clone());
-        on(&window, move |d, cx| {
-            d.load(again, cx);
-            d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx);
-        });
+        let name = during.clone();
+        on(&window, move |d, cx| d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx));
         searchable(&shut, false);
         if std::fs::metadata(&inside).is_err() {
             released(&window, release, "a read that fails");
@@ -10046,17 +10104,26 @@ mod tests {
             // when it comes: a file was put at the path and the folder
             // shut. Not being able to look is not the file being
             // missing, so this is no new document either.
-            let late = shut.join("Late.txt");
-            let window = open(Some(&late));
-            settled(&window, "opened where nothing is");
-            reading(&window);
-            damaged(&shut, "Late.txt");
-            searchable(&shut, false);
-            window.messenger().send(DocMsg::Loaded(late.clone(), Stamp::Missing, Err(std::io::ErrorKind::NotFound.into())));
-            settled(&window, "nothing there, then a folder that can’t be searched");
-            searchable(&shut, true);
-            assert!(!can_be_changed(&window), "an answer that couldn’t be checked made a new document that can be changed");
-            window.close();
+            for (name, with_draft) in [("Late.txt", false), ("Draft.txt", true)] {
+                let late = shut.join(name);
+                let window = open(Some(&late));
+                settled(&window, "opened where nothing is");
+                if with_draft {
+                    on(&window, |d, _| typed(d, "Minutes"));
+                }
+                reading(&window);
+                damaged(&shut, name);
+                searchable(&shut, false);
+                window.messenger().send(DocMsg::Loaded(late.clone(), Stamp::Missing, Err(std::io::ErrorKind::NotFound.into())));
+                settled(&window, "nothing there, then a folder that can’t be searched");
+                searchable(&shut, true);
+                if with_draft {
+                    assert_eq!(answer(&window, |d| (d.doc.text().to_owned(), d.doc.edited())), Some(("Minutes".into(), true)));
+                } else {
+                    assert!(!can_be_changed(&window), "an unchecked reply left a blank document open for editing");
+                }
+                window.close();
+            }
 
             // The same of a restored window's styles: the worker found
             // no file, one with torn styles was put there and the

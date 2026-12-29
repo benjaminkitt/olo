@@ -178,7 +178,7 @@ fn markdown(source: &str, dir: Option<&std::path::Path>, mut unread: Option<&mut
                 let Some(path) = crate::markdown_picture(&url, dir) else { continue };
                 if let Some(px) = crate::pictures::pixels(&path) {
                     let (width, height) = crate::pictures::fit(px, 468.0, 600.0);
-                    let picture = crate::doc::Picture { path: path.to_string_lossy().into_owned(), width, height, alt };
+                    let picture = crate::doc::Picture { path, width, height, alt };
                     let style = Style { picture: Some(picture), ..b.base() };
                     b.text(&olo_kit::editor::PICTURE.to_string(), &style);
                 } else if let Some(unread) = &mut unread {
@@ -429,7 +429,7 @@ fn read_rich(doc: olo_richtext::Document, own_rtf: bool) -> std::io::Result<(Str
 /// bytes kept as a file.
 fn rich_picture(b: &mut Builder, pic: &olo_richtext::Picture, style: Style) -> std::io::Result<()> {
     let path = crate::pictures::hold_read(&pic.data)?;
-    let picture = crate::doc::Picture { path: path.to_string_lossy().into_owned(), width: pic.width, height: pic.height, alt: pic.alt.clone() };
+    let picture = crate::doc::Picture { path, width: pic.width, height: pic.height, alt: pic.alt.clone() };
     b.text(&olo_kit::editor::PICTURE.to_string(), &Style { picture: Some(picture), ..style });
     Ok(())
 }
@@ -531,7 +531,7 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
                     out.push(rich_span(&text[from..at], s));
                 }
                 from = at + olo_kit::editor::PICTURE.len_utf8();
-                let file = std::path::Path::new(&pic.path);
+                let file = &pic.path;
                 match crate::pictures::export_bytes(file, false).filter(|data| crate::pictures::whole(data)) {
                     Some(data) => {
                         let picture = rt::Picture { data, width: pic.width, height: pic.height, alt: pic.alt.clone() };
@@ -913,7 +913,7 @@ fn inline_markdown(text: &str, runs: &[Run], range: Range<usize>, how: Inline) -
         for (piece, pic) in pieces.into_iter().filter(|(piece, _)| !piece.is_empty()) {
             if let Some(pic) = pic {
                 // (A picture with no file to link to is left out.)
-                if pic.path.is_empty() {
+                if pic.path.as_os_str().is_empty() {
                     continue;
                 }
                 raw.push(parts.len());
@@ -1005,18 +1005,23 @@ fn link_url(url: &str) -> String {
 /// A file's path as a Markdown link's destination: the characters that
 /// would end it or be read as an escape written as %XX (the reader turns
 /// them back: `markdown_picture`).
-fn link_path(path: &str) -> String {
+fn link_path(path: &std::path::Path) -> String {
+    use std::fmt::Write as _;
+    let path = path.as_os_str().as_encoded_bytes();
     let mut out = String::with_capacity(path.len());
-    for c in path.chars() {
-        match c {
-            '%' | '&' | ' ' | '(' | ')' | '<' | '>' | '\\' => out.push_str(&format!("%{:02X}", c as u32)),
-            c if c.is_control() => {
+    for chunk in path.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            if c.is_control() || matches!(c, '%' | '&' | ' ' | '(' | ')' | '<' | '>' | '\\') {
                 let mut b = [0; 4];
                 for byte in c.encode_utf8(&mut b).bytes() {
-                    out.push_str(&format!("%{byte:02X}"));
+                    let _ = write!(out, "%{byte:02X}");
                 }
+            } else {
+                out.push(c);
             }
-            c => out.push(c),
+        }
+        for byte in chunk.invalid() {
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out
@@ -1180,7 +1185,7 @@ pub fn to_html(text: &str, runs: &[Run], paras: &[Para], title: &str, align: Ali
 fn inline_html(t: &str, s: &Style, heading: bool, kind: Kind) -> String {
     // A picture: the page holds it (its bytes, so the page is one file).
     if let Some(pic) = &s.picture {
-        let img = crate::pictures::export_bytes(std::path::Path::new(&pic.path), true).map(|data| {
+        let img = crate::pictures::export_bytes(&pic.path, true).map(|data| {
             let mime = olo_richtext::kind_of_image(&data).map_or("image/png", |k| k.1);
             format!("<img src=\"data:{mime};base64,{}\" width=\"{}\" height=\"{}\" alt=\"{}\">", base64(&data), pic.width.round(), pic.height.round(), escape_html(&pic.alt))
         });
@@ -1323,14 +1328,16 @@ mod tests {
     /// and the code lost its bold and link.
     #[test]
     fn markdown_reads_back_references_rows_and_marked_code_as_written() {
+        use std::os::unix::ffi::OsStrExt as _;
         let dir = tempfile::tempdir().unwrap();
         let printer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png");
-        let (named, plain) = (dir.path().join("a&amp;b.png"), dir.path().join("a&b.png"));
+        let named = dir.path().join(std::ffi::OsStr::from_bytes(b"a&amp;b\xe9.png"));
+        let plain = dir.path().join(std::ffi::OsStr::from_bytes(b"a&b\xe9.png"));
         std::fs::copy(printer, &named).unwrap();
         let mut other = std::io::Cursor::new(Vec::new());
         image::DynamicImage::ImageRgb8(image::RgbImage::new(2, 2)).write_to(&mut other, image::ImageFormat::Png).unwrap();
         std::fs::write(&plain, other.into_inner()).unwrap();
-        let picture = crate::doc::Picture { path: named.to_string_lossy().into_owned(), width: 48.0, height: 48.0, alt: "Figure &copy;".into() };
+        let picture = crate::doc::Picture { path: named.clone(), width: 48.0, height: 48.0, alt: "Figure &copy;".into() };
         let run = |len, style: Style| Run { len, style };
         let link = Style { link: Some("https://example.org/?q=&amp;".into()), ..Style::default() };
         let text = "&amp; \u{FFFC} see";
@@ -1496,7 +1503,7 @@ mod tests {
     /// A document with a picture between two lines of text.
     fn with_picture() -> (String, Vec<Run>, Vec<Para>, String) {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png").to_owned();
-        let pic = crate::doc::Picture { path: file.clone(), width: 48.0, height: 48.0, alt: "A printer".into() };
+        let pic = crate::doc::Picture { path: file.clone().into(), width: 48.0, height: 48.0, alt: "A printer".into() };
         let text = "Above\n\u{FFFC}\nBelow".to_owned();
         let runs = vec![Run { len: 6, style: Style::default() }, Run { len: 3, style: Style { picture: Some(pic), ..Style::default() } }, Run { len: 6, style: Style::default() }];
         let paras = vec![Para::default(), Para { align: Some(Align::Center), ..Para::default() }, Para::default()];
@@ -1596,7 +1603,7 @@ mod tests {
         assert!(md.contains(&format!("![A printer]({file})")), "{md}");
         let (t3, r3, _) = from_markdown_in(&md, None);
         assert!(t3.contains('\u{FFFC}'));
-        assert!(r3.iter().any(|r| r.style.picture.as_ref().is_some_and(|p| p.path == file && p.width == 12.0)));
+        assert!(r3.iter().any(|r| r.style.picture.as_ref().is_some_and(|p| p.path == std::path::Path::new(&file) && p.width == 12.0)));
         // Its description whole, marks and all.
         let alt = "A [big] *printer* `x` \\ _y_";
         let mut runs = runs;
