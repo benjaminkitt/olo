@@ -10059,6 +10059,7 @@ dependencies = [
  "plist",
  "qrcode",
  "regex",
+ "russh",
  "rustls",
  "serde",
  "serde_json",

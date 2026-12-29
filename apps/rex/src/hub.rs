@@ -4235,6 +4235,14 @@ struct AgentWatcher {
     cancel: tokio::sync::watch::Sender<bool>,
 }
 
+/// A Passwords unlock or restart lets Rex check again. A network
+/// change can still wake this attempt if the system refused the watch.
+#[derive(Default)]
+struct AgentLoginWait {
+    changed: Arc<tokio::sync::Notify>,
+    _watch: Option<olo_kit::watch::Watch>,
+}
+
 /// How long to wait before trying a host again after `attempt` failures:
 /// 1 s, 2 s, 4 s, 8 s, then 15 s — or `OLO_REX_RETRY_MS` where a test sets
 /// it, its cases about the states a cut and a return leave, not about
@@ -10019,20 +10027,29 @@ impl RexHubInner {
         self.agent_still_wanted_locked(&st, host_key, gen_id, host_inst_id, given_for)
     }
 
-    /// True if `target`'s SSH authentication would use Olo Passwords' agent
-    /// socket (including via symlink alias) and Passwords is currently locked
-    /// (checked via a non-waiting query so unattended recovery never pops up
-    /// the Passwords unlock UI).
-    async fn ssh_auth_passwords_locked(target: &olo_rex_client::SshTarget) -> bool {
-        let Some(sock) = olo_rex_client::ssh::resolve_agent_socket(target.agent_socket.as_deref()) else {
-            return false;
-        };
-        let olo_sock = olo_xdg::ssh_agent_socket();
-        let same_sock = sock == olo_sock || std::fs::canonicalize(&sock).ok().zip(std::fs::canonicalize(&olo_sock).ok()).is_some_and(|(a, b)| a == b);
-        if !same_sock {
-            return false;
-        }
-        tokio::task::spawn_blocking(|| matches!(olo_keychain::call(&olo_keychain::Request::Logins { url: String::new() }), Ok(olo_keychain::Response::Locked))).await.unwrap_or(false)
+    /// Only a confirmed open vault permits a fresh unattended login
+    /// through Passwords. A custom agent has its own policy.
+    async fn agent_login_wait(target: &olo_rex_client::SshTarget) -> Option<AgentLoginWait> {
+        let agent = target.agent_socket.clone();
+        tokio::task::spawn_blocking(move || {
+            let sock = olo_rex_client::ssh::resolve_agent_socket(agent.as_deref())?;
+            let olo_sock = olo_xdg::ssh_agent_socket();
+            if sock != olo_sock && !std::fs::canonicalize(&sock).ok().zip(std::fs::canonicalize(&olo_sock).ok()).is_some_and(|(a, b)| a == b) {
+                return None;
+            }
+            // Subscribe before asking. If Passwords unlocks while its
+            // reply is in flight, notify_one keeps that wakeup for us.
+            let changed = Arc::new(tokio::sync::Notify::new());
+            let wake = changed.clone();
+            let watch = olo_kit::watch::watch([olo_keychain::unlock_path(), olo_keychain::socket_path()], move |_| wake.notify_one());
+            let answer = olo_keychain::call(&olo_keychain::Request::Logins { url: String::new() });
+            if matches!(answer, Ok(olo_keychain::Response::Logins { .. })) {
+                return None;
+            }
+            Some(AgentLoginWait { changed, _watch: watch })
+        })
+        .await
+        .unwrap_or_else(|_| Some(AgentLoginWait::default()))
     }
 
     /// Give this host Passwords' SSH agent if Preferences ▸ Rex allows it:
@@ -10205,22 +10222,28 @@ impl RexHubInner {
                 }
                 let askpass_now = attempt_askpass.take();
                 let silent_retry = askpass_now.is_none();
-                // On unattended retries when Passwords is locked, forbid fresh
-                // SSH logins (`allow_fresh_login = false`) so an already-live
-                // primary can still be reused, while any path that would dial a
-                // new login and wake Passwords' unlock UI fails cleanly with
-                // `SshRefused` and clears the stale socket path.
-                let passwords_locked = silent_retry && Self::ssh_auth_passwords_locked(&target).await;
-                if passwords_locked && !pool.has_live_session(&target) {
-                    tracing::info!("Rex: suspending unattended SSH agent recovery for {host_key} while Passwords is locked");
-                    clear_sock_if_owner(&hub);
-                    return;
-                }
+                net_rx.borrow_and_update();
+                let wait = if silent_retry { Self::agent_login_wait(&target).await } else { None };
                 let forwarded = tokio::select! {
                     biased;
                     _ = cancel_rx.wait_for(|&c| c) => return,
-                    res = pool.forward_agent_watched_opts(&target, askpass_now, !passwords_locked) => res,
+                    res = pool.forward_agent_watched_opts(&target, askpass_now, wait.is_none()) => res,
                 };
+                // A live session can still take a channel while locked.
+                // If it closed or filled up, the pool refused a fresh
+                // login. Wait here, then check the grant and lock again.
+                if let Some(wait) = wait
+                    && matches!(&forwarded, Err(olo_rex_client::RexError::SshRefused(_)))
+                {
+                    clear_sock_if_owner(&hub);
+                    tokio::select! {
+                        biased;
+                        _ = cancel_rx.wait_for(|&c| c) => return,
+                        _ = wait.changed.notified() => {}
+                        Ok(()) = net_rx.changed() => {}
+                    }
+                    continue;
+                }
                 match forwarded {
                     Ok((path, ended_rx)) => {
                         let opened_at = Instant::now();

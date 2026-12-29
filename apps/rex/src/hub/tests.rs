@@ -196,6 +196,7 @@ fn saved_forward_can_outlive_its_session_only_when_kept() {
     }
 }
 
+mod agent_forward;
 mod alert_focus;
 mod program_panels;
 
