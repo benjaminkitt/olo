@@ -29,11 +29,9 @@ const ON_A_HOST: [&str; 3] = ["crates/rex-link/src/main.rs", "crates/pool/src/bi
 /// Programs whose main does one thing that must come before anything is
 /// set up, then installs the report before anything else.
 ///
-/// Agent Armada's daemon hands one mode to other code: it is also each
-/// sandbox's first process (`sandbox-init`, the init of the sandbox's own
-/// process namespace), which forks before any thread, and which the
-/// report's handlers would open to an agent's `kill -ABRT 1` and its
-/// journal to the host's.
+/// Armada starts each run under `agent-init`. Older daemons call it
+/// `sandbox-init` during an upgrade. The initializer must fork without
+/// inheriting the crash handlers or the journal socket.
 ///
 /// olo-session takes the pipe olo-login started it with
 /// (`olo_system::fds::exec_failed`). It knows the pipe only by its number,
@@ -53,10 +51,11 @@ const INIT_FIRST: [(&str, &str); 3] = [
     ),
     (
         "apps/armadad/src/main.rs",
-        r#"let mut first = std::env::args().skip(1);
-           if matches!(first.next().as_deref(), Some("agent-init" | "sandbox-init")) {
-               let rest: Vec<String> = first.collect();
-               std::process::exit(olo_armada_pty::init::main(&rest));
+        r#"let mut raw_args = std::env::args_os().peekable();
+           let argv0 = raw_args.next().unwrap_or_default();
+           if matches!(raw_args.peek().and_then(|arg| arg.to_str()), Some("agent-init" | "sandbox-init")) {
+               let Some(args) = olo_armadad::cli::text_arguments(raw_args) else { return std::process::ExitCode::from(2) };
+               std::process::exit(olo_armada_pty::init::main(&args[1..]));
            }"#,
     ),
     ("crates/session/src/main.rs", "let failed = unsafe { olo_system::fds::exec_failed() };"),

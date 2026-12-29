@@ -5105,22 +5105,17 @@ mod key_tests {
         waits: std::sync::mpsc::Receiver<()>,
     }
     static STALLED: Mutex<Option<Stalled>> = Mutex::new(None);
-    /// Whether it is asked now.
-    static ASKED: AtomicBool = AtomicBool::new(false);
 
     pub(super) fn answers(path: &Path) {
         let stalled = STALLED.lock().unwrap().take_if(|stalled| stalled.path == path);
         if let Some(Stalled { told, waits, .. }) = stalled {
-            ASKED.store(true, Ordering::Release);
             let _ = told.send(());
             let _ = waits.recv_timeout(HANG_GUARD);
-            ASKED.store(false, Ordering::Release);
         }
     }
 
-    /// The disk `path` is on doesn't answer from here on: a wait until it is asked, and what lets
-    /// it answer once dropped. (The window draws nothing as its worker asks, so
-    /// [`olo_kit::lint::until_drawn`] alone could wait for that for good.)
+    /// Wait for the worker to ask about `path`, then send or drop its reply to let it continue.
+    /// Sending checks that this worker was still waiting when the window responded.
     pub(super) fn stall(path: &Path) -> (impl Fn(), std::sync::mpsc::Sender<()>) {
         let (told, asked) = std::sync::mpsc::channel();
         let (answer, waits) = std::sync::mpsc::channel();
@@ -5141,8 +5136,8 @@ mod key_tests {
         let (asked, answer) = stall(&path);
         let window = open(path.clone(), false);
         asked();
-        olo_kit::lint::until_drawn(&window, "the window while the disk is asked", |d, _| ASKED.load(Ordering::Acquire) && matches!(d.content, Content::Loading));
-        drop(answer);
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked", |d, _| matches!(d.content, Content::Loading));
+        answer.send(()).expect("the disk worker stopped waiting before the window responded");
         loaded(&window, "far-away.png");
 
         // Crossing the drag threshold starts a read for apps that accept
@@ -5153,7 +5148,7 @@ mod key_tests {
         let (tx, rx) = std::sync::mpsc::channel();
         window.with(move |cx| tx.send(cx.headless_button(cx.mouse_position(), MouseButton::Left, false)).unwrap());
         let released = rx.recv_timeout(std::time::Duration::from_secs(3)).ok().and_then(|done| done.recv_timeout(std::time::Duration::from_secs(3)).ok());
-        drop(answer);
+        answer.send(()).expect("the disk worker stopped waiting before the window responded");
         assert!(released.is_some(), "the picture read blocked the release");
 
         let told = |path: &Path| {
@@ -5164,11 +5159,11 @@ mod key_tests {
         image::RgbaImage::from_pixel(20, 20, image::Rgba([20, 50, 110, 255])).save(&path).unwrap();
         told(&path);
         asked();
-        olo_kit::lint::until_drawn(&window, "the window while the disk is asked again", |d, _| ASKED.load(Ordering::Acquire) && matches!(d.content, Content::Other(_)));
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked again", |d, _| d.looking.is_some() && matches!(d.content, Content::Other(_)));
         // (Written once more meanwhile: what is there at the end is what shows.)
         picture_fixture(&path);
         told(&path);
-        drop(answer);
+        answer.send(()).expect("the disk worker stopped waiting before the window responded");
         let last = files::Identity::at(&path).unwrap();
         olo_kit::lint::until_drawn(&window, "the file as it was last written", move |d, cx| d.looking.is_none() && d.shown_file(cx) == last);
         loaded(&window, "far-away.png");
@@ -5190,8 +5185,8 @@ mod key_tests {
         olo_kit::lint::until_drawn(&window, "the save to end", |d, _| !d.writes_pending() && file_name(&d.path) == "saved.png");
         told(&saved);
         asked();
-        olo_kit::lint::until_drawn(&window, "the window while the disk is asked of its save", |_, _| ASKED.load(Ordering::Acquire));
-        drop(answer);
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked of its save", |d, _| d.looking.is_some());
+        answer.send(()).expect("the disk worker stopped waiting before the window responded");
         olo_kit::lint::until_drawn(&window, "the answer", |d, _| d.looking.is_none());
         let (tx, rx) = std::sync::mpsc::channel();
         window.update(move |d, _| {

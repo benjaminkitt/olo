@@ -369,10 +369,23 @@ fn rescue_does_not_keep_a_mode_that_failed_to_apply() {
     let before = (screen(&server).current_mode, settings(&server).display);
     server.ask(Request::Rescue { on: true });
     server.ask(resize(4096, 4096, 60_000));
+    // Observe the new choice on disk first. Otherwise an earlier save can look like a successful restore.
+    let wait_for_display = || {
+        let expected = settings(&server).display;
+        let path = server.dir.path().join("h/.config/olo/app_server.json");
+        loop {
+            let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            if saved.display == expected {
+                break;
+            }
+            assert!(Instant::now() < server.deadline, "timed out waiting for display settings on disk: {expected:?}");
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+    };
+    wait_for_display();
     server.with_memory_limit(32, || server.ask(Request::Rescue { on: false }));
     assert_eq!((screen(&server).current_mode, settings(&server).display), before);
-    let file = std::fs::read(server.dir.path().join("h/.config/olo/app_server.json")).unwrap();
-    assert_eq!(serde_json::from_slice::<Settings>(&file).unwrap().display, before.1);
+    wait_for_display();
 
     // A temporary shortage on exit must not erase an earlier choice
     // that worked when it was made.

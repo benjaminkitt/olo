@@ -26,6 +26,8 @@ Keep the helpers in a private directory for the live tests. Cargo runs
 them with `OLO_LIVE_TARGET` set. Without Jato, Cargo keeps its target
 between commands.
 Append `-- --ignored --show-output NAME…` to run the selected live tests.
+A live marker naming tools/dev/pw-sandbox runs that package's unit tests
+serially on a private PipeWire server. The compiler keeps its usual HOME.
 Use this marker on each live test.
 
     #[ignore = "live: AREA …"]
@@ -102,6 +104,24 @@ live_helpers = {
     "apps/tracker/tests/trash_from_others.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "crates/app_server/tests/session_end.rs": [("olo-lock", "olo-lock")],
 }
+
+# Cargo passes each executable and its test arguments to the runner.
+# Only the named unit test binaries need the private server. The sandbox
+# replaces HOME, so start it here, after the compiler has finished.
+sound_runner = r"""
+dir=$1
+suites=$2
+shift 2
+binary=${1##*/}
+if [[ " $suites " != *" ${binary%-*} "* ]]; then
+    exec "$@"
+fi
+trap '"$0" "$dir" stop' EXIT
+"$0" "$dir" start
+setup=$("$0" "$dir" env)
+eval "$setup"
+"$@" --test-threads=1
+"""
 
 def keep_helpers(command, directory, binaries, cwd):
     """Keep Jato's programs, or use the debug directory Cargo reports."""
@@ -214,14 +234,20 @@ if "--export-executables" in args:
     export = base / "jato-fixture"
     export.mkdir(parents=True)
 if "--config" in args:
-    assert name == "jato"
     import tomllib
     index = args.index("--config")
     assert args[index + 2] == "--"
     runner = tomllib.loads(args[index + 1])["target"]["cfg(unix)"]["runner"]
-    assert runner[0] == "/usr/bin/env" and len(runner) == 2
-    var, kept = runner[1].split("=", 1)
-    assert var == "OLO_LIVE_TARGET" and Path(kept).is_absolute()
+    if runner[0] == "/usr/bin/env":
+        assert name == "jato"
+        var, kept = runner[1].split("=", 1)
+        assert var == "OLO_LIVE_TARGET" and Path(kept).is_absolute()
+    if "check_sound" in args:
+        import subprocess
+        for binary in ("one-0123", "olo_remote_desktop-abcd"):
+            subprocess.run([*runner, Path.cwd() / binary, *args[index+3:]], check=True)
+    else:
+        assert len(runner) == 2 and runner[0] == "/usr/bin/env"
     del args[index:index+2]
 root = Path(os.environ["TMPDIR"])
 if "-p" in args:
@@ -418,6 +444,30 @@ if __name__ == "__main__":
         build = f"{build_prefix} -p app_server -p olo-armadad -p olo-bus -p olo-system --bin olo-app-server --bin olo-armadad --bin olo-bus --bin phone-standin"
         selections = [tests, build, tests + live + "another check_armada check_deskbar check_phone", *other]
         check(selections)
+        # A private sound test runs beside other live tests with helpers.
+        sound = root / "crates/remote-desktop/src/tests.rs"
+        sound.parent.mkdir(parents=True)
+        (sound.parents[1] / "Cargo.toml").write_text('[package]\nname = "olo-remote-desktop"\n')
+        sound.write_text('#[ignore = "live: a private sound server (tools/dev/pw-sandbox)"]\nfn check_sound() {}\n')
+        for stub, script in [
+            (tool.with_name("pw-sandbox"), """case $2 in
+start) echo "$1" > "$TMPDIR/sound-dir" ;;
+env) echo "export HOME=$1/home" ;;
+stop) echo stopped > "$TMPDIR/sound-stop" ;;
+esac"""),
+            (root / "one-0123", '[[ -z ${HOME-} && $* != *--test-threads=1* ]]'),
+            (root / "olo_remote_desktop-abcd", """[[ $HOME == /var/tmp/olo-sound-*/home && $* == *--test-threads=1* && -d $OLO_LIVE_TARGET/debug ]]
+echo "test tests::check_sound ... ok" """),
+        ]:
+            stub.write_text("#!/bin/bash -e\n" + script + "\n")
+            stub.chmod(0o700)
+        changed.append(str(sound.relative_to(root)))
+        mixed = tests.replace("-p one", "-p olo-remote-desktop -p one")
+        report = check([mixed, build, mixed + live + "another check_armada check_deskbar check_phone check_sound", *other])
+        if ("1 live test(s) passed" not in report or not (root / "sound-stop").exists()
+                or Path((root / "sound-dir").read_text().strip()).exists()):
+            sys.exit(f"test-changed self-test: wrong private sound run\n{report}")
+        changed.pop()
         (root / "jato").chmod(0o600)
         def plain(command):
             return command.replace("jato dev ", "cargo ", 1)
@@ -819,8 +869,10 @@ for root, packages in sorted(workspaces.items()):
     if os.pathsep in os.path.realpath(scratch):
         scratch = "/var/tmp"
     temporary = tempfile.TemporaryDirectory(prefix="olo-live-", dir=scratch) if jato and helpers else nullcontext()
-    with temporary as kept:
-        live_command = command
+    sound = sorted({package.replace("-", "_") for package, _, why, _ in live if "tools/dev/pw-sandbox" in why})
+    private = tempfile.TemporaryDirectory(prefix="olo-sound-", dir="/var/tmp") if sound else nullcontext()
+    with temporary as kept, private as sound_dir:
+        runner = []
         live_env = None
         if helpers:
             build = [*driver, "build"]
@@ -850,10 +902,14 @@ for root, packages in sorted(workspaces.items()):
                 # Pass the temporary path only to test programs. A new
                 # environment value on the build would invalidate every
                 # compiler hit in Jato 0.23.
-                runner = json.dumps(["/usr/bin/env", f"OLO_LIVE_TARGET={directory}"], ensure_ascii=False)
-                live_command = [*command, "--config", f"target.'cfg(unix)'.runner={runner}"]
+                runner = ["/usr/bin/env", f"OLO_LIVE_TARGET={directory}"]
             else:
                 live_env = dict(os.environ, OLO_LIVE_TARGET=str(directory))
+        if sound:
+            runner.extend(["/bin/bash", "-ec", sound_runner, str(repo / "tools/dev/pw-sandbox"), sound_dir, " ".join(sound)])
+        live_command = command
+        if runner:
+            live_command = [*command, "--config", f"target.'cfg(unix)'.runner={json.dumps(runner, ensure_ascii=False)}"]
         names = sorted({name for _, name, _, _ in live})
         print(f"\n== live: {', '.join(names)}", flush=True)
         run = subprocess.Popen(

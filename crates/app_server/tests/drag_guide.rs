@@ -299,8 +299,11 @@ fn password_manager_settings_survive_older_clients() {
         assert_eq!(saved["unlock_with_screen"], false);
     }
     let config = server.guard.dir.join("h/.config/olo/app_server.json");
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(config).unwrap()).unwrap();
-    assert_eq!(saved["security"]["passwords"], get());
+    let expected = get();
+    wait_until(&server, &mut [], "password manager settings on disk", |_| {
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        (saved["security"]["passwords"] == expected).then_some(())
+    });
 
     set(json!({"security":{"passwords":{"manager":"olo"}}}));
     assert_eq!(get()["manager"], "olo");
@@ -340,10 +343,25 @@ fn the_chrome_choice_survives_older_clients_and_reports_a_failed_save() {
     assert!(!get().chrome.use_installed, "an explicit reset must still choose Olo's copy");
 
     let config = server.guard.dir.join("h/.config/olo/app_server.json");
-    let saved = std::fs::read(&config).unwrap();
-    assert!(!serde_json::from_slice::<olo_protocol::Settings>(&saved).unwrap().chrome.use_installed);
-    std::fs::create_dir(config.with_extension("json.tmp")).unwrap();
-    assert!(matches!(server.request(&Request::SetChromeChoice { use_installed: true }), Reply::Error { .. }));
+    let mut saved = wait_until(&server, &mut [], "reset Chrome choice and six workspaces on disk", |_| {
+        let bytes = std::fs::read(&config).unwrap();
+        let saved: olo_protocol::Settings = serde_json::from_slice(&bytes).unwrap();
+        (saved.workspace_count == 6 && !saved.chrome.use_installed).then_some(bytes)
+    });
+    // The writer reads the existing settings before creating a replacement beside them.
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = config.parent().unwrap();
+    let permissions = std::fs::metadata(folder).unwrap().permissions();
+    if rustix::process::geteuid().is_root() {
+        // Root can still write in a read-only folder. The writer must also refuse incomplete settings.
+        saved.truncate(1);
+        std::fs::write(&config, &saved).unwrap();
+    } else {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    let reply = TestServer::ipc_request(&server.ipc_socket, &Request::SetChromeChoice { use_installed: true });
+    std::fs::set_permissions(folder, permissions).unwrap();
+    assert!(matches!(reply.unwrap(), Reply::Error { .. }));
     assert!(!get().chrome.use_installed, "an unsuccessful save must leave the current choice in place");
     assert_eq!(std::fs::read(&config).unwrap(), saved);
 }

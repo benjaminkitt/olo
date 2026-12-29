@@ -302,13 +302,12 @@ fn the_unit_becomes_the_new_version_and_stays_the_unit() {
     let settings = home.folder.path().join("config/olo/remote-desktop.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     std::fs::write(&settings, "not settings").unwrap();
-    let unread = |said: &[String]| said.iter().filter(|l| l.ends_with("; read again at the next change")).count();
     let mut unit = home.start(&["--before-sign-in"]);
-    unit.until("the unit to start", |said| unread(said) == 1);
+    unit.published("the unit's state", &home.state());
 
     home.upgrade();
     unit.says(UPGRADES, STAYS);
-    unit.until("the new version to start", |said| unread(said) == 2);
+    unit.published("the upgraded unit's state", &home.state());
     unit.runs(&home.program, &["--before-sign-in"]);
     unit.signal(libc::SIGURG);
     unit.says(STAYS, UPGRADES);
