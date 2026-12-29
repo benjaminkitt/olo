@@ -18730,20 +18730,38 @@ Stop “{}” updating itself?
 Stop the login server
 停止登录服务器
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-停止“{}”{}？代理的程序将关闭，未保存的工作将丢失。“启动屏幕”可连同历史记录重新打开它。
-
 Stop the screen {}?
 停止屏幕{}？
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 智能体的程序将关闭，未保存的工作将丢失。选择“启动屏幕”可重新打开屏幕并保留其历史记录。
 
+Stop {n} screens?
+other: 停止 {n} 个屏幕？
+
 The agent list is out of date.
 智能体列表已过时。
 
 The agent list is unavailable.
 智能体列表不可用。
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+智能体的程序将关闭，未保存的工作将丢失。选择“启动屏幕”可分别重新打开各个屏幕并保留各自的历史记录。
+
+{} will keep running because its history can’t be read.
+由于无法读取历史记录，{}将继续运行。
+
+{} and {} will keep running because their histories can’t be read.
+由于无法读取历史记录，{}和{}将继续运行。
+
+{} and {} more will keep running because their histories can’t be read.
+由于无法读取历史记录，{}和其他 {} 个屏幕将继续运行。
+
+{} will keep running because its session start time is unknown.
+由于会话开始时间未知，{}将继续运行。
+
+{} will keep running because their session start times are unknown.
+由于各会话的开始时间未知，{}将继续运行。
 
 Stopped
 已停止
@@ -37809,6 +37827,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 无法移动窗口。
+
+There are no windows to move on this screen.
+此屏幕上没有可移动的窗口。
+
+The selected workspace is no longer available.
+所选工作区已不可用。
+
+The window server sent an unexpected reply.
+窗口服务器返回了意外响应。
 
 Account Details
 账户详情

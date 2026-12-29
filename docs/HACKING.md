@@ -17246,13 +17246,13 @@ nothing is moved and the request answers so (`arrangement_refused`: "those windo
 can't be made that small: at their least sizes the parts asked for
 overlap, and nothing was moved").
 
-An agent's click on a window it names (`olo-screen click --window`,
-the point from that window's tree, once olo-screen and screen-pane send
-it: pending, they still send `Button`; a helper that forwards a batch
-event by event, Rex's screen stream, is to refuse the whole batch it
-can't send whole) presses with
-`SyntheticEvent::ButtonOn { window, button, pressed }`: pressed only
-where the pointer is over that window (its surface, a subsurface or
+For a named window, `olo-screen` uses
+`SyntheticEvent::ButtonOn { window, button, pressed }` for Click, Set
+and Select. The point comes from that window's tree. This check
+applies to the named press, not to ordinary `Button` events from a
+live viewer. A helper that cannot forward a whole batch must refuse
+it before sending any part. The press goes through only when the
+pointer is over that window (its surface, a subsurface or
 menu of it, its tab or frame, or what holds the pointer's grab:
 `pointer_misses`, with what's under the pointer found afresh), else
 nothing is pressed and the request answers what's there ("the pointer
@@ -36612,6 +36612,10 @@ including recordings that went to the Videos folder by default.
 Delete erases that history first, then moves the remaining screen
 folder, including its Chrome profile and settings, to Trash. A purge
 error or changed confirmation stamp keeps the screen folder in place.
+Delete and Clear History give a stopped recorder up to two seconds
+to release its lock. If they have to wait, they release the screen
+lock first, then take it again and check the session, directory and
+history before removing anything. A replacement screen keeps its data.
 Armada requires the host helper to advertise `history-purge` before
 it offers that confirmation.
 
@@ -36998,11 +37002,11 @@ If the command couldn't start or didn't return a report, the notice
 shows the error instead. When the viewer gives windows back, its alert
 lists each distinct reason once, in report order.
 
-Each entry in `stayed` keeps `window`, `app_id` and `why`. Show `why`
-verbatim. For reasons supplied by `screen-pane`, it is a sentence in
-the user's language and `code` identifies the cause for agents. The
-command reads the language from app_server before calling the kit.
-Only a refusal that names the app needs a name lookup. Check Olo's
+Each entry in `stayed` keeps `window`, `app_id` and `why`. The viewer
+translates known window server and workspace errors. It preserves
+the app's own explanation. `code` identifies a known cause for
+agents. Command output stays in English. Only a refusal that names
+the app needs a name lookup. Check Olo's
 app names first, then desktop entries, falling back to “This app”.
 An app, proxy or system error with its own text has no `code`.
 
@@ -37589,8 +37593,9 @@ Agent Screens' sidebar, and the rows and pane in Rex.
   160 points or narrower than 300 showing a running screen live is that
   screen alone, no header and no tabs (`LIVE_ONLY_H`, `LIVE_ONLY_W`):
   with them, the screen was a strip, or its tabs read "…"; what they
-  said is that host's to say (Agent Armada, while its fill sheet beside
-  or over the screen names it). Not asked, a cramped pane keeps what it
+  said is that host's to say. Armada also uses this layout for a
+  running screen under 160 points high without a fill sheet.
+  Otherwise a cramped pane keeps what it
   can (a short wide one Take Control and its tabs on the tabs' strip):
   for every host, it took them from Armada's horizontal third. A
   compact status ("Running · lead’s screen", beside the title or on

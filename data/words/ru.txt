@@ -19018,20 +19018,41 @@ Stop “{}” updating itself?
 Stop the login server
 Остановить сервер входа
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-Остановить «{}»{}? Программы агента закроются, а несохранённая работа будет потеряна. Кнопка «Запустить экран» снова открывает экран с его историей.
-
 Stop the screen {}?
 Остановить экран {}?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 Программы агента закроются, а несохранённая работа будет потеряна. Команда «Запустить экран» снова откроет экран с его историей.
 
+Stop {n} screens?
+one: Остановить {n} экран?
+few: Остановить {n} экрана?
+many: Остановить {n} экранов?
+other: Остановить {n} экрана?
+
 The agent list is out of date.
 Список агентов устарел.
 
 The agent list is unavailable.
 Список агентов недоступен.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+Программы агентов закроются, а несохранённая работа будет потеряна. Команда «Запустить экран» снова откроет каждый экран с его историей.
+
+{} will keep running because its history can’t be read.
+{} продолжит работу, так как не удалось прочитать историю экрана.
+
+{} and {} will keep running because their histories can’t be read.
+{} и {} продолжат работу, так как не удалось прочитать их истории.
+
+{} and {} more will keep running because their histories can’t be read.
+{} и ещё {} продолжат работу, так как не удалось прочитать их истории.
+
+{} will keep running because its session start time is unknown.
+{} продолжит работу, так как время начала сеанса неизвестно.
+
+{} will keep running because their session start times are unknown.
+{} продолжат работу, так как время начала их сеансов неизвестно.
 
 Stopped
 Остановлено
@@ -38862,6 +38883,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 Не удалось переместить окна.
+
+There are no windows to move on this screen.
+На этом экране нет окон для перемещения.
+
+The selected workspace is no longer available.
+Выбранное рабочее пространство больше недоступно.
+
+The window server sent an unexpected reply.
+Оконный сервер отправил неожиданный ответ.
 
 Account Details
 Сведения об учётной записи

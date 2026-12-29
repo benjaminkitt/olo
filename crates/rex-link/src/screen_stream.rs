@@ -510,12 +510,6 @@ fn read_bounded_line<R: BufRead>(r: &mut R, out: &mut String, max_bytes: usize) 
     Ok(len)
 }
 
-/// Parent PID of `pid` from `/proc/{pid}/stat`.
-fn ppid_of(pid: i32) -> Option<i32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
-}
-
 /// Verify via `SO_PEERCRED` that the connected Unix socket belongs to our user
 /// AND to `session_pid`'s process tree (and matching `OLO_SCREEN` if set), so a
 /// screen descriptor pointing at another screen's socket can never steal input
@@ -547,7 +541,7 @@ fn verify_socket_peer(stream: &UnixStream, session_pid: i32, screen_name: &str) 
         if cur <= 1 {
             break;
         }
-        let Some(p) = ppid_of(cur) else { break };
+        let Some((p, _)) = crate::screens::parent_and_start(cur) else { break };
         if p == cur {
             break;
         }
@@ -2075,6 +2069,26 @@ fn stream_loop(name: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_stream_recognizes_its_sessions_compositor_with_a_non_utf8_name() {
+        const PARENT: &str = "OLO_TEST_STREAM_PARENT";
+        if let Ok(parent) = std::env::var(PARENT) {
+            let session = parent.parse().unwrap();
+            // Only the private child changes its process name. Both ends
+            // of its socket pair carry the child's real peer credentials.
+            let pid = std::process::id();
+            std::fs::write(format!("/proc/self/task/{pid}/comm"), b"app)\xffserver").unwrap();
+            let (socket, _other) = UnixStream::pair().unwrap();
+            verify_socket_peer(&socket, session, "qa").unwrap();
+            assert_eq!(verify_socket_peer(&socket, session, "other").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            return;
+        }
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", std::thread::current().name().unwrap()]).env_clear().env(PARENT, std::process::id().to_string()).env("OLO_SCREEN", "qa").kill_on_drop(true);
+        let status = tokio::time::timeout(Duration::from_secs(60), child.status()).await.expect("the compositor fixture hung").unwrap();
+        assert!(status.success(), "the compositor fixture exited with {status}");
+    }
 
     #[test]
     fn coalesces_consecutive_moves_preserving_order() {

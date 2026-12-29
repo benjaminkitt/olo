@@ -18826,20 +18826,39 @@ Arrêter les mises à jour de « {} » ?
 Stop the login server
 Arrêter le serveur de connexion
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-Arrêter « {} »{} ? Les programmes de l’agent seront fermés et le travail non enregistré sera perdu. Démarrer l’écran le rouvre avec son historique.
-
 Stop the screen {}?
 Arrêter l’écran {} ?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 Les programmes de l’agent seront fermés et le travail non enregistré sera perdu. « Démarrer l’écran » rouvre l’écran avec son historique.
 
+Stop {n} screens?
+one: Arrêter {n} écran ?
+other: Arrêter {n} écrans ?
+
 The agent list is out of date.
 La liste des agents n’est pas à jour.
 
 The agent list is unavailable.
 La liste des agents est indisponible.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+Les programmes des agents seront fermés et le travail non enregistré sera perdu. « Démarrer l’écran » rouvre chaque écran avec son historique.
+
+{} will keep running because its history can’t be read.
+{} restera actif, car son historique est illisible.
+
+{} and {} will keep running because their histories can’t be read.
+{} et {} resteront actifs, car leurs historiques sont illisibles.
+
+{} and {} more will keep running because their histories can’t be read.
+{} et {} autres resteront actifs, car leurs historiques sont illisibles.
+
+{} will keep running because its session start time is unknown.
+{} restera actif, car l’heure de début de sa session est inconnue.
+
+{} will keep running because their session start times are unknown.
+{} resteront actifs, car les heures de début de leurs sessions sont inconnues.
 
 Stopped
 Arrêté
@@ -38160,6 +38179,15 @@ Certaines fenêtres n’ont pas atteint {}. Elles sont sur votre bureau.
 
 The windows couldn’t be moved.
 Impossible de déplacer les fenêtres.
+
+There are no windows to move on this screen.
+Il n’y a aucune fenêtre à déplacer sur cet écran.
+
+The selected workspace is no longer available.
+L’espace de travail sélectionné n’est plus disponible.
+
+The window server sent an unexpected reply.
+Le serveur de fenêtres a envoyé une réponse inattendue.
 
 Account Details
 Détails du compte

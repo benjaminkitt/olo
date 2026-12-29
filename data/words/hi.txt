@@ -18826,20 +18826,39 @@ Stop “{}” updating itself?
 Stop the login server
 लॉगिन सर्वर रोकें
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-“{}”{} रोकें? एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। स्क्रीन शुरू करें से यह अपने इतिहास के साथ फिर खुलेगी।
-
 Stop the screen {}?
 क्या स्क्रीन {} रोकें?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। “स्क्रीन शुरू करें” से स्क्रीन अपने इतिहास के साथ फिर खुलेगी।
 
+Stop {n} screens?
+one: क्या {n} स्क्रीन रोकें?
+other: क्या {n} स्क्रीन रोकें?
+
 The agent list is out of date.
 एजेंट सूची पुरानी है।
 
 The agent list is unavailable.
 एजेंट सूची उपलब्ध नहीं है।
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+एजेंटों के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। “स्क्रीन शुरू करें” से हर स्क्रीन अपने इतिहास के साथ फिर खुलेगी।
+
+{} will keep running because its history can’t be read.
+{} चलती रहेगी क्योंकि इसका इतिहास पढ़ा नहीं जा सका।
+
+{} and {} will keep running because their histories can’t be read.
+{} और {} चलती रहेंगी क्योंकि इनका इतिहास पढ़ा नहीं जा सका।
+
+{} and {} more will keep running because their histories can’t be read.
+{} और {} अन्य स्क्रीन चलती रहेंगी क्योंकि इनका इतिहास पढ़ा नहीं जा सका।
+
+{} will keep running because its session start time is unknown.
+{} चलती रहेगी क्योंकि इसके सत्र के शुरू होने का समय पता नहीं है।
+
+{} will keep running because their session start times are unknown.
+{} चलती रहेंगी क्योंकि इनके सत्रों के शुरू होने का समय पता नहीं है।
 
 Stopped
 रुका हुआ
@@ -38160,6 +38179,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 विंडो नहीं खिसकाई जा सकीं।
+
+There are no windows to move on this screen.
+इस स्क्रीन पर खिसकाने के लिए कोई विंडो नहीं है।
+
+The selected workspace is no longer available.
+चुना हुआ कार्यस्थान अब उपलब्ध नहीं है।
+
+The window server sent an unexpected reply.
+विंडो सर्वर से अनपेक्षित जवाब मिला।
 
 Account Details
 खाते का विवरण

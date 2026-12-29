@@ -18826,20 +18826,39 @@ Soll sich „{}“ nicht mehr selbst aktualisieren?
 Stop the login server
 Anmeldeserver stoppen
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-„{}“{} stoppen? Die Programme des Agenten werden geschlossen. Ungespeicherte Arbeit geht verloren. Mit „Bildschirm starten“ öffnen Sie ihn samt Verlauf erneut.
-
 Stop the screen {}?
 Bildschirm {} stoppen?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 Die Programme des Agenten werden geschlossen. Ungespeicherte Arbeit geht verloren. Mit „Bildschirm starten“ öffnen Sie den Bildschirm samt Verlauf erneut.
 
+Stop {n} screens?
+one: {n} Bildschirm stoppen?
+other: {n} Bildschirme stoppen?
+
 The agent list is out of date.
 Die Agentenliste ist veraltet.
 
 The agent list is unavailable.
 Die Agentenliste ist nicht verfügbar.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+Die Programme der Agenten werden geschlossen. Ungespeicherte Arbeit geht verloren. Mit „Bildschirm starten“ öffnen Sie jeden Bildschirm samt Verlauf erneut.
+
+{} will keep running because its history can’t be read.
+{} läuft weiter, weil der Verlauf nicht gelesen werden kann.
+
+{} and {} will keep running because their histories can’t be read.
+{} und {} laufen weiter, weil ihre Verläufe nicht gelesen werden können.
+
+{} and {} more will keep running because their histories can’t be read.
+{} und {} weitere laufen weiter, weil ihre Verläufe nicht gelesen werden können.
+
+{} will keep running because its session start time is unknown.
+{} läuft weiter, weil der Sitzungsbeginn unbekannt ist.
+
+{} will keep running because their session start times are unknown.
+{} laufen weiter, weil der Beginn ihrer Sitzungen unbekannt ist.
 
 Stopped
 Gestoppt
@@ -38160,6 +38179,15 @@ Einige Fenster haben {} nicht erreicht. Sie liegen auf Ihrem Desktop.
 
 The windows couldn’t be moved.
 Die Fenster konnten nicht verschoben werden.
+
+There are no windows to move on this screen.
+Auf diesem Bildschirm gibt es keine Fenster zum Verschieben.
+
+The selected workspace is no longer available.
+Die ausgewählte Arbeitsfläche ist nicht mehr verfügbar.
+
+The window server sent an unexpected reply.
+Der Fensterserver hat eine unerwartete Antwort gesendet.
 
 Account Details
 Kontodetails

@@ -1736,7 +1736,7 @@ fn forget_commands(rt: &Path, name: &str) -> Result<(), String> {
 pub fn delete(name: &str) -> Result<(), String> {
     let rt_dir = dir();
     let state_root = crate::history::root_dir();
-    let _life = lock_lifecycle_in(&rt_dir, name)?;
+    let mut life = Some(lock_lifecycle_in(&rt_dir, name)?);
     if !all().iter().any(|(n, _)| n == name) {
         return Err(format!("there's no screen {name:?} (olo-screen list)"));
     }
@@ -1749,7 +1749,7 @@ pub fn delete(name: &str) -> Result<(), String> {
         InspectScreen::Error(error) => return Err(error),
         InspectScreen::Stopped => None,
     };
-    purge_stopped_history(&rt_dir, &state_root, name, None)?;
+    purge_stopped_history(&rt_dir, &state_root, name, None, &mut life)?;
     forget_commands(&rt_dir, name)?;
     crate::history::trash_in(&state_root, name)?;
     let _ = std::fs::remove_file(rt_dir.join(format!("{name}.owner.json")));
@@ -1837,7 +1837,7 @@ pub(crate) fn delete_if_stopped_in(rt_dir: &Path, state_root: &Path, name: &str)
 }
 
 pub(crate) fn delete_if_stopped_expected_in(rt_dir: &Path, state_root: &Path, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
-    let _life = lock_lifecycle_in(rt_dir, name)?;
+    let mut life = Some(lock_lifecycle_in(rt_dir, name)?);
     match inspect_screen_in(rt_dir, name) {
         InspectScreen::Running(_) => return Err(format!("{name} was started again since you asked")),
         InspectScreen::Error(e) => return Err(e),
@@ -1852,7 +1852,7 @@ pub(crate) fn delete_if_stopped_expected_in(rt_dir: &Path, state_root: &Path, na
     if !crate::history::has_screen_marker_in(state_root, name)? {
         return Err(format!("there's no screen {name:?} (olo-screen list)"));
     }
-    purge_stopped_history(rt_dir, state_root, name, expected_last_used)?;
+    purge_stopped_history(rt_dir, state_root, name, expected_last_used, &mut life)?;
     forget_commands(rt_dir, name)?;
     crate::history::trash_in(state_root, name)?;
     let _ = std::fs::remove_file(rt_dir.join(format!("{name}.owner.json")));
@@ -1878,7 +1878,7 @@ pub(crate) fn clear_history_if_stopped_in(rt_dir: &Path, state_root: &Path, name
 }
 
 pub(crate) fn clear_history_if_stopped_expected_in(rt_dir: &Path, state_root: &Path, name: &str, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
-    let _life = lock_lifecycle_in(rt_dir, name)?;
+    let mut life = Some(lock_lifecycle_in(rt_dir, name)?);
     match inspect_screen_in(rt_dir, name) {
         InspectScreen::Running(screen) if expected_started.is_none() || (expected_started != Some(0) && expected_started == Some(screen.started)) => {
             return Err(olo_screen_codec::history_files::STOP_TO_CLEAR.into());
@@ -1892,10 +1892,10 @@ pub(crate) fn clear_history_if_stopped_expected_in(rt_dir: &Path, state_root: &P
     {
         return Err(format!("{name} was started again since you asked"));
     }
-    purge_stopped_history(rt_dir, state_root, name, expected_last_used)
+    purge_stopped_history(rt_dir, state_root, name, expected_last_used, &mut life)
 }
 
-fn purge_stopped_history(rt_dir: &Path, state_root: &Path, name: &str, expected_last_used: Option<u64>) -> Result<(), String> {
+fn purge_stopped_history(rt_dir: &Path, state_root: &Path, name: &str, expected_last_used: Option<u64>, life: &mut Option<LifecycleLock>) -> Result<(), String> {
     use olo_screen_codec::history_files::{self, ClearError};
     use std::os::{fd::AsFd as _, unix::fs::OpenOptionsExt as _};
     let runtime =
@@ -1905,8 +1905,20 @@ fn purge_stopped_history(rt_dir: &Path, state_root: &Path, name: &str, expected_
         check_expected_last_used(state_root, name, expected_last_used)?;
         return clean_runtime().map_err(|e| format!("couldn't clear {name}'s runtime pictures: {e}"));
     };
-    let _recorder = history_files::lock_recorder(screen.as_fd())
+    let (_recorder, before) = history_files::lock_stopped_recorder(screen.as_fd(), Instant::now() + Duration::from_secs(2), || drop(life.take()))
         .map_err(|e| if e.kind() == std::io::ErrorKind::WouldBlock { "The screen's recorder is still stopping. Try again.".to_owned() } else { format!("couldn't lock {name}'s recorder: {e}") })?;
+    if let Some(before) = before {
+        *life = Some(try_lock_lifecycle_in(rt_dir, name)?);
+        match inspect_screen_in(rt_dir, name) {
+            InspectScreen::Running(_) => return Err(format!("{name} was started again since you asked")),
+            InspectScreen::Error(e) => return Err(e),
+            InspectScreen::Stopped => {}
+        }
+        let current = crate::history::open_screen_dir_fd(state_root, name)?;
+        if !before.unchanged(current.as_fd()).map_err(|e| format!("couldn't check {name}'s history: {e}"))? {
+            return Err(format!("{name} changed since you asked"));
+        }
+    }
     let stamp = history_files::action_stamp(screen.as_fd()).map_err(|e| format!("couldn't check {name}'s activity: {e}"))?;
     check_expected_last_used(state_root, name, expected_last_used)?;
     history_files::clear(screen.as_fd(), stamp, || {}, clean_runtime).map_err(|e| match e {
@@ -4460,6 +4472,50 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[test]
+    fn delete_waits_for_a_stopped_recorder_without_deleting_a_replacement() {
+        if safety_fixture(concat!(module_path!(), "::delete_waits_for_a_stopped_recorder_without_deleting_a_replacement")) {
+            return;
+        }
+        use crate::test_wait::HANG_GUARD;
+        use std::sync::mpsc;
+
+        for replace in [false, true] {
+            let folder = crate::history::dir("qa");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("screen.json"), "{}").unwrap();
+            let recorder = take_recorder_lock("qa").unwrap();
+            // A failed lock attempt closes its write handle. Only then does
+            // the outgoing recorder finish its last frame and let go.
+            let (attempt, tried) = mpsc::channel();
+            let _watch = olo_kit::watch::watch([recorder_lock("qa")], move |_| {
+                let _ = attempt.send(());
+            })
+            .unwrap();
+            let (send, result) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let _ = send.send(delete_if_stopped_expected("qa", Some(0), Some(0)));
+            });
+            tried.recv_timeout(HANG_GUARD).expect("Delete never checked the recorder");
+            if replace {
+                let _lifecycle = try_lock_lifecycle_in(&dir(), "qa").expect("Delete held up another launch while waiting");
+                std::fs::rename(&folder, folder.with_file_name("previous")).unwrap();
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(folder.join("screen.json"), "replacement").unwrap();
+            }
+            drop(recorder);
+            let deleted = result.recv_timeout(HANG_GUARD).expect("Delete did not finish");
+            worker.join().unwrap();
+            if replace {
+                assert!(deleted.is_err());
+                assert_eq!(std::fs::read(folder.join("screen.json")).unwrap(), b"replacement");
+            } else {
+                deleted.unwrap();
+                assert!(!folder.exists());
+            }
+        }
     }
 
     #[test]

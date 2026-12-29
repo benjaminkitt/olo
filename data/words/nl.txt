@@ -18826,20 +18826,39 @@ Stoppen met het automatisch bijwerken van ‘{}’?
 Stop the login server
 Aanmeldserver stoppen
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-‘{}’{} stoppen? De programma’s van de agent sluiten en niet-opgeslagen werk gaat verloren. Met Scherm starten open je het weer met de geschiedenis.
-
 Stop the screen {}?
 Scherm {} stoppen?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 De programma’s van de agent sluiten en niet-opgeslagen werk gaat verloren. Met ‘Scherm starten’ open je het scherm weer met de geschiedenis.
 
+Stop {n} screens?
+one: {n} scherm stoppen?
+other: {n} schermen stoppen?
+
 The agent list is out of date.
 De agentenlijst is verouderd.
 
 The agent list is unavailable.
 De agentenlijst is niet beschikbaar.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+De programma’s van de agenten sluiten en niet-opgeslagen werk gaat verloren. Met ‘Scherm starten’ open je elk scherm weer met de geschiedenis.
+
+{} will keep running because its history can’t be read.
+{} blijft actief omdat de geschiedenis niet kan worden gelezen.
+
+{} and {} will keep running because their histories can’t be read.
+{} en {} blijven actief omdat hun geschiedenis niet kan worden gelezen.
+
+{} and {} more will keep running because their histories can’t be read.
+{} en {} andere schermen blijven actief omdat hun geschiedenis niet kan worden gelezen.
+
+{} will keep running because its session start time is unknown.
+{} blijft actief omdat de begintijd van de sessie onbekend is.
+
+{} will keep running because their session start times are unknown.
+{} blijven actief omdat de begintijden van hun sessies onbekend zijn.
 
 Stopped
 Gestopt
@@ -38160,6 +38179,15 @@ Sommige vensters zijn niet in {} terechtgekomen. Ze staan op uw bureaublad.
 
 The windows couldn’t be moved.
 De vensters konden niet worden verplaatst.
+
+There are no windows to move on this screen.
+Er zijn geen vensters om te verplaatsen op dit scherm.
+
+The selected workspace is no longer available.
+Het gekozen werkblad is niet meer beschikbaar.
+
+The window server sent an unexpected reply.
+De vensterserver gaf een onverwacht antwoord.
 
 Account Details
 Accountgegevens

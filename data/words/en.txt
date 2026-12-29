@@ -6241,11 +6241,17 @@ Stop {} to choose its conversation.
 Stop {} to update Agent Screens without interrupting running sessions.
 Stop “{}” updating itself?
 Stop the login server
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
 Stop the screen {}?
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
+Stop {n} screens?
 The agent list is out of date.
 The agent list is unavailable.
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+{} will keep running because its history can’t be read.
+{} and {} will keep running because their histories can’t be read.
+{} and {} more will keep running because their histories can’t be read.
+{} will keep running because its session start time is unknown.
+{} will keep running because their session start times are unknown.
 Stopped
 Stopped after ending too often
 Stopped and removed
@@ -12601,6 +12607,9 @@ Some windows stayed on the agent screen.
 The windows didn’t reach {}. They are on your desktop.
 Some windows didn’t reach {}. They are on your desktop.
 The windows couldn’t be moved.
+There are no windows to move on this screen.
+The selected workspace is no longer available.
+The window server sent an unexpected reply.
 Account Details
 Actions…
 Archive or Unarchive Activity

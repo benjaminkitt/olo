@@ -3589,8 +3589,8 @@ fn main() {
         // (Re-executed by an upgrade, the same pid: what it said it
         // controlled before isn't so now.)
         screens::clear_controlled_by_me();
-        // Leave room for the window tab and tile margins in a horizontal third.
-        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 640.0).min_size(380.0, 224.0).keep_size("main"), move |cx| viewer::Viewer::new(show, cx));
+        // Leave room for the frame and tab in both kinds of third.
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 640.0).min_size(350.0, 224.0).keep_size("main"), move |cx| viewer::Viewer::new(show, cx));
         // What the workers and other starts say goes to the window.
         olo_kit::message_handler(app, move |message, _| {
             window.messenger().send(message);

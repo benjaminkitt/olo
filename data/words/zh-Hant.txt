@@ -18730,20 +18730,38 @@ Stop “{}” updating itself?
 Stop the login server
 停止登入伺服器
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-停止「{}」{}？代理程式的應用程式將關閉，未儲存的工作將遺失。「啟動螢幕」可連同歷史記錄重新開啟它。
-
 Stop the screen {}?
 停止螢幕{}？
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 代理程式的應用程式將關閉，未儲存的工作將遺失。選擇「啟動螢幕」可重新開啟螢幕並保留其歷史記錄。
 
+Stop {n} screens?
+other: 停止 {n} 個螢幕？
+
 The agent list is out of date.
 代理程式清單已過時。
 
 The agent list is unavailable.
 無法取得代理程式清單。
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+代理程式的應用程式將關閉，未儲存的工作將遺失。選擇「啟動螢幕」可分別重新開啟每個螢幕並保留各自的歷史記錄。
+
+{} will keep running because its history can’t be read.
+由於無法讀取歷史記錄，{}將繼續執行。
+
+{} and {} will keep running because their histories can’t be read.
+由於無法讀取歷史記錄，{}和{}將繼續執行。
+
+{} and {} more will keep running because their histories can’t be read.
+由於無法讀取歷史記錄，{}和其他 {} 個螢幕將繼續執行。
+
+{} will keep running because its session start time is unknown.
+由於工作階段的開始時間不明，{}將繼續執行。
+
+{} will keep running because their session start times are unknown.
+由於各工作階段的開始時間不明，{}將繼續執行。
 
 Stopped
 已停止
@@ -37809,6 +37827,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 無法移動視窗。
+
+There are no windows to move on this screen.
+此螢幕上沒有可移動的視窗。
+
+The selected workspace is no longer available.
+所選的工作區已無法使用。
+
+The window server sent an unexpected reply.
+視窗伺服器回傳了非預期的回應。
 
 Account Details
 帳號詳細資訊

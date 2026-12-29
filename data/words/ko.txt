@@ -18730,20 +18730,38 @@ Stop “{}” updating itself?
 Stop the login server
 로그인 서버 중지
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-“{}”{}을(를) 중지할까요? 에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. 화면 시작을 누르면 기록과 함께 다시 열립니다.
-
 Stop the screen {}?
 {} 화면을 중지할까요?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. “화면 시작”을 누르면 기록과 함께 화면이 다시 열립니다.
 
+Stop {n} screens?
+other: 화면 {n}개를 중지할까요?
+
 The agent list is out of date.
 에이전트 목록이 최신 상태가 아닙니다.
 
 The agent list is unavailable.
 에이전트 목록을 사용할 수 없습니다.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. “화면 시작”을 누르면 각 화면이 기록과 함께 다시 열립니다.
+
+{} will keep running because its history can’t be read.
+{} 화면은 기록을 읽을 수 없어 계속 실행됩니다.
+
+{} and {} will keep running because their histories can’t be read.
+{} 및 {} 화면은 기록을 읽을 수 없어 계속 실행됩니다.
+
+{} and {} more will keep running because their histories can’t be read.
+{} 외 화면 {}개는 기록을 읽을 수 없어 계속 실행됩니다.
+
+{} will keep running because its session start time is unknown.
+{}의 세션 시작 시간을 확인할 수 없어 계속 실행됩니다.
+
+{} will keep running because their session start times are unknown.
+{}의 세션 시작 시간을 확인할 수 없어 계속 실행됩니다.
 
 Stopped
 중지됨
@@ -37809,6 +37827,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 창을 옮길 수 없습니다.
+
+There are no windows to move on this screen.
+이 화면에는 옮길 창이 없습니다.
+
+The selected workspace is no longer available.
+선택한 작업 공간을 더 이상 사용할 수 없습니다.
+
+The window server sent an unexpected reply.
+창 서버에서 예상치 못한 응답을 받았습니다.
 
 Account Details
 계정 세부 정보

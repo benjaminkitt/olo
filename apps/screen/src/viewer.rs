@@ -256,9 +256,8 @@ fn is_screen_state_file(name: &std::ffi::OsStr) -> bool {
 /// the local screen list (B.11 / Astra #23):
 /// - `olo_kit::watch` delivers `[watched_dir, watched_dir/child, ...]` on normal
 ///   child events and `[watched_dir]` alone only on overflow/resync.
-/// - Ignore watched-directory self-entries whenever child paths are present;
-///   filter out locks, sockets, `frames-*.olof`, `pictures/`, `recorder.lock`,
-///   and `logs/`.
+/// - Recorder files and logs belong inside a screen. At the root,
+///   `logs` and `pictures` are valid screen names.
 fn runtime_or_state_event_relevant(paths: &[PathBuf], runtime_dir: &Path, state_dir: &Path) -> bool {
     let mut saw_child = false;
     let mut saw_relevant = false;
@@ -274,16 +273,7 @@ fn runtime_or_state_event_relevant(paths: &[PathBuf], runtime_dir: &Path, state_
             }
         } else if let Ok(rel) = p.strip_prefix(state_dir) {
             let depth = rel.components().count();
-            if depth == 1 {
-                // Direct screen-directory add/remove under `state_dir` (skip non-screen noise).
-                if let Some(name) = rel.file_name().and_then(|n| n.to_str())
-                    && !matches!(name, "logs" | "pictures" | "recorder.lock")
-                    && !name.starts_with("frames-")
-                    && !name.ends_with(".olof")
-                {
-                    saw_relevant = true;
-                }
-            } else if depth == 2 && p.file_name().is_some_and(is_screen_state_file) {
+            if depth == 1 && rel.to_str().is_some_and(screens::valid_name) || depth == 2 && p.file_name().is_some_and(is_screen_state_file) {
                 saw_relevant = true;
             }
         } else {
@@ -1325,24 +1315,14 @@ fn airplay_shown_for(chosen: &[ScreenId], is_running: impl Fn(&ScreenId) -> bool
     }
 }
 
-/// Alert message when ALL selected running screens lack a known `started`
-/// timestamp (Agy-review R1 #12).
-fn format_stop_missing_gen_alert(missing_gen: &[String]) -> String {
-    if missing_gen.len() == 1 {
-        format!("Can’t safely stop {} because its session start time isn’t known yet.", missing_gen[0])
-    } else {
-        format!("Can’t safely stop {} because their session start times aren’t known yet.", missing_gen.join(", "))
-    }
-}
-
 /// Which of the chosen screens Stop leaves running because their
 /// histories can't be read.
 fn format_stop_unreadable(unreadable: &[String]) -> String {
     match unreadable {
         [] => String::new(),
-        [one] => format!("{one} will keep running because its history can’t be read."),
-        [one, two] => format!("{one} and {two} will keep running because their histories can’t be read."),
-        [one, more @ ..] => format!("{one} and {} more will keep running because their histories can’t be read.", more.len()),
+        [one] => olo_kit::tr!("{} will keep running because its history can’t be read.", one),
+        [one, two] => olo_kit::tr!("{} and {} will keep running because their histories can’t be read.", one, two),
+        [one, more @ ..] => olo_kit::tr!("{} and {} more will keep running because their histories can’t be read.", one, more.len()),
     }
 }
 
@@ -1366,9 +1346,9 @@ fn stop_refusal(unreadable: &[String], missing_gen: &[String]) -> Option<String>
         ([], []) => return None,
         ([_], []) => olo_kit::words::tr(pane::STOP_HISTORY_UNREADABLE).into(),
         (_, []) => olo_kit::tr!("Couldn’t verify these screens’ latest activity before stopping them. Try again once their histories can be read.").into(),
-        ([], _) => format_stop_missing_gen_alert(missing_gen),
+        ([], _) => format_stop_missing_gen_note(missing_gen),
         // One paragraph: an alert sets the first of several in bold.
-        _ => format!("{} {}", format_stop_unreadable(unreadable), format_stop_missing_gen_alert(missing_gen)),
+        _ => format!("{} {}", format_stop_unreadable(unreadable), format_stop_missing_gen_note(missing_gen)),
     })
 }
 
@@ -1376,12 +1356,10 @@ fn stop_refusal(unreadable: &[String], missing_gen: &[String]) -> Option<String>
 /// includes one or more legacy screens without a known `started` timestamp
 /// (Agy-review R1 #12).
 fn format_stop_missing_gen_note(missing_gen: &[String]) -> String {
-    if missing_gen.is_empty() {
-        String::new()
-    } else if missing_gen.len() == 1 {
-        format!("Skipping {} because its session start time isn’t known yet.", missing_gen[0])
-    } else {
-        format!("Skipping {} because their session start times aren’t known yet.", missing_gen.join(", "))
+    match missing_gen {
+        [] => String::new(),
+        [one] => olo_kit::tr!("{} will keep running because its session start time is unknown.", one),
+        many => olo_kit::tr!("{} will keep running because their session start times are unknown.", many.join(", ")),
     }
 }
 
@@ -2390,17 +2368,14 @@ impl Viewer {
     }
 
     fn single_screen_target_label(&self, id: &ScreenId, shown: &str) -> String {
-        if self.has_remote_hosts() {
-            match &id.location {
-                ScreenLocation::Local => format!("“{shown}” on This Computer"),
-                ScreenLocation::Host { host_id, host_label } => {
-                    // B.10 (#32): include stable host key when displayed host labels collide.
-                    let unique = find_host_by_spec(&self.rex_hosts, host_label).ok().map(|h| h.key.as_str()) == Some(host_id.as_str());
-                    if unique { format!("“{shown}” on {host_label}") } else { format!("“{shown}” on {host_label} ({host_id})") }
-                }
+        match &id.location {
+            ScreenLocation::Local => pane::screen_target(shown, None, self.has_remote_hosts()),
+            ScreenLocation::Host { host_id, host_label } => {
+                // Include the stable key when two hosts share a label.
+                let unique = find_host_by_spec(&self.rex_hosts, host_label).ok().map(|h| h.key.as_str()) == Some(host_id.as_str());
+                let target = pane::screen_target(shown, Some(host_label), false);
+                if unique { target } else { format!("{target} ({host_id})") }
             }
-        } else {
-            format!("“{shown}”")
         }
     }
 
@@ -2529,26 +2504,20 @@ impl Viewer {
             }
             return;
         }
-        let kept_note = stop_kept_note(&unreadable, &missing_gen);
-        let (message, button) = match targets.as_slice() {
+        let (mut message, button) = match targets.as_slice() {
             [] => return,
             [only] => {
                 let target = self.single_screen_target_label(&only.id, &only.shown);
-                (
-                    format!(
-                        "Stop the screen {target}?\n\nThe agent’s programs on it are closed, and anything it hasn’t saved is lost. The screen is kept, with its history: Start Screen starts it again.{kept_note}"
-                    ),
-                    "Stop Screen".to_owned(),
-                )
+                (pane::stop_confirmation(&target), "Stop Screen".to_owned())
             }
-            many => (
-                format!(
-                    "Stop {} screens?\n\nThe agents’ programs on them are closed, and anything they haven’t saved is lost. The screens are kept, with their histories: Start starts them again.{kept_note}",
-                    many.len()
-                ),
-                format!("Stop {} Screens", many.len()),
-            ),
+            many => {
+                let n = many.len() as u64;
+                let question = olo_kit::words::count(n, "Stop one screen?", "Stop {n} screens?");
+                let consequence = olo_kit::tr!("The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.");
+                (format!("{question}\n\n{consequence}"), olo_kit::words::count(n, "Stop Screen", "Stop {n} Screens"))
+            }
         };
+        message.push_str(&stop_kept_note(&unreadable, &missing_gen));
         let me = cx.view_ref();
         open_alert(cx, "Stop Screen", "warning", &message, &["Cancel", &button], move |choice, cx| {
             if *choice != Some(1) {
@@ -4250,7 +4219,8 @@ impl View for Viewer {
         let right_pane: Element = match self.choice.shown() {
             Some(Selection::Screen(_)) => {
                 let pane_w = (full_w - side_w).max(200.0);
-                self.pane.update(cx, |p, cx| p.set_width(pane_w, cx));
+                let pane_h = f32::from(cx.viewport_size().height) - m::MENU_BAR_HEIGHT;
+                self.pane.update(cx, |p, cx| p.set_size(pane_w, pane_h, cx));
                 div().flex_1().min_w_0().h_full().child(&self.pane).into_any_element()
             }
             Some(Selection::Host(host_key)) => {
@@ -4508,6 +4478,40 @@ mod tests {
         started.is_none()
     }
 
+    fn watching_viewer() -> (WindowHandle<Viewer>, mpsc::Receiver<()>) {
+        let (opened, window) = mpsc::channel();
+        let ended = olo_kit::lint::program_that_ends(move |app| {
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Screens", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+            opened.send(window.clone()).unwrap();
+            olo_kit::message_handler(app, move |message, _| {
+                window.messenger().send(message);
+            });
+        });
+        let window = window.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
+        olo_kit::lint::until_drawn(&window, "the first list", |v, _| v.local_ready);
+        (window, ended)
+    }
+
+    #[test]
+    fn restoring_a_stopped_screen_named_logs_updates_the_open_viewer() {
+        let own = crate::test_dir::with_limit("screen-restore-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program("viewer::tests::restoring_a_stopped_screen_named_logs_updates_the_open_viewer", own.path()) {
+            return;
+        }
+        let root = history::root();
+        assert_eq!(root, PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap()).join("olo/screens"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(screens::dir()).unwrap();
+        let saved = root.parent().unwrap().join("saved");
+        std::fs::create_dir(&saved).unwrap();
+        std::fs::write(saved.join("actions.jsonl"), "{\"at\":1000,\"kind\":\"stop\"}\n").unwrap();
+        let (window, ended) = watching_viewer();
+        std::fs::rename(saved, root.join("logs")).unwrap();
+        olo_kit::lint::until_drawn(&window, "the restored screen", |v, _| v.rows.iter().any(|r| r.name == "logs" && r.last_used == Some(1000)));
+        window.close();
+        ended.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the viewer did not close");
+    }
+
     /// Choose the screens `names`, the first of them shown.
     fn choose(v: &mut Viewer, cx: &mut Cx<Viewer>, names: &[&str]) {
         v.command("deselect", cx);
@@ -4653,7 +4657,7 @@ mod tests {
         }
 
         olo_kit::words::set("de");
-        let small = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 380.0, 224.0), |cx| Viewer::new(None, cx));
+        let small = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 350.0, 224.0), |cx| Viewer::new(None, cx));
         let nodes = olo_kit::lint::drawn(&small, |cx| olo_kit::agent::tree(cx).nodes);
         small.close();
         let button = nodes.iter().find(|node| node.role == "Button" && node.name.as_deref() == Some("Neuer Bildschirm …")).expect("the translated New Screen button");
@@ -4681,7 +4685,7 @@ mod tests {
     fn end_stop_messages(window: &olo_kit::WindowHandle<Viewer>, end: fn(&mut WindowCx)) -> Vec<String> {
         olo_kit::lint::until_drawn(window, "the Stop history check", |v, _| v.checking_stop.is_none());
         olo_kit::ask_windows_with(Duration::from_secs(75), move |cx, reply| {
-            if ["Stop Screen", "Agent Screens"].contains(&olo_kit::agent::tree(cx).title.as_str()) {
+            if [olo_kit::tr!("Stop Screen"), olo_kit::tr!("Agent Screens")].contains(&olo_kit::agent::tree(cx).title.as_str()) {
                 cx.flush_then(move |cx| {
                     let words: Vec<String> = olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "Label").filter_map(|n| n.name).collect();
                     end(cx);
@@ -5055,6 +5059,11 @@ mod tests {
         // One just started here, before the watcher has listed it.
         window.update(move |v, cx| v.told(Box::new(Msg::Started(Ok(with_row(running("new"))))), cx));
         assert!(stop_says(&window, &["new"]).starts_with("Stop the screen “new”?"));
+        olo_kit::words::set("de");
+        let asked = stop_says(&window, &["used", "torn-3"]);
+        assert!(asked.starts_with("Bildschirm „used“ stoppen?\n") && asked.contains("\n„torn-3“ läuft weiter"), "{asked}");
+        let asked = stop_says(&window, &["used", "unused"]);
+        assert!(asked.starts_with("2 Bildschirme stoppen?\n") && asked.contains("Ungespeicherte Arbeit geht verloren."), "{asked}");
         window.close();
     }
 
@@ -5092,18 +5101,7 @@ mod tests {
         std::fs::create_dir_all(screens::dir()).unwrap();
         std::fs::write(screens::dir().join("qa.json"), screen.to_string()).unwrap();
 
-        let (opened, window) = mpsc::channel();
-        let _ended = olo_kit::lint::program_that_ends(move |app| {
-            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Stop test", 1000.0, 680.0), |cx| Viewer::new(None, cx));
-            opened.send(window.clone()).unwrap();
-            olo_kit::message_handler(app, move |message, _| {
-                window.messenger().send(message);
-            });
-        });
-        let window = window.recv().unwrap();
-        // Its own first list. One from here could have a later number and
-        // older contents, and the window sends a list only once.
-        olo_kit::lint::until_drawn(&window, "the first list", |v, _| v.local_ready);
+        let (window, _ended) = watching_viewer();
         assert!(stop_says(&window, &["qa"]).starts_with("Couldn’t verify this screen’s latest activity"));
         let back = drive.path().join("olo/screens/qa");
         std::fs::create_dir_all(&back).unwrap();
@@ -6111,13 +6109,9 @@ mod tests {
         // explicitly instead of silently omitting them.
         assert_eq!(format_stop_missing_gen_note(&[]), "");
         let one_note = format_stop_missing_gen_note(&["“old” on legacy-box".to_owned()]);
-        assert!(one_note.contains("Skipping “old” on legacy-box") && one_note.contains("its session start time"), "{one_note}");
+        assert!(one_note.contains("“old” on legacy-box will keep running") && one_note.contains("its session start time"), "{one_note}");
         let two_note = format_stop_missing_gen_note(&["“a” on h1".to_owned(), "“b” on h2".to_owned()]);
         assert!(two_note.contains("“a” on h1, “b” on h2") && two_note.contains("their session start times"), "{two_note}");
-        let one_alert = format_stop_missing_gen_alert(&["“old” on legacy-box".to_owned()]);
-        assert!(one_alert.contains("Can’t safely stop “old” on legacy-box"));
-        let two_alert = format_stop_missing_gen_alert(&["“a”".to_owned(), "“b”".to_owned()]);
-        assert!(two_alert.contains("their session start times"));
 
         // Finding #12b: a running local screen with a stray `archived` file on disk is NOT archived.
         let running = vec![Screen {
