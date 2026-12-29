@@ -60,6 +60,8 @@ use olo_rex_vt::{
     try_decode_snapshot_prefix,
 };
 
+use crate::transfers::Clipboard;
+
 mod copied;
 mod pastes;
 pub(crate) mod picture;
@@ -225,7 +227,7 @@ pub enum TermMsg {
     Wake,
     /// What the clipboard held, to paste.
     Paste(String),
-    Clipboard(Ticket, Option<String>),
+    Clipboard(Ticket, Clipboard),
     /// A Kitty picture decoded, for the frame it was missing from.
     Picture(u64, (u32, u64), Option<Arc<RenderImage>>),
     /// A command of the terminal's own menu.
@@ -841,10 +843,10 @@ impl TerminalView {
         }
     }
 
-    /// Whether the copy is drawn at a size another window set: none of this view's own is
-    /// awaited, and the host's isn't the one it wants.
+    /// Whether the live terminal can take back its size from another window.
+    /// A stopped terminal keeps its last grid.
     pub fn at_other_size(&self) -> bool {
-        self.follows_host && !self.awaiting && self.want().is_some_and(|want| want != (self.cols, self.rows))
+        self.follows_host && !self.nothing_reads && !self.awaiting && self.want().is_some_and(|want| want != (self.cols, self.rows))
     }
 
     /// Ask for the view's size, including a drag back to the size on
@@ -1474,14 +1476,14 @@ impl TerminalView {
             files(self.reserve_paste(cx), None, cx);
             return;
         }
-        olo_kit::clipboard::paste_item(self.text_reply(cx));
+        crate::transfers::read_terminal_text(self.text_reply(cx));
     }
 
-    pub(crate) fn text_reply(&mut self, cx: &mut Cx<Self>) -> impl FnOnce(Option<olo_kit::ClipboardItem>) + Send + use<> {
+    pub(crate) fn text_reply(&mut self, cx: &mut Cx<Self>) -> impl FnOnce(Clipboard) + Send + use<> {
         let ticket = self.reserve_paste(cx);
         let to = cx.messenger();
         move |item| {
-            to.send(TermMsg::Clipboard(ticket, item.and_then(|i| i.text())));
+            to.send(TermMsg::Clipboard(ticket, item));
         }
     }
 
@@ -1661,6 +1663,10 @@ impl TerminalView {
     pub(super) fn wheel_goes(&self, shift: bool) -> Wheel {
         let drawn = self.drawn.borrow();
         let alternate = drawn.term.active_screen() == ScreenKind::Alternate;
+        // A program can leave mouse reporting on when it exits.
+        if self.reads_only || self.nothing_reads {
+            return if alternate { Wheel::Nothing } else { Wheel::Scrollback };
+        }
         mouse::wheel_goes(drawn.term.mouse_tracking(), shift, alternate, drawn.term.dec_mode(1007))
     }
 
@@ -1983,7 +1989,13 @@ impl View for TerminalView {
                     cx.invalidate();
                 }
             }
-            TermMsg::Clipboard(ticket, text) => self.paste_answer(ticket, text, cx),
+            TermMsg::Clipboard(ticket, Clipboard::TextTooLarge) => {
+                if self.awaits_paste(ticket, cx) {
+                    self.expire_paste(cx);
+                }
+            }
+            TermMsg::Clipboard(ticket, Clipboard::Text(text)) => self.paste_answer(ticket, Some(text), cx),
+            TermMsg::Clipboard(ticket, _) => self.paste_answer(ticket, None, cx),
             // (Locked, to the place's field as typing goes: dropped, ⌘V did nothing.)
             TermMsg::Paste(text) if !self.may_send(Sent::Typed) => self.refused_text(text, cx),
             // (As libghostty puts a paste, Olo Rex Client's too: between the program's marks

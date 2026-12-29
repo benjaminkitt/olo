@@ -1833,6 +1833,7 @@ fn a_notice_without_a_pty_cannot_send_a_paste_or_resize_by_handle() {
 
 mod clipboard {
     use super::*;
+    use crate::transfers::Clipboard;
     use olo_kit::TextInput;
 
     type Window = WindowHandle<ArmadaApp>;
@@ -1852,7 +1853,7 @@ mod clipboard {
         writer
     }
 
-    fn read(w: &Window) -> impl FnOnce(Option<olo_kit::ClipboardItem>) {
+    fn read(w: &Window) -> impl FnOnce(Clipboard) {
         ask(w, |app, cx| app.terminal.update(cx, |t, cx| t.text_reply(cx)))
     }
 
@@ -1878,6 +1879,7 @@ mod clipboard {
         let writer = start(&w);
         assert_eq!(host.attaches(1), 1);
         let reply = read(&w);
+        let oversized = read(&w);
         if retry {
             host.answer(true, 0, Err("snapshot_err"));
             answered_all(&w);
@@ -1891,8 +1893,11 @@ mod clipboard {
             host.snapshot(1, id, "ready", 2);
             answered_all(&w);
         }
-        reply(Some(olo_kit::ClipboardItem::new_string("wrong".into())));
+        let current = read(&w);
+        reply(Clipboard::Text("wrong".into()));
         text(&w, "right");
+        oversized(Clipboard::TextTooLarge);
+        current(Clipboard::Nothing);
         if !live {
             host.snapshot(1, id, "ready", 2);
             answered_all(&w);
@@ -1965,8 +1970,8 @@ mod clipboard {
                 host.snapshot(0, "a", "ready", 1);
                 answered_all(&w);
             }
-            second(Some(olo_kit::ClipboardItem::new_string("two".into())));
-            first(Some(olo_kit::ClipboardItem::new_string("one".into())));
+            second(Clipboard::Text("two".into()));
+            first(Clipboard::Text("one".into()));
             ask(&w, |_, _| ());
             if !live {
                 host.snapshot(0, "a", "ready", 1);
@@ -1977,7 +1982,7 @@ mod clipboard {
             let empty = read(&w);
             text(&w, "next");
             assert!(writer.try_recv().is_err());
-            empty(None);
+            empty(Clipboard::Nothing);
             assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"next");
             w.close();
         }
@@ -2043,7 +2048,7 @@ mod clipboard {
             advance(100);
             if empty { text(&w, "x"); } else { enter(&w); }
             advance(1700);
-            reply((!empty).then(|| olo_kit::ClipboardItem::new_string("echo one".into())));
+            reply(if empty { Clipboard::Nothing } else { Clipboard::Text("echo one".into()) });
             advance(install_ms - 1800);
             host.snapshot(0, "a", "ready", 1);
             answered_all(&w);
@@ -2059,7 +2064,7 @@ mod clipboard {
         let reply = read(&w);
         enter(&w);
         ask(&w, |app, cx| app.terminal.update(cx, |t, _| *t.redraw_time.as_mut().unwrap() += Duration::from_secs(3)));
-        reply(Some(olo_kit::ClipboardItem::new_string("one".into())));
+        reply(Clipboard::Text("one".into()));
         ask(&w, |_, _| ());
         host.snapshot(0, "a", "ready", 1);
         answered_all(&w);
@@ -2067,7 +2072,7 @@ mod clipboard {
         assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"z");
         let huge = read(&w);
         enter(&w);
-        huge(Some(olo_kit::ClipboardItem::new_string("x".repeat(65537))));
+        huge(Clipboard::Text("x".repeat(65537)));
         text(&w, "k");
         assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"k");
         assert!(writer.try_recv().is_err());
@@ -2127,12 +2132,12 @@ mod clipboard {
         let (w, mut host, _dir) = window("bracket-limit", &["a"]);
         let writer = start(&w);
         assert_eq!(host.attaches(1), 1);
-        read(&w)(Some(olo_kit::ClipboardItem::new_string(format!("echo {}", "x".repeat(65_520)))));
+        read(&w)(Clipboard::Text(format!("echo {}", "x".repeat(65_520))));
         let suffix = read(&w);
         enter(&w);
         host.snapshot(0, "a", "\x1b[?2004h", 1);
         answered_all(&w);
-        suffix(Some(olo_kit::ClipboardItem::new_string("date".into())));
+        suffix(Clipboard::Text("date".into()));
         ask(&w, |_, _| ());
         assert!(writer.try_recv().is_err());
         text(&w, "z");
@@ -2173,7 +2178,7 @@ mod clipboard {
             press(&w, "up");
             assert!(writer.try_recv().is_err());
             push(&w, output("a", "a", 2, then.as_bytes()));
-            reply(Some(olo_kit::ClipboardItem::new_string("one".into())));
+            reply(Clipboard::Text("one".into()));
             ask(&w, |_, _| ());
             let sent: Vec<_> = writer.try_iter().collect();
             let up = if then == "\x1b[?1h" { b"\x1bOA".as_slice() } else { b"\x1b[A" };
@@ -2256,7 +2261,7 @@ mod clipboard {
         let reply = read(&w);
         assert_eq!(done(false, false), Some((pending, false)));
         ask(&w, |app, cx| app.terminal.update(cx, |t, _| *t.redraw_time.as_mut().unwrap() += Duration::from_secs(3)));
-        reply(Some(olo_kit::ClipboardItem::new_string("late".into())));
+        reply(Clipboard::Text("late".into()));
         ask(&w, |_, _| ());
         assert!(writer.try_recv().is_err());
 
@@ -2513,7 +2518,7 @@ mod clipboard {
             };
             answered_all(&w);
             if let Some(reply) = pending {
-                reply(Some(olo_kit::ClipboardItem::new_string("one".into())));
+                reply(Clipboard::Text("one".into()));
             }
             text(&w, "z");
             assert!(writer.try_recv().is_err(), "{order}");
@@ -2530,7 +2535,7 @@ mod clipboard {
             let reply = read(&w);
             enter(&w);
             exit(&w, "a");
-            reply(Some(olo_kit::ClipboardItem::new_string("two".into())));
+            reply(Clipboard::Text("two".into()));
             let mut sent = Vec::new();
             while sent.len() < 4 {
                 let write = writer.recv_timeout(WAIT).unwrap();
@@ -2665,7 +2670,7 @@ mod clipboard {
             assert_eq!(host.attaches(2), 2);
             if let Some(reply) = pending {
                 text(&w, "ne");
-                reply(Some(olo_kit::ClipboardItem::new_string("o".into())));
+                reply(Clipboard::Text("o".into()));
                 ask(&w, |_, _| ());
             } else {
                 text(&w, "one");
@@ -3254,7 +3259,7 @@ fn a_paste_begun_while_a_jobs_copy_is_incomplete_is_never_sent() {
         .unwrap();
         ask(&window, |_, _| ());
         meanwhile();
-        reply(Some(olo_kit::ClipboardItem::new_string(text.into())));
+        reply(crate::transfers::Clipboard::Text(text.into()));
         // (The view's turn, then the window's.)
         ask(&window, |_, _| ());
         ask(&window, |_, _| ());

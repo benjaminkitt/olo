@@ -206,6 +206,39 @@ fn typing_during_attach_belongs_only_to_the_screen_seen() {
 }
 
 #[test]
+fn a_text_only_terminal_limits_the_offer_and_keeps_crlf_at_the_queue_limit() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (tx, rx) = mpsc::channel();
+    let window = olo_kit::open_window(WindowOptions::new("Text only", 640., 400.), move |cx| {
+        let on_input: OnInput = Rc::new(move |bytes, _, _| tx.send(bytes).unwrap());
+        Place { term: cx.new_view(|_| TerminalView::new(Some(on_input), None)) }
+    });
+    let paste = |item, suffix| {
+        let (tx, written) = mpsc::channel();
+        olo_kit::clipboard::write_then(item, move |ok| tx.send(ok).unwrap());
+        assert!(written.recv_timeout(WAIT).unwrap());
+        ask(&window, move |t, cx| {
+            t.redraw_time = Some(std::time::Instant::now());
+            t.paste(cx);
+            if suffix {
+                t.insert_text("!", cx);
+            }
+        });
+        olo_kit::lint::until_drawn(&window, "the terminal paste", |p, cx| !p.term.read(cx).pastes.waiting());
+        rx.try_iter().flatten().collect::<Vec<u8>>()
+    };
+    let empty = olo_kit::ClipboardItem::new_string(String::new());
+    assert_eq!(paste(empty, true), b"!", "an empty text offer lost the following key");
+    let over = olo_kit::ClipboardItem::new_string("fallback".into()).and_data("text/plain;charset=utf-8", vec![b'x'; 128 * 1024 + 1]);
+    assert!(paste(over, true).is_empty(), "sent a fallback or a queued key after an oversized offer");
+    assert!(notice(&window).is_some());
+    let lines = paste(olo_kit::ClipboardItem::new_string("\r\n".repeat(64 * 1024)), false);
+    assert_eq!(lines.len(), 64 * 1024);
+    assert!(lines.iter().all(|&b| b == b'\r'));
+    window.close();
+}
+
+#[test]
 fn the_terminal_reports_a_paste_lost_to_a_disconnect_or_timeout() {
     let _lint = olo_kit::lint::Lint::new();
     for disconnect in [true, false] {
@@ -227,7 +260,7 @@ fn the_terminal_reports_a_paste_lost_to_a_disconnect_or_timeout() {
             }
             reply
         });
-        reply(Some(olo_kit::ClipboardItem::new_string("echo hello".into())));
+        reply(crate::transfers::Clipboard::Text("echo hello".into()));
         assert!(notice(&window).is_some(), "the paste disappeared without a notice, disconnect={disconnect}");
         assert!(rx.try_recv().is_err(), "part of a discarded command was sent");
         window.close();
@@ -442,6 +475,27 @@ fn the_scroll_bar_takes_only_what_is_on_it() {
     ask(&window, |_, _| ());
     assert!(at() < before, "a drag of the bar's thumb didn't scroll the history ({before} then {})", at());
     assert_eq!(selected(), selection, "a drag of the bar's thumb reached the terminal");
+
+    // A sign-in can finish with mouse reporting still on. Its history
+    // remains readable and a wheel turn must leave the selection alone.
+    ask(&window, |t, cx| {
+        t.write_vt(b"\x1b[?1000h\x1b[?1006h", cx);
+        t.set_reads_only(true, cx);
+    });
+    let before = at();
+    wheel(300.0);
+    ask(&window, |_, _| ());
+    assert!(at() > before, "the ended program kept the wheel");
+    assert_eq!(selected(), selection);
+    ask(&window, |t, cx| {
+        t.load_content(b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?1007hDone", cx);
+        t.select_all(cx);
+    });
+    let alternate = selected();
+    assert!(alternate.as_ref().is_some_and(|s| s.contains("Done")));
+    wheel(-300.0);
+    ask(&window, |_, _| ());
+    assert_eq!(selected(), alternate, "a wheel turn cleared the ended program's alternate screen selection");
     window.close();
 }
 
@@ -605,6 +659,31 @@ fn the_shared_frame_refreshes_armada_ink_without_rewriting_any_cell() {
         assert_ne!(before.1, after.1);
         assert!(before.2 < after.2);
     }
+    window.close();
+}
+
+#[test]
+fn a_stopped_terminal_keeps_its_output_without_offering_to_resize() {
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Output", 640., 400.), |cx| Place { term: cx.new_view(|_| TerminalView::new(None, None)) });
+    olo_kit::lint::settle(&window);
+    ask(&window, |t, cx| {
+        let mut term = olo_rex_vt::GhosttyTerminal::new(40, 10).unwrap();
+        term.vt_write(b"last line");
+        t.install_agent(term, Some("run"), cx);
+        t.resize_answered(cx);
+    });
+    let offers_resize = || {
+        let label = olo_kit::words::tr("At another window’s size: click or type here to fit it");
+        olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(label))
+    };
+    assert!(offers_resize(), "a live terminal can take back its size");
+    ask(&window, |t, cx| {
+        t.set_nothing_reads(true, cx);
+        t.set_cursor_shown(false, cx);
+    });
+    assert!(!offers_resize(), "no program can act on a resize now");
+    assert_eq!(ask(&window, |t, _| t.painted_line()), "last line");
     window.close();
 }
 

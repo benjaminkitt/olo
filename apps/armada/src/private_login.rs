@@ -864,7 +864,7 @@ mod edit_keys {
         // daemon nothing. Esc now belongs to the dialog, so Cancel is the
         // next message the daemon hears.
         from_daemon(&win, Kind::Exited, &[]);
-        reply(Some(olo_kit::ClipboardItem::new_string("fictional-late".into())));
+        reply(crate::transfers::Clipboard::Text("fictional-late".into()));
         on(&win, |_, _| ());
         assert_eq!(enabled(&win), items([true, false, true]));
         assert!(!agent_runs(&win, "terminal.paste"), "an agent's Paste in an ended sign-in");

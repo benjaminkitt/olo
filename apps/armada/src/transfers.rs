@@ -59,6 +59,17 @@ const FILE_LIST_MOST: usize = 2 << 20;
 // CRLF takes twice the space of LF in the terminal's queue.
 const TEXT_MOST: usize = 2 * PASTE_QUEUE_BYTES;
 
+fn text_offer(types: &[String]) -> Option<(String, usize)> {
+    let mime = clipboard::TEXT_TYPES.into_iter().find_map(|mime| types.iter().find(|t| t.as_str() == mime))?;
+    Some((mime.clone(), TEXT_MOST))
+}
+
+/// Text-only terminals use the same limit and line endings as a paste
+/// that also offers files. They never ask the owner to send a picture.
+pub(crate) fn read_terminal_text(then: impl FnOnce(Clipboard) + Send + 'static) {
+    read_clipboard(|types| text_offer(types).into_iter().collect(), then, clipboard::paste_bounded_first);
+}
+
 /// Local files take precedence, then terminal text, then a picture.
 fn wanted(types: &[String], include_text: bool) -> Vec<(String, usize)> {
     let offered = |mime: &str| types.iter().find(|t| t.as_str() == mime);
@@ -66,8 +77,8 @@ fn wanted(types: &[String], include_text: bool) -> Vec<(String, usize)> {
     if let Some(mime) = FILES.into_iter().find_map(offered) {
         wanted.push((mime.clone(), FILE_LIST_MOST));
     }
-    if include_text && let Some(mime) = clipboard::TEXT_TYPES.into_iter().find_map(offered) {
-        wanted.push((mime.clone(), TEXT_MOST));
+    if include_text {
+        wanted.extend(text_offer(types));
     }
     if let Some(mime) = offered("image/png").or_else(|| types.iter().find(|t| t.starts_with("image/"))) {
         wanted.push((mime.clone(), clipboard::OFFERED_MOST));
@@ -91,7 +102,7 @@ fn clipboard_value(mime: String, data: clipboard::Transfer) -> Option<Clipboard>
         let text = String::from_utf8(bytes).ok().filter(|t| !t.is_empty())?;
         Some(Clipboard::Text(text.replace("\r\n", "\n")))
     } else {
-        Some(Clipboard::Picture { mime, bytes })
+        (!bytes.is_empty()).then_some(Clipboard::Picture { mime, bytes })
     }
 }
 
@@ -1429,6 +1440,12 @@ mod tests {
         let item = clipboard.paste(|types| wanted(types, true));
         let Clipboard::Picture { mime, bytes } = item else { panic!("expected a picture, got {item:?}") };
         assert_eq!((mime.as_str(), bytes.as_slice(), clipboard.reads), ("image/png", original.as_slice(), 1));
+
+        // The owner can close the pipe without writing a picture. Neither
+        // a terminal nor a pin should get an empty attachment.
+        let mut cancelled = TestClipboard::new([vec![offered("image/png", Vec::new())], vec![offered("image/png", Vec::new())]]);
+        assert!(matches!(cancelled.paste(|types| wanted(types, true)), Clipboard::Nothing));
+        assert!(matches!(cancelled.paste(|types| wanted(types, false)), Clipboard::Nothing));
     }
 
     #[test]
