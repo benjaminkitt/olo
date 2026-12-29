@@ -1793,6 +1793,7 @@ impl TerminalView {
             let theme = themes::resolve_theme(&self.look, &palette);
             if self.theme.as_ref() != Some(&theme) {
                 let _ = self.drawn.borrow_mut().term.apply_theme(&theme);
+                self.recolor_picture(&theme);
                 if let Some(cb) = self.on_colors.clone() {
                     cb(&theme, cx);
                 }

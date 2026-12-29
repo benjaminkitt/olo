@@ -3638,7 +3638,7 @@ impl ArmadaApp {
             }
             if another {
                 t.set_waiting(None, cx);
-                t.begin_attach(agent.pty_id.as_deref(), picture.as_deref(), cx);
+                t.begin_attach(agent.pty_id.as_deref(), picture.as_ref(), cx);
             }
         });
         self.mark_run(cx);

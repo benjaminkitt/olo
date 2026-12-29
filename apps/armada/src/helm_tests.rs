@@ -1162,14 +1162,26 @@ fn reconnecting_to_the_same_pty_discards_the_old_connections_typing() {
     attached();
     let second = block();
     ask(&window, |app, cx| {
-        let picture = Frame {
-            watch: 1, tile: 0, revision: 1, seq: 1, frame_base: None,
-            source_cols: 80, source_rows: 1, top: 0, cols: 80, rows: 1, omitted_right: false,
-            layout: Some(Layout { cursor: None, alternate: false, wrapped: vec![], appearance: Some(Appearance {
-                own_colors: true, foreground: None, background: None, cursor: None, shape: 2, wide: false, blinking: false, password: false,
-            }) }),
+        let picture = Arc::new(Frame {
+            watch: 1,
+            tile: 0,
+            revision: 1,
+            seq: 1,
+            frame_base: None,
+            source_cols: 80,
+            source_rows: 1,
+            top: 0,
+            cols: 80,
+            rows: 1,
+            omitted_right: false,
+            layout: Some(Layout {
+                cursor: None,
+                alternate: false,
+                wrapped: vec![],
+                appearance: Some(Appearance { own_colors: true, foreground: None, background: None, cursor: None, shape: 2, wide: false, blinking: false, password: false }),
+            }),
             changed: vec![Row { y: 0, runs: vec![] }],
-        };
+        });
         app.terminal.update(cx, |t, cx| {
             t.redraw_time = Some(std::time::Instant::now());
             t.begin_attach(Some("pty-2"), Some(&picture), cx);
