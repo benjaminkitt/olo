@@ -179,7 +179,7 @@ struct HistoryBrowse {
 /// was attached, with the message it answers.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sending {
-    key: String,
+    pub(super) key: String,
     agent_id: String,
     text: String,
     /// (A reload keeps no draft's files.)
@@ -366,11 +366,19 @@ pub struct MessageTo {
 impl MessageTo {
     /// Its draft's key: the same agent on another host is another agent.
     pub(crate) fn key(&self) -> String {
-        format!("{}\u{1f}{}\u{1f}{}", self.host, self.tree_id, self.handle)
+        draft_key(&self.host, &self.tree_id, &self.handle)
     }
 }
 
+fn draft_key(host: &str, tree: &str, handle: &str) -> String {
+    format!("{host}\u{1f}{tree}\u{1f}{handle}")
+}
+
 impl ArmadaApp {
+    pub(crate) fn message_key(&self, tree: &str, handle: &str) -> String {
+        draft_key(&self.host_key(), tree, handle)
+    }
+
     pub(super) fn message_row(&self, from: MessageFrom) -> &MessageRow {
         match from {
             MessageFrom::Agent => &self.agent_message,
@@ -390,10 +398,9 @@ impl ArmadaApp {
     /// The draft the bar holds now, by its key: the agent shown's; Status's and the Pins
     /// tab's, the project's.
     pub(crate) fn draft_key(&self, from: MessageFrom) -> Option<String> {
-        let host = self.connected_host_id.clone().unwrap_or_default();
         match from {
-            MessageFrom::Agent => self.current_agent().map(|agent| MessageTo { host, tree_id: agent.tree_id, handle: agent.handle, agent_id: agent.agent_id, cli: agent.cli, about: None }.key()),
-            MessageFrom::Status | MessageFrom::Pins => self.active_tree.as_ref().map(|tree| format!("{host}\u{1f}{tree}\u{1f}")),
+            MessageFrom::Agent => self.current_agent().map(|agent| self.message_key(&agent.tree_id, &agent.handle)),
+            MessageFrom::Status | MessageFrom::Pins => self.active_tree.as_ref().map(|tree| self.message_key(tree, "")),
         }
     }
 
@@ -669,7 +676,7 @@ impl ArmadaApp {
     /// Whom bar `from` writes to where it answers no message, and what its message is said to
     /// be about.
     pub(crate) fn bar_addressed(&self, from: MessageFrom) -> StatusTo {
-        let host = self.connected_host_id.clone().unwrap_or_default();
+        let host = self.host_key();
         let to = |a: &AgentView, about| MessageTo { host, tree_id: a.tree_id.clone(), handle: a.handle.clone(), agent_id: a.agent_id.clone(), cli: a.cli, about };
         let to = match from {
             MessageFrom::Status => return self.status_addressed(),
@@ -692,7 +699,7 @@ impl ArmadaApp {
         let there = self.agents.iter().find(|a| a.agent_id == answers.agent_id).map(|a| (a.handle.clone(), a.cli));
         // (While its project isn't read, it is as it was.)
         if let Some((handle, cli)) = there.or_else(|| (!self.agents_read()).then(|| (answers.handle.clone(), answers.cli))) {
-            let (host, tree_id) = (self.connected_host_id.clone().unwrap_or_default(), self.active_tree.clone().unwrap_or_default());
+            let (host, tree_id) = (self.host_key(), self.active_tree.clone().unwrap_or_default());
             return taken(MessageTo { host, tree_id, handle, agent_id: answers.agent_id.clone(), cli, about: None });
         }
         Err(match would {
@@ -733,7 +740,7 @@ impl ArmadaApp {
     /// tab's where their project is shown and the bar writes to that agent.
     fn draft_goes_to(&self, from: MessageFrom, key: &str, agent_id: &str) -> bool {
         match from {
-            MessageFrom::Agent => self.agents.iter().any(|a| self.agent_key(&a.tree_id, &a.handle) == key && a.agent_id == agent_id),
+            MessageFrom::Agent => self.agents.iter().any(|a| self.message_key(&a.tree_id, &a.handle) == key && a.agent_id == agent_id),
             _ => self.draft_key(from).as_deref() == Some(key) && self.bar_addressed(from).to.is_some_and(|to| to.agent_id == agent_id),
         }
     }
@@ -745,7 +752,7 @@ impl ArmadaApp {
         let to = match self.answers(from, &key) {
             Some(answers) => DraftTo::Answer { id: answers.id.clone(), agent_id: answers.agent_id.clone() },
             // (An agent's draft by its key: the field has the last one's till the next is drawn.)
-            None if from == MessageFrom::Agent => DraftTo::Agent(self.agents.iter().find(|a| self.agent_key(&a.tree_id, &a.handle) == key).map(|a| a.agent_id.clone())),
+            None if from == MessageFrom::Agent => DraftTo::Agent(self.agents.iter().find(|a| self.message_key(&a.tree_id, &a.handle) == key).map(|a| a.agent_id.clone())),
             None => DraftTo::Agent(self.bar_addressed(from).to.map(|to| to.agent_id)),
         };
         self.coming(from, &key);
@@ -1178,7 +1185,7 @@ impl ArmadaApp {
                     // the project shown can have another of the name.)
                     Err(mut unsent) => {
                         let key = unsent.message.key.clone();
-                        if from == MessageFrom::Agent && !self.agents.iter().any(|a| self.agent_key(&a.tree_id, &a.handle) == key) {
+                        if from == MessageFrom::Agent && !self.agents.iter().any(|a| self.message_key(&a.tree_id, &a.handle) == key) {
                             self.toast = Some((unsent.said.clone(), true));
                         }
                         if let Some(left) = unsent.left.take() {
@@ -1272,7 +1279,7 @@ impl ArmadaApp {
             cx.invalidate();
             return;
         }
-        let Some(conn) = self.conn.clone().filter(|_| self.connected_host_id.clone().unwrap_or_default() == to.host) else {
+        let Some(conn) = self.conn.clone().filter(|_| self.host_key() == to.host) else {
             self.toast = Some((olo_kit::tr!("Not connected to olo-armadad.").to_owned(), true));
             cx.invalidate();
             return;
@@ -1486,6 +1493,110 @@ mod tests {
 
     fn agent(handle: &str) -> AgentView {
         serde_json::from_value(serde_json::json!({ "agent_id": format!("id-{handle}"), "handle": handle, "tree_id": "site", "cli": CliKind::Claude, "cwd": "/home/sam/src/site", "state": AgentState::Idle, "updated_at": 0 })).unwrap()
+    }
+
+    #[test]
+    fn changing_a_hosts_address_keeps_the_earlier_drafts_replies_and_unsent_words_apart() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = TestDir::new("address-drafts");
+        let socket = dir.join("d.sock");
+        let asked = serve(&socket, |_| Ok(ResponseData::Ok));
+        let open = |state: SavedWindowState, address: &'static str| {
+            let host: HostEntry = serde_json::from_value(serde_json::json!({"id":"box", "label":"Box", "address":address, "socket_path":socket})).unwrap();
+            let config = ClientConfig { hosts: vec![host.clone()], active_host_id: Some("box".into()), ..Default::default() };
+            let conn = crate::activity_tab::tests::file_control_conn(socket.clone());
+            olo_kit::open_window(WindowOptions::new("Armada", 1060., 740.), move |cx| {
+                // Never start a remote dial. The connection is the test's own socket.
+                let mut app = ArmadaApp::begun(Some(state), Settings { config, unread: None }, AppFiles::of_a_test(), false, cx);
+                app.connected_host_id = Some(host.id.clone());
+                app.connected_host = Some(host);
+                app.conn = Some(conn);
+                app.connecting = false;
+                app.status = Some(status(true));
+                app.active_tree = Some("site".into());
+                app.trees = vec![project("site", "Site", 1)];
+                app.agents = vec![agent("lead")];
+                app.selected_agent = Some("lead".into());
+                app
+            })
+        };
+        let read = |window: &WindowHandle<ArmadaApp>| {
+            [(MainTab::Agent, MessageFrom::Agent), (MainTab::Board, MessageFrom::Status), (MainTab::Pins, MessageFrom::Pins)].map(|(tab, from)| {
+                ask(window, move |app, cx| app.message(Msg::SelectTab(tab.index()), cx));
+                ask(window, move |app, cx| app.message_row(from).field.read(cx).text().to_owned())
+            })
+        };
+        let save = |window: &WindowHandle<ArmadaApp>| -> SavedWindowState {
+            serde_json::from_str(&ask(window, |app, cx| app.save_state(cx).unwrap())).unwrap()
+        };
+        let agent = "box\u{1f}site\u{1f}lead";
+        let project = "box\u{1f}site\u{1f}";
+        let answer = format!("agent\u{1f}{agent}");
+        let old: SavedWindowState = serde_json::from_value(serde_json::json!({
+            "host_id":"box", "tree_id":"site", "agent_handle":"lead", "tab":MainTab::Agent, "sidebar_collapsed":false,
+            "message_drafts":{(agent):" alpha\nline two "}, "status_drafts":{(project):"about the board"}, "pins_drafts":{(project):"about the pins"},
+            "messages":{
+                "answers":{(answer.clone()):{"id":"m1","agent_id":"id-lead","handle":"lead","cli":CliKind::Claude,"agent":true,"name":"lead","words":"When?"}},
+                "unsent":{(answer):[{"message":{"key":agent,"agent_id":"id-lead","text":" keep separately "},"said":"offline"}]}
+            }
+        })).unwrap();
+        let earlier = [" alpha\nline two ", "about the board", "about the pins"];
+        let first = open(old.clone(), "sam@alpha.invalid");
+        assert_eq!(read(&first), earlier);
+        let check_reply = |window: &WindowHandle<ArmadaApp>, present: bool| ask(window, move |app, _| {
+            let from = MessageFrom::Agent;
+            let key = app.draft_key(from).unwrap();
+            assert_eq!(app.answers(from, &key).map(|a| a.id.as_str()), present.then_some("m1"));
+            assert_eq!(app.unsent(from, &key).map(|u| (u.message.key.as_str(), u.message.text.as_str())), present.then_some((key.as_str(), " keep separately ")));
+        });
+        check_reply(&first, true);
+        let restored = save(&first);
+        ask(&first, |app, cx| {
+            app.connected_host.as_mut().unwrap().address = "sam@beta.invalid".into();
+            cx.invalidate();
+        });
+        assert_eq!(read(&first), ["", "", ""]);
+        check_reply(&first, false);
+        first.close();
+        let other = open(restored.clone(), "sam@beta.invalid");
+        assert_eq!(read(&other), ["", "", ""], "Beta inherited Alpha's drafts");
+        check_reply(&other, false);
+        ask(&other, |app, cx| app.pins_message.field.update(cx, |field, cx| field.set_text("for Beta", cx)));
+        let both = save(&other);
+        other.close();
+        let again = open(both, "sam@alpha.invalid");
+        assert_eq!(read(&again), earlier);
+        check_reply(&again, true);
+        assert!(save(&again).pins_drafts.values().any(|text| text == "for Beta"));
+        again.close();
+
+        // A newer draft takes its own place. An older reply or unsent
+        // message with the same destination must stay with its old text.
+        let mut collision = old.clone();
+        collision.message_drafts.extend(restored.message_drafts.keys().map(|key| (key.clone(), "newer".to_owned())));
+        let mixed = open(collision, "sam@alpha.invalid");
+        assert_eq!(read(&mixed)[0], "newer");
+        check_reply(&mixed, false);
+        assert_eq!(save(&mixed).message_drafts.get(agent), old.message_drafts.get(agent));
+        mixed.close();
+
+        // A later legacy version kept the address in Back and Forward.
+        // A conflicting host must leave those older drafts alone.
+        let mut conflict = old.clone();
+        assert!(restored.navigation.is_some());
+        conflict.navigation = restored.navigation;
+        let other = open(conflict, "sam@beta.invalid");
+        assert_eq!(read(&other), ["", "", ""]);
+        check_reply(&other, false);
+        let kept = save(&other);
+        assert_eq!(kept.message_drafts, old.message_drafts);
+        assert_eq!(kept.status_drafts, old.status_drafts);
+        assert_eq!(kept.pins_drafts, old.pins_drafts);
+        let now = serde_json::to_value(kept.messages).unwrap();
+        let was = serde_json::to_value(old.messages).unwrap();
+        assert_eq!((&now["answers"], &now["unsent"]), (&was["answers"], &was["unsent"]));
+        other.close();
+        assert!(!asked.try_iter().any(|req| matches!(req, Request::Send { .. })));
     }
 
     /// The Agent Pins tab's bar writes to the project's lead about the pins as a whole: to

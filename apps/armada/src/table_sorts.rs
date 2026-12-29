@@ -295,6 +295,12 @@ fn ui_lint_a_pin_gone_takes_its_tables_sort_with_it() {
             cx.invalidate();
         })
     };
+    ask(&window, |app, cx| {
+        app.pins_replaced(Vec::new(), cx);
+        cx.invalidate();
+    });
+    came(vec![loads()]);
+    assert_eq!(kept(), ["pin/t/loads/table-1", "pin/u/loads/table-1"], "a refused listing dropped the current table's sort");
     came(Vec::new());
     assert_eq!(kept(), ["pin/u/loads/table-1"], "the pin gone, its sort gone; the other project's kept");
     came(vec![loads()]);

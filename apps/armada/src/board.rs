@@ -370,7 +370,7 @@ impl ArmadaApp {
     /// else its lead (`not_here` naming the owner that isn't an agent of it, or is a
     /// command); none where there is no lead either.
     pub(crate) fn status_addressed(&self) -> StatusTo {
-        let host = self.connected_host_id.clone().unwrap_or_default();
+        let host = self.host_key();
         let tree = self.active_tree.clone().unwrap_or_default();
         let agent = |handle: &str| self.agents.iter().find(|a| a.tree_id == tree && a.handle == handle && a.cli != CliKind::Command && !a.lineage.read_only_fork);
         let view = self.board_pane.view;

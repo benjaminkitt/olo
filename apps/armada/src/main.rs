@@ -240,6 +240,10 @@ struct SavedWindowState {
     /// older build saved).
     #[serde(default)]
     activity_split: Option<(f32, bool)>,
+    /// An older window knew only the host ID. Try to match those drafts
+    /// once so a later change of address cannot claim an ambiguous draft.
+    #[serde(default)]
+    drafts_by_address: bool,
     /// What was written in the message bar to each agent and not yet sent.
     #[serde(default)]
     message_drafts: std::collections::HashMap<String, String>,
@@ -1424,8 +1428,11 @@ impl ArmadaApp {
     /// The window with the `settings`' hosts, keeping its settings and Activity's places
     /// in `files`. `network_known`: whether it knows what the network is as it opens.
     /// Where it doesn't, it dials no remote host until it is told ([`Self::network_read`]).
-    fn begun(saved: Option<SavedWindowState>, settings: Settings, files: AppFiles, network_known: bool, cx: &mut Cx<Self>) -> Self {
+    fn begun(mut saved: Option<SavedWindowState>, settings: Settings, files: AppFiles, network_known: bool, cx: &mut Cx<Self>) -> Self {
         let Settings { config, unread: settings_unread } = settings;
+        if settings_unread.is_none() && let Some(old) = saved.as_mut().filter(|s| !s.drafts_by_address) {
+            old.match_draft_hosts(&config);
+        }
         let (helm_tiles, active_only) = (config.helm_tiles, config.helm_active_only);
         let typing_conn = TypingSlot::new();
         let typing_lost = cx.messenger();
@@ -1906,7 +1913,11 @@ impl ArmadaApp {
     /// Which host the app is connected to, as what is typed is kept to it: its entry and
     /// address (empty with none).
     fn host_key(&self) -> String {
-        self.connected_host.as_ref().map(|h| format!("{}\n{}", h.id, h.address)).unwrap_or_default()
+        self.connected_host.as_ref().map(Self::key_of_host).unwrap_or_default()
+    }
+
+    fn key_of_host(host: &HostEntry) -> String {
+        format!("{}\n{}", host.id, host.address)
     }
 
     /// The daemon's account's home on the host connected to (empty before it says).
@@ -6138,6 +6149,7 @@ impl View for ArmadaApp {
             activity_sort: self.activity.sort,
             activity_query: self.activity.query.clone(),
             activity_split: Some((self.activity.split.height(), self.activity.split.collapsed())),
+            drafts_by_address: true,
             message_drafts: self.agent_message.drafts(cx),
             status_drafts: self.status_message.drafts(cx),
             pins_drafts: self.pins_message.drafts(cx),
@@ -19244,6 +19256,48 @@ mod projects_shown {
         ask(&window, |app, cx| app.message(Msg::ReadProjectAgain, cx));
         assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")), "Try Again didn't read Shop");
         assert!(!shows(&window, tr("Couldn’t Read Project")), "Shop read again is still said not read");
+        window.close();
+    }
+
+    #[test]
+    fn returning_to_a_host_retries_a_refused_pin_list_even_when_the_agents_arrived() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pins-return");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let answers = host_answers(
+            Arc::new(Mutex::new(vec![project("website", "Website", 1)])),
+            vec![in_project("website", "site-lead", None, AgentState::Idle, 1)],
+            true,
+            None,
+        );
+        let busy = Arc::new(AtomicBool::new(true));
+        let refusing = busy.clone();
+        let _first = serve(&a, move |request| {
+            if let Request::PinList { tree_id } = request {
+                if refusing.load(Ordering::SeqCst) {
+                    return Err(("busy".into(), "too many requests".into()));
+                }
+                let pin = serde_json::from_value(serde_json::json!({
+                    "tree_id": tree_id, "name": "release", "title": "Release plan", "owner": "site-lead",
+                    "created_at": 1, "updated_at": 1, "data_updated_at": 1
+                })).unwrap();
+                return Ok(ResponseData::Pins(vec![pin]));
+            }
+            answers(request)
+        });
+        let _other = host(&b, Arc::new(Mutex::new(vec![project("lab", "Lab", 0)])), true, None);
+        let window = window_on(vec![local_host("a", &a), local_host("b", &b)], None);
+        assert!(comes_to_rows(&window, &["site-lead"], false, Some("site-lead")));
+        assert!(ask(&window, |app, _| app.pins_pane.unsure && app.pins.is_empty()));
+        ask(&window, |app, cx| app.message(Msg::SelectHost(1), cx));
+        assert!(comes_to(&window, "b", Some("lab")));
+        busy.store(false, Ordering::SeqCst);
+        ask(&window, |app, cx| app.message(Msg::SelectHost(0), cx));
+        assert!(comes_to(&window, "a", Some("website")));
+        olo_kit::lint::until_drawn(&window, "the pin refused on the first visit", |app, _| {
+            !app.pins_pane.unsure && app.pins.iter().any(|pin| pin.name == "release")
+        });
         window.close();
     }
 

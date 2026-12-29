@@ -74,7 +74,7 @@ pub(crate) struct Comments {
     /// The ask of the whole list made last: `failed` is of that one.
     list: Option<u64>,
     /// What is written in the open card, and its pin.
-    field: Option<(String, Writing)>,
+    field: Option<(PinOf, Writing)>,
     /// The foot of the open card, its text view and buttons, as something the keyboard is in.
     foot: olo_kit::FocusHandle,
     /// The pin whose foot is drawn open, to write in.
@@ -83,9 +83,9 @@ pub(crate) struct Comments {
     pressed: bool,
     /// The open card's comments being edited, each in a text view of its own.
     editing: BTreeMap<u64, Editing>,
-    /// What was written in other cards and not sent, by host, project and pin ([`draft_key`]),
-    /// and the words of comments edited there and not saved, by host, project and comment.
+    /// Unsent comments belong to a particular pin ([`PinOf::comment_key`]).
     drafts: BTreeMap<String, String>,
+    /// An edit belongs to a comment ID on that host and project.
     edits: BTreeMap<String, Edit>,
     /// The comment whose deletion is being asked about.
     deleting: Option<u64>,
@@ -98,8 +98,7 @@ pub(crate) struct Comments {
     asks: u64,
     sending: Option<u64>,
     saving: Option<u64>,
-    /// The cards whose words were sent and that weren't answered yet, by host, project and pin
-    /// ([`draft_key`]): the connection and the ask that took them last.
+    /// The connection and request still waiting for an answer for each pin.
     sent: BTreeMap<String, (u64, u64)>,
     /// The edits sent whose comments' words may be the old ones here. The host's answer settles
     /// one, or, where that never came or was that the comment had changed, a whole list asked for
@@ -173,6 +172,10 @@ pub(crate) struct Saved {
     shown: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     card: Option<String>,
+    /// Once checked, an older draft with no known owner stays under its
+    /// original key. A visit in a later window cannot claim its words.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    drafts_checked: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     drafts: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -187,6 +190,52 @@ impl Saved {
     pub(crate) fn is_empty(&self) -> bool {
         *self == Saved::default()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn replacing_a_pin_keeps_its_comment_draft_and_late_answer_off_the_new_card() {
+    use crate::pins::tests::{board_host, conn_to, host_dir, pin, pins_host_saying};
+    use crate::projects::test_host::{WAIT, ask};
+    use std::sync::{Arc, Mutex, mpsc};
+
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = host_dir("comment-owner");
+    let socket = dir.join("d.sock");
+    let (sent, asked) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let resume = Arc::new(Mutex::new(resume));
+    let (_host, _) = pins_host_saying(&socket, Vec::new(), 0, move |req| {
+        if let Request::PinComment { ask: PinCommentAsk::Add { text }, .. } = req {
+            sent.send(text.clone()).unwrap();
+            resume.lock().unwrap().recv_timeout(WAIT).unwrap();
+        }
+        matches!(req, Request::PinComments { .. } | Request::PinComment { .. }).then(|| Ok(ResponseData::PinComments(PinThreads::default())))
+    });
+    let plan = pin("plan", "Plan", false, serde_json::json!({"type":"text","text":"Friday"}), serde_json::Value::Null, 1);
+    let new = PinInfo { created_at: 2, updated_at: 2, ..plan.clone() };
+    let conn = conn_to(&socket);
+    let original = plan.clone();
+    let window = olo_kit::open_window(olo_kit::WindowOptions::new("Armada", 1280., 800.), move |cx| board_host(cx, vec![original], Vec::new(), conn));
+    let write = |pin, words: &'static str| ask(&window, move |app, cx| {
+        app.pins_came(vec![pin], cx);
+        app.show_comments(Some("plan".into()), true, cx);
+        let field = &app.pins_pane.comments.field.as_ref().unwrap().1.field;
+        let previous = field.read(cx).text().to_owned();
+        field.update(cx, |f, cx| f.set_text(words, cx));
+        previous
+    });
+    assert_eq!(write(plan.clone(), " Keep the first draft "), "");
+    let on_new = write(new.clone(), "The other draft");
+    let on_return = write(plan, "Same words");
+    ask(&window, |app, cx| app.thread_message(ThreadMsg::Send, cx));
+    assert_eq!(asked.recv_timeout(WAIT).unwrap(), "Same words");
+    let while_sending = write(new, "Same words");
+    release.send(()).unwrap();
+    olo_kit::lint::until_drawn(&window, "the old comment's answer", |app, _| app.pins_pane.comments.sent.is_empty());
+    let after = ask(&window, |app, cx| app.pins_pane.comments.field.as_ref().unwrap().1.field.read(cx).text().to_owned());
+    window.close();
+    assert_eq!([on_new, on_return, while_sending, after], ["", " Keep the first draft ", "The other draft", "Same words"]);
 }
 
 /// A text view words are written in, and what scrolls it.
@@ -304,7 +353,7 @@ enum WrittenIn {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asked {
     /// Pin `0`'s thread was given the comment `1`.
-    Added(String, String),
+    Added(PinOf, String),
     /// Comment `0`'s words were changed to `1`, from those of its revision `2`.
     Edited(u64, String, Option<u64>),
     /// The thread was read: nothing is said of its failure, and it is asked again as the card
@@ -358,10 +407,16 @@ pub enum ThreadMsg {
     MenuClosed,
 }
 
-/// What a card's unsent words are kept by: its host, its project and its pin. (An edit's, by
-/// its comment's id in the pin's place.)
+/// Edits use the comment ID. Older windows used the same format for new
+/// comments with the pin name in place of the ID.
 fn draft_key(host: &str, tree: &str, pin: &str) -> String {
     format!("{host}\0{tree}\0{pin}")
+}
+
+impl PinOf {
+    fn comment_key(&self) -> String {
+        format!("{}\0{}\0{}\0{}", self.host, self.tree, self.name, self.made)
+    }
 }
 
 fn one_line(text: &str) -> String {
@@ -653,8 +708,8 @@ impl ArmadaApp {
     /// Whether what is written on card `pin` can't be sent yet: a comment is on its way, or it is
     /// this card's own, sent before the person went to another project and came back.
     fn sends(&self, pin: &str) -> bool {
-        let Comments { sending, sent, .. } = &self.pins_pane.comments;
-        let own = || self.active_tree.as_deref().and_then(|tree| sent.get(&draft_key(&self.host_key(), tree, pin)));
+        let Comments { sending, sent, field, .. } = &self.pins_pane.comments;
+        let own = || field.as_ref().filter(|(of, _)| of.name == pin).and_then(|(of, _)| sent.get(&of.comment_key()));
         sending.is_some() || own().is_some_and(|(link, _)| *link == self.pins_pane.link)
     }
 
@@ -693,20 +748,35 @@ impl ArmadaApp {
     pub(crate) fn comments_saved(&self, cx: &Cx<Self>) -> Saved {
         let comments = &self.pins_pane.comments;
         let (mut drafts, mut edits) = (comments.drafts.clone(), comments.edits.clone());
+        if let Some((pin, writing)) = &comments.field
+            && !writing.field.read(cx).text().is_empty()
+        {
+            drafts.insert(pin.comment_key(), writing.field.read(cx).text().to_owned());
+        }
         if let Some(tree) = &self.active_tree {
             let key = |of: &str| draft_key(&self.host_key(), tree, of);
-            if let Some((pin, writing)) = comments.field.as_ref().filter(|(_, writing)| !writing.text(cx).is_empty()) {
-                drafts.insert(key(pin), writing.field.read(cx).text().to_owned());
-            }
             edits.extend(comments.editing.iter().map(|(id, edit)| (key(&id.to_string()), edit.left(cx))));
         }
-        Saved { shown: comments.shown, card: comments.card.clone(), drafts, edits, unsettled: comments.unsettled.clone(), resolved_open: comments.resolved_open }
+        Saved { shown: comments.shown, card: comments.card.clone(), drafts_checked: !drafts.is_empty(), drafts, edits, unsettled: comments.unsettled.clone(), resolved_open: comments.resolved_open }
     }
 
     /// The pane as the window was left. (Its asks go on from those there were, so that the first
     /// list is one asked for after them.)
     pub(crate) fn comments_restored(&mut self, saved: Saved) {
-        let Saved { shown, card, drafts, edits, unsettled, resolved_open } = saved;
+        let Saved { shown, card, drafts_checked, mut drafts, edits, unsettled, resolved_open } = saved;
+        if !drafts_checked {
+            let identified: Vec<_> = drafts.keys().filter_map(|key| {
+                let (host, rest) = key.split_once('\0')?;
+                let (tree, name) = rest.split_once('\0')?;
+                let made = self.navigation.pin_creation(host, tree, name)?;
+                Some((key.clone(), format!("{key}\0{made}")))
+            }).collect();
+            for (old, current) in identified {
+                if !drafts.contains_key(&current) && let Some(words) = drafts.remove(&old) {
+                    drafts.insert(current, words);
+                }
+            }
+        }
         let asks = unsettled.iter().map(|sent| sent.ask).chain(edits.values().filter_map(|edit| edit.sent)).max().unwrap_or_default();
         self.pins_pane.comments = Comments { shown, card, drafts, edits, unsettled, resolved_open, asks, ..Default::default() };
     }
@@ -756,30 +826,42 @@ impl ArmadaApp {
         {
             self.ask_thread(pin, PinCommentAsk::Read { to: Some(to) }, Asked::Read, cx);
         }
-        let written = self.pins_pane.comments.field.take().map(|(pin, writing)| (pin, writing.field.read(cx).text().to_owned()));
         let comments = &mut self.pins_pane.comments;
         (comments.seen_then, comments.deleting, comments.menu) = (None, None, None);
-        if let (Some((pin, text)), Some(tree)) = (written, &self.active_tree)
-            && !text.trim().is_empty()
+        if let Some((pin, writing)) = comments.field.take()
+            && !writing.field.read(cx).text().is_empty()
         {
-            comments.drafts.insert(draft_key(&host, tree, &pin), text);
+            comments.drafts.insert(pin.comment_key(), writing.field.read(cx).text().to_owned());
+        }
+    }
+
+    pub(super) fn check_comment_pin(&mut self, cx: &mut Cx<Self>) {
+        if self.pins_pane.comments.field.as_ref().is_some_and(|(pin, _)| self.pin_here(pin).is_none()) {
+            // The old card can no longer mark this pin's comments as read.
+            self.pins_pane.comments.drawn = None;
+            self.pins_pane.comments.sending = None;
+            self.leave_card(cx);
         }
     }
 
     /// What is written in card `pin` (`comments.field`): made the first time it is asked for,
     /// with what was left in it unsent.
     fn card_field(&mut self, pin: &str, cx: &mut Cx<Self>) {
-        if self.pins_pane.comments.field.as_ref().is_some_and(|(of, _)| of == pin) {
+        let Some(pin) = self.pins.iter().find(|p| p.name == pin) else { return };
+        if self.pins_pane.comments.field.as_ref().is_some_and(|(of, _)| self.pins_pane.is_of(of, pin)) {
             return;
         }
-        let host = self.host_key();
-        let text = self.active_tree.as_deref().and_then(|tree| self.pins_pane.comments.drafts.remove(&draft_key(&host, tree, pin))).unwrap_or_default();
-        self.pins_pane.comments.field = Some((pin.to_owned(), Writing::new(cx, "Write a comment", "Write a comment…", text)));
+        let of = self.pins_pane.of(pin);
+        let text = self.pins_pane.comments.drafts.remove(&of.comment_key()).unwrap_or_default();
+        self.pins_pane.comments.field = Some((of, Writing::new(cx, "Write a comment", "Write a comment…", text)));
     }
 
     /// `ask` of pin `pin`'s thread, on a worker: the host's answer comes as
     /// [`ThreadMsg::Answered`]. None where it can't be asked; else which ask it is.
     fn ask_thread(&mut self, pin: String, ask: PinCommentAsk, asked: Asked, cx: &mut Cx<Self>) -> Option<u64> {
+        if !self.pins_confirmed() {
+            return None;
+        }
         let tree_id = self.active_tree.clone()?;
         let Some(conn) = self.conn.clone() else {
             self.say(olo_kit::words::tr("Not connected to olo-armadad.").to_owned(), true, cx);
@@ -788,8 +870,11 @@ impl ArmadaApp {
         let at = self.asked_at(&tree_id);
         let nth = at.ask;
         let (messenger, from) = (cx.messenger(), Arc::downgrade(&conn));
+        let watch = self.call_watch();
         cx.work(
-            move || match conn.call_reply(Request::PinComment { tree_id, name: pin, ask }) {
+            move || {
+                let _watch = watch;
+                match conn.call_reply(Request::PinComment { tree_id, name: pin, ask }) {
                 Ok(reply) if reply.ok => Ok(match reply.data {
                     Some(ResponseData::PinComments(threads)) => threads,
                     _ => PinThreads::default(),
@@ -805,6 +890,7 @@ impl ArmadaApp {
                 Err(trouble) => {
                     messenger.send(Msg::CallTrouble(from, trouble));
                     Err(NotDone::Unanswered)
+                }
                 }
             },
             move |answer| Msg::Pins(PinsMsg::Thread(ThreadMsg::Answered(at, asked, answer))),
@@ -847,18 +933,18 @@ impl ArmadaApp {
                 let comments = &self.pins_pane.comments;
                 let Some((pin, writing)) = &comments.field else { return };
                 let (pin, text) = (pin.clone(), writing.text(cx));
-                if text.is_empty() || comments.deleting.is_some() || self.sends(&pin) {
+                if text.is_empty() || comments.deleting.is_some() || self.pin_here(&pin).is_none() || self.sends(&pin.name) {
                     return;
                 }
-                let key = draft_key(&self.host_key(), self.active_tree.as_deref().unwrap_or_default(), &pin);
-                if let Some(nth) = self.ask_thread(pin.clone(), PinCommentAsk::Add { text: text.clone() }, Asked::Added(pin, text), cx) {
+                let key = pin.comment_key();
+                if let Some(nth) = self.ask_thread(pin.name.clone(), PinCommentAsk::Add { text: text.clone() }, Asked::Added(pin, text), cx) {
                     self.pins_pane.comments.sending = Some(nth);
                     self.pins_pane.comments.sent.insert(key, (self.pins_pane.link, nth));
                 }
             }
             ThreadMsg::Answered(at, asked, answer) => {
                 let of_this = self.asked_of_this(&at);
-                let here = of_this && at.link == self.pins_pane.link;
+                let here = of_this && at.link == self.pins_pane.link && !matches!(&asked, Asked::Added(pin, _) if self.pin_here(pin).is_none());
                 let comments = &mut self.pins_pane.comments;
                 if comments.sending == Some(at.ask) {
                     // (Sent, its foot is one line again, unless the text view has the keyboard.)
@@ -964,7 +1050,7 @@ impl ArmadaApp {
             ThreadMsg::Go(pin) => self.pin_reveal(pin, cx),
             ThreadMsg::CancelWriting => {
                 let Some((pin, _)) = self.pins_pane.comments.field.take() else { return };
-                if self.live_comments(&pin) == 0 {
+                if self.live_comments(&pin.name) == 0 {
                     self.pins_pane.comments.card = None;
                 }
                 cx.blur();
@@ -989,7 +1075,7 @@ impl ArmadaApp {
             }
             ThreadMsg::Menu(id, at) => {
                 let view = cx.view_ref();
-                let menu = Menu::new("Comment").item("Edit", "edit").item("Delete…", "delete");
+                let menu = Menu::new("Comment").item("Edit", "edit").item("Delete…", "delete").enabled(self.pins_confirmed());
                 let chosen = move |command: &str, wcx: &mut olo_kit::WindowCx| {
                     let msg = if command == "edit" { ThreadMsg::Edit(id) } else { ThreadMsg::Delete(id) };
                     view.send(wcx, Msg::Pins(PinsMsg::Thread(msg)));
@@ -1030,7 +1116,7 @@ impl ArmadaApp {
                     }
                 }
                 _ => {
-                    let key = draft_key(&at.host, &at.tree, &pin);
+                    let key = pin.comment_key();
                     if comments.drafts.get(&key).is_some_and(|text| text.trim() == sent) {
                         comments.drafts.remove(&key);
                     }
@@ -1180,7 +1266,7 @@ impl ArmadaApp {
             body = body.child(div().id(format!("comment {}", comment.id)).w_full().pt(px(if i == 0 { 0.0 } else { BETWEEN })).child(self.comment_view(cx, comment, across, me, false)));
             if deleting == Some(comment.id) {
                 let answer = |delete: bool| Msg::Pins(PinsMsg::Thread(ThreadMsg::DeleteAnswered(delete)));
-                let delete = Button::new("Delete").small().min_width(BUTTON_LEAST).on_click(cx.msg(answer(true)));
+                let delete = Button::new("Delete").small().min_width(BUTTON_LEAST).enabled(self.pins_confirmed()).on_click(cx.msg(answer(true)));
                 let actions = crate::keep_or_go_sized(cx, delete, "Cancel", answer(false), true);
                 let kept = StringView::new("The thread keeps a line that says you deleted one.").small(true).wrap(true).into_element();
                 let question = crate::beos_alert_card("comment-delete", "warning", crate::WARNING_AMBER, olo_kit::words::tr("Delete this comment?").to_owned(), vec![kept], actions);
@@ -1190,11 +1276,11 @@ impl ArmadaApp {
         let after = if comments.is_empty() { 0.0 } else { BETWEEN };
         let mut writes = true;
         if let Some(said) = resolved {
-            let reopen = Button::new("Reopen").small().min_width(RESOLVE_W).enabled(deleting.is_none()).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::Resolve(pin.to_owned(), false)))));
+            let reopen = Button::new("Reopen").small().min_width(RESOLVE_W).enabled(deleting.is_none() && self.pins_confirmed()).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::Resolve(pin.to_owned(), false)))));
             let row = div().flex().flex_row().items_center().w_full().h(px(m::SMALL_BUTTON_HEIGHT)).gap(px(m::TIGHT)).child(div().flex_1().min_w_0().child(resolved_line(said, MARK_MIDDLE, MARKED_WORDS, m::LABEL_ROW))).child(reopen);
             body = body.child(div().id("comments resolved by").w_full().flex().flex_col().gap(px(m::SPACING - 3.0)).pt(px(after)).child(card_rule()).child(row));
             // (Commented on again from its pin's menu, it is open again: written in under this.)
-            writes = self.pins_pane.comments.field.as_ref().is_some_and(|(of, _)| of == pin);
+            writes = self.pins_pane.comments.field.as_ref().is_some_and(|(of, _)| of.name == pin);
         }
         if writes {
             let foot = self.write_foot(cx, &of, size > 0 && thread.is_some_and(|t| t.resolved.is_none()), across);
@@ -1322,7 +1408,7 @@ impl ArmadaApp {
         let rests = resolves && !typed && !focused && !stays;
         comments.foot_open = (!rests).then(|| of.pin.clone());
         let Some((_, writing)) = &self.pins_pane.comments.field else { return div().into_element() };
-        let resolve = resolves.then(|| Button::new("Resolve").small().min_width(RESOLVE_W).enabled(!asking).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::Resolve(of.pin.clone(), true))))));
+        let resolve = resolves.then(|| Button::new("Resolve").small().min_width(RESOLVE_W).enabled(!asking && self.pins_confirmed()).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::Resolve(of.pin.clone(), true))))));
         let well = if rests { self.writing_view(cx, writing, WrittenIn::Card, width - RESOLVE_W - m::TIGHT, m::CONTROL_HEIGHT) } else { self.writing_view(cx, writing, WrittenIn::Card, width, WRITE_LEAST) };
         // (The text view in the same place in both, so it keeps the keyboard from one to the
         // other.)
@@ -1344,7 +1430,7 @@ impl ArmadaApp {
             // (Its word on the line of the field's beside it.)
             return foot.child(line.children(resolve.map(|resolve| resolve.beside(style::PLAIN_SIZE)))).into_element();
         }
-        let send = Button::new(olo_kit::words::tr_keyed("Send Comment", "Comment")).enabled(typed && !asking && !self.sends(&of.pin)).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::Send))));
+        let send = Button::new(olo_kit::words::tr_keyed("Send Comment", "Comment")).enabled(typed && !asking && self.pins_confirmed() && !self.sends(&of.pin)).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::Send))));
         let cancel = Button::new("Cancel").enabled(!asking).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::CancelWriting))));
         foot.child(line).child(written_buttons(resolve, cancel, send, focused)).into_element()
     }
@@ -1403,7 +1489,7 @@ impl ArmadaApp {
             // (While a question is open, Return is its Cancel's.)
             let (typed, focused) = (!writing.text(cx).is_empty(), writing.field.is_focused(cx) && self.pins_pane.comments.deleting.is_none());
             let well = self.writing_view(cx, writing, WrittenIn::Edit(id), width - NAME_AT, EDIT_LEAST);
-            let save = Button::new("Save").id(format!("comment {id} save")).enabled(typed && !self.saves(id)).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::SaveEdit(id)))));
+            let save = Button::new("Save").id(format!("comment {id} save")).enabled(typed && self.pins_confirmed() && !self.saves(id)).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::SaveEdit(id)))));
             let cancel = Button::new("Cancel").id(format!("comment {id} cancel")).on_click(cx.msg(Msg::Pins(PinsMsg::Thread(ThreadMsg::CancelEdit(id)))));
             return view.child(div().flex().flex_col().w_full().pl(px(NAME_AT)).pt(px(2.0)).child(well).child(written_buttons(None, cancel, save, focused))).into_element();
         }

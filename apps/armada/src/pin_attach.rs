@@ -613,6 +613,16 @@ mod tests {
         assert!(!named(&nodes, "Button", "Attach…")[0].enabled, "full, Attach… is off");
         assert_eq!(said(&window).as_deref(), Some("It takes 2 files at most: take one off to attach another."));
 
+        ask(&window, |app, cx| {
+            app.pins_replaced(Vec::new(), cx);
+            cx.invalidate();
+        });
+        ask(&window, |app, cx| {
+            app.pins_came(vec![asking("b-x", 2, 1)], cx);
+            cx.invalidate();
+        });
+        assert_eq!(attached(&window), ["shot.png", "log.txt"], "a refused listing discarded the staged files");
+
         // (Set again with another owner: emptied, said. What was chosen for the owner it
         // had, arriving after, is attached to nothing.)
         ask(&window, |app, cx| {

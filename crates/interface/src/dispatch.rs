@@ -761,9 +761,10 @@ impl WindowCx<'_> {
         for id in &hovered {
             let Some(node) = self.core.nodes.get_mut(*id) else { continue };
             let Some(inter) = &node.inter else { continue };
-            // (What's in front decides: it keeps the keyboard where it
-            // is, or takes it.)
-            kept |= focus.is_none() && inter.keeps_focus;
+            // A button or check box takes the keyboard by Tab. A
+            // click on it mustn't give the keyboard to its container.
+            // Fields and lists also ask to take focus on a click.
+            kept |= focus.is_none() && (inter.keeps_focus || (inter.tab_stop && !inter.click_focus));
             if focus.is_none() && !kept && inter.click_focus {
                 focus = Some(*id);
             }

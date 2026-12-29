@@ -75,6 +75,15 @@ pub(super) struct Saved {
     other_mode: Option<Place>,
 }
 
+impl Saved {
+    /// Every recorded visit to this host ID must agree with the destination
+    /// of a draft that predates address keys.
+    pub(super) fn agrees_with_host(&self, host: &HostEntry, account: &str) -> bool {
+        self.version == 1 && self.at < self.places.len() && self.places.len() <= olo_kit::history::MOST
+            && self.places.iter().chain(self.other_mode.iter()).filter(|p| p.to.host == host.id).all(|p| p.to.matches(host, account))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Navigation {
     pub(super) fallback: olo_kit::FocusHandle,
@@ -164,6 +173,19 @@ impl Navigation {
     pub(super) fn saved(&self) -> Option<Saved> {
         let (places, at) = self.visits.as_ref()?.places();
         Some(Saved { version: 1, places: places.to_vec(), at, other_mode: self.other_mode.clone() })
+    }
+
+    /// Older comment drafts named a pin without saying when it was made.
+    /// Recover the date only if the saved visits agree on that exact pin.
+    pub(super) fn pin_creation(&self, host: &str, tree: &str, name: &str) -> Option<i64> {
+        let (id, address) = host.split_once('\n')?;
+        let mut pins = self.visits.as_ref()?.places().0.iter().chain(self.other_mode.iter()).filter_map(|place| {
+            let to = &place.to;
+            let (pin, made) = to.pin.as_ref()?;
+            (to.host == id && to.address == address && to.tree.as_deref() == Some(tree) && pin == name).then_some((&to.account, &to.socket, *made))
+        });
+        let first = pins.next()?;
+        pins.all(|other| other == first).then_some(first.2)
     }
 
     pub(super) fn mark_pin(&mut self, pin: Option<&olo_armada_proto::PinInfo>) {

@@ -1572,7 +1572,7 @@ fn ui_lint_a_tab_views_pages_keep_one_height_and_show_one() {
     assert!(heights[0] > 120.0, "as tall as the tall page: {heights:?}");
 }
 
-/// A text field with the keyboard and a segmented control beside it.
+/// A text field with the keyboard and three ways to change the view.
 struct Segments {
     field: Child<TextField>,
     chosen: usize,
@@ -1591,7 +1591,12 @@ impl View for Segments {
         let segments = olo_kit::widgets::SegmentedControl::new("views", ["Sessions", "Activity"], self.chosen).on_choose(move |i, _| {
             chosen.send(*i);
         });
-        div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().gap(px(m::SPACING)).child(segments).child(TextControl::new(cx, &self.field).label("Name:").divider(60.0))
+        let buttons = div()
+            .flex()
+            .gap(px(m::SPACING))
+            .child(Button::new("Reset").on_click(cx.msg(0)))
+            .child(CheckBox::new("Show Activity", self.chosen == 1).on_toggle(cx.msg_with(|on: &bool| usize::from(*on))));
+        div().size_full().p(px(m::WINDOW_INSET)).flex().flex_col().gap(px(m::SPACING)).child(segments).child(TextControl::new(cx, &self.field).label("Name:").divider(60.0)).child(buttons)
     }
 }
 
@@ -1604,19 +1609,22 @@ fn ui_lint_a_segment_clicked_leaves_the_keyboard_where_it_was() {
     let window = olo_kit::open_window(WindowOptions::new("Segments", 360.0, 160.0), |cx| Segments { field: text_field(cx, |f| f), chosen: 0 });
     ask(&window, |v, cx| v.field.focus(cx));
     assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "the field has the keyboard to begin with");
-    // (The second segment: right of the control's middle.)
-    let at = ask(&window, |_, cx| {
-        let c = cx
-            .agent_nodes()
-            .into_iter()
-            .find(|n| n.role == "Segment" && n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::words::tr("Activity")))
-            .map(|n| n.bounds)
-            .expect("the Activity segment");
-        olo_kit::point(c.origin.x + c.size.width / 2.0, c.origin.y + c.size.height / 2.0)
-    });
-    ask(&window, move |_, cx| cx.headless_click(at)).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue the click on Activity");
-    assert_eq!(ask(&window, |v, _| v.chosen), 1, "the segment is chosen");
-    assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "and the field keeps the keyboard");
+    for (role, label, chosen) in [("Segment", "Activity", 1), ("Button", "Reset", 0), ("CheckBox", "Show Activity", 1)] {
+        let at = ask(&window, move |_, cx| {
+            cx.agent_nodes()
+                .into_iter()
+                .find(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_ref() == olo_kit::words::tr(label)))
+                .unwrap_or_else(|| panic!("missing {role} {label}"))
+                .bounds
+                .center()
+        });
+        ask(&window, move |_, cx| cx.headless_click(at)).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue the click");
+        assert_eq!(ask(&window, |v, _| v.chosen), chosen, "{role} click");
+        assert!(ask(&window, |v, cx| v.field.is_focused(cx)), "{role} took the keyboard");
+    }
+    // Include both the key name and the character a real press types.
+    ask(&window, |_, cx| cx.headless_key("space-> ")).recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the display didn't queue Space");
+    assert_eq!(ask(&window, |v, cx| v.field.read(cx).text().to_owned()), " ");
     window.close();
 }
 

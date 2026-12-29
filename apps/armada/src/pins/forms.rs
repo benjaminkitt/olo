@@ -288,6 +288,34 @@ mod tests {
         window.close();
     }
 
+    #[test]
+    fn a_successful_press_keeps_words_typed_while_its_reply_was_pending() {
+        static ANSWER: Gate = Gate::new();
+        fn holds(request: &Request) -> Option<Result<ResponseData, &'static str>> {
+            if matches!(request, Request::PinAction { .. }) {
+                ANSWER.wait();
+            }
+            None
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = host_dir("pin-form-edit");
+        let sock = dir.join("d.sock");
+        let (asked, _) = pins_host_saying(&sock, Vec::new(), 0, holds);
+        let conn = conn_to(&sock);
+        let start = plan("t", "Plan", &[field("subject"), field("note")], 1);
+        let window = open(move |cx| on_pins(vec![start], Some(conn), cx));
+        write(&window, "subject", "First request");
+        click_send(&window);
+        until_nodes(&window, "the first request on its way", |nodes| nodes.iter().any(|n| n.name.as_deref() == Some("Sending…")));
+        write(&window, "note", "For the next request");
+        ANSWER.open();
+        assert_eq!(sent(&asked).1, serde_json::json!({"subject":"First request", "note":""}));
+        answered(&window);
+        assert_eq!(words(&window, "subject"), "");
+        assert_eq!(words(&window, "note"), "For the next request");
+        window.close();
+    }
+
     /// A press answered after the person went to another project is of the pin it was made
     /// in: that pin's fields are emptied and no other's, and the pin shown is not held by it.
     /// Faults caught: words being written to one agent emptied by the answer to a press for

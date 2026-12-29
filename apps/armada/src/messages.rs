@@ -192,6 +192,51 @@ impl Saved {
 
 const PAGES: [(MessageFrom, &str); 3] = [(MessageFrom::Agent, "agent"), (MessageFrom::Status, "status"), (MessageFrom::Pins, "pins")];
 
+impl SavedWindowState {
+    pub(super) fn match_draft_hosts(&mut self, config: &ClientConfig) {
+        let mut hosts = HashMap::new();
+        for host in &config.hosts {
+            if host.id.is_empty() || host.address.is_empty() || host.id.contains(['\n', '\u{1f}']) {
+                continue;
+            }
+            let compatible = self.navigation.as_ref().is_none_or(|visits| visits.agrees_with_host(host, &config.user.handle));
+            let destination = compatible.then(|| ArmadaApp::key_of_host(host));
+            hosts.entry(host.id.as_str()).and_modify(|slot| *slot = None).or_insert(destination);
+        }
+
+        for (from, drafts) in [(MessageFrom::Agent, &mut self.message_drafts), (MessageFrom::Status, &mut self.status_drafts), (MessageFrom::Pins, &mut self.pins_drafts)] {
+            let prefix = draft_of(from, "");
+            let related = self.messages.answers.keys().chain(self.messages.unsent.keys()).filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned));
+            let keys: std::collections::BTreeSet<_> = drafts.keys().cloned().chain(related).collect();
+            for old in keys {
+                let Some((id, rest)) = old.split_once('\u{1f}') else { continue };
+                let Some(Some(host)) = hosts.get(id) else { continue };
+                let next = format!("{host}\u{1f}{rest}");
+                let before = draft_of(from, &old);
+                let after = draft_of(from, &next);
+                // Move the text, the message it answers and every failed send
+                // together. Keep all the old keys if any destination is in use.
+                if drafts.contains_key(&next) || self.messages.answers.contains_key(&after) || self.messages.unsent.contains_key(&after)
+                    || self.messages.unsent.get(&before).is_some_and(|pending| pending.iter().any(|p| p.message.key != old)) {
+                    continue;
+                }
+                if let Some(text) = drafts.remove(&old) {
+                    drafts.insert(next.clone(), text);
+                }
+                if let Some(answer) = self.messages.answers.remove(&before) {
+                    self.messages.answers.insert(after.clone(), answer);
+                }
+                if let Some(mut pending) = self.messages.unsent.remove(&before) {
+                    for unsent in &mut pending {
+                        unsent.message.key.clone_from(&next);
+                    }
+                    self.messages.unsent.insert(after, pending);
+                }
+            }
+        }
+    }
+}
+
 impl Messages {
     pub(crate) fn new(saved: Option<&Saved>) -> Messages {
         Messages {
@@ -440,7 +485,7 @@ impl ArmadaApp {
         let here = self.messages.new_of.0 == self.host_key() && self.messages.new_of.1 == tree;
         let mut new: Vec<u64> = if here { self.messages.new.get(handle).cloned().unwrap_or_default() } else { Vec::new() };
         // (One that came with the messages before the list of news had it.)
-        let key = self.agent_key(tree, handle);
+        let key = self.message_key(tree, handle);
         if let Some(messages) = self.messages.held.get(&key).and_then(|h| h.messages.as_ref()) {
             let newest = if here { self.activity.newest } else { u64::MAX };
             new.extend(messages.iter().filter(|m| m.new).filter_map(|m| m.seq).filter(|seq| *seq > newest));
@@ -466,13 +511,13 @@ impl ArmadaApp {
     /// stays, or while files are on their way to it: they were for that one alone.)
     pub(crate) fn messages_follow_agents(&mut self, cx: &Cx<Self>) {
         if !self.messages.held.is_empty() {
-            let now: HashMap<String, &str> = self.agents.iter().map(|a| (self.agent_key(&a.tree_id, &a.handle), a.agent_id.as_str())).collect();
+            let now: HashMap<String, &str> = self.agents.iter().map(|a| (self.message_key(&a.tree_id, &a.handle), a.agent_id.as_str())).collect();
             self.messages.held.retain(|key, held| now.get(key).is_none_or(|now| *now == held.agent_id));
         }
         if self.messages.answers.is_empty() || !self.agents_read() {
             return;
         }
-        let here = self.agent_key(self.active_tree.as_deref().unwrap_or_default(), "");
+        let here = self.message_key(self.active_tree.as_deref().unwrap_or_default(), "");
         let mut gone = Vec::new();
         for (draft, answers) in &self.messages.answers {
             let Some((from, key)) = PAGES.iter().find_map(|(from, _)| Some((*from, draft.strip_prefix(&draft_of(*from, ""))?))) else { continue };
@@ -499,7 +544,7 @@ impl ArmadaApp {
     /// What people wrote to an agent, or what it replied, changed: read again where they are
     /// shown, and as they are next.
     pub(crate) fn messages_changed(&mut self, tree: &str, handle: &str, cx: &mut Cx<Self>) {
-        let key = self.agent_key(tree, handle);
+        let key = self.message_key(tree, handle);
         if let Some(held) = self.messages.held.get_mut(&key) {
             held.stale = true;
         }
