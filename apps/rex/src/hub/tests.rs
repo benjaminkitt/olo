@@ -1212,14 +1212,13 @@ fn give_the_agent_revokes_on_remove_replace_and_hands_off_shared_target() {
         assert!(!hub.inner.agent_socks.lock().unwrap().contains_key("host-c"));
         assert!(!hub.inner.agent_watchers.lock().unwrap().contains_key("host-c"));
 
-        // Generation-scoped network wake: an earlier wake does NOT trigger a
-        // subscriber that sampled `borrow_and_update()` afterward; a later wake does.
+        // Only a new network change can interrupt the next backoff.
         let mut net_rx = hub.inner.agent_net_gen.subscribe();
         hub.inner.wake_agent_watchers();
         net_rx.borrow_and_update();
-        assert!(tokio::time::timeout(Duration::from_millis(40), net_rx.changed()).await.is_err(), "stale network event must not bypass later backoff");
+        assert!(!net_rx.has_changed().unwrap(), "stale network event must not bypass later backoff");
         hub.inner.wake_agent_watchers();
-        assert!(tokio::time::timeout(Duration::from_secs(1), net_rx.changed()).await.is_ok(), "new network event must wake sleeping supervisor");
+        assert!(net_rx.has_changed().unwrap(), "new network event must wake sleeping supervisor");
 
         srv_a.abort();
         srv_b.abort();
@@ -2190,16 +2189,15 @@ fn a_size_wanted_while_one_is_asked_keeps_no_wake() {
         g.size.asking = g.size.next();
         g.size_wake.clone()
     };
-    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-    let woken = |wake: &Arc<tokio::sync::Notify>| rt.block_on(async { tokio::time::timeout(Duration::from_millis(20), wake.notified()).await.is_ok() });
     for cols in 101..=120 {
         hub.resize_block(&key, cols, 30, 8, 16);
     }
-    assert!(!woken(&wake), "no wake kept while an ask is on its way");
-    // (Answered, failed, waiting to ask again: a new size wakes it.)
+    // Register the waiter after the burst. A saved wake would make it ready immediately.
+    let mut waiter = std::pin::pin!(wake.notified());
+    assert!(!waiter.as_mut().enable(), "no wake kept while an ask is on its way");
     br.lock().unwrap_or_else(|e| e.into_inner()).size.asking = None;
     hub.resize_block(&key, 121, 30, 8, 16);
-    assert!(woken(&wake), "one waiting is woken");
+    assert!(waiter.as_mut().enable(), "a new size wakes the waiting sender");
 }
 
 /// A pane's stream's word of whose its size is, unnumbered, doesn't
@@ -4006,7 +4004,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
         let dir = scratch.path().to_owned();
         assert!(dir.join("agents/0000000000000000/sock").as_os_str().len() <= 107, "OLO_REX_TEST_DIR leaves no room for the agent socket");
 
-        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
         cmd.args(["--exact", "hub::tests::live_new_tab_placement_cwd_and_stale_dir_recovery", "--nocapture"])
             .env_clear()
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -4029,30 +4027,27 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
         if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
             cmd.env("LD_LIBRARY_PATH", path);
         }
-        let mut child = cmd.spawn().expect("spawn isolated live Cmd+T test child");
-        let deadline = Instant::now() + Duration::from_secs(45);
-        let status = loop {
-            if let Some(st) = child.try_wait().expect("poll live Cmd+T child") {
-                break Some(st);
+        // Drain both pipes as the child runs. A full pipe can block it before exit.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let status = rt.block_on(async {
+            use tokio::io::AsyncReadExt;
+            let mut child = cmd.kill_on_drop(true).spawn().expect("spawn isolated live Cmd+T test child");
+            let mut stdout = child.stdout.take().unwrap();
+            let mut stderr = child.stderr.take().unwrap();
+            let collect = async { tokio::try_join!(child.wait(), stdout.read_to_end(&mut out), stderr.read_to_end(&mut err)) };
+            match tokio::time::timeout(Duration::from_secs(45), collect).await {
+                Ok(result) => Some(result.expect("collect live Cmd+T child output").0),
+                Err(_) => {
+                    let _ = child.kill().await;
+                    None
+                }
             }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        let mut out = String::new();
-        let mut err = String::new();
-        if let Some(mut s) = child.stdout.take() {
-            let _ = std::io::Read::read_to_string(&mut s, &mut out);
-        }
-        if let Some(mut s) = child.stderr.take() {
-            let _ = std::io::Read::read_to_string(&mut s, &mut err);
-        }
+        });
+        let (out, err) = (String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
         let last_phase = err.lines().rev().find(|l| l.contains("[phase]")).unwrap_or("(no phase reported)");
         match status {
-            Some(st) => assert!(st.success(), "child failed ({st}) at {last_phase}\nstdout:\n{out}\nstderr:\n{err}"),
+            Some(st) => assert!(st.success() && out.contains("1 passed"), "child failed ({st}) at {last_phase}\nstdout:\n{out}\nstderr:\n{err}"),
             None => panic!("isolated live Cmd+T test timed out after 45s at {last_phase}\nstdout:\n{out}\nstderr:\n{err}"),
         }
         return;
@@ -4139,7 +4134,13 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
 
     // Boot a real RexHub outside `rt.block_on` so its internal runtime
     // drops cleanly in a non-async context after `rt.block_on` returns.
-    let hub = RexHub::start(Settings::default(), TerminalTheme::default(), None, None, |_| {});
+    let changed = Arc::new(tokio::sync::Notify::new());
+    let wake = changed.clone();
+    let hub = RexHub::start(Settings::default(), TerminalTheme::default(), None, None, move |notice| {
+        if matches!(notice, HubNotice::StateChanged) {
+            wake.notify_one();
+        }
+    });
     let res: Result<(), String> = rt.block_on(async {
         tokio::time::timeout(Duration::from_secs(20), async {
             let bk0 = BlockKey { host_key: "local".into(), session_id: sid.clone(), block_id: b0.clone() };
@@ -4152,7 +4153,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
                 if ready {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                changed.notified().await;
             }
             eprintln!("[phase] hub_ready");
 

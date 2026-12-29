@@ -52,11 +52,11 @@ async fn timed_forwards_close_active_connections_only_at_a_fixed_cutoff() -> Res
     let (control, _events) = server.connect().await?;
     let (session, _, _) = server.session(&control, "Timed forward fixture").await?;
     control.session_attach(&session).await?;
-    // The client and server have separate loopbacks. Only the server's
-    // private directory is visible on both sides of the forward.
-    let target = server.dir.join("timed-peer");
-    let destination = UnixListener::bind(&target)?;
-    for limit in [Lifetime::After(3), Lifetime::Idle(1)] {
+    // The client and server share the scratch directory. Each forward
+    // has its own socket so either peer can accept first.
+    let check = async |name: &str, limit: Lifetime| -> Result {
+        let target = server.dir.join(name);
+        let destination = UnixListener::bind(&target)?;
         let request = Request::read(false, "0", target.to_str().unwrap())?.with_lifetime(limit)?;
         let handle = approved::open(request, control.clone(), endpoint.clone(), session.clone(), None).await?;
         let listener = handle.request().bind().label();
@@ -82,7 +82,9 @@ async fn timed_forwards_close_active_connections_only_at_a_fixed_cutoff() -> Res
         assert!(tokio::net::TcpStream::connect(&listener).await.is_err());
         let blocks = control.session_list_blocks(&session).await?.payload;
         assert!(!blocks.blocks.iter().any(|b| b.block_id.as_deref() == Some(handle.block())));
-    }
+        Ok(())
+    };
+    tokio::try_join!(check("fixed-peer", Lifetime::After(3)), check("idle-peer", Lifetime::Idle(1)))?;
     control.session_destroy(&session).await?;
     Ok(())
 }
