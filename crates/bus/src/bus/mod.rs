@@ -70,6 +70,7 @@ impl Bus {
         let peers = Peers::new();
 
         let dbus = DBus::new(peers.clone(), guid.clone());
+        let dbus_at_root = DBus::new(peers.clone(), guid.clone());
         let monitoring = Monitoring::new(peers.clone());
 
         // Create a peer for ourselves.
@@ -80,6 +81,9 @@ impl Bus {
             .unique_name(fdo::BUS_NAME)?
             .name(fdo::BUS_NAME)?
             .serve_at(fdo::DBus::PATH, dbus)?
+            // Olo: dbus-daemon and dbus-broker take these calls at any path,
+            // and Flatpak's xdg-dbus-proxy makes its own at `/`.
+            .serve_at("/", dbus_at_root)?
             .serve_at(fdo::Monitoring::PATH, monitoring)?
             .build()
             .await?;
