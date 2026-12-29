@@ -6,7 +6,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 use olo_kit::{ClipboardItem, Cx, clipboard};
 
 use super::{
-    Document, Job, Message, Outcome, Reply, Workspace,
+    Document, Form, Job, Lettering, Message, Outcome, Reply, Workspace,
     bitmap::{Area, CLEAR, Dot, Layer, TOO_LARGE, check},
     format,
 };
@@ -69,6 +69,43 @@ impl Document {
 }
 
 impl Workspace {
+    // A paste either fits in its entirety or leaves the old draft and
+    // selection alone. A late reply cannot target a different text layer.
+    pub(super) fn paste_text(&self, cx: &mut Cx<Self>) {
+        let Some(Form::Text { field, .. }) = &self.options else { return };
+        let target = field.downgrade();
+        let original = field.read(cx).text().to_owned();
+        let selection = field.read(cx).selection();
+        let owner = cx.view_handle();
+        clipboard::paste_bounded_first(
+            // Windows line endings can take two bytes for one newline.
+            |offered| clipboard::TEXT_TYPES.into_iter().filter(|t| offered.iter().any(|s| s == *t)).map(|t| (t, 2 * Lettering::MAX_BYTES)).collect(),
+            |_, transfer| match transfer {
+                Ok(bytes) => String::from_utf8(bytes).ok().map(|s| Ok(s.replace("\r\n", "\n").replace('\r', "\n"))),
+                Err(clipboard::ReadError::TooLarge) => Some(Err(())),
+                Err(clipboard::ReadError::Unavailable) => None,
+            },
+            move |result| {
+                let Some(result) = result else { return };
+                owner.update(move |v, cx| {
+                    let Some(Form::Text { field, .. }) = &v.options else { return };
+                    if v.job.is_some() || field.downgrade() != target || field.read(cx).text() != original || field.read(cx).selection() != selection {
+                        return;
+                    }
+                    if let Ok(text) = result {
+                        let mut next = original;
+                        next.replace_range(selection, &text);
+                        if Lettering::fits(&next) {
+                            field.update(cx, |f, cx| f.insert(&text, cx));
+                            return;
+                        }
+                    }
+                    v.error(super::options::LONG_TEXT, cx);
+                });
+            },
+        );
+    }
+
     pub(super) fn copy_image(&mut self, cut: bool, merged: bool, cx: &mut Cx<Self>) {
         let mut doc = self.doc.for_worker();
         self.work("Copying…", cx, move |stop| {

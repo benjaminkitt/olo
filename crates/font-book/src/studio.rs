@@ -223,7 +223,7 @@ impl Workspace {
 
     pub fn recovery(&self, _cx: &WindowCx) -> Box<dyn FnOnce() -> Value + Send> {
         let draft = self.studio.draft.clone();
-        let face = self.selected.as_ref().map(|f| f.key.clone());
+        let face = self.selected.as_ref().or(self.hidden.as_ref()).map(|f| f.key.clone());
         Box::new(move || json!({"draft":draft,"face":face}))
     }
 
@@ -364,7 +364,10 @@ impl Workspace {
             _ => return Err(bad()),
         }
         let missing = self.sheet.as_ref().map(|sheet| sheet.missing.iter().map(|(ch, fallback)| json!({"character":ch,"name":preview::unicode(*ch),"fallback":fallback})).collect::<Vec<_>>());
-        let face = self.selected.as_ref().map(|f| json!({"family":f.family,"style":f.style,"axes":f.axes,"features":f.features,"glyphs":f.glyphs,"class":f.class,"issues":f.issues}));
+        let face = self
+            .selected
+            .as_ref()
+            .map(|f| json!({"family":f.family,"style":f.style,"axes":f.axes,"features":f.features,"glyphs":f.glyphs,"class":f.class,"issues":f.issues,"fileChanged":self.outdated_preview()}));
         let mut specimen = json!({"revision":self.agent_revision(cx),"view":self.mode.id(),"proof":self.studio.preset.map(|(p,_)|p.title()),"missing":missing,"face":face,
             "roles":ROLES,"sizes":preview::SIZES,"activeSize":self.studio.draft.size_for(self.mode),"draft":self.studio.draft,
             "undo":self.studio.history.can_undo(),"redo":self.studio.history.can_redo(),

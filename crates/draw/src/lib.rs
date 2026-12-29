@@ -292,8 +292,9 @@ impl Workspace {
         drawing.active = state["active"].as_u64().map(|n| n as usize).filter(|&i| i < drawing.pages.len()).unwrap_or_default();
         let mut page = Page::new(drawing);
         page.selection = if let Some(i) = state["selection"].as_u64() { vec![i as usize] } else { serde_json::from_value(state["selection"].clone()).unwrap_or_default() };
-        page.selection.retain(|&i| i < page.drawing.objects.len() && page.drawing.editable(i));
-        page.selection = page.sorted();
+        // Style commands follow the last selection, even when it sits behind another object.
+        let mut seen = HashSet::new();
+        page.selection.retain(|&i| i < page.drawing.objects.len() && page.drawing.editable(i) && seen.insert(i));
         page.layer = state["layer"].as_u64().map(|n| n as usize).filter(|&i| i < page.drawing.layers.len()).unwrap_or(page.layer);
         self.editor = Editor::loaded(page, recovered || state["dirty"].as_bool().unwrap_or(true));
         self.default_ink = serde_json::from_value::<Ink>(state["ink"].clone()).ok().filter(|ink| ink.valid()).unwrap_or_default();
@@ -404,7 +405,7 @@ impl Workspace {
         if field.is_composing() || !valid_label(field.text()) {
             return false;
         }
-        let label = field.text().trim().to_owned();
+        let label = if field.text().trim().is_empty() { String::new() } else { field.text().to_owned() };
         match target {
             LabelTarget::Existing => {
                 if label.is_empty() && self.editor.page.selected().is_some_and(|o| o.kind == Kind::Text) {

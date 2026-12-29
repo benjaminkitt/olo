@@ -191,6 +191,9 @@ pub struct Ink {
     pub color: usize,
     pub width: u8,
     pub filled: bool,
+    // SVG defaults to nonzero winding. Earlier Draw files use even-odd.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nonzero: bool,
     pub stroke_rgb: Option<[u8; 3]>,
     pub fill_rgb: Option<[u8; 3]>,
     pub gradient: Option<[u8; 3]>,
@@ -201,7 +204,7 @@ pub struct Ink {
 
 impl Default for Ink {
     fn default() -> Self {
-        Self { color: 0, width: 3, filled: true, stroke_rgb: None, fill_rgb: None, gradient: None, opacity: 100, dashed: false, shadow: false }
+        Self { color: 0, width: 3, filled: true, nonzero: false, stroke_rgb: None, fill_rgb: None, gradient: None, opacity: 100, dashed: false, shadow: false }
     }
 }
 

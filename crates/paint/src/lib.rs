@@ -26,6 +26,7 @@ mod state;
 mod tests;
 
 use std::{
+    borrow::Cow,
     cell::Cell,
     os::unix::ffi::OsStrExt as _,
     path::PathBuf,
@@ -138,6 +139,7 @@ pub struct Workspace {
     naming: Option<Child<TextField>>,
     job: Option<Job>,
     rendering: Option<compositor::Rendering>,
+    presented: Option<Document>,
     modal: bool,
     deferred: bool,
     close_ready: bool,
@@ -186,6 +188,7 @@ impl Workspace {
             naming: None,
             job: None,
             rendering: None,
+            presented: None,
             modal: false,
             deferred: false,
             close_ready: false,
@@ -258,9 +261,21 @@ impl Workspace {
     }
 
     pub fn snapshot(&self, cx: &WindowCx) -> Value {
+        // The new window will never receive this gesture's mouse-up.
+        // Finish it only in the handoff so the old window can continue
+        // drawing or cancel if the desktop stays up.
+        let mut history = Cow::Borrowed(&self.history);
+        if let Some(drag) = &self.drag
+            && !drag.nib.tool.selection()
+        {
+            history.to_mut().record(drag.before.clone(), &self.doc, drag.nib.tool.label());
+        }
+        if let Some(before) = &self.opacity_start {
+            history.to_mut().record(before.clone(), &self.doc, "Opacity");
+        }
         let file = self.path.as_ref().map(|path| (path.as_os_str().as_bytes(), self.identity));
         let mut value = json!({
-            "dirty":self.dirty(), "rgb":self.rgb, "zoom":self.zoom,
+            "dirty":history.dirty(), "rgb":self.rgb, "zoom":self.zoom,
             "draft":self.naming.as_ref().map(|f| f.read(cx).text().to_owned()),
             "file":file, "brush":self.brush,"palette":self.palette,
             "page":self.page,"panel_width":self.side.width(),"collapsed":self.side.collapsed(),
@@ -268,7 +283,7 @@ impl Workspace {
             "options":self.options.as_ref().map(|form|form.snapshot(cx)),
             "pan":[f32::from(self.pan.x),f32::from(self.pan.y)]
         });
-        value["document"] = self.doc.handoff(&self.history);
+        value["document"] = self.doc.handoff(&history);
         value
     }
 
@@ -346,6 +361,7 @@ impl Workspace {
 
     fn install(&mut self, doc: Document, path: Option<PathBuf>, id: Option<Identity>, dirty: bool) {
         self.generation = self.generation.wrapping_add(1);
+        self.presented = None;
         self.doc = doc;
         self.path = path;
         self.identity = id;

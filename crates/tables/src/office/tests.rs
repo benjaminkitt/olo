@@ -48,6 +48,20 @@ fn exchange_opens_in_another_reader_and_retains_formula_text_styles_and_names() 
 }
 
 #[test]
+fn multiline_csv_fields_survive_office_round_trips_without_replacement_characters() {
+    let mut tick = |_| Ok(());
+    let sheet = Sheet::from_csv("Memo\r\n\"Order 1\r\nwrap in blue\tpaper\rnext day\"\r\n", &mut tick).unwrap();
+    let book = Workbook::single(sheet);
+    let at = Cell { row: 1, col: 0 };
+    assert_eq!(book.sheet().text(at), "Order 1\r\nwrap in blue\tpaper\rnext day");
+    for ods in [false, true] {
+        let (bytes, _) = export(&book, ods, &mut tick).unwrap();
+        let (back, _) = import(&bytes, ods, &mut tick).unwrap();
+        assert_eq!(back.sheet().text(at), book.sheet().text(at));
+    }
+}
+
+#[test]
 fn an_oversized_repeated_row_is_rejected_before_expansion() {
     let mut out = Output { zip: ZipWriter::new(Cursor::new(Vec::new())), remaining: MAX_XML };
     out.put(

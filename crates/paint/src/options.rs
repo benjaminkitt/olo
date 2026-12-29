@@ -3,10 +3,12 @@
 
 use olo_kit::{
     Child, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px,
-    widgets::{Button, CheckBox, MenuField, Slider, TextControl, TextField, TextFieldEvent, heading, text_field},
+    widgets::{Button, CheckBox, MenuField, PasteAsked, Slider, TextControl, TextField, TextFieldEvent, heading, text_field},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+pub(super) const LONG_TEXT: &str = "This text is too long for one layer. Split it into shorter sections.";
 
 use super::{
     Document, Filter, Lettering, Workspace,
@@ -102,7 +104,8 @@ impl Workspace {
                 }
             }
         } else if let Ok(text) = serde_json::from_value::<Lettering>(value["text"].clone())
-            && text.text.len() <= 4096
+            && text.text.len() <= 4 * Lettering::MAX_BYTES
+            && text.text.chars().count() <= Lettering::MAX_BYTES
             && text.family.len() <= 256
             && text.inverse().is_some()
         {
@@ -141,7 +144,11 @@ impl Workspace {
             return;
         }
         let scroll = olo_kit::ScrollHandle::new();
-        let field = text_field(cx, |field| field.name("Text").max_len(1024).multiline(true).scrolled_by(&scroll).with_text(text.text.clone()));
+        // TextField counts characters. Valid ASCII layers can use the
+        // full byte allowance. Retain a draft with multibyte characters
+        // until Apply validates its size.
+        let field = text_field(cx, |field| field.name("Text").max_len(Lettering::MAX_BYTES).multiline(true).owner_pastes().scrolled_by(&scroll).with_text(text.text.clone()));
+        cx.subscribe(&field, |v, _: &PasteAsked, cx| v.paste_text(cx));
         cx.subscribe(&field, |v, event: &TextFieldEvent, cx| match event {
             TextFieldEvent::Entered if v.job.is_none() => {
                 v.form_command("paint-apply", cx);
@@ -189,7 +196,7 @@ impl Workspace {
                     text.size = size.read(cx).text().parse().unwrap_or(0);
                     if !text.valid() {
                         self.options = Some(form);
-                        self.error("Enter text, a font and a size from 1 to 512 pixels.", cx);
+                        self.error(if Lettering::fits(&text.text) { "Enter text, a font and a size from 1 to 512 pixels." } else { LONG_TEXT }, cx);
                         return true;
                     }
                     let new = *new;

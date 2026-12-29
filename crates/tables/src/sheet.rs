@@ -15,6 +15,11 @@ use crate::{
     workbook::{Chart, Layout, PageSetup, Pivot, Rule, RuleKind, Workbook},
 };
 
+/// Store text without reinterpreting a number, formula or leading apostrophe.
+pub fn literal(value: &str) -> String {
+    if value.starts_with(['=', '\'']) || value.trim().parse::<f64>().is_ok() { format!("'{value}") } else { value.to_string() }
+}
+
 pub const ROWS: usize = 65_536;
 pub const COLS: usize = 1_024;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -343,29 +348,6 @@ impl Sheet {
         let mut text = String::from_utf8(writer.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         text.pop();
         Ok(text)
-    }
-
-    pub fn fill(&mut self, selection: Selection, down: bool, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<(), String> {
-        let (a, b) = selection.corners();
-        if selection.count() > MAX_CELLS {
-            return Err(TOO_LARGE.into());
-        }
-        for row in a.row + usize::from(down)..=b.row {
-            tick(row - a.row)?;
-            let mut fields = self.row(row).to_vec();
-            if fields.len() <= b.col {
-                fields.resize(b.col + 1, Arc::from(""));
-            }
-            let source = if down { Cell { row: a.row, col: 0 } } else { Cell { row, col: a.col } };
-            for (col, value) in fields.iter_mut().enumerate().take(b.col + 1).skip(a.col + usize::from(!down)) {
-                let from = if down { Cell { col, ..source } } else { source };
-                let to = Cell { row, col };
-                *value = crate::formula::copied(self.text(from), from, to);
-                self.set_style(Selection::single(to), self.style(from))?;
-            }
-            self.set_row(row, fields)?;
-        }
-        Ok(())
     }
 
     pub fn clear(&mut self, selection: Selection, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<(), String> {

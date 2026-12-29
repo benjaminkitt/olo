@@ -155,6 +155,18 @@ impl Workbook {
         }
         let mut moved = Sheet::default();
         moved.name = name.clone();
+        moved.pivot = original.pivot.clone();
+        if let (Some(pivot), Some(output)) = (&mut moved.pivot, crate::data::pivot_output(original)) {
+            // Refresh replaces every cell in this rectangle. Widening it
+            // could claim a note moved in from an adjacent row or column.
+            pivot.output = change.range(output);
+            if pivot.output.is_some_and(|next| next.count() > output.count()) {
+                return Err("This would split the pivot table. Insert or move rows or columns outside it.".into());
+            }
+            if pivot.output.is_none() {
+                moved.pivot = None;
+            }
+        }
         for (row, fields) in original.populated() {
             tick(row)?;
             match change.axis {
@@ -191,12 +203,6 @@ impl Workbook {
         change.layout(&mut moved.layout);
         moved.page = original.page.clone();
         moved.page.area = moved.page.area.and_then(|s| change.range(s));
-        moved.pivot = original.pivot.clone().and_then(|mut pivot| {
-            if let Some(area) = pivot.output {
-                pivot.output = Some(change.range(area)?);
-            }
-            Some(pivot)
-        });
         moved.charts = original
             .charts
             .iter()

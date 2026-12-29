@@ -38,12 +38,127 @@ fn upgrade_reopens_the_exact_preview_read_only_and_rejects_a_replaced_file() {
 }
 
 #[test]
+fn replacing_an_open_preview_keeps_the_specimen_and_requires_an_explicit_reopen() {
+    use olo_kit::{
+        agent,
+        lint::{self, drawn},
+    };
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let path = dir.path().join("Outside.ttf");
+    fs::copy(fixture(), &path).unwrap();
+    let window = olo_kit::open_window(olo_kit::WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    let preview = path.clone();
+    window.update(move |v, cx| {
+        v.configure("info", cx);
+        v.open_files(vec![preview], cx);
+    });
+    lint::until_drawn(&window, "the original preview", |v, _| v.sheet.is_some());
+    window.update(|v, cx| {
+        v.agent_document(&json!({"action":"edit","op":"sample","text":"Ferry schedule"}), cx).unwrap();
+        v.agent_document(&json!({"action":"edit","op":"axis","tag":"wght","value":637}), cx).unwrap();
+    });
+    let replacement = dir.path().join("other.ttf");
+    fs::copy(fixture().with_file_name("NotoSansMono[wght].ttf"), &replacement).unwrap();
+    fs::rename(replacement, &path).unwrap();
+    lint::until_drawn(&window, "the notice for a replacement outside the catalog", |v, _| v.outdated_preview() && v.sheet.is_some());
+    let stale = drawn(&window, |cx| {
+        let nodes = agent::tree(cx).nodes;
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some("The font file changed. Reopen it to update this preview.")));
+        assert!(!nodes.iter().any(|n| n.name.as_deref() == Some("Table checksums match")));
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            assert!(!v.command("font-activate", cx));
+            v.agent_document(&json!({"action":"inspect"}), cx).unwrap()
+        })
+        .unwrap()
+    });
+    assert_eq!(stale["face"]["family"], "Noto Sans");
+    assert_eq!(stale["face"]["fileChanged"], true);
+    assert_eq!(stale["draft"]["weight"], 637);
+    window.update(move |v, cx| v.open_files(vec![path], cx));
+    lint::until_drawn(&window, "the explicitly reopened preview", |v, _| v.sheet.as_ref().is_some_and(|s| s.data.font.family == "Noto Sans Mono") && !v.outdated_preview());
+    let state = drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    window.close();
+    assert_eq!(state["sample"], "Ferry schedule");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn explicit_reopen_after_a_replaced_collection_recovers_the_same_face_and_specimen() {
+    use olo_kit::lint::{self, drawn};
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let path = dir.path().join("Proof.ttc");
+    // A TrueType collection stores each table offset from the start
+    // of the collection. Put the chosen face second, after Noto Sans.
+    let mut bytes = b"ttcf".to_vec();
+    bytes.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+    bytes.extend_from_slice(&2u32.to_be_bytes());
+    bytes.resize(20, 0);
+    for (i, file) in [fixture(), fixture().with_file_name("NotoSansMono[wght].ttf")].into_iter().enumerate() {
+        let mut font = fs::read(file).unwrap();
+        let offset = bytes.len() as u32;
+        bytes[12 + i * 4..16 + i * 4].copy_from_slice(&offset.to_be_bytes());
+        let count = u16::from_be_bytes(font[4..6].try_into().unwrap()) as usize;
+        for table in font[12..12 + count * 16].chunks_exact_mut(16) {
+            let at = u32::from_be_bytes(table[8..12].try_into().unwrap());
+            table[8..12].copy_from_slice(&(offset + at).to_be_bytes());
+        }
+        bytes.extend_from_slice(&font);
+        bytes.resize(bytes.len().next_multiple_of(4), 0);
+    }
+    fs::write(&path, &bytes).unwrap();
+    let open = || olo_kit::open_window(olo_kit::WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    let first = open();
+    let source = path.clone();
+    first.update(move |v, cx| {
+        v.configure("glyphs", cx);
+        v.open_files(vec![source], cx);
+    });
+    lint::until_drawn(&first, "opening the collection", |v, _| v.sheet.is_some());
+    first.update(|v, cx| {
+        v.select(v.opened[1].clone(), cx);
+        v.agent_document(&json!({"action":"edit","op":"sample","text":"Ferry schedule"}), cx).unwrap();
+        v.agent_document(&json!({"action":"edit","op":"axis","tag":"wght","value":637}), cx).unwrap();
+    });
+    lint::until_drawn(&first, "the second face", |v, _| v.sheet.as_ref().is_some_and(|s| s.data.font.index == 1));
+    first.update(|v, cx| {
+        v.jump.update(cx, |f, cx| f.set_text("U+0041", cx));
+        v.find_character(cx);
+    });
+    lint::until_drawn(&first, "the marked glyph", |v, _| v.marked == Some('A'));
+    let saved = drawn(&first, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    first.close();
+    let replacement = dir.path().join("replacement.ttc");
+    fs::write(&replacement, bytes).unwrap();
+    fs::rename(replacement, &path).unwrap();
+    let next = open();
+    next.update(move |v, cx| {
+        v.configure("glyphs", cx);
+        v.restore(&saved, cx);
+    });
+    lint::until_drawn(&next, "checking the replaced collection", |v, _| v.inspecting.is_none() && v.filtering.is_none());
+    assert!(drawn(&next, |cx| cx.update_main_view(|v: &mut Workspace, _| v.opened.is_empty() && v.selected.is_none()).unwrap()));
+    next.update(move |v, cx| v.open_files(vec![path], cx));
+    lint::until_drawn(&next, "explicitly reopening the collection", |v, _| v.sheet.is_some());
+    let state = drawn(&next, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    next.close();
+    assert_eq!(state["preview"]["index"], 1);
+    assert_eq!(state["family"], "Noto Sans Mono");
+    assert_eq!(state["sample"], "Ferry schedule");
+    assert_eq!(state["draft"]["weight"], 637);
+    assert_eq!(state["glyphQuery"], "U+0041");
+    assert_eq!(state["marked"], "A");
+    assert!(library::Opened::restore(&state["preview"]).unwrap().read().is_ok());
+}
+
+#[test]
 fn refreshing_the_catalog_drops_missing_files_and_rereads_replacements() {
     let dir = scratch();
     let path = dir.path().join("Regular.ttf");
     let scan = |previous| {
         let mut fonts = Vec::new();
-        library::scan(vec![(dir.path().to_owned(), Source::Personal)], previous, &AtomicBool::new(false), |batch| fonts.extend(batch.entries));
+        library::scan(vec![(dir.path().to_owned(), Source::Personal)], previous, &AtomicBool::new(false), None, |batch| fonts.extend(batch.entries));
         fonts
     };
     fs::copy(fixture(), &path).unwrap();
@@ -56,6 +171,204 @@ fn refreshing_the_catalog_drops_missing_files_and_rereads_replacements() {
     assert_eq!(fonts[0].family, "Noto Sans Mono");
     fs::remove_file(&path).unwrap();
     assert!(scan(fonts).is_empty());
+}
+
+#[test]
+fn creating_the_temporary_folder_before_the_first_catalog_arrives_requests_a_rescan() {
+    let dir = scratch();
+    let staging = dir.path().join("Staging");
+    fs::create_dir(&staging).unwrap();
+    fs::copy(fixture(), staging.join("Trial.ttf")).unwrap();
+    let session = dir.path().join(library::TEMPORARY);
+    let roots = vec![(session.clone(), Source::Session)];
+    let (send, changes) = std::sync::mpsc::channel();
+    let mut monitor = library::Monitor::new(move || {
+        let _ = send.send(());
+    })
+    .unwrap();
+    let stop = AtomicBool::new(false);
+    library::scan(roots.clone(), Vec::new(), &stop, Some(&mut monitor), |batch| {
+        assert!(batch.entries.is_empty());
+        // Another window publishes its font while this empty result is
+        // in transit, before the recipient could start watching.
+        if batch.complete {
+            fs::rename(&staging, &session).unwrap();
+        }
+    });
+    changes.recv_timeout(std::time::Duration::from_secs(3)).expect("temporary font was missed");
+    let mut faces = Vec::new();
+    library::scan(roots, Vec::new(), &stop, Some(&mut monitor), |batch| faces.extend(batch.entries));
+    assert_eq!(faces.len(), 1);
+    assert_eq!(faces[0].path, session.join("Trial.ttf"));
+    assert_eq!(faces[0].source, Source::Session);
+}
+
+// Supply the contents of a disposable catalog to the window. Never ask
+// the desktop for the account's actual font or collections directories.
+fn managed_copy(dir: &Path, name: &str) -> Font {
+    let path = dir.join(library::ACTIVE).join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::copy(fixture(), &path).unwrap();
+    face(&path, Source::Managed)
+}
+
+fn save_specimen(font: Font, favorites: Option<collections::Groups>) -> Value {
+    let window = olo_kit::open_window(olo_kit::WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    let state = olo_kit::lint::drawn(&window, move |cx| {
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            if let Some(groups) = favorites {
+                v.groups = Arc::new(groups);
+                v.filter = 5;
+            }
+            v.select(font, cx);
+            v.agent_document(&json!({"action":"edit","op":"sample","role":"Heading","text":"Harbor lights"}), cx).unwrap();
+            v.agent_document(&json!({"action":"edit","op":"axis","tag":"wght","value":637}), cx).unwrap();
+            v.snapshot(cx)
+        })
+        .unwrap()
+    });
+    window.close();
+    state
+}
+
+#[test]
+fn reloading_a_specimen_keeps_the_selected_managed_copy_of_a_duplicate_face() {
+    use olo_kit::lint::{self, drawn};
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let first = managed_copy(dir.path(), "A.ttf");
+    let last = managed_copy(dir.path(), "Z.ttf");
+    let saved = save_specimen(last.clone(), None);
+    let wanted = last.path.clone();
+    let next = olo_kit::open_window(olo_kit::WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    next.update(move |v, cx| {
+        v.fonts = vec![first, last];
+        v.restore(&saved, cx);
+    });
+    lint::until_drawn(&next, "the restored specimen", |v, _| v.sheet.is_some());
+    let selected = drawn(&next, |cx| cx.update_main_view(|v: &mut Workspace, _| v.selected.clone().unwrap()).unwrap());
+    next.close();
+    assert_eq!(Change::for_font(&selected).unwrap().font().path, wanted);
+}
+
+#[test]
+fn reloading_a_specimen_waits_for_the_other_windows_favorites() {
+    use collections::{Edit, Groups};
+    use olo_kit::lint::{self, drawn};
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let font = managed_copy(dir.path(), "Favorite.ttf");
+    let path = dir.path().join("groups.json");
+    let groups = Groups::change(&path, font.family.clone(), Edit::Favorite(true)).unwrap();
+    let saved = save_specimen(font.clone(), Some(groups));
+    let next = olo_kit::open_window(olo_kit::WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    next.update(move |v, cx| {
+        v.fonts = vec![font];
+        v.groups_busy = true;
+        v.restore(&saved, cx);
+    });
+    lint::until_drawn(&next, "the catalog before the favorites arrive", |v, _| v.groups_busy && v.filtering.is_none());
+    let groups = Groups::read(&path).unwrap();
+    next.update(move |v, cx| v.message(Message(Event::Groups(Ok(Arc::new(groups)))), cx));
+    lint::until_drawn(&next, "the favorite after reading collections", |v, _| v.sheet.is_some());
+    let restored = drawn(&next, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    next.close();
+    assert_eq!(restored["sample"], "Harbor lights");
+    assert_eq!(restored["draft"]["weight"], 637);
+}
+
+#[test]
+fn two_windows_keep_separate_specimens_when_a_favorite_disappears_and_returns() {
+    use collections::{Edit, Groups};
+    use olo_kit::lint::{self, drawn};
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let font = managed_copy(dir.path(), "Favorite.ttf");
+    let path = dir.path().join("groups.json");
+    let favorite = |on| Arc::new(Groups::change(&path, font.family.clone(), Edit::Favorite(on)).unwrap());
+    let open = || olo_kit::open_window(olo_kit::WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    let mut windows = [open(), open()];
+    let groups = favorite(true);
+    let proofs = [("Wharf", 637, "U+00E9", "é"), ("Ferry", 514, "U+0041", "A")];
+    for (window, (text, weight, query, glyph)) in windows.iter().zip(proofs) {
+        let (font, groups) = (font.clone(), groups.clone());
+        window.update(move |v, cx| {
+            v.fonts = vec![font];
+            v.filter = 5;
+            v.configure("glyphs", cx);
+            v.message(Message(Event::Groups(Ok(groups))), cx);
+        });
+        lint::until_drawn(window, "the shared favorite", |v, _| v.sheet.is_some());
+        window.update(move |v, cx| {
+            v.agent_document(&json!({"action":"edit","op":"sample","text":text}), cx).unwrap();
+            v.agent_document(&json!({"action":"edit","op":"axis","tag":"wght","value":weight}), cx).unwrap();
+            v.group_name.update(cx, |f, cx| f.set_text(format!("{text} labels"), cx));
+            v.jump.update(cx, |f, cx| f.set_text(query, cx));
+            v.find_character(cx);
+        });
+        lint::until_drawn(window, "the selected character", move |v, _| v.marked == glyph.parse().ok());
+    }
+    let empty = favorite(false);
+    for window in &windows {
+        let empty = empty.clone();
+        window.update(move |v, cx| v.message(Message(Event::Groups(Ok(empty))), cx));
+        lint::until_drawn(window, "the empty favorites list", |v, _| v.selected.is_none() && v.sheet.is_none());
+    }
+    // One window reloads while neither has a selectable row.
+    let saved = drawn(&windows[1], |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    windows[1].close();
+    windows[1] = open();
+    let entry = font.clone();
+    windows[1].update(move |v, cx| {
+        v.fonts = vec![entry];
+        v.configure("glyphs", cx);
+        v.restore(&saved, cx);
+    });
+    lint::until_drawn(&windows[1], "the empty list after handoff", |v, _| v.filtering.is_none() && v.selected.is_none());
+    let restored = favorite(true);
+    for (window, (text, weight, query, glyph)) in windows.iter().zip(proofs) {
+        let restored = restored.clone();
+        window.update(move |v, cx| v.message(Message(Event::Groups(Ok(restored))), cx));
+        lint::until_drawn(window, "the returning favorite", |v, _| v.sheet.is_some());
+        let state = drawn(window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+        window.close();
+        assert_eq!(state["sample"], text);
+        assert_eq!(state["draft"]["weight"], weight);
+        assert_eq!(state["glyphQuery"], query);
+        assert_eq!(state["marked"], glyph);
+        assert_eq!(state["groupName"], format!("{text} labels"));
+    }
+}
+
+#[test]
+fn moving_a_specimen_to_removed_and_back_preserves_its_variations() {
+    use olo_kit::lint::{self, drawn};
+    let _lint = lint::Lint::new();
+    let dir = scratch();
+    let mut font = managed_copy(dir.path(), "Variable.ttf");
+    let saved = save_specimen(font.clone(), None);
+    let window = olo_kit::open_window(olo_kit::WindowOptions::new("Font Book", 860., 540.), Workspace::empty);
+    let installed = font.clone();
+    window.update(move |v, cx| {
+        v.fonts = vec![installed];
+        v.restore(&saved, cx);
+    });
+    lint::until_drawn(&window, "the installed specimen", |v, _| v.sheet.is_some());
+    for (source, scope) in [(Source::Removed, 4), (Source::Managed, 1)] {
+        let path = Change::for_font(&font).unwrap().apply(dir.path(), &AtomicBool::new(false)).unwrap();
+        font = face(&path, source);
+        let moved = font.clone();
+        window.update(move |v, cx| {
+            v.fonts = vec![moved];
+            v.filter = scope;
+            v.filter(cx);
+        });
+        lint::until_drawn(&window, "the same face at its new location", move |v, _| v.sheet.as_ref().is_some_and(|s| s.data.font.source == source));
+        let state = drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+        assert_eq!(state["sample"], "Harbor lights");
+        assert_eq!(state["draft"]["weight"], 637);
+    }
+    window.close();
 }
 
 #[test]
@@ -214,6 +527,28 @@ fn batch_review_rejects_duplicate_or_damaged_fonts_and_keeps_temporary_copies_se
     deactivate.apply(&runtime, &stop).unwrap();
     assert!(!path.exists());
     assert_eq!(fs::read(&a).unwrap(), original);
+}
+
+#[test]
+fn collection_edits_keep_other_metadata_and_leave_an_unknown_format_untouched() {
+    use collections::{Edit, Groups};
+    let dir = scratch();
+    let path = dir.path().join("collections.json");
+    let mut data = json!({"favorites":[],"collections":{},"tags":{},"notes":{"Marine":"See pages 3 and 9"}});
+    let document = data.to_string().replacen('{', r#"{"externalID":123456789012345678901234567890,"#, 1);
+    fs::write(&path, document).unwrap();
+    Groups::change(&path, "Marine".into(), Edit::Favorite(true)).unwrap();
+    let contents = fs::read_to_string(&path).unwrap();
+    let saved: Value = serde_json::from_str(&contents).unwrap();
+    assert_eq!(saved["notes"], data["notes"]);
+    assert!(contents.contains("123456789012345678901234567890"));
+    assert_eq!(saved["favorites"], json!(["Marine"]));
+
+    data["version"] = json!(99);
+    let future = data.to_string();
+    fs::write(&path, &future).unwrap();
+    assert!(Groups::change(&path, "Marine".into(), Edit::Favorite(false)).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), future);
 }
 
 #[test]

@@ -2,23 +2,31 @@
 //! never instructions to open or write files.
 
 use olo_kit::tr;
-use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
+use std::{fmt::Write as _, path::Path, sync::atomic::AtomicBool, time::Duration};
 
 use crate::files::{TEXT_BYTES, check, checked_lines};
 
 pub(crate) fn export(left: &str, right: &str, path: &Path, stop: &AtomicBool) -> Result<String, String> {
     check(stop)?;
     let name = path.file_name().and_then(|s| s.to_str()).filter(|s| !s.chars().any(char::is_control)).unwrap_or("file");
-    let diff = similar::TextDiff::configure().timeout(Duration::from_millis(400)).diff_lines(left, right);
-    let mut unified = diff.unified_diff();
+    // Unified patches count LF records. A lone CR is part of the file,
+    // including one immediately before the missing-newline marker.
+    let (before, after) = (checked_lines(left)?, checked_lines(right)?);
+    let diff = similar::TextDiff::configure().timeout(Duration::from_millis(400)).diff_slices(&before, &after);
     let mut out = String::new();
-    unified.header(&format!("a/{name}"), &format!("b/{name}"));
-    for hunk in unified.iter_hunks() {
+    for hunk in diff.unified_diff().iter_hunks() {
         check(stop)?;
         if out.is_empty() {
             out.push_str(&format!("--- a/{name}\n+++ b/{name}\n"));
         }
-        out.push_str(&hunk.to_string());
+        writeln!(out, "{}", hunk.header()).unwrap();
+        for change in hunk.iter_changes() {
+            check(stop)?;
+            write!(out, "{}{}", change.tag(), change.value()).unwrap();
+            if !change.value().ends_with('\n') {
+                out.push_str("\n\\ No newline at end of file\n");
+            }
+        }
         if out.len() > 20 << 20 {
             return Err(tr!("The patch exceeds 20 MiB.").into());
         }

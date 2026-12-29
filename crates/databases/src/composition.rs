@@ -17,7 +17,13 @@ impl Workspace {
         if self.composition == tree {
             return;
         }
+        // View > Query can run before OTalk adds the editor. Give it
+        // the keyboard only if focus is still on the workspace itself.
+        let waiting = self.mode == "query" && self.focus.is_focused(cx) && !self.has_part("SqlEditor");
         self.composition = tree;
+        if waiting && self.has_part("SqlEditor") && self.free() && !self.history.showing && (self.browser.is_some() || self.dirty_sql() || self.book.editors.len() > 1) {
+            self.sql.focus(cx);
+        }
         // A layout switch can hide the current text field without a
         // mode change. Keep subsequent keystrokes out of hidden fields.
         if self.sql.is_focused(cx) && !self.has_part("SqlEditor")

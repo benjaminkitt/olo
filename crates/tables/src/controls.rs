@@ -5,6 +5,7 @@ use olo_kit::{Child, Cx, KeyDownEvent, Menu, MenuItem, WindowCx, clipboard, styl
 
 use crate::{
     Workspace, completion,
+    data::Fill,
     format::Align,
     formula::{Summary, Value},
     grid::HEIGHT,
@@ -305,7 +306,8 @@ impl Workspace {
                 self.location.update(cx, |field, cx| field.select_all_text(cx));
             }
             "recalculate" => self.recalculate(cx),
-            "fill-down" | "fill-right" => self.fill(command == "fill-down", cx),
+            "fill-down" => self.fill(Fill::Down, cx),
+            "fill-right" => self.fill(Fill::Right, cx),
             "sum" | "average" | "min" | "max" | "count" => self.insert_function(command, cx),
             _ => {
                 return match self.extra_command(command, cx) {

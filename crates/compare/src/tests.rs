@@ -204,6 +204,7 @@ fn inspecting_a_folder_entry_reveals_each_change_and_returns_to_the_selected_pai
             v.command(name, cx);
         });
     };
+    let added = paths[0].join("added.txt");
     window.update(move |v, cx| v.open_files(paths.into(), cx));
     assert!(selected().contains("notes.txt"));
     command("inspect");
@@ -215,6 +216,10 @@ fn inspecting_a_folder_entry_reveals_each_change_and_returns_to_the_selected_pai
     assert!(selected().contains("notes.txt"));
     window.update(move |v, cx| v.restore(&saved, cx));
     assert!(selected().contains("end-1"));
+    fs::write(added, "created during inspection").unwrap();
+    command("folders");
+    assert!(selected().contains("notes.txt"));
+    assert!(lint::nodes(&window).iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.contains("added.txt"))));
     window.close();
 }
 
@@ -297,18 +302,79 @@ fn independent_edits_merge_and_each_conflict_requires_a_choice_even_after_undo()
     let recovered: Draft = serde_json::from_slice(&serde_json::to_vec(editor.draft.as_ref().unwrap()).unwrap()).unwrap();
     assert!(recovered.valid());
     assert!(recovered.text[2].contains("d\nright\nf"));
+
+    let sides = ["title\r\neast", "title\r\nwest"];
+    let (result, merge) = three_way("title\r\nold", sides, &stop).unwrap();
+    editor.install(Draft { text: [Arc::new(sides[0].into()), Arc::new(sides[1].into()), Arc::new(result)], merge: Some(Arc::new(merge)), ..Default::default() });
+    editor.resolve(Choice::Both).unwrap();
+    assert_eq!(editor.draft.as_ref().unwrap().text[2].as_str(), "title\r\neast\r\nwest");
 }
 
 #[test]
 fn unified_patches_round_trip_empty_files_crlf_and_missing_newlines() {
     use super::patch;
     let stop = AtomicBool::new(false);
-    for (left, right) in [("", "first\n"), ("all\n", ""), ("α\r\nx\r\nlast", "α\r\ny\r\nnew"), ("abc", "abc\n"), ("a\nb\nc\nd\ne\nf\ng\nh\ni\n", "X\nb\nc\nd\ne\nf\ng\nh\nY\n")] {
+    for (left, right) in [
+        ("", "first\n"),
+        ("all\n", ""),
+        ("α\r\nx\r\nlast", "α\r\ny\r\nnew"),
+        ("abc", "abc\n"),
+        ("a\nb\nc\nd\ne\nf\ng\nh\ni\n", "X\nb\nc\nd\ne\nf\ng\nh\nY\n"),
+        ("before\rold\rafter\r", "before\rnew\rafter\r"),
+        ("\u{feff}A\rB\r\nlast", "\u{feff}A\rB\r\nrevised\r"),
+    ] {
         let data = patch::export(left, right, std::path::Path::new("file"), &stop).unwrap();
         assert_eq!(patch::apply(left, &data, &stop).unwrap(), right);
     }
     let hostile = "--- ../../x\n+++ /x\n@@ -1 +1 @@\n-unrelated\n+changed\n";
     assert!(patch::apply("first\n", hostile, &stop).is_err());
+}
+
+#[test]
+fn sync_rechecks_an_empty_source_folder_before_creating_anything() {
+    use super::write::Plan;
+    let (_dir, paths) = pair();
+    for root in &paths {
+        fs::create_dir(root).unwrap();
+    }
+    let empty = paths[0].join("empty");
+    fs::create_dir(&empty).unwrap();
+    fs::write(paths[0].join("readme"), "notes").unwrap();
+    let Report::Folders(rows) = report(&paths) else { panic!() };
+    let stop = AtomicBool::new(false);
+    let plan = Plan::sync(paths.clone(), &rows, 0, &stop).unwrap();
+    fs::remove_dir(&empty).unwrap();
+    assert!(plan.commit(&stop, |_, _| {}).is_err());
+    assert_eq!(fs::read_dir(&paths[1]).unwrap().count(), 0);
+}
+
+#[test]
+fn a_replaced_source_folder_during_sync_keeps_the_previous_destination() {
+    use super::write::Plan;
+    let (dir, paths) = pair();
+    for root in &paths {
+        fs::create_dir(root).unwrap();
+    }
+    let from = paths[0].join("notes");
+    let to = paths[1].join("notes");
+    fs::write(&from, vec![b'x'; 192 << 10]).unwrap();
+    fs::write(&to, "original").unwrap();
+    let Report::Folders(rows) = report(&paths) else { panic!() };
+    let stop = AtomicBool::new(false);
+    let plan = Plan::sync(paths.clone(), &rows, 0, &stop).unwrap();
+    let moved = dir.path().join("old-source");
+    let result = plan.commit(&stop, |_, _| {
+        if !moved.exists() {
+            fs::rename(&paths[0], &moved).unwrap();
+            fs::create_dir(&paths[0]).unwrap();
+            fs::write(&from, "updated").unwrap();
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(&to).unwrap(), "original");
+    assert_eq!(fs::read_to_string(&from).unwrap(), "updated");
+    assert_eq!(fs::metadata(moved.join("notes")).unwrap().len(), 192 << 10);
+    assert_eq!(fs::read_dir(&paths[1]).unwrap().count(), 1);
 }
 
 #[test]
@@ -491,6 +557,173 @@ fn recovery_detaches_destinations_and_agent_edits_can_be_undone_without_disk_wri
 }
 
 #[test]
+fn a_failed_refresh_cannot_save_a_comparison_but_an_old_pair_can_be_reviewed_again() {
+    use super::Workspace;
+    use olo_kit::{View as _, WindowOptions, lint};
+    let _lint = lint::Lint::new();
+    let (dir, paths) = pair();
+    for file in &paths {
+        fs::write(file, "notes\n").unwrap();
+    }
+    let window = olo_kit::open_window(WindowOptions::new("Compare", 720., 480.), Workspace::new);
+    let pair = paths.clone();
+    window.update(move |v, cx| {
+        v.command("automatic", cx);
+        v.open_files(pair.into(), cx);
+    });
+    let save_enabled = || {
+        lint::until_drawn(&window, "a completed comparison or error", |v, _| v.progress.is_none());
+        lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.menus(cx).iter().any(|m| m.find_action("session-save").is_some_and(|a| a.enabled))).unwrap())
+    };
+    assert!(save_enabled());
+    let moved = dir.path().join("moved");
+    fs::rename(&paths[0], &moved).unwrap();
+    window.update(|v, cx| {
+        v.command("refresh", cx);
+    });
+    assert!(!save_enabled());
+    let failed = lint::drawn(&window, |cx| {
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            assert!(!v.command("session-save", cx));
+            v.session_data()
+        })
+        .unwrap()
+    });
+    window.close();
+
+    // Older versions let the user save the pair even in this state.
+    assert_eq!(failed["compare"], false);
+    let saved = dir.path().join("old.olocompare");
+    fs::write(&saved, serde_json::to_vec_pretty(&failed).unwrap()).unwrap();
+    fs::rename(moved, &paths[0]).unwrap();
+    let next = olo_kit::open_window(WindowOptions::new("Compare", 720., 480.), Workspace::new);
+    next.update(move |v, cx| v.open_files(vec![saved], cx));
+    lint::until_drawn(&next, "the input review", |v, _| v.progress.is_none());
+    let reviewing = lint::drawn(&next, |cx| cx.update_main_view(|v: &mut Workspace, _| v.confirming && v.document_paths().is_empty()).unwrap());
+    next.close();
+    assert!(reviewing, "opening old comparison references must ask before reading either input");
+}
+
+fn shows_redo_warning(window: &olo_kit::WindowHandle<super::Workspace>) -> bool {
+    let hint = olo_kit::tr!("The files changed on disk. Use Redo, then Save As before Compare Again.");
+    olo_kit::lint::nodes(window).iter().any(|node| node.role == "Label" && node.name.as_deref() == Some(hint))
+}
+
+#[test]
+fn restoring_a_comparison_reports_external_changes_and_preserves_edits_and_redo() {
+    use super::Workspace;
+    use olo_kit::{View as _, WindowOptions, lint};
+    use serde_json::json;
+    let _lint = lint::Lint::new();
+    let (_dir, paths) = pair();
+    for path in &paths {
+        fs::write(path, "before\n").unwrap();
+    }
+    let open = || olo_kit::open_window(WindowOptions::new("Compare", 720., 480.), Workspace::new);
+    let window = open();
+    let pair = paths.clone();
+    window.update(move |v, cx| v.open_files(pair.into(), cx));
+    lint::until_drawn(&window, "the original comparison", |v, _| v.aligned());
+    let states = lint::drawn(&window, |cx| {
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            v.command("edit", cx);
+            v.agent_document(&json!({"action":"edit","op":"replace","side":0,"start":0,"end":6,"text":"draft"}), cx).unwrap();
+            let draft = v.snapshot(cx);
+            v.command("undo", cx);
+            [draft, v.snapshot(cx)]
+        })
+        .unwrap()
+    });
+    window.close();
+    fs::write(&paths[0], "edited during reload\n").unwrap();
+    for (i, state) in states.into_iter().enumerate() {
+        let next = open();
+        next.update(move |v, cx| v.restore(&state, cx));
+        lint::until_drawn(&next, "the restored comparison", |v, _| v.aligned() && v.watcher.is_some());
+        if i == 0 {
+            // Undo after learning about the disk change. Wait for the
+            // automatic refresh decision before trying Redo.
+            next.update(|v, cx| {
+                v.command("undo", cx);
+            });
+            lint::until_drawn(&next, "the refresh decision after Undo", |v, _| !v.refresh_pending && v.aligned());
+        }
+        assert!(shows_redo_warning(&next));
+        lint::drawn(&next, |cx| {
+            cx.update_main_view(|v: &mut Workspace, cx| {
+                assert!(v.stale && v.notice.is_some(), "the stale text must be identified before editing resumes");
+                let inspect = json!({"action":"inspect","side":0});
+                assert_eq!(v.agent_document(&inspect, cx).unwrap()["text"], "before\n");
+                v.command("redo", cx);
+                assert!(v.session_blocked(cx));
+                assert_eq!(v.agent_document(&inspect, cx).unwrap()["text"], "draft\n");
+            })
+            .unwrap();
+        });
+        next.update(|v, cx| {
+            v.command("undo", cx);
+            v.command("refresh", cx);
+        });
+        lint::until_drawn(&next, "an explicit refresh from disk", |v, _| v.aligned());
+        lint::drawn(&next, |cx| {
+            cx.update_main_view(|v: &mut Workspace, cx| {
+                assert_eq!(v.agent_document(&json!({"action":"inspect","side":0}), cx).unwrap()["text"], "edited during reload\n");
+                assert!(!v.session_blocked(cx));
+            })
+            .unwrap();
+        });
+        next.close();
+    }
+    assert_eq!(fs::read_to_string(&paths[0]).unwrap(), "edited during reload\n");
+}
+
+#[test]
+fn a_restored_merge_warns_when_only_the_common_ancestor_changed() {
+    use super::Workspace;
+    use olo_kit::{WindowOptions, lint};
+    let _lint = lint::Lint::new();
+    let (dir, paths) = pair();
+    let base = dir.path().join("base");
+    fs::write(&base, "price=10\n").unwrap();
+    fs::write(&paths[0], "price=11\n").unwrap();
+    fs::write(&paths[1], "price=10\n").unwrap();
+    let open = || olo_kit::open_window(WindowOptions::new("Compare", 740., 480.), Workspace::new);
+    let window = open();
+    let inputs = vec![paths[0].clone(), paths[1].clone(), base.clone()];
+    window.update(move |v, cx| v.open_files(inputs, cx));
+    lint::until_drawn(&window, "the original merge", |v, _| v.editing.merging());
+    let saved = lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    window.close();
+    let restore = |state: serde_json::Value, changed: bool| {
+        let next = open();
+        next.update(move |v, cx| v.restore(&state, cx));
+        lint::until_drawn(&next, "the restored merge and input check", |v, _| v.aligned() && (v.watcher.is_some() || v.stale));
+        lint::drawn(&next, move |cx| {
+            cx.update_main_view(move |v: &mut Workspace, cx| {
+                assert_eq!(v.stale, changed);
+                assert_eq!(v.notice.is_some(), changed);
+                assert!(v.session_blocked(cx));
+                assert_eq!(v.editing.draft.as_ref().unwrap().text[2].as_str(), "price=11\n");
+            })
+            .unwrap()
+        });
+        next.close();
+    };
+    let mut old = saved.clone();
+    old["editing"].as_object_mut().unwrap().remove("ancestor_version");
+    restore(old.clone(), false);
+    // A fresh merge would now choose the other price. Keep the user's
+    // result and warn about the changed input instead of recomputing it.
+    let replacement = dir.path().join("new-base");
+    fs::write(&replacement, "price=11\n").unwrap();
+    fs::rename(replacement, &base).unwrap();
+    restore(saved.clone(), true);
+    fs::remove_file(base).unwrap();
+    restore(saved, true);
+    restore(old, true);
+}
+
+#[test]
 fn private_upgrade_retains_both_directions_of_a_partly_resolved_merge() {
     use super::Workspace;
     use olo_kit::{View as _, WindowOptions, lint};
@@ -557,9 +790,32 @@ fn crlf_insertions_check_the_final_bytes_before_replacing_a_selection_or_recordi
     lint::until_drawn(&window, "opened comparison", |v, _| v.aligned());
     window.update(|v, cx| {
         v.command("edit", cx);
-        v.editing.select(1, 0..5);
+        v.editing.select(1, 0..3);
     });
     lint::drawn(&window, |cx| {
+        // Replacing a selection starts one word. Typing after Redo
+        // starts a new edit even at the end of that same word.
+        for letter in ["e", "l", "m"] {
+            cx.headless_text_input(TextInputEvent::Insert(letter.into()));
+        }
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            assert_eq!(v.editing.draft.as_ref().unwrap().text[1].as_str(), "elm\r\ngrove\r\n");
+            v.command("undo", cx);
+            assert_eq!(v.editing.draft.as_ref().unwrap().text[1].as_str(), BEFORE);
+            assert_eq!(v.editing.editors[1].selection(), 0..3);
+            v.command("redo", cx);
+            v.editing.select(1, 3..3);
+        })
+        .unwrap();
+        cx.headless_text_input(TextInputEvent::Insert("s".into()));
+        cx.update_main_view(|v: &mut Workspace, cx| {
+            assert_eq!(v.editing.draft.as_ref().unwrap().text[1].as_str(), "elms\r\ngrove\r\n");
+            v.command("undo", cx);
+            assert_eq!(v.editing.draft.as_ref().unwrap().text[1].as_str(), "elm\r\ngrove\r\n");
+            v.command("undo", cx);
+            v.editing.select(1, 0..5);
+        })
+        .unwrap();
         cx.headless_text_input(TextInputEvent::Mark("\n".repeat(TEXT_LINES + 1).into()));
         cx.headless_text_input(TextInputEvent::Insert("elm\n".into()));
         cx.update_main_view(|v: &mut Workspace, cx| {
@@ -649,32 +905,58 @@ fn clean_inputs_refresh_but_disk_edits_never_replace_a_draft_or_get_silently_ove
     fs::write(&paths[0], "edited elsewhere\n").unwrap();
     lint::until_drawn(&window, "the external change warning", |v, _| v.stale && v.notice.is_some());
     window.update(|v, cx| {
-        v.command("save-left", cx);
+        assert!(v.command("save-left", cx));
+        assert!(v.progress.is_some());
     });
-    lint::until_drawn(&window, "the refusal to replace an external edit", |v, _| v.progress.is_none() && v.notice.is_some());
+    lint::until_drawn(&window, "the destination check", |v, _| v.progress.is_none());
     lint::drawn(&window, |cx| {
         cx.update_main_view(|v: &mut super::Workspace, _| {
-            assert!(v.review.is_none());
+            assert!(v.review.is_none() && v.notice.is_some());
             assert_eq!(v.editing.draft.as_ref().unwrap().text[0].as_str(), "draft\n");
         })
         .unwrap()
     });
     assert_eq!(fs::read_to_string(&paths[0]).unwrap(), "edited elsewhere\n");
+    let undo = || {
+        window.update(|v, cx| {
+            assert!(v.command("undo", cx));
+        });
+        lint::until_drawn(&window, "the comparison after Undo", |v, _| !v.refresh_pending && v.aligned());
+        assert!(shows_redo_warning(&window));
+    };
+
+    // The left file changed. Only Redo still holds the left draft.
+    undo();
     window.update(|v, cx| {
-        v.command("undo", cx);
+        assert!(v.stale && !v.session_blocked(cx));
+        assert_eq!(v.editing.draft.as_ref().unwrap().text[0].as_str(), "new\n");
+        assert!(v.command("redo", cx));
+        assert!(v.session_blocked(cx));
+        assert_eq!(v.editing.draft.as_ref().unwrap().text[0].as_str(), "draft\n");
     });
-    lint::until_drawn(&window, "clean text following an external change", |v, _| v.watcher.is_some() && !v.stale && v.aligned());
+    lint::until_drawn(&window, "the restored draft", |v, _| v.aligned());
+    assert!(!shows_redo_warning(&window));
+    undo();
+    window.update(|v, cx| {
+        assert!(v.command("refresh", cx));
+    });
+    lint::until_drawn(&window, "an explicit refresh of the edited side", |v, _| v.watcher.is_some() && !v.stale && v.aligned());
     window.update(|v, cx| {
         assert_eq!(v.editing.draft.as_ref().unwrap().text[0].as_str(), "edited elsewhere\n");
         assert!(v.editing.history.redo_name().is_none());
         v.agent_document(&json!({"action":"edit","op":"replace","side":1,"start":0,"end":3,"text":"other draft"}), cx).unwrap();
     });
+    // Only the left file changes again. The right draft can still
+    // be redone after an explicit refresh of this pair.
+    lint::until_drawn(&window, "the right draft", |v, _| v.aligned() && v.editing.dirty());
     fs::write(&paths[0], "another edit\n").unwrap();
     lint::until_drawn(&window, "a second external change", |v, _| v.stale && v.notice.is_some());
+    undo();
     window.update(|v, cx| {
-        v.command("undo", cx);
+        assert!(v.stale && !v.session_blocked(cx));
+        assert!(v.command("refresh", cx));
     });
-    lint::until_drawn(&window, "the unchanged side to become redoable", |v, _| v.watcher.is_some() && !v.stale && v.aligned());
+    lint::until_drawn(&window, "an explicit refresh of the other side", |v, _| v.watcher.is_some() && !v.stale && v.aligned());
     lint::drawn(&window, |cx| {
         cx.update_main_view(|v: &mut super::Workspace, cx| {
             v.command("redo", cx);

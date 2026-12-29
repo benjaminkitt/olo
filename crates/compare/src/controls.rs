@@ -18,6 +18,14 @@ pub(super) fn label(text: String) -> Element {
 }
 
 impl Workspace {
+    pub(super) fn notice_bar(&self, text: &str, cx: &Cx<Self>) -> Element {
+        // Leave room for the translated warning and the editor below it.
+        // The full text of longer paths remains available in the tip.
+        let message = StringView::new(one_line(text.to_owned())).lines(3);
+        let inset = Button::words_drop(cx.text_system(), olo_kit::scale_factor(), style::PLAIN_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL));
+        row().items_start().child(div().flex_1().min_w_0().pt(px(inset)).child(message)).child(self.action("Dismiss", "dismiss", cx))
+    }
+
     pub(super) fn action(&self, title: &'static str, command: &'static str, cx: &Cx<Self>) -> Button {
         Button::new(title).on_click(cx.listener(move |v, _, cx| {
             v.command(command, cx);

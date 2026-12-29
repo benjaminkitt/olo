@@ -62,6 +62,10 @@ pub struct CompositionCancelled;
 /// Paste was asked of a field that leaves it to its owner ([`TextField::owner_pastes`]).
 pub struct PasteAsked;
 
+/// The proposed edit exceeded the field's UTF-8 byte limit. Its text,
+/// selection and history are unchanged.
+pub struct ByteLimitExceeded;
+
 /// Which side the text keeps to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -101,6 +105,7 @@ pub struct TextField {
     font: Option<olo_interface::Font>,
     /// The most characters it takes (a PDF field's limit).
     max_len: Option<usize>,
+    byte_limit: Option<usize>,
     /// Takes no control characters: a tab becomes a space, the rest
     /// are left out ([`TextField::no_controls`]).
     no_controls: bool,
@@ -242,6 +247,7 @@ impl TextField {
             font_size: style::PLAIN_SIZE,
             font: None,
             max_len: None,
+            byte_limit: None,
             no_controls: false,
             color: None,
             align: Align::Left,
@@ -546,6 +552,13 @@ impl TextField {
         self
     }
 
+    /// Reject the entire edit if the result would exceed this many
+    /// UTF-8 bytes. Subscribe to [`ByteLimitExceeded`] to explain the
+    /// limit. The owner can still load an existing value with `set_text`.
+    pub fn set_byte_limit(&mut self, limit: Option<usize>) {
+        self.byte_limit = limit;
+    }
+
     /// Takes no control characters, typed, pasted or put in by an input
     /// method: a tab becomes a space and the others are left out (a line
     /// break is already a space in one line). For text kept where a
@@ -789,7 +802,11 @@ impl TextField {
         } else {
             new
         };
-        // Past its limit, what's typed is cut short.
+        if self.byte_limit.is_some_and(|limit| self.text.len() - range.len() + new.len() > limit) {
+            cx.emit(ByteLimitExceeded);
+            return false;
+        }
+        // Past the character limit, what's typed is cut short.
         let new = match self.max_len {
             Some(n) => {
                 let room = n.saturating_sub(self.text.chars().count() - self.text[range.clone()].chars().count());
@@ -1211,6 +1228,10 @@ impl TextField {
         if self.marked.is_some() {
             return;
         }
+        if self.byte_limit.is_some_and(|limit| self.undo.last().is_some_and(|(text, _)| text.len() > limit)) {
+            cx.emit(ByteLimitExceeded);
+            return;
+        }
         self.typed = None;
         if let Some((text, selected)) = self.undo.pop() {
             self.replace_next_typed = None;
@@ -1224,6 +1245,10 @@ impl TextField {
 
     fn redo(&mut self, cx: &mut Cx<Self>) {
         if self.marked.is_some() {
+            return;
+        }
+        if self.byte_limit.is_some_and(|limit| self.redo.last().is_some_and(|(text, _)| text.len() > limit)) {
+            cx.emit(ByteLimitExceeded);
             return;
         }
         if let Some((text, selected)) = self.redo.pop() {

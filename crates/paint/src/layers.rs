@@ -81,10 +81,15 @@ pub struct Lettering {
 }
 
 impl Lettering {
+    pub const MAX_BYTES: usize = 4096;
+
+    pub fn fits(text: &str) -> bool {
+        text.len() <= Self::MAX_BYTES && text.lines().count() <= 64
+    }
+
     pub fn valid(&self) -> bool {
         !self.text.trim().is_empty()
-            && self.text.len() <= 4096
-            && self.text.lines().count() <= 64
+            && Self::fits(&self.text)
             && !self.text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
             && !self.family.is_empty()
             && self.family.len() <= 256
@@ -118,6 +123,28 @@ impl Properties {
     }
 }
 
+// The pair's blend modes may have used layers below both of them.
+// Keep its own alpha, then solve for the normal colour that produces
+// the same visible result over that backdrop. Rounding two translucent
+// layers separately can make an exact eight-bit replacement impossible.
+fn merged_pixel(below: Pixel, visible: Pixel, mut pair: Pixel) -> Option<Pixel> {
+    if Blend::Normal.over(below, pair) == visible {
+        return Some(pair);
+    }
+    let opacity = i32::from(pair[3]);
+    let source = opacity * 255;
+    let backdrop = i32::from(below[3]) * (255 - opacity);
+    let total = source + backdrop;
+    if source == 0 || (total + 127) / 255 != i32::from(visible[3]) {
+        return None;
+    }
+    for i in 0..3 {
+        let contribution = i32::from(visible[i]) * total - i32::from(below[i]) * backdrop;
+        pair[i] = ((contribution + source / 2) / source).clamp(0, 255) as u8;
+    }
+    (Blend::Normal.over(below, pair) == visible).then_some(pair)
+}
+
 pub fn grayscale(pixel: Pixel) -> Pixel {
     let [r, g, b, a] = pixel.map(u32::from);
     let v = (((r * 54 + g * 183 + b * 19) * a + 32640) / 65280) as u8;
@@ -138,12 +165,16 @@ impl Layer {
         }
     }
 
+    pub(super) fn effective_alpha(&self, pixel: u8, mask: u8) -> u8 {
+        ((u32::from(pixel) * u32::from(self.opacity) * u32::from(mask) + 12750) / 25500) as u8
+    }
+
     pub fn composited(&self, cols: usize, p: Dot, below: Pixel) -> Pixel {
         if !self.visible || self.opacity == 0 {
             return below;
         }
         let mut top = self.pixel(cols, p);
-        top[3] = ((u32::from(top[3]) * u32::from(self.opacity) * u32::from(self.mask_at(cols, p)) + 12750) / 25500) as u8;
+        top[3] = self.effective_alpha(top[3], self.mask_at(cols, p));
         self.props.blend.over(below, top)
     }
 
@@ -246,7 +277,15 @@ impl Document {
             check(stop)?;
             for x in 0..self.width {
                 let p = Dot(x, y);
-                let value = self.layers[from..=to].iter().fold(CLEAR, |b, l| l.composited(cols, p, b));
+                let combine = |background| self.layers[from..=to].iter().fold(background, |b, l| l.composited(cols, p, b));
+                let mut value = combine(CLEAR);
+                if from > 0 {
+                    let below = self.layers[..from].iter().fold(CLEAR, |b, l| l.composited(cols, p, b));
+                    if below[3] != 0 {
+                        value = merged_pixel(below, combine(below), value)
+                            .ok_or_else(|| olo_kit::tr!("Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers."))?;
+                    }
+                }
                 if value != CLEAR {
                     merged.put(cols, p, value);
                 }

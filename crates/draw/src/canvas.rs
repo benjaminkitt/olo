@@ -176,11 +176,15 @@ impl Sheet {
             }
             builder
         };
+        let fill_path = || {
+            let options = if obj.ink.nonzero { olo_kit::FillOptions::non_zero() } else { olo_kit::FillOptions::even_odd() };
+            PathBuilder::fill().with_style(olo_kit::PathStyle::Fill(options))
+        };
         let w = f32::from(obj.ink.width) * self.scale;
         let stroke = ink(obj.ink.stroke());
         if obj.ink.shadow && obj.kind != Kind::Text {
             let shade = style::c([0, 0, 0, 55]);
-            let builder = if obj.kind.line() || obj.ink.fill().is_none() && obj.kind != Kind::Image { PathBuilder::stroke(px(w.max(0.1))) } else { PathBuilder::fill() };
+            let builder = if obj.kind.line() || obj.ink.fill().is_none() && obj.kind != Kind::Image { PathBuilder::stroke(px(w.max(0.1))) } else { fill_path() };
             draw(g, make(builder, Pt::new(4., 5.)), shade.into());
         }
         if let Some(pic) = obj.image.as_ref().and_then(|im| im.render.get()) {
@@ -197,7 +201,7 @@ impl Sheet {
                 } else {
                     ink(fill).into()
                 };
-                draw(g, make(PathBuilder::fill(), Pt::default()), face);
+                draw(g, make(fill_path(), Pt::default()), face);
             }
             if w > 0. {
                 let mut line = PathBuilder::stroke(px(w));

@@ -179,14 +179,15 @@ fn scene(board: &Board, paper: bool, measured: bool, outline: bool) -> String {
         let stroke = color(o.ink.stroke());
         let width = o.ink.width;
         let dash = if o.ink.dashed && width > 0 { format!(r#" stroke-dasharray="{} {}""#, u16::from(width) * 3, u16::from(width) * 2) } else { String::new() };
-        let attrs = format!(r#"fill="{fill}" fill-rule="evenodd" stroke="{stroke}" stroke-width="{width}"{dash}"#);
+        let rule = if o.ink.nonzero { "nonzero" } else { "evenodd" };
+        let attrs = format!(r#"fill="{fill}" fill-rule="{rule}" stroke="{stroke}" stroke-width="{width}"{dash}"#);
         let center = if line { midpoint(&route) } else { o.center() };
         let frame = o.frame();
         let _ = write!(&mut out, r#"<g opacity="{}">"#, f32::from(o.ink.opacity) / 100.);
         if o.ink.shadow && o.kind != Kind::Text {
             let curves = if line { vec![Contour::poly(route.iter().copied(), false)] } else { o.contours() };
             let face = if line || (!o.ink.filled && o.kind != Kind::Image) { "none" } else { "black" };
-            let _ = write!(&mut out, r#"<path transform="translate(4 5)" opacity="0.216" fill="{face}" fill-rule="evenodd" stroke="black" stroke-width="{width}" d="{}"/>"#, path_data(&curves));
+            let _ = write!(&mut out, r#"<path transform="translate(4 5)" opacity="0.216" fill="{face}" fill-rule="{rule}" stroke="black" stroke-width="{width}" d="{}"/>"#, path_data(&curves));
         }
         match o.kind {
             Kind::Text => {}

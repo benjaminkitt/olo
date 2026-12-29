@@ -8,7 +8,7 @@ use std::sync::{
 
 use super::{
     Document, Dot, Message, Reply, Workspace,
-    bitmap::{SIDE, Tile},
+    bitmap::{Alpha, SIDE, Tile},
     layers::Blend,
 };
 use olo_kit::{Cx, RenderImage};
@@ -55,7 +55,7 @@ impl Document {
         let cache = self.composite.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut dirty = 0;
         for id in 0..self.current().tiles.len() {
-            if !matches!(cache.get(id),Some(Some(s)) if s.current(self,id)) {
+            if self.composite_needed(id) && !matches!(cache.get(id),Some(Some(s)) if s.current(self,id)) {
                 dirty += 1;
                 if dirty * self.layers.len() > 24 {
                     return true;
@@ -66,7 +66,9 @@ impl Document {
     }
 
     pub fn cached_tile(&self, id: usize) -> Option<Arc<RenderImage>> {
-        self.composite.0.lock().unwrap_or_else(|e| e.into_inner()).get(id)?.as_ref()?.image.clone()
+        let cache = self.composite.0.lock().unwrap_or_else(|e| e.into_inner());
+        let surface = cache.get(id)?.as_ref()?;
+        if surface.current(self, id) { surface.image.clone() } else { None }
     }
 
     fn same_picture(&self, other: &Document) -> bool {
@@ -79,8 +81,29 @@ impl Document {
             })
     }
 
-    pub fn composite_needed(&self) -> bool {
-        self.layers.iter().any(|l| l.visible && l.opacity > 0 && (l.mask.is_some() || l.props.blend != Blend::Normal))
+    // Drawing over another layer rounds the two colour contributions
+    // separately. Combine them first, just as the export does.
+    pub fn composite_needed(&self, id: usize) -> bool {
+        let mut backdrop = false;
+        for layer in self.layers.iter().filter(|l| l.visible && l.opacity > 0) {
+            if layer.mask.is_some() || layer.props.blend != Blend::Normal {
+                return true;
+            }
+            let alpha = layer.tiles[id].alpha();
+            if alpha == Alpha::Empty {
+                continue;
+            }
+            // One opacity for the whole tile cannot round each pixel's
+            // alpha the same way as a mask or an export does.
+            if alpha == Alpha::Partial && layer.opacity < 100 {
+                return true;
+            }
+            if backdrop && (alpha == Alpha::Partial || layer.opacity < 100) {
+                return true;
+            }
+            backdrop = true;
+        }
+        false
     }
 
     pub fn composite_tile(&self, id: usize) -> Option<Arc<RenderImage>> {
@@ -127,7 +150,16 @@ impl Workspace {
             }
             return;
         }
-        if self.drag.is_some() || !self.doc.composite_needed() || !self.doc.many_changes() {
+        if self.drag.is_some() || self.presented.as_ref().is_some_and(|last| Arc::ptr_eq(&last.composite.0, &self.doc.composite.0) && self.doc.same_picture(last)) {
+            return;
+        }
+        if !self.doc.many_changes() {
+            // Keep the previous picture visible until its replacement
+            // is ready. A direct draw or an Undo can leave no cached
+            // surfaces. This holds tile references without copying pixels.
+            let mut picture = self.doc.clone();
+            picture.selection = None;
+            self.presented = Some(picture);
             return;
         }
         let doc = self.doc.for_worker();
@@ -139,7 +171,9 @@ impl Workspace {
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    doc.composite_tile(id);
+                    if doc.composite_needed(id) {
+                        doc.composite_tile(id);
+                    }
                 }
             },
             |()| Message(Reply::Composed),

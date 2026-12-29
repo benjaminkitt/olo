@@ -69,7 +69,7 @@ impl Merge {
         }
     }
 
-    pub fn resolve(&mut self, choice: Choice, size: usize) -> Result<(Range<usize>, String), String> {
+    pub fn resolve(&mut self, choice: Choice, text: &[Arc<String>; 3]) -> Result<(Range<usize>, String), String> {
         let conflict = self.conflicts.get_mut(self.selected).ok_or_else(|| tr!("No conflict selected.").to_owned())?;
         if conflict.resolved {
             return Err(tr!("Undo this resolution to choose another version.").to_owned());
@@ -78,11 +78,20 @@ impl Merge {
         let chosen = match choice {
             Choice::Left => left.clone(),
             Choice::Right => right.clone(),
-            Choice::Both => format!("{left}{}{right}", if !left.is_empty() && !right.is_empty() && !left.ends_with('\n') { "\n" } else { "" }),
+            Choice::Both => {
+                let separator = if left.is_empty() || right.is_empty() || left.ends_with('\n') {
+                    ""
+                } else {
+                    // A final line may have no terminator. Follow the
+                    // sources when keeping both versions on separate lines.
+                    [text[0].as_str(), text[1].as_str(), base.as_str()].into_iter().find_map(|s| s.split_once('\n').map(|(line, _)| if line.ends_with('\r') { "\r\n" } else { "\n" })).unwrap_or("\n")
+                };
+                format!("{left}{separator}{right}")
+            }
             Choice::Base => base.clone(),
         };
         let before = conflict.result.clone();
-        if size - before.len() + chosen.len() > TEXT_BYTES as usize {
+        if text[2].len() - before.len() + chosen.len() > TEXT_BYTES as usize {
             return Err(tr!("The merged text exceeds 8 MiB.").into());
         }
         self.set_resolution(self.selected, &before, chosen.len(), true);

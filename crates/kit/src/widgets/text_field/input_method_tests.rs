@@ -63,7 +63,7 @@ fn a_middle_ellipsis_maps_back_to_the_original_suffix() {
 fn a_click_in_a_shortened_filename_edits_the_visible_suffix() {
     use olo_interface::{MouseButton, point};
 
-    const FILE: &str = "January February March April May June 版-471.png";
+    const FILE: &str = "  January February March April May June 版-471.png";
     let _lint = crate::lint::Lint::new();
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
         let window = crate::open_window(crate::WindowOptions::new("Name", 168., 80.), |cx| Form { field: text_field(cx, |f| f.name("Name").with_text(FILE).path()), changes: 0 });
@@ -77,7 +77,7 @@ fn a_click_in_a_shortened_filename_edits_the_visible_suffix() {
             let b = field.drawn.get().unwrap();
             let line = field.line.borrow();
             let line = line.as_ref().unwrap();
-            assert!(line.text.starts_with("Jan") && line.text.contains('…') && line.text.ends_with("471.png"), "{}", line.text);
+            assert!(line.text.starts_with("  Jan") && line.text.contains('…') && line.text.ends_with("471.png"), "{}", line.text);
             point(b.origin.x + line.x_for_index(line.text.len() - 4), b.center().y)
         });
         for down in [true, false] {
@@ -176,6 +176,49 @@ fn changing_a_fields_font_and_label_keeps_its_composition() {
             assert_eq!(field.text(), "A");
         });
     });
+    window.close();
+}
+
+#[test]
+fn a_byte_limit_rejects_the_whole_composition_and_preserves_the_selection_and_redo() {
+    use super::ByteLimitExceeded;
+
+    let _lint = crate::lint::Lint::new();
+    let deadline = Instant::now() + crate::lint::DRAWN_GUARD;
+    let (limit, notices) = mpsc::channel();
+    let window = crate::open_window(crate::WindowOptions::new("Label", 240., 80.), move |cx| {
+        let field = text_field(cx, |f| {
+            let mut f = f.with_text("A1B");
+            f.set_byte_limit(Some(5));
+            f
+        });
+        cx.subscribe(&field, move |_: &mut Form, _: &ByteLimitExceeded, _| limit.send(()).unwrap());
+        cx.subscribe(&field, |form: &mut Form, e: &TextFieldEvent, _| {
+            if matches!(e, TextFieldEvent::Changed) {
+                form.changes += 1;
+            }
+        });
+        Form { field, changes: 0 }
+    });
+    on(&window, deadline, |form, cx| {
+        form.field.focus(cx);
+        form.field.update(cx, |f, cx| f.set_selection(1..2, cx));
+    });
+    let input = |event| on(&window, deadline, move |_, cx| cx.headless_text_input(event));
+    input(TextInputEvent::Insert("田".into()));
+    on(&window, deadline, |form, cx| form.field.update(cx, TextField::undo_step));
+    input(TextInputEvent::Mark("田中".into()));
+    input(TextInputEvent::Unmark);
+    on(&window, deadline, |form, cx| {
+        let field = form.field.read(cx);
+        assert_eq!(field.text(), "A1B");
+        assert_eq!(field.selection(), 1..2);
+        assert!(!field.is_composing() && !field.can_undo() && field.can_redo());
+        assert_eq!(form.changes, 2);
+        form.field.update(cx, TextField::redo_step);
+    });
+    assert_eq!(notices.try_iter().count(), 1);
+    assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), "A田B");
     window.close();
 }
 

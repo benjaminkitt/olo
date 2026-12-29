@@ -18,6 +18,7 @@
 use std::{
     any::{Any, TypeId},
     cell::RefCell,
+    collections::HashMap,
     marker::PhantomData,
     ops::{Deref, DerefMut},
     rc::Rc,
@@ -27,7 +28,7 @@ use std::{
 use olo_app::{Messenger, Task};
 
 use crate::{
-    Element, Pixels, Size, WindowId,
+    Element, Pixels, SharedString, Size, WindowId,
     element::Kind,
     tree::ViewId,
     window::{WindowCx, deliver_to_view},
@@ -233,7 +234,14 @@ impl<V: View> AnyView for V {
 /// Takes what a view emits, for whoever subscribed.
 pub(crate) type Subscriber = Rc<dyn Fn(&dyn Any, &mut WindowCx)>;
 
+#[derive(Default)]
+pub(crate) struct KeyedState {
+    values: HashMap<(TypeId, SharedString), Rc<dyn Any>>,
+}
+
 pub(crate) struct ViewSlot {
+    /// Allocated only for views that keep controls by name.
+    pub(crate) keyed: Option<Box<KeyedState>>,
     /// None while the view is taking something (it's out).
     pub(crate) view: Option<Box<dyn AnyView>>,
     pub(crate) root: Option<crate::tree::NodeId>,
@@ -508,6 +516,18 @@ impl<'b, V> DerefMut for Cx<'_, 'b, V> {
 impl<'a, 'b, V: View> Cx<'a, 'b, V> {
     pub(crate) fn new(window: &'a mut WindowCx<'b>, view: ViewId) -> Self {
         Cx { window, view, layout_width: None, _view: PhantomData }
+    }
+
+    /// Keeps a control's state by type and key for the life of this view.
+    /// Two views in one window may use the same key independently.
+    pub fn keyed_view_state<T: 'static>(&mut self, key: impl Into<SharedString>, make: impl FnOnce(&mut WindowCx) -> T) -> Rc<T> {
+        let key = (TypeId::of::<T>(), key.into());
+        if let Some(state) = self.window.core.views[self.view].keyed.as_ref().and_then(|s| s.values.get(&key)) {
+            return state.clone().downcast::<T>().expect("kept by its type");
+        }
+        let made = Rc::new(make(self.window));
+        self.window.core.views[self.view].keyed.get_or_insert_with(Default::default).values.insert(key, made.clone());
+        made
     }
 
     /// The window's viewport in points. While laying out a view inside a

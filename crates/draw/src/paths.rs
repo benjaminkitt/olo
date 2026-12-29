@@ -5,7 +5,7 @@
 use super::document::{Board, Frame, GRID, Ink, Kind, MAX_NODES, Object, Pt};
 use i_overlay::{
     core::{fill_rule::FillRule, overlay_rule::OverlayRule},
-    float::single::SingleFloatOverlay,
+    float::{simplify::SimplifyShape, single::SingleFloatOverlay},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -180,7 +180,12 @@ impl Object {
     }
 
     pub fn hit_path(&self, p: Pt, tolerance: f32) -> bool {
-        let mut inside = false;
+        let mut winding = 0_i32;
+        let mut cross = |a: Pt, b: Pt| {
+            if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+                winding += if b.y > a.y { 1 } else { -1 };
+            }
+        };
         for c in self.contours() {
             let points = c.flattened(0.75);
             for w in points.windows(2) {
@@ -188,12 +193,19 @@ impl Object {
                 if p.segment_distance(a, b) <= tolerance + f32::from(self.ink.width) * 0.5 {
                     return true;
                 }
-                if c.closed && (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-                    inside = !inside;
+                if c.closed || self.ink.filled {
+                    cross(a, b);
                 }
             }
+            // The fill closes an open subpath without adding a stroke.
+            if !c.closed
+                && self.ink.filled
+                && let [a, .., b] = points.as_slice()
+            {
+                cross(*b, *a);
+            }
         }
-        inside
+        if self.ink.nonzero { winding != 0 } else { winding % 2 != 0 }
     }
 
     pub fn can_convert(&self) -> bool {
@@ -205,7 +217,6 @@ impl Object {
 }
 
 /// Fold in stacking order so subtracting uses the back object as its base.
-/// The even-odd rule retains cutouts across repeated operations.
 pub fn combine(objects: Vec<Object>, op: &str, stop: &AtomicBool) -> io::Result<Object> {
     let rule = match op {
         "union" => OverlayRule::Union,
@@ -214,6 +225,7 @@ pub fn combine(objects: Vec<Object>, op: &str, stop: &AtomicBool) -> io::Result<
     };
     let invalid = || io::Error::other(olo_kit::tr!("The result is empty or too complex. The original shapes are unchanged."));
     let first = objects.first().ok_or_else(invalid)?;
+    let fill = |o: &Object| if o.ink.nonzero { FillRule::NonZero } else { FillRule::EvenOdd };
     let mut result = Vec::<Vec<[f64; 2]>>::new();
     for (i, o) in objects.iter().enumerate() {
         if stop.load(Ordering::Relaxed) {
@@ -229,7 +241,15 @@ pub fn combine(objects: Vec<Object>, op: &str, stop: &AtomicBool) -> io::Result<
             }
             paths.push(points.into_iter().map(|p| [p.x as f64, p.y as f64]).collect::<Vec<_>>());
         }
-        result = if i == 0 { paths } else { result.overlay(&paths, rule, FillRule::EvenOdd).into_iter().flatten().collect() };
+        // Overlay uses one rule for both inputs. Resolve a different rule
+        // into outer contours and opposing holes only for this operation.
+        if o.ink.nonzero != first.ink.nonzero {
+            paths = paths.simplify_shape(fill(o)).into_iter().flatten().collect();
+            if paths.iter().map(Vec::len).sum::<usize>() > MAX_NODES {
+                return Err(invalid());
+            }
+        }
+        result = if i == 0 { paths } else { result.overlay(&paths, rule, fill(first)).into_iter().flatten().collect() };
         if result.iter().map(Vec::len).sum::<usize>() > MAX_NODES {
             return Err(invalid());
         }

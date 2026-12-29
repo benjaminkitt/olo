@@ -1,10 +1,7 @@
 //! A saved comparison holds references and view settings. A crash copy
 //! holds edits without references. A private upgrade keeps both.
 
-use olo_kit::{
-    Cx, WindowCx, tr,
-    widgets::{ListModel, alert::open_protected_alert_over},
-};
+use olo_kit::{Cx, WindowCx, tr, widgets::alert::open_protected_alert_over};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -150,7 +147,10 @@ impl Workspace {
         let mode = state["mode"].as_str().unwrap_or("files");
         self.mode = Mode::parse(mode);
         self.paths = saved_paths(&state["paths"]).unwrap_or_default();
-        self.folders = private.then(|| saved_paths(&state["folders"])).flatten().map(|paths| FolderVisit { paths, entries: None, list: ListModel::new(false) });
+        self.folders = private.then(|| saved_paths(&state["folders"])).flatten().map(|paths| {
+            let selected = self.paths.iter().find_map(|p| paths.iter().find_map(|root| p.strip_prefix(root).ok())).map(Path::to_owned);
+            FolderVisit { paths, selected }
+        });
         self.editing.ancestor = saved_path(&state["base"]).filter(|p| p.is_absolute());
         self.editing.folded = state["folded"] == true;
         self.editing.show_numbers = state["numbers"] != false;
@@ -171,11 +171,12 @@ impl Workspace {
             if let Some(d) = draft(&state["draft"]) {
                 self.editing.visible |= d.merge.is_some();
                 self.editing.output = saved_path(&state["output"]).filter(|p| p.is_absolute());
+                let versions = d.versions;
                 self.editing.install(d);
                 self.editing.follow_conflict();
                 self.editing.restore_handoff(&state["editing"]);
                 self.rediff(cx);
-                self.watch(cx);
+                self.watch_inputs(Some(versions), cx);
             } else {
                 self.problem = Some(tr!("Couldn’t restore this working copy.").into());
             }
@@ -206,7 +207,7 @@ impl Workspace {
                 let state: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
                 let invalid = || tr!("Choose a valid saved comparison.").to_owned();
                 let paths = saved_paths(&state["paths"]).ok_or_else(invalid)?;
-                if state["format"] != 1 || state["compare"] != true || paths.iter().any(|p| !p.is_absolute()) {
+                if state["format"] != 1 || !state["compare"].is_boolean() || state["paths"].as_array().is_none_or(|p| p.len() != 2) || paths.iter().any(|p| !p.is_absolute()) {
                     return Err(invalid());
                 }
                 let mut names = paths.iter().map(|p| crate::write::display_path(p)).collect::<Vec<_>>();
@@ -214,11 +215,13 @@ impl Workspace {
                     let base = saved_path(&state["base"]).filter(|p| p.is_absolute()).ok_or_else(invalid)?;
                     names.push(crate::write::display_path(&base));
                 }
-                if let Ok(revisions) = serde_json::from_value::<[String; 2]>(state["revisions"].clone())
-                    && revisions.iter().any(|s| !s.is_empty())
-                {
+                let revisions = if state["revisions"].is_null() { Default::default() } else { serde_json::from_value::<[String; 2]>(state["revisions"].clone()).map_err(|_| invalid())? };
+                if revisions.iter().any(|s| !s.is_empty()) {
+                    if Mode::parse(state["mode"].as_str().unwrap_or("files")) != Mode::Files {
+                        return Err(invalid());
+                    }
                     for r in revisions {
-                        if r.len() > 256 || r.contains(['\n', '\r', '\0']) {
+                        if r.len() > 256 || r.trim() != r || r.chars().any(char::is_control) {
                             return Err(invalid());
                         }
                         names.push(if r.is_empty() { tr!("Working tree").to_owned() } else { format!("Git · {r}") });
@@ -231,11 +234,15 @@ impl Workspace {
                 let task = v.task;
                 v.confirming = true;
                 open_protected_alert_over(cx.window_id(), tr!("Open these comparison inputs?"), "warning", &names, &["Open", "Cancel"], move |answer| {
-                    let state = state.clone();
+                    let mut state = state.clone();
                     owner.run(move |v, cx| {
                         if v.task == task {
                             v.confirming = false;
                             if answer == Some(0) {
+                                // Older versions could save both paths after
+                                // a failed refresh with compare set to false.
+                                // Retry only the pair approved in this window.
+                                state["compare"] = Value::Bool(true);
                                 v.restore_state(&state, false, cx);
                             }
                             cx.invalidate();
@@ -254,20 +261,31 @@ impl Workspace {
     }
 
     pub(super) fn watch(&mut self, cx: &mut Cx<Self>) {
+        self.watch_inputs(None, cx);
+    }
+
+    fn watch_inputs(&mut self, restored: Option<[Option<crate::files::Version>; 3]>, cx: &mut Cx<Self>) {
         self.unwatch();
-        if !self.auto_refresh || !self.ready() || (self.report.is_none() && self.editing.draft.is_none()) {
+        if (!self.auto_refresh && restored.is_none()) || !self.ready() || (self.report.is_none() && self.editing.draft.is_none()) {
             return;
         }
+        let automatic = self.auto_refresh;
         let generation = self.watch_generation;
         let roots = self.paths.clone();
         let base = self.editing.ancestor.clone();
+        let base_version = self.editing.ancestor_version;
+        let merging = self.editing.merging();
+        let output = self.editing.output.clone();
         let rows = if let Some(Report::Folders(rows)) = &self.report { Some(rows.clone()) } else { None };
         let owner = cx.messenger();
         cx.work(
             move || {
                 let mut paths = std::collections::BTreeSet::from(roots.clone());
-                if let Some(base) = base {
-                    paths.insert(base);
+                if let Some(base) = &base {
+                    paths.insert(base.clone());
+                }
+                if let Some(output) = &output {
+                    paths.insert(output.clone());
                 }
                 if let Some(rows) = rows {
                     for row in rows.iter() {
@@ -290,12 +308,43 @@ impl Workspace {
                         }
                     }
                 }
-                olo_kit::watch::watch(paths, move |_| {
-                    owner.send(Update(generation, Event::External));
-                })
+                let watch = if automatic {
+                    olo_kit::watch::watch(paths, move |_| {
+                        owner.send(Update(generation, Event::External));
+                    })
+                } else {
+                    None
+                };
+                // A file can change while an upgrade has no watchers.
+                // Keep the restored edits and both directions of Undo.
+                let changed = restored.is_some_and(|versions| {
+                    let current = |path: &Path| engine::pin(path).and_then(|f| f.metadata()).ok().filter(|m| m.is_file()).map(|m| crate::files::Version::of(&m));
+                    // Older handoffs have no ancestor version. They can still
+                    // tell us if the common ancestor has gone missing.
+                    let changed_base = merging && base.as_deref().is_some_and(|p| current(p).is_none_or(|now| base_version.is_some_and(|old| old != now)));
+                    changed_base || roots.iter().chain(output.iter()).zip(versions).any(|(path, version)| version.is_some_and(|expected| current(path) != Some(expected)))
+                });
+                (watch, changed)
             },
-            move |watch| Update(generation, Event::Watching(watch)),
+            move |(watch, changed)| Update(generation, Event::Watching(watch, changed)),
         );
+    }
+
+    pub(super) fn can_auto_refresh(&self, cx: &WindowCx) -> bool {
+        // Undo can leave the only copy of an edit in Redo. Only an
+        // explicit Compare Again may replace that text with disk contents.
+        self.auto_refresh && self.clean(cx) && !self.editing.merging() && self.editing.history.redo_name().is_none()
+    }
+
+    pub(super) fn warn_disk_change(&mut self) {
+        let message = if self.editing.history.redo_name().is_some() {
+            tr!("The files changed on disk. Use Redo, then Save As before Compare Again.")
+        } else {
+            tr!("The files changed on disk. Save a copy before refreshing.")
+        };
+        if self.notice.as_deref() != Some(message) {
+            self.notice = Some(message.into());
+        }
     }
 
     pub(super) fn changed_on_disk(&mut self, cx: &mut Cx<Self>) {
@@ -313,10 +362,10 @@ impl Workspace {
             if !v.stale {
                 return;
             }
-            if v.clean(cx) && !v.editing.merging() {
+            if v.can_auto_refresh(cx) {
                 v.refresh(cx);
             } else {
-                v.notice = Some(tr!("The files changed on disk. Save a copy before refreshing.").into());
+                v.warn_disk_change();
                 cx.invalidate();
             }
         });

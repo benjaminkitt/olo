@@ -195,7 +195,10 @@ impl Workspace {
                     "Reading query…",
                     move |_| {
                         let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        let text = String::from_utf8(limited(&path, notebook::SQL_LIMIT)?)?;
+                        // The editor limits characters. A saved query can use
+                        // up to four UTF-8 bytes per character.
+                        let text = String::from_utf8(limited(&path, notebook::SQL_LIMIT * 4)?)?;
+                        ensure!(text.chars().count() <= notebook::SQL_LIMIT, "This file is too large. Choose a smaller file.");
                         ensure!(!text.contains('\0'), "Choose a UTF-8 SQL file.");
                         Ok(Done::ReadSql(notebook::Draft { title, text, dirty: false }))
                     },
@@ -249,7 +252,8 @@ impl Workspace {
                 Pick::Import(json) => import(&path, json, stop).map(Done::Input),
                 Pick::Export(json) => {
                     let count = db::export(&at, &filter, &selected, &path, json, stop)?;
-                    Ok(Done::Report("Export", tr!("Exported {} rows.", count)))
+                    let summary = if count == 1 { tr!("Exported 1 row.").into() } else { tr!("Exported {} rows.", count) };
+                    Ok(Done::Report("Export", summary))
                 }
                 Pick::Compare => db::compare(&at, &File::open(&path)?, stop).map(Done::Comparison),
                 _ => bail!("Choose a file action."),
@@ -303,7 +307,12 @@ impl Workspace {
         .on_select(cx.listener(|_, _, cx| cx.invalidate()));
         let mut body = pane().w_full();
         if height > 160. {
-            body = body.child(heading(if map.export.is_some() { tr!("Export filtered rows").into() } else { tr!("Import {} rows", map.input.rows.len()) }).height(olo_kit::metrics::CONTROL_HEIGHT));
+            let title = match (map.export, map.input.rows.len()) {
+                (Some(_), _) => tr!("Export filtered rows").into(),
+                (None, 1) => tr!("Import 1 row").into(),
+                (None, count) => tr!("Import {} rows", count),
+            };
+            body = body.child(heading(title).height(olo_kit::metrics::CONTROL_HEIGHT));
         }
         let mut options = vec![tr!("Skip").into()];
         let mut keys = Vec::new();
@@ -337,3 +346,6 @@ impl Workspace {
         body.child(well().child(list)).child(action_footer(controls))
     }
 }
+
+#[cfg(test)]
+mod tests;

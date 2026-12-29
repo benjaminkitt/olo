@@ -40,7 +40,8 @@ impl Grid {
                 v.search(cx);
             }
         });
-        let cell = cx.new_view(|_| TextField::new().name("Cell value").max_len(db::MAX_VALUE).keeps_enter());
+        let cell = cx.new_view(|_| TextField::new().name("Cell value").keeps_enter());
+        cx.subscribe(&cell, Workspace::value_too_long);
         cx.subscribe(&cell, |v: &mut Workspace, event: &TextFieldEvent, cx| {
             if v.grid.inline.is_none() {
                 return;
@@ -49,15 +50,7 @@ impl Grid {
                 v.save_inline(cx);
             }
             if matches!(event, TextFieldEvent::Changed) {
-                v.revision = v.revision.wrapping_add(1);
-                if let Some(Change::Save { cells, .. }) = &mut v.draft {
-                    let col = &mut cells[v.field];
-                    col.text = v.grid.cell.read(cx).text().to_owned();
-                    if col.kind == Kind::Null {
-                        col.kind = Kind::Text;
-                    }
-                }
-                cx.invalidate();
+                v.value_changed(cx);
             }
         });
         Self { filter: Filter::default(), applied: Filter::default(), search, finding: false, cell, inline: None, column: 0, overlays: Vec::new(), deleted: Vec::new(), epoch: 0 }
@@ -163,6 +156,7 @@ impl Workspace {
         self.field = col;
         self.grid.cell.update(cx, |f, cx| {
             f.clear_secret(cx);
+            f.set_byte_limit(Some(db::edit_limit(&record.cells, col)));
             f.set_name(column.name.clone(), cx);
             f.set_hint(if cell.kind == Kind::Null { "NULL" } else { "" }, cx);
             f.set_text(cell.text.clone(), cx);

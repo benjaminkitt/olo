@@ -9,7 +9,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use olo_kit::{
@@ -103,6 +103,8 @@ pub(crate) struct History {
     head: [u64; 3],
     saved: [u64; 3],
     serial: u64,
+    #[serde(skip)]
+    last_typed: Option<Instant>,
 }
 
 impl History {
@@ -174,13 +176,15 @@ impl History {
         self.serial += 1;
         let previous = std::mem::replace(&mut self.head[side], self.serial);
         draft.modified[side] = true;
-        if name == Change::Typing
+        // As in StyledEdit, the first letter typed over a selection
+        // starts a word. Undoing it restores the entire selection.
+        let letter = name == Change::Typing && replacement.len() <= 4 && replacement.chars().count() == 1 && !replacement.contains(char::is_whitespace);
+        if letter
             && before.is_empty()
-            && !replacement.contains('\n')
+            && self.last_typed.is_some_and(|at| at.elapsed() < Duration::from_secs(2))
             && let Some(last) = self.steps.last_mut()
             && last.name == name
             && last.side == side
-            && last.before.is_empty()
             && last.start + last.after.len() == range.start
             && last.after.len() + replacement.len() <= 1024
             && self.saved[side] != previous
@@ -190,6 +194,7 @@ impl History {
         } else {
             self.steps.push(Step { name, side, start: range.start, before, after: replacement.to_owned(), prior: previous, revision: self.serial, resolution });
         }
+        self.last_typed = letter.then(Instant::now);
         let mut bytes: usize = self.steps.iter().map(Step::cost).sum();
         while self.steps.len() > 1 && (self.steps.len() > 160 || bytes > Self::limit(draft)) {
             bytes -= self.steps.remove(0).cost();
@@ -217,6 +222,7 @@ impl History {
         self.head[slot] = revision;
         draft.modified[slot] = self.saved[slot] != revision;
         self.cursor = index + usize::from(redo);
+        self.last_typed = None;
         Some((slot, old_range, new.len()))
     }
 }
@@ -232,6 +238,7 @@ pub(crate) struct Editing {
     pub show_numbers: bool,
     pub output: Option<PathBuf>,
     pub ancestor: Option<PathBuf>,
+    pub ancestor_version: Option<Version>,
     pub pending: Option<Arc<AtomicBool>>,
     pub generation: u64,
     pub linked: bool,
@@ -256,6 +263,7 @@ impl Default for Editing {
             show_numbers: true,
             output: None,
             ancestor: None,
+            ancestor_version: None,
             pending: None,
             generation: 0,
             linked: true,
@@ -300,13 +308,14 @@ impl Editing {
             let anchor = if ed.caret() == selection.end { selection.start } else { selection.end };
             (anchor, ed.caret(), ed.view())
         });
-        serde_json::json!({"active":self.active,"positions":positions,"history":&self.history})
+        serde_json::json!({"active":self.active,"positions":positions,"history":&self.history,"ancestor_version":self.ancestor_version})
     }
 
     pub fn restore_handoff(&mut self, value: &serde_json::Value) {
         let Some(draft) = &self.draft else {
             return;
         };
+        self.ancestor_version = Version::deserialize(&value["ancestor_version"]).ok();
         if let Ok(history) = History::deserialize(&value["history"])
             && history.valid(draft)
         {
@@ -374,7 +383,7 @@ impl Editing {
     pub fn resolve(&mut self, choice: Choice) -> Result<(), String> {
         let d = self.draft.as_mut().ok_or_else(|| tr!("Open two text files first.").to_owned())?;
         let mut next = d.merge.as_deref().cloned().ok_or_else(|| tr!("Choose a common ancestor first.").to_owned())?;
-        let (range, chosen) = next.resolve(choice, d.text[2].len())?;
+        let (range, chosen) = next.resolve(choice, &d.text)?;
         let start = range.start;
         self.history.apply(d, 2, range.clone(), &chosen, Change::Resolve, Some(Arc::new(next)));
         self.editors[2].replaced(&d.text[2], range, chosen.len());
@@ -586,8 +595,10 @@ impl Workspace {
         self.revision = self.revision.wrapping_add(1);
         if !self.stale {
             self.notice = None;
-        } else if self.auto_refresh && !self.editing.dirty() && !self.editing.merging() {
+        } else if self.can_auto_refresh(cx) {
             self.changed_on_disk(cx);
+        } else if self.notice.is_some() || self.editing.history.redo_name().is_some() {
+            self.warn_disk_change();
         }
         if self.editing.merging() {
             cx.invalidate();

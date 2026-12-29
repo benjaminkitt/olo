@@ -11,7 +11,7 @@ use std::{
     },
 };
 
-use olo_kit::{pictures, tr, watch};
+use olo_kit::{pictures, tr};
 use serde::{Deserialize, Serialize};
 use swash::{
     FontRef,
@@ -36,20 +36,19 @@ pub struct Raster {
     pub rgba: Vec<u8>,
 }
 
-static CATALOG: Mutex<(Vec<Font>, Option<watch::Watch>)> = Mutex::new((Vec::new(), None));
+static CATALOG: Mutex<(Vec<Font>, Option<library::Monitor>)> = Mutex::new((Vec::new(), None));
 static CHANGED: AtomicBool = AtomicBool::new(true);
 
 fn fonts() -> Vec<Font> {
     let mut cache = CATALOG.lock().unwrap_or_else(|e| e.into_inner());
     if CHANGED.swap(false, Ordering::AcqRel) || cache.1.is_none() {
         let roots = library::roots().into_iter().filter(|(_, origin)| *origin != Origin::Removed).collect();
-        let old = std::mem::take(&mut cache.0);
-        library::scan(roots, old, &AtomicBool::new(false), |batch| {
-            cache.0.extend(batch.entries);
-            if batch.complete {
-                cache.1 = watch::watch(batch.folders, |_| CHANGED.store(true, Ordering::Release));
-            }
-        });
+        let (fonts, monitor) = &mut *cache;
+        let old = std::mem::take(fonts);
+        if monitor.is_none() {
+            *monitor = library::Monitor::new(|| CHANGED.store(true, Ordering::Release));
+        }
+        library::scan(roots, old, &AtomicBool::new(false), monitor.as_mut(), |batch| fonts.extend(batch.entries));
     }
     cache.0.clone()
 }

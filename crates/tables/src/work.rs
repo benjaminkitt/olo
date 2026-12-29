@@ -22,6 +22,7 @@ use olo_kit::{
 
 use crate::{
     Message, Workbook, Workspace, clip,
+    data::{self, Fill},
     formula::{self, Results},
     import, office, printing,
     sheet::{Cell, Document, Selection},
@@ -112,15 +113,16 @@ pub(super) struct Progress {
     pub stop: Arc<AtomicBool>,
     send: Messenger<Message>,
     last: Instant,
+    results: Arc<Results>,
 }
 
 impl Progress {
-    // A clipboard command can race the first calculation after an edit.
-    // Evaluate formulas that determine the filter or the copied values.
-    fn values(&mut self, book: &Workbook, current: Arc<Results>, selection: Option<Selection>) -> Arc<Results> {
+    // A pending edit can change which rows pass the filter. Use the results
+    // captured with the committed workbook, or calculate them on this worker.
+    fn values(&mut self, book: &Workbook, selection: Option<Selection>) -> Arc<Results> {
         let sheet = book.sheet();
-        if !current.is_empty() || sheet.formulas.is_empty() {
-            return current;
+        if !self.results.is_empty() || sheet.formulas.is_empty() {
+            return self.results.clone();
         }
         if sheet.layout.filter.is_none()
             && !selection.is_some_and(|s| {
@@ -128,7 +130,7 @@ impl Progress {
                 sheet.formulas.range(a..=b).any(|(&at, _)| s.contains(at))
             })
         {
-            return current;
+            return self.results.clone();
         }
         let stop = self.stop.clone();
         Arc::new(formula::calculate_book(book, &stop, |n| {
@@ -154,7 +156,7 @@ impl Workspace {
         let id = self.serial;
         let stop = Arc::new(AtomicBool::new(false));
         cx.invalidate();
-        (Job { id, label: olo_kit::words::tr(label), progress: 0, saving: false, stop: stop.clone() }, Progress { id, stop, send: cx.messenger(), last: Instant::now() })
+        (Job { id, label: olo_kit::words::tr(label), progress: 0, saving: false, stop: stop.clone() }, Progress { id, stop, send: cx.messenger(), last: Instant::now(), results: self.results.clone() })
     }
 
     fn lock_fields(&self, cx: &mut Cx<Self>) {
@@ -471,9 +473,8 @@ impl Workspace {
         }
         let mut book = self.document.book.clone();
         let selection = self.selection;
-        let results = self.results.clone();
         self.work(if cut { "Cutting…" } else { "Copying…" }, cx, move |progress| {
-            let values = progress.values(&book, results, Some(selection));
+            let values = progress.values(&book, Some(selection));
             let item = clip::copy(book.sheet_mut(), &values, selection, cut, &mut |n| progress.tick(n))?;
             if cut {
                 book.measure()?;
@@ -504,17 +505,21 @@ impl Workspace {
         );
     }
 
-    pub(super) fn fill(&mut self, down: bool, cx: &mut Cx<Self>) {
-        self.edit_book(if down { "Fill Down" } else { "Fill Right" }, cx, move |book, selection, progress| {
-            book.sheet_mut().fill(selection, down, &mut |n| progress.tick(n))?;
-            Ok(selection)
+    pub(super) fn fill(&mut self, mode: Fill, cx: &mut Cx<Self>) {
+        let label = match mode {
+            Fill::Down => "Fill Down",
+            Fill::Right => "Fill Right",
+            Fill::Series(_) => "Fill Series",
+        };
+        self.edit_book(label, cx, move |book, selection, progress| {
+            let values = progress.values(book, None);
+            data::fill(book.sheet_mut(), &values, selection, mode, &mut |n| progress.tick(n))
         });
     }
 
     pub(super) fn clear(&mut self, cx: &mut Cx<Self>) {
-        let results = self.results.clone();
         self.edit_book("Clear", cx, move |book, selection, progress| {
-            let values = progress.values(book, results, None);
+            let values = progress.values(book, None);
             clip::clear(book.sheet_mut(), &values, selection, &mut |n| progress.tick(n))?;
             Ok(selection)
         });
@@ -669,9 +674,8 @@ impl Workspace {
                     }
                     Event::Paste(_, None) => self.problem("The clipboard has no text or table that fits this sheet.", cx),
                     Event::Paste(_, Some((mime, bytes))) => {
-                        let results = self.results.clone();
                         self.edit_book("Paste", cx, move |book, range, progress| {
-                            let values = progress.values(book, results, None);
+                            let values = progress.values(book, None);
                             clip::paste(book.sheet_mut(), &values, range.corners().0, mime, &bytes, &mut |n| progress.tick(n))
                         });
                     }

@@ -6,7 +6,10 @@ use std::{
     ops::Range,
     os::unix::fs::FileExt,
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use hound::{Sample, SampleFormat, WavReader, WavSpec, WavWriter};
@@ -132,14 +135,29 @@ impl Take {
         self.file.as_file().read_exact_at(bytes, offset as u64)
     }
 
-    pub fn save(self: &Arc<Self>, frames: Range<usize>, path: &Path, replacing: Option<Identity>, mut progress: impl FnMut(usize, usize) -> Result<()>) -> Result<()> {
+    pub fn save(self: &Arc<Self>, frames: Range<usize>, path: &Path, replacing: Option<Identity>, stop: &AtomicBool, mut progress: impl FnMut(usize, usize) -> Result<()>) -> Result<()> {
         let mut source = Segment::new(self.clone(), frames).map_err(error)?;
-        publish(path, replacing, |output| {
+        publish(path, replacing, stop, |output| {
             let mut buf = vec![0; BLOCK * 8];
             let total = source.len() as usize;
             while source.position < total as u64 {
                 progress(source.position as usize, total)?;
-                let n = source.read(&mut buf).map_err(error)?;
+                // Segment returns the WAV header separately. After that,
+                // read whole float samples even when the file gives a short
+                // read. Limit only the final output, never the project take.
+                let n = if self.spec.sample_format == SampleFormat::Float && source.position >= source.header.len() as u64 {
+                    let n = (total - source.position as usize).min(buf.len());
+                    source.read_exact(&mut buf[..n]).map_err(error)?;
+                    for sample in buf[..n].as_chunks_mut::<4>().0 {
+                        let value = f32::from_le_bytes(*sample);
+                        if value.abs() > 1. {
+                            *sample = value.clamp(-1., 1.).to_le_bytes();
+                        }
+                    }
+                    n
+                } else {
+                    source.read(&mut buf).map_err(error)?
+                };
                 if n == 0 {
                     return Err(tr!("The recording ended before all the samples could be saved.").to_owned());
                 }
@@ -151,7 +169,7 @@ impl Take {
     }
 }
 
-pub fn publish(path: &Path, replacing: Option<Identity>, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<Identity> {
+pub fn publish(path: &Path, replacing: Option<Identity>, stop: &AtomicBool, write: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<Identity> {
     let dest = Entry::open(path).map_err(error)?.ok_or_else(|| tr!("Choose another name for the recording."))?;
     // Permission to exchange names in this folder does not imply
     // permission to write the file. A long save can outlast a change.
@@ -166,6 +184,11 @@ pub fn publish(path: &Path, replacing: Option<Identity>, write: impl FnOnce(&mut
     write(&mut draft.file().try_clone().map_err(error)?)?;
     let id = draft.seal(None).map_err(error)?;
     check_write()?;
+    // Sealing can outlast the final progress callback. Stop may still
+    // withdraw the draft until we hand it to the filesystem.
+    if stop.load(Ordering::Acquire) {
+        return Err(String::new());
+    }
     match replacing {
         Some(id) => dest.replace(draft, &id, &System),
         None => dest.put_new(draft, &System),

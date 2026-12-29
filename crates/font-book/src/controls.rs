@@ -336,13 +336,17 @@ impl Workspace {
         let handle = if self.sheet.is_some() { self.scroll.clone() } else { ScrollHandle::new() };
         let mut content = ScrollView::new(&handle).background(theme::palette().document_background);
         let room = (width - SCROLL_BAR - m::TIGHT).max(1.);
+        let changed = self.outdated_preview();
         if let Some(issue) = &self.preview_error {
+            if changed {
+                return stretch().child(changed_file(cx, self.busy()));
+            }
             content = content.child(div().p(px(m::SPACING)).child(StringView::new(issue.clone()).color(style::c(theme::palette().failure)).wrap(true)));
         } else if let Some(sheet) = &self.sheet {
             content = content.child(match self.mode {
                 Mode::Specimen | Mode::Compare | Mode::Pair | Mode::Interface => specimen(sheet, room, self.mode, columns),
                 Mode::Glyphs => self.glyphs(cx, sheet, room),
-                Mode::Info => information(sheet, room),
+                Mode::Info => information(sheet, room, changed),
             });
         } else {
             content = content.child(div().p(px(m::SPACING)).child(StringView::new("Loading font…").dim(true)));
@@ -355,7 +359,7 @@ impl Workspace {
             let top = glyph_top(index, room);
             view = view.on_bounds_changed(move |_, cx| handle.reveal_in_middle(cx, px(top), px(top + CELL)));
         }
-        view
+        if changed { stretch().flex().flex_col().gap(px(m::SPACING)).child(changed_file(cx, self.busy())).child(view) } else { view }
     }
 
     fn change_page(&mut self, page: usize, cx: &mut Cx<Self>) {
@@ -418,7 +422,7 @@ impl Workspace {
             _ => None,
         });
         let manage = if let Some(label) = temporary {
-            Button::new(label).enabled(!self.busy()).on_click(cx.listener(|v, _, cx| {
+            Button::new(label).enabled(!self.busy() && !self.outdated_preview()).on_click(cx.listener(|v, _, cx| {
                 v.command("font-activate", cx);
             }))
         } else {
@@ -707,7 +711,17 @@ fn missing_characters(sheet: &Sheet) -> Element {
     section
 }
 
-fn information(sheet: &Sheet, room: f32) -> Element {
+fn changed_file(cx: &Cx<Workspace>, busy: bool) -> Element {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(m::SPACING))
+        .flex_shrink_0()
+        .child(stretch().child(StringView::new("The font file changed. Reopen it to update this preview.").wrap(true)))
+        .child(Button::new("Open…").enabled(!busy).on_click(cx.listener(|v: &mut Workspace, _, cx| v.pick(false, cx))))
+}
+
+fn information(sheet: &Sheet, room: f32, changed: bool) -> Element {
     let font = &sheet.data.font;
     let p = theme::palette();
     let mut rows = vec![
@@ -719,8 +733,10 @@ fn information(sheet: &Sheet, room: f32) -> Element {
         ("Characters", style::thousands(sheet.data.chars.len())),
         ("Character width", words::tr(if font.mono { "Fixed width" } else { "Proportional" }).into()),
     ];
-    let valid = if font.issues.is_empty() { tr!("Table checksums match").to_string() } else { tr!("Check these tables: {}", font.issues.join(", ")) };
-    rows.insert(0, ("Validation", valid));
+    if !changed {
+        let valid = if font.issues.is_empty() { tr!("Table checksums match").to_string() } else { tr!("Check these tables: {}", font.issues.join(", ")) };
+        rows.insert(0, ("Validation", valid));
+    }
     rows.push(("Class", words::tr(font.class).into()));
     for path in &sheet.copies {
         rows.push(("Duplicate", path.clone()));

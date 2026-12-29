@@ -7,7 +7,7 @@ use olo_kit::ClipboardItem;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    data,
+    data::{self, Projection},
     formula::Results,
     sheet::{COLS, Cell, MAX_BYTES, MAX_CELLS, ROWS, Selection, Sheet},
     workbook::{MAX_BOOK, Rule, Workbook},
@@ -25,49 +25,7 @@ struct Payload {
     source: Option<Projection>,
 }
 
-// Sheet coordinates for each row and column in a packed clipboard table.
-// They keep relative references correct when a filter removes a middle row.
-#[derive(Serialize, Deserialize)]
-struct Projection {
-    rows: Vec<usize>,
-    cols: Vec<usize>,
-}
-
 impl Projection {
-    fn new(sheet: &Sheet, results: &Results, area: Selection, target: Option<Cell>, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Self, String> {
-        let (lo, hi) = area.corners();
-        let mut rows = Vec::new();
-        let mut cols = Vec::new();
-        let layout = &sheet.layout;
-        for row in lo.row..=hi.row {
-            if row % 256 == 0 {
-                tick(row - lo.row)?;
-            }
-            if layout.height(row) == 0 || layout.filter.as_ref().is_some_and(|f| data::filtered(sheet, results, f, row)) {
-                continue;
-            }
-            rows.push(row);
-            if target.is_some_and(|end| rows.len() > end.row) {
-                break;
-            }
-        }
-        for col in lo.col..=hi.col {
-            if layout.width(col) > 0 {
-                cols.push(col);
-            }
-            if target.is_some_and(|end| cols.len() > end.col) {
-                break;
-            }
-        }
-        if target.is_some_and(|end| rows.len() <= end.row || cols.len() <= end.col) {
-            return Err("The pasted range would extend past the sheet.".into());
-        }
-        if rows.is_empty() || cols.is_empty() {
-            return Err("Select at least one visible cell.".into());
-        }
-        Ok(Self { rows, cols })
-    }
-
     fn valid(&self, last: Cell) -> bool {
         let valid_axis = |values: &[usize], count, limit| values.len() == count && values.last().is_some_and(|&end| end < limit) && values.windows(2).all(|w| w[0] < w[1]);
         valid_axis(&self.rows, last.row + 1, ROWS) && valid_axis(&self.cols, last.col + 1, COLS)
@@ -79,22 +37,6 @@ impl Projection {
 
     fn packed(&self) -> bool {
         self.area().count() == self.rows.len() * self.cols.len()
-    }
-
-    fn at(&self, local: Cell) -> Cell {
-        Cell { row: self.rows[local.row], col: self.cols[local.col] }
-    }
-
-    fn local(&self, source: Selection) -> Option<Selection> {
-        let (a, b) = source.corners();
-        let y = self.rows.partition_point(|&r| r < a.row);
-        let x = self.cols.partition_point(|&c| c < a.col);
-        let end_y = self.rows.partition_point(|&r| r <= b.row);
-        let end_x = self.cols.partition_point(|&c| c <= b.col);
-        if end_y <= y || end_x <= x {
-            return None;
-        }
-        Some(Selection { anchor: Cell { row: y, col: x }, cursor: Cell { row: end_y - 1, col: end_x - 1 } })
     }
 
     fn regions(&self, local: Selection) -> impl Iterator<Item = Selection> + '_ {

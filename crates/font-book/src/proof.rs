@@ -236,7 +236,7 @@ fn done(event: Output) -> Message {
 
 impl Workspace {
     pub(super) fn proof(&mut self, command: &str, cx: &mut Cx<Self>) {
-        if self.busy() {
+        if self.busy() || (self.outdated_preview() && command != "paste-specimen") {
             return;
         }
         let me = cx.messenger();

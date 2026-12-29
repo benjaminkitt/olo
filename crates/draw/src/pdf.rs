@@ -133,7 +133,7 @@ impl Page<'_> {
         }
     }
 
-    fn gradient(&mut self, g: &usvg::LinearGradient, tx: Transform, contours: &[Contour]) -> io::Result<()> {
+    fn gradient(&mut self, g: &usvg::LinearGradient, rule: usvg::FillRule, tx: Transform, contours: &[Contour]) -> io::Result<()> {
         let start = rgb(g.stops().first().ok_or_else(invalid)?.color());
         let end = rgb(g.stops().last().ok_or_else(invalid)?.color());
         let transform = tx.pre_concat(g.transform());
@@ -149,7 +149,11 @@ impl Page<'_> {
         self.shadings.push(id);
         self.content.save_state();
         self.outline(contours);
-        self.content.clip_even_odd().end_path().shading(Name(name(id).as_bytes())).restore_state();
+        match rule {
+            usvg::FillRule::NonZero => self.content.clip_nonzero(),
+            usvg::FillRule::EvenOdd => self.content.clip_even_odd(),
+        };
+        self.content.end_path().shading(Name(name(id).as_bytes())).restore_state();
         Ok(())
     }
 
@@ -160,7 +164,7 @@ impl Page<'_> {
         let mut fill = None;
         if let Some(f) = path.fill() {
             match f.paint() {
-                usvg::Paint::LinearGradient(g) => self.gradient(g, tx, &contours)?,
+                usvg::Paint::LinearGradient(g) => self.gradient(g, f.rule(), tx, &contours)?,
                 usvg::Paint::Color(c) => {
                     let [r, g, b] = rgb(*c);
                     self.content.set_fill_rgb(r, g, b);

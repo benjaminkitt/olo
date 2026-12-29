@@ -1712,6 +1712,47 @@ mod tests {
         }
     }
 
+    // At Paint's 1.75× display scale a 64-pixel tile can cover 140
+    // device pixels. Some pixel centres land exactly between two texels.
+    // Rebuilding an unchanged tile in a new atlas slot moved those edges.
+    #[test]
+    #[ignore = "live: rendering, a Vulkan device (lavapipe will do)"]
+    fn nearest_pixels_keep_their_edges_when_the_atlas_entry_moves() {
+        use crate::{AtlasKey, ContentMask, ImageId, PlatformAtlas as _, RenderImageParams, point, size};
+
+        let Ok(context) = BladeContext::new() else {
+            println!("not tried: no Vulkan device here");
+            return;
+        };
+        let mut renderer = OffscreenRenderer::new(&context);
+        let mut scene = Scene::default();
+        // These are the tile positions in a 976 × 648 pt Paint window.
+        let cases = [(868, 140, false), (1289, 140, false), (727, 141, false), (5, 64, false), (389, 140, true)];
+        let top = 577;
+        let pixels = (0..64 * 64).flat_map(|p| if (p / 64 + p % 64) % 2 == 0 { [255u8; 4] } else { [0; 4] }).collect::<Vec<_>>();
+        for (i, (left, side, grayscale)) in cases.into_iter().enumerate() {
+            let key = AtlasKey::Image(RenderImageParams { image_id: ImageId(i + 1), frame_index: 0, deep: false });
+            let tile = renderer.atlas.get_or_insert_with(&key, &mut || Ok(Some((size(DevicePixels(64), DevicePixels(64)), pixels.as_slice().into())))).unwrap().unwrap();
+            let edge = ScaledPixels(side as f32);
+            let bounds = Bounds { origin: point(ScaledPixels(left as f32), ScaledPixels(top as f32)), size: size(edge, edge) };
+            scene.insert_primitive(Quad { bounds, content_mask: ContentMask { bounds }, background: crate::solid_background(crate::rgb(0)), ..Default::default() });
+            scene.insert_primitive(PolychromeSprite { order: 0, nearest: 1, grayscale, opacity: 1.0, bounds, content_mask: ContentMask { bounds }, corner_radii: Default::default(), tile });
+        }
+        scene.finish();
+        let frame = renderer.record(&scene, 1708, 1134);
+        let picture = read_back(&context.gpu, frame).unwrap();
+        let image = image::load_from_memory(&picture.png).unwrap().to_rgba8();
+        for (left, side, grayscale) in cases {
+            let texel = |v: u32| (2 * v + 1) * 64 / (2 * side);
+            for y in 0..side {
+                for x in 0..side {
+                    let expected = if (texel(x) + texel(y)) % 2 == 0 { [255; 4] } else { [0, 0, 0, 255] };
+                    assert_eq!(image.get_pixel(left + x, top + y).0, expected, "left {left}, pixel ({x}, {y}), grayscale {grayscale}");
+                }
+            }
+        }
+    }
+
     /// What is drawn offscreen comes back in its PNG as the colours it was given, as a
     /// window shows them: a light panel's and a dark ink's. (Fault: drawn into an sRGB
     /// texture, every colour came back lighter, the ink (19, 26, 38) as (77, 90, 108), so

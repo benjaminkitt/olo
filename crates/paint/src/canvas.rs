@@ -99,37 +99,35 @@ impl Workspace {
         }
     }
 
-    fn visible_composite(&self, id: usize) -> Option<Arc<RenderImage>> {
-        if self.rendering.is_some() { self.doc.cached_tile(id) } else { self.doc.composite_tile(id) }
-    }
-
     pub(super) fn paint_stack(&self, g: &mut Painter, pic: Bounds<Pixels>, visible: Bounds<Pixels>) {
-        let step = (f32::from(pic.size.width) / self.doc.width as f32, f32::from(pic.size.height) / self.doc.height as f32);
+        let pending = self.rendering.is_some();
+        let previous = self.presented.as_ref().filter(|d| pending && (d.width, d.height) == (self.doc.width, self.doc.height));
+        let doc = previous.unwrap_or(&self.doc);
+        let step = (f32::from(pic.size.width) / doc.width as f32, f32::from(pic.size.height) / doc.height as f32);
         let point_at = |x: usize, y: usize| point(pic.left() + px(x as f32 * step.0), pic.top() + px(y as f32 * step.1));
-        let cols = self.doc.cols();
-        if self.doc.composite_needed() {
-            for id in 0..self.doc.current().tiles.len() {
-                let (x, y) = (id % cols * SIDE, id / cols * SIDE);
-                let rect = style::snap(g, Bounds::from_corners(point_at(x, y), point_at(x + SIDE, y + SIDE)));
-                if !rect.intersect(&visible).is_empty()
-                    && let Some(image) = self.visible_composite(id)
-                {
+        let cols = doc.cols();
+        for id in 0..doc.current().tiles.len() {
+            let (x, y) = (id % cols * SIDE, id / cols * SIDE);
+            let rect = style::snap(g, Bounds::from_corners(point_at(x, y), point_at(x + SIDE, y + SIDE)));
+            if rect.intersect(&visible).is_empty() {
+                continue;
+            }
+            if doc.composite_needed(id) {
+                // Panning can reveal a stroke that was offscreen when
+                // the previous picture was drawn. Refresh that tile too.
+                let image = if pending && previous.is_none() { doc.cached_tile(id) } else { doc.composite_tile(id) };
+                if let Some(image) = image {
                     let _ = g.paint_image_nearest(rect, image);
                 }
-            }
-        } else {
-            for layer in self.doc.layers.iter().filter(|l| l.visible && l.opacity > 0) {
-                g.with_element_opacity(Some(f32::from(layer.opacity) / 100.), |g| {
-                    for (id, tile) in layer.tiles.iter().enumerate() {
-                        let (x, y) = (id % cols * SIDE, id / cols * SIDE);
-                        let rect = style::snap(g, Bounds::from_corners(point_at(x, y), point_at(x + SIDE, y + SIDE)));
-                        if !rect.intersect(&visible).is_empty()
-                            && let Some(image) = tile.image()
-                        {
+            } else {
+                for layer in doc.layers.iter().filter(|l| l.visible && l.opacity > 0) {
+                    if let Some(image) = layer.tiles[id].image() {
+                        let alpha = layer.effective_alpha(255, 255);
+                        g.with_element_opacity(Some(f32::from(alpha) / 255.), |g| {
                             let _ = g.paint_image_nearest(rect, image.clone());
-                        }
+                        });
                     }
-                });
+                }
             }
         }
     }

@@ -19,7 +19,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -64,6 +64,8 @@ enum Event {
     Preview(Stop, io::Result<Sheet>),
     Panel(Box<FilePanel>, bool),
     Opened(Stop, io::Result<Vec<Font>>, bool),
+    CheckOpened,
+    CheckedOpened(Font, Option<watch::Watch>, bool),
     Picked(PanelResult, bool),
     Inspected(Stop, io::Result<Vec<Change>>),
     Approved(bool),
@@ -74,14 +76,22 @@ enum Event {
     Groups(io::Result<Arc<collections::Groups>>),
 }
 
-struct GlyphLookup {
+struct FaceState {
     face: String,
+    location: Option<blake3::Hash>,
     query: String,
     marked: Option<char>,
 }
 
+// The content ID includes the index in a collection, but two copies can
+// share it. Use the location only to choose among catalog entries. The
+// read-only preview has its own checked path and stamp.
+fn location(font: &Font) -> blake3::Hash {
+    blake3::hash(font.path.as_os_str().as_encoded_bytes())
+}
+
 enum Wanted {
-    Saved { family: String, style: String, weight: u16, page: usize, opened: Option<library::Opened>, lookup: Option<Box<GlyphLookup>> },
+    Saved { family: String, style: String, weight: u16, page: usize, opened: Option<library::Opened>, position: Option<Box<FaceState>> },
     File(PathBuf),
     Identity(String, u16),
 }
@@ -105,9 +115,14 @@ pub struct Workspace {
     scroll: ScrollHandle,
     fonts: Vec<Font>,
     opened: Vec<Font>,
+    opened_watch: Option<watch::Watch>,
+    opened_changed: bool,
     incoming: Vec<Font>,
     families: Vec<Family>,
     selected: Option<Font>,
+    // Keep the specimen when a filter hides every row. Only selected
+    // can supply a target for printing, editing or managing a font.
+    hidden: Option<Font>,
     wanted: Option<Wanted>,
     studio: studio::Studio,
     page: usize,
@@ -129,7 +144,7 @@ pub struct Workspace {
     picking: bool,
     progress: Option<(usize, usize)>,
     confirming: Option<Vec<Change>>,
-    watch: Option<watch::Watch>,
+    monitor: Arc<Mutex<Option<library::Monitor>>>,
     closing: bool,
     refresh_pending: bool,
 }
@@ -204,10 +219,13 @@ impl Workspace {
             scroll: ScrollHandle::new(),
             fonts: Vec::new(),
             opened: Vec::new(),
+            opened_watch: None,
+            opened_changed: false,
             incoming: Vec::new(),
             families: Vec::new(),
             selected: None,
-            wanted: Some(Wanted::Saved { family: "Noto Sans".into(), style: "Regular".into(), weight: 400, page: 0, opened: None, lookup: None }),
+            hidden: None,
+            wanted: Some(Wanted::Saved { family: "Noto Sans".into(), style: "Regular".into(), weight: 400, page: 0, opened: None, position: None }),
             studio: studio::Studio::default(),
             page: 0,
             marked: None,
@@ -228,7 +246,7 @@ impl Workspace {
             picking: false,
             progress: None,
             confirming: None,
-            watch: None,
+            monitor: Arc::default(),
             closing: false,
             refresh_pending: false,
         }
@@ -270,6 +288,33 @@ impl Workspace {
         cx.invalidate();
     }
 
+    fn outdated_preview(&self) -> bool {
+        self.opened_changed && self.selected.as_ref().is_some_and(|f| f.source == Source::Opened)
+    }
+
+    // A file opened from Tracker can be outside every catalog directory.
+    // Watch before checking its stamp. Only another Open may read new
+    // contents at the same path.
+    fn check_opened(&self, cx: &mut Cx<Self>) {
+        let Some(font) = self.opened.first().filter(|_| !self.opened_changed).cloned() else { return };
+        let subscribe = self.opened_watch.is_none();
+        let me = cx.messenger();
+        cx.work(
+            move || {
+                let watch = if subscribe {
+                    watch::watch([font.path.clone()], move |_| {
+                        me.send(Message(Event::CheckOpened));
+                    })
+                } else {
+                    None
+                };
+                let current = font.path.symlink_metadata().is_ok_and(|meta| meta.is_file() && library::Stamp::from(&meta) == font.stamp);
+                (font, watch, current)
+            },
+            |(font, watch, current)| Message(Event::CheckedOpened(font, watch, current)),
+        );
+    }
+
     pub fn snapshot(&self, cx: &WindowCx) -> Value {
         let mut saved = json!({
             "openFile":self.opened.first().and_then(library::Opened::snapshot),
@@ -282,13 +327,16 @@ impl Workspace {
             "dirty": self.recovery_revision(cx).is_some(),
             "filter": self.filter,
             "query":self.query,
+            "groupName":self.group_name.read(cx).text(),
             "size": self.studio.draft.size,
             "weight": self.studio.draft.weight,
             "page": self.page,
         });
-        if let Some(font) = &self.selected {
+        if let Some(font) = self.selected.as_ref().or(self.hidden.as_ref()) {
             saved["family"] = json!(font.family);
             saved["style"] = json!(font.style);
+            saved["face"] = json!(font.key);
+            saved["location"] = json!(location(font).to_hex().as_str());
             let query = self.jump.read(cx).text();
             if !query.is_empty() || self.marked.is_some() {
                 saved["glyphFace"] = json!(font.key);
@@ -297,6 +345,20 @@ impl Workspace {
             }
             if let Some(opened) = library::Opened::snapshot(font) {
                 saved["preview"] = opened;
+            }
+        } else if let Some(Wanted::Saved { family, style, weight, page, position: Some(position), opened }) = &self.wanted {
+            // A second handoff can arrive before the inventory or a
+            // shared collection has made the saved face visible.
+            saved["family"] = json!(family);
+            saved["style"] = json!(style);
+            saved["face"] = json!(position.face);
+            saved["location"] = json!(position.location.map(|id| id.to_hex().to_string()));
+            saved["weight"] = json!(weight);
+            saved["page"] = json!(page);
+            saved["glyphQuery"] = json!(position.query);
+            saved["marked"] = json!(position.marked);
+            if let Some(preview) = opened {
+                saved["preview"] = preview.saved();
             }
         }
         saved
@@ -316,17 +378,25 @@ impl Workspace {
             let stop = begin(&mut self.inspecting);
             cx.work(move || preview.read(), move |result| Message(Event::Opened(stop, result, true)));
         }
-        let face = text("glyphFace", 72);
-        let lookup = (!face.is_empty()).then(|| Box::new(GlyphLookup { face, query: text("glyphQuery", 128), marked: state["marked"].as_str().and_then(|s| s.parse::<char>().ok()) }));
+        let face = text(if state["face"].is_string() { "face" } else { "glyphFace" }, 72);
+        let position = (!face.is_empty()).then(|| {
+            Box::new(FaceState {
+                face,
+                location: state["location"].as_str().and_then(|s| blake3::Hash::from_hex(s).ok()),
+                query: text("glyphQuery", 128),
+                marked: state["marked"].as_str().and_then(|s| s.parse::<char>().ok()),
+            })
+        });
         self.wanted = Some(Wanted::Saved {
             family: text("family", 160),
             style: text("style", 160),
             weight: number("weight") as u16,
             page: number("page").min(0x110000 / preview::PAGE as u64) as usize,
             opened,
-            lookup,
+            position,
         });
         self.search.update(cx, |f, cx| f.set_text(text("search", 160), cx));
+        self.group_name.update(cx, |f, cx| f.set_text(text("groupName", 48), cx));
         if let Some(draft) = studio::Draft::decode(&state["draft"]) {
             self.studio.draft = draft;
         } else {
@@ -343,10 +413,23 @@ impl Workspace {
         self.refresh_pending = false;
         let stop = begin(&mut self.scanning);
         let previous = self.fonts.clone();
+        let monitor = self.monitor.clone();
+        let changes = cx.messenger();
         let me = cx.messenger();
         cx.work(
             move || {
-                library::scan(library::roots(), previous, &stop, |batch| {
+                // Only workers acquire this lock. A superseded scan must
+                // finish before the next one can retire its watches.
+                let mut monitor = monitor.lock().unwrap_or_else(|e| e.into_inner());
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                if monitor.is_none() {
+                    *monitor = library::Monitor::new(move || {
+                        changes.send(Message(Event::Refresh));
+                    });
+                }
+                library::scan(library::roots(), previous, &stop, monitor.as_mut(), |batch| {
                     me.send(Message(Event::Fonts(stop.clone(), batch)));
                 })
             },
@@ -362,14 +445,6 @@ impl Workspace {
             self.scanning = None;
             self.fonts = std::mem::take(&mut self.incoming);
             self.generation = self.generation.wrapping_add(1);
-            if let Some(watch) = &self.watch {
-                watch.set(batch.folders);
-            } else {
-                let me = cx.messenger();
-                self.watch = watch::watch(batch.folders, move |_| {
-                    me.send(Message(Event::Refresh));
-                });
-            }
             self.filter(cx);
             if self.refresh_pending {
                 self.scan(cx);
@@ -413,33 +488,39 @@ impl Workspace {
             self.generation = self.generation.wrapping_add(1);
         }
         let locate = |test: &dyn Fn(&Font) -> bool| self.families.iter().enumerate().find_map(|(i, f)| f.styles.iter().find(|font| test(font)).map(|font| (i, font.clone())));
-        let wanted = self.wanted.as_ref().and_then(|w| {
-            locate(&|font| match w {
-                Wanted::Saved { lookup: Some(lookup), opened: None, .. } => font.key == lookup.face,
-                Wanted::Saved { family, style, opened: None, .. } => font.family == *family && font.style == *style,
-                Wanted::File(path) => font.path == *path,
-                Wanted::Identity(key, _) => font.key == *key,
-                Wanted::Saved { opened: Some(preview), .. } => preview.matches(font),
-            })
+        // A favorites or tag query can return no matches while its
+        // collections are still loading. A duplicate can also arrive in
+        // an earlier batch than the file that the user chose.
+        let complete = self.scanning.is_none() && !self.groups_busy;
+        let wanted = self.wanted.as_ref().and_then(|w| match w {
+            Wanted::Saved { opened: Some(preview), .. } => locate(&|f| preview.matches(f)),
+            Wanted::Saved { position: Some(position), .. } => {
+                let exact = locate(&|f| f.key == position.face && position.location.is_none_or(|p| p == location(f)));
+                if complete && exact.is_none() { locate(&|f| f.key == position.face) } else { exact }
+            }
+            Wanted::Saved { family, style, .. } => locate(&|f| f.family == *family && f.style == *style),
+            Wanted::File(path) => self.selected.as_ref().and_then(|old| locate(&|f| f.path == *path && f.key == old.key)).or_else(|| locate(&|f| f.path == *path)),
+            Wanted::Identity(key, _) => locate(&|f| f.key == *key),
         });
-        let current = self.selected.as_ref().and_then(|old| locate(&|font| old.path == font.path && old.index == font.index));
+        let current = self.selected.as_ref().or(self.hidden.as_ref()).and_then(|old| locate(&|f| old.path == f.path && old.index == f.index).or_else(|| locate(&|f| old.key == f.key)));
         let found = wanted.is_some();
         let restoring = matches!(self.wanted, Some(Wanted::Saved { opened: Some(_), .. }));
-        let choice = if restoring { wanted } else { wanted.or(current).or_else(|| locate(&|_| true)) };
+        let pending = !complete && matches!(self.wanted, Some(Wanted::Saved { position: Some(_), .. } | Wanted::Identity(..)));
+        let choice = if restoring || pending { wanted } else { wanted.or(current).or_else(|| locate(&|_| true)) };
         if let Some((row, font)) = choice {
             self.list.state_mut().select(row);
             self.reveal_family(cx, f32::from(self.list.scroll().bounds().size.height));
             self.select(font.clone(), cx);
-            if found && let Some(Wanted::Saved { weight, page, lookup, .. }) = &self.wanted {
+            if found && let Some(Wanted::Saved { weight, page, position, .. }) = &self.wanted {
                 if font.supports_weight(*weight) {
                     self.studio.draft.weight = *weight;
                 }
                 self.page = *page;
-                if let Some(lookup) = lookup
-                    && lookup.face == font.key
+                if let Some(position) = position
+                    && position.face == font.key
                 {
-                    self.jump.update(cx, |field, cx| field.set_text(lookup.query.clone(), cx));
-                    self.marked = lookup.marked.filter(|&ch| font.covers(ch));
+                    self.jump.update(cx, |field, cx| field.set_text(position.query.clone(), cx));
+                    self.marked = position.marked.filter(|&ch| font.covers(ch));
                 }
             } else if found
                 && let Some(Wanted::Identity(_, weight)) = &self.wanted
@@ -449,12 +530,16 @@ impl Workspace {
             }
         } else {
             self.list.state_mut().selected.clear();
-            self.selected = None;
+            if let Some(previous) = self.selected.take() {
+                self.hidden = Some(previous);
+                self.studio.revision = self.studio.revision.wrapping_add(1);
+                cancel(&mut self.finding);
+            }
             self.sheet = None;
             self.request = None;
             cancel(&mut self.rendering);
         }
-        if found || (!restoring && self.scanning.is_none()) {
+        if found || (!restoring && complete && self.selected.is_some()) {
             self.wanted = None;
         }
         cx.invalidate();
@@ -466,13 +551,16 @@ impl Workspace {
             if self.selected.is_some() {
                 self.studio.revision = self.studio.revision.wrapping_add(1);
             }
-            self.studio.draft.weight = font.weight;
+            let hidden = self.hidden.take();
+            if self.selected.as_ref().or(hidden.as_ref()).is_none_or(|old| old.key != font.key) {
+                self.studio.draft.weight = font.weight;
+                self.page = 0;
+                self.marked = None;
+                self.reveal = None;
+                self.scroll = ScrollHandle::new();
+                self.jump.update(cx, |f, cx| f.set_text("", cx));
+            }
             self.selected = Some(font);
-            self.page = 0;
-            self.marked = None;
-            self.reveal = None;
-            self.scroll = ScrollHandle::new();
-            self.jump.update(cx, |f, cx| f.set_text("", cx));
             self.notice = None;
             cx.invalidate();
         }
@@ -633,7 +721,8 @@ impl Workspace {
         let can_manage = self.can_manage();
         let field = self.editing(cx).map(|f| f.read(cx)).filter(|f| !f.is_composing());
         let selection = field.is_some_and(|f| !f.selection().is_empty());
-        let copy_proof = self.selected.is_some() && field.is_none() && !self.busy();
+        let can_output = self.selected.is_some() && !self.outdated_preview() && !self.busy();
+        let copy_proof = field.is_none() && can_output;
         let paste_proof = !self.busy() && olo_kit::clipboard::types().iter().any(|t| t == proof::MIME);
         let file = Menu::new("File")
             .app_items(None)
@@ -648,14 +737,14 @@ impl Workspace {
             .item(self.manage_label(), "manage")
             .enabled(!self.busy() && can_manage)
             .item(if self.selected.as_ref().is_some_and(|f| f.source == Source::Session) { "Deactivate Font…" } else { "Activate for This Session…" }, "font-activate")
-            .enabled(!self.busy() && self.selected.as_ref().is_some_and(|f| matches!(f.source, Source::Opened | Source::Session)))
+            .enabled(can_output && self.selected.as_ref().is_some_and(|f| matches!(f.source, Source::Opened | Source::Session)))
             .separator()
             .item("Export PDF…", "export-pdf")
             .shift_key("e")
-            .enabled(!self.busy() && self.selected.is_some())
+            .enabled(can_output)
             .item("Print…", "print")
             .key("p")
-            .enabled(!self.busy() && self.selected.is_some())
+            .enabled(can_output)
             .close_quit();
         let edit = if field.is_some() && !self.sample.is_focused(cx) {
             undo::edit_items_named(Menu::new("Edit"), field.filter(|f| f.can_undo()).map(|_| ""), field.filter(|f| f.can_redo()).map(|_| ""))
@@ -673,7 +762,7 @@ impl Workspace {
         .key("v")
         .enabled(if field.is_some() { olo_kit::clipboard::has_text() } else { paste_proof })
         .item("Copy Specimen", "copy-specimen")
-        .enabled(!self.busy() && self.selected.is_some())
+        .enabled(can_output)
         .item("Paste Specimen", "paste-specimen")
         .enabled(paste_proof)
         .separator()
@@ -1038,16 +1127,41 @@ impl View for Workspace {
                 match result {
                     Ok(fonts) => {
                         if !restoring {
-                            self.wanted = fonts.first().map(|f| Wanted::File(f.path.clone()));
+                            // A changed stamp blocks automatic restore. An explicit
+                            // Open can still recover the same face and specimen.
+                            let resumed = match &mut self.wanted {
+                                Some(Wanted::Saved { opened: Some(preview), position: Some(position), .. }) => preview.reopen_same_face(&fonts, &position.face),
+                                _ => false,
+                            };
+                            if !resumed {
+                                self.wanted = fonts.first().map(|f| Wanted::File(f.path.clone()));
+                            }
                             self.filter = 0;
                             self.query = Default::default();
                             self.search.update(cx, |field, cx| field.set_text("", cx));
                         }
                         self.opened = fonts;
+                        self.opened_changed = false;
+                        self.opened_watch = None;
+                        self.check_opened(cx);
                         self.generation = self.generation.wrapping_add(1);
                         self.filter(cx);
                     }
                     Err(e) => self.problem(cx, e.to_string()),
+                }
+            }
+            Event::CheckOpened => self.check_opened(cx),
+            Event::CheckedOpened(font, watch, current) => {
+                // A delayed check cannot mark a later Open of this path.
+                if self.opened_changed || !self.opened.first().is_some_and(|f| Arc::ptr_eq(f, &font)) {
+                    return;
+                }
+                if !current {
+                    self.opened_changed = true;
+                    self.opened_watch = None;
+                    self.studio.revision = self.studio.revision.wrapping_add(1);
+                } else if watch.is_some() {
+                    self.opened_watch = watch;
                 }
             }
             Event::Inspected(stop, result) if !stop.load(Ordering::Relaxed) => {
@@ -1069,7 +1183,8 @@ impl View for Workspace {
                             // The temporary path is gone. Prefer the exact
                             // source preview over an installed duplicate.
                             self.filter = 0;
-                            self.wanted = Some(self.opened.iter().find(|f| f.key == font.key).map_or_else(|| Wanted::Identity(font.key.clone(), font.weight), |f| Wanted::File(f.path.clone())));
+                            let weight = self.studio.draft.weight;
+                            self.wanted = Some(self.opened.iter().find(|f| f.key == font.key).map_or_else(|| Wanted::Identity(font.key.clone(), weight), |f| Wanted::File(f.path.clone())));
                         } else {
                             self.filter = if path.parent().is_some_and(|p| p.ends_with(library::REMOVED)) {
                                 4
@@ -1097,20 +1212,22 @@ impl View for Workspace {
             Event::ReloadGroups => self.update_groups(None, cx),
             Event::Groups(result) => {
                 self.groups_busy = false;
+                let mut refilter = self.wanted.is_some();
                 match result {
                     Ok(groups) => {
-                        if self.groups != groups {
-                            self.groups = groups;
-                            if !self.groups.tags.contains_key(&self.query.tag) {
-                                self.query.tag.clear();
-                            }
-                            if !self.groups.collections.contains_key(&self.query.collection) {
-                                self.query.collection.clear();
-                            }
-                            self.filter(cx);
+                        refilter |= self.groups != groups;
+                        self.groups = groups;
+                        if !self.groups.tags.contains_key(&self.query.tag) {
+                            self.query.tag.clear();
+                        }
+                        if !self.groups.collections.contains_key(&self.query.collection) {
+                            self.query.collection.clear();
                         }
                     }
                     Err(e) => self.problem(cx, e.to_string()),
+                }
+                if refilter {
+                    self.filter(cx);
                 }
                 if self.reload_groups {
                     self.reload_groups = false;
@@ -1162,7 +1279,7 @@ impl View for Workspace {
             "copy-specimen" | "paste-specimen" | "print" | "export-pdf" => self.proof(command, cx),
             "open" | "install" => self.pick(command == "install", cx),
             "manage" if !self.busy() => self.manage_selection(cx),
-            "font-activate" if !self.busy() => {
+            "font-activate" if !self.busy() && !self.outdated_preview() => {
                 let Some(font) = self.selected.clone() else {
                     return false;
                 };
@@ -1201,7 +1318,10 @@ impl View for Workspace {
                 self.search.focus(cx);
                 cx.invalidate();
             }
-            "refresh" => self.scan(cx),
+            "refresh" => {
+                self.check_opened(cx);
+                self.scan(cx);
+            }
             "stop" if self.can_stop() => self.stop(cx),
             "specimen" | "glyphs" | "info" | "compare" | "pair" | "interface" => {
                 self.configure(command, cx);

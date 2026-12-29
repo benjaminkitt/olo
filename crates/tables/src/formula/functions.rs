@@ -2,7 +2,7 @@
 //! Lookup, matching and aggregation all use the same numeric comparisons.
 
 use chrono::{Datelike, Local, Months, NaiveDate};
-use std::cmp::Ordering;
+use std::{cmp::Ordering, sync::Arc};
 
 use super::{Calculation, DIV_ZERO, LIMIT, NA, NAME, NUMBER, REF, ResultOf, SYNTAX, Summary, VALUE, Value};
 use crate::{
@@ -73,22 +73,26 @@ enum Token {
 }
 
 enum Criterion {
-    Plain(String),
+    Exact(Value),
+    Comparison(Arc<str>),
     Pattern { tokens: Vec<Token>, negative: bool },
 }
 
 impl Criterion {
-    fn new(expression: String) -> Self {
+    fn new(value: Value) -> Self {
+        // A display string can round a fraction or turn a text ID into
+        // a number. Only parse criteria that contain operators or patterns.
+        let Value::Text(expression) = value else { return Self::Exact(value) };
         let raw = expression.trim();
         let (pattern, negative) = if let Some(test) = raw.strip_prefix("<>").or_else(|| raw.strip_prefix("!=")) {
             (test, true)
         } else if raw.starts_with(['<', '>']) {
-            return Self::Plain(expression);
+            return Self::Comparison(expression);
         } else {
             (raw.strip_prefix('=').unwrap_or(raw), false)
         };
         if !pattern.contains(['*', '?', '~']) {
-            return Self::Plain(expression);
+            return if negative || raw.starts_with('=') { Self::Comparison(expression) } else { Self::Exact(Value::Text(expression)) };
         }
         let lower = pattern.to_lowercase();
         let mut chars = lower.chars().peekable();
@@ -106,7 +110,9 @@ impl Criterion {
 
     fn accepts(&self, v: &Value, calc: &mut Calculation<'_>, depth: usize) -> ResultOf<bool> {
         let (tokens, negative) = match self {
-            Self::Plain(test) => return Ok(matches(v, test, false)),
+            Self::Exact(Value::Number(wanted)) => return Ok(matches!(v, Value::Number(n) if n == wanted)),
+            Self::Exact(wanted) => return Ok(cmp(v, wanted).is_eq()),
+            Self::Comparison(test) => return Ok(matches(v, test, false)),
             Self::Pattern { tokens, negative } => (tokens, *negative),
         };
         let Value::Text(text) = v else {
@@ -300,7 +306,7 @@ impl Calculation<'_> {
                     if arg(index)?.shape() != target.shape() {
                         return Err(VALUE);
                     }
-                    filters.push((arg(index)?, Criterion::new(s!(index + 1))));
+                    filters.push((arg(index)?, Criterion::new(v!(index + 1))));
                 }
                 let mut summary = Summary::default();
                 let mut matched = 0;

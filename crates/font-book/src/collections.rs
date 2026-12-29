@@ -4,6 +4,7 @@
 use olo_kit::{Cx, store, tr, watch};
 use rustix::fs::{Mode, OFlags, open};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, File},
@@ -53,6 +54,17 @@ pub struct Groups {
     pub tags: BTreeMap<String, BTreeSet<String>>,
 }
 
+// Only the three membership lists go to the window. During a write,
+// borrow other fields from the bounded file so even numeric IDs keep
+// their exact representation.
+#[derive(Serialize)]
+struct CollectionFile<'a> {
+    #[serde(flatten)]
+    groups: &'a Groups,
+    #[serde(flatten)]
+    metadata: BTreeMap<String, &'a RawValue>,
+}
+
 pub enum Edit {
     Favorite(bool),
     Group { tag: bool, name: String, add: bool },
@@ -64,9 +76,13 @@ pub fn path() -> PathBuf {
 
 impl Groups {
     pub fn read(path: &Path) -> io::Result<Self> {
+        Self::load(path).map(|(groups, _)| groups)
+    }
+
+    fn load(path: &Path) -> io::Result<(Self, Vec<u8>)> {
         let file = match open(path, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK, Mode::empty()) {
             Ok(fd) => File::from(fd),
-            Err(rustix::io::Errno::NOENT) => return Ok(Self::default()),
+            Err(rustix::io::Errno::NOENT) => return Ok((Self::default(), Vec::new())),
             Err(e) => return Err(e.into()),
         };
         if !file.metadata()?.is_file() {
@@ -77,7 +93,8 @@ impl Groups {
         if bytes.len() as u64 > MAX_FILE {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        serde_json::from_slice(&bytes).map_err(io::Error::other)
+        let groups = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        Ok((groups, bytes))
     }
 
     pub fn change(path: &Path, family: String, edit: Edit) -> io::Result<Self> {
@@ -87,7 +104,18 @@ impl Groups {
         if !store::lock_folder(&lock, Duration::from_secs(2))? {
             return Err(io::Error::other(tr!("Another window is updating the font collections.")));
         }
-        let mut groups = Self::read(path)?;
+        let (mut groups, original) = Self::load(path)?;
+        let mut metadata = BTreeMap::new();
+        if !original.is_empty() {
+            metadata = serde_json::from_slice(&original).map_err(io::Error::other)?;
+            // The original collections format has no version marker.
+            if metadata.contains_key("version") {
+                return Err(io::Error::other(tr!("Unknown format. Update Olo.")));
+            }
+            for field in ["favorites", "collections", "tags"] {
+                metadata.remove(field);
+            }
+        }
         match edit {
             Edit::Favorite(true) => {
                 groups.favorites.insert(family);
@@ -111,7 +139,7 @@ impl Groups {
                 }
             }
         }
-        let bytes = serde_json::to_vec_pretty(&groups).map_err(io::Error::other)?;
+        let bytes = serde_json::to_vec_pretty(&CollectionFile { groups: &groups, metadata }).map_err(io::Error::other)?;
         if bytes.len() as u64 > MAX_FILE {
             return Err(io::Error::other(tr!("The font collections file is full.")));
         }

@@ -417,7 +417,10 @@ impl Stream {
             let count = (cycle - at).min(wanted - before / 8);
             let start = self.span.start + at;
             for x in self.renderer.render(start..start + count)?.into_iter().flatten() {
-                self.cache.extend_from_slice(&x.clamp(-1., 1.).to_le_bytes());
+                // Join and Copy render before the track fader. A quieter
+                // fader can bring a boosted sample back below full scale.
+                let value = if self.renderer.mix.track.is_some() { x } else { x.clamp(-1., 1.) };
+                self.cache.extend_from_slice(&value.to_le_bytes());
             }
             if !repeat {
                 break;

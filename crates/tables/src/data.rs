@@ -8,6 +8,7 @@ use std::{
 };
 
 use regex::{NoExpand, RegexBuilder};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     format::{Align, Style},
@@ -56,6 +57,66 @@ pub fn filtered_rows(sheet: &Sheet, results: &Results, filter: &Filter, stop: &s
     hidden
 }
 
+// Keep the sheet coordinates of the visible rows and columns. Series use
+// visible positions for their steps and actual cells for formula references.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Projection {
+    pub(super) rows: Vec<usize>,
+    pub(super) cols: Vec<usize>,
+}
+
+impl Projection {
+    pub(super) fn new(sheet: &Sheet, results: &Results, area: Selection, target: Option<Cell>, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Self, String> {
+        let (lo, hi) = area.corners();
+        let mut rows = Vec::new();
+        let mut cols = Vec::new();
+        let layout = &sheet.layout;
+        for row in lo.row..=hi.row {
+            if row % 256 == 0 {
+                tick(row - lo.row)?;
+            }
+            if layout.height(row) == 0 || layout.filter.as_ref().is_some_and(|f| filtered(sheet, results, f, row)) {
+                continue;
+            }
+            rows.push(row);
+            if target.is_some_and(|end| rows.len() > end.row) {
+                break;
+            }
+        }
+        for col in lo.col..=hi.col {
+            if layout.width(col) > 0 {
+                cols.push(col);
+            }
+            if target.is_some_and(|end| cols.len() > end.col) {
+                break;
+            }
+        }
+        if target.is_some_and(|end| rows.len() <= end.row || cols.len() <= end.col) {
+            return Err("The pasted range would extend past the sheet.".into());
+        }
+        if rows.is_empty() || cols.is_empty() {
+            return Err("Select at least one visible cell.".into());
+        }
+        Ok(Self { rows, cols })
+    }
+
+    pub(super) fn at(&self, local: Cell) -> Cell {
+        Cell { row: self.rows[local.row], col: self.cols[local.col] }
+    }
+
+    pub(super) fn local(&self, source: Selection) -> Option<Selection> {
+        let (a, b) = source.corners();
+        let y = self.rows.partition_point(|&r| r < a.row);
+        let x = self.cols.partition_point(|&c| c < a.col);
+        let end_y = self.rows.partition_point(|&r| r <= b.row);
+        let end_x = self.cols.partition_point(|&c| c <= b.col);
+        if end_y <= y || end_x <= x {
+            return None;
+        }
+        Some(Selection { anchor: Cell { row: y, col: x }, cursor: Cell { row: end_y - 1, col: end_x - 1 } })
+    }
+}
+
 pub fn data_range(sheet: &Sheet, selection: Selection) -> Selection {
     if selection.count() == 1 { Selection { anchor: Cell::default(), cursor: sheet.last } } else { selection }
 }
@@ -65,9 +126,12 @@ pub fn sort(sheet: &mut Sheet, results: &Results, range: Selection, key: usize, 
     if range.count() > MAX_CELLS || !(a.col..=b.col).contains(&key) || a.row >= b.row {
         return Err("Choose at least two rows and a column to sort by.".into());
     }
-    let mut order = Vec::new();
-    for row in a.row..=b.row {
-        tick(row - a.row)?;
+    // The selected columns form a record, including hidden fields.
+    // Keep hidden rows where they are and sort into the visible slots.
+    let rows = Projection::new(sheet, results, range, None, tick)?.rows;
+    let mut order = Vec::with_capacity(rows.len());
+    for (i, &row) in rows.iter().enumerate() {
+        tick(i)?;
         let key = match value(sheet, results, Cell { row, col: key }) {
             Value::Text(s) => Value::Text(s.to_lowercase().into()),
             other => other,
@@ -86,10 +150,19 @@ pub fn sort(sheet: &mut Sheet, results: &Results, range: Selection, key: usize, 
         };
         if reverse { cmp.reverse() } else { cmp }
     });
+    // Refresh replaces every cell in the generated rectangle. Check the
+    // entire permutation before moving a note into it or a result out of it.
+    let output = pivot_output(sheet);
+    if let Some(output) = output {
+        let (first, last) = output.corners();
+        let generated = first.row..=last.row;
+        if a.col <= last.col && first.col <= b.col && rows.iter().zip(&order).any(|(to, (from, _))| generated.contains(to) != generated.contains(from)) {
+            return Err("Sort the pivot table and the rows around it separately.".into());
+        }
+    }
     let before = sheet.clone();
-    for (i, (old, _)) in order.into_iter().enumerate() {
+    for (i, (row, (old, _))) in rows.into_iter().zip(order).enumerate() {
         tick(i)?;
-        let row = a.row + i;
         if row == old {
             continue;
         }
@@ -102,6 +175,11 @@ pub fn sort(sheet: &mut Sheet, results: &Results, range: Selection, key: usize, 
             sheet.set_style(Selection::single(to), before.style(src))?;
         }
         sheet.set_row(row, dest)?;
+    }
+    // On older sheets the total row identifies the output. A sort inside
+    // the pivot table can move that row, so retain the original extent.
+    if let Some(pivot) = &mut sheet.pivot {
+        pivot.output = output;
     }
     Ok(())
 }
@@ -175,41 +253,63 @@ pub fn extend(source: Selection, to: Cell) -> (Selection, bool) {
     (Selection { anchor, cursor }, down)
 }
 
-pub fn series(sheet: &mut Sheet, source: Selection, to: Cell, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Selection, String> {
-    let (full, down) = extend(source, to);
-    let (start, end) = full.corners();
-    let (a, b) = source.corners();
+#[derive(Clone, Copy)]
+pub enum Fill {
+    Down,
+    Right,
+    Series(Cell),
+}
+
+pub fn fill(sheet: &mut Sheet, results: &Results, selection: Selection, mode: Fill, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<Selection, String> {
+    let (full, down) = match mode {
+        Fill::Down => (selection, true),
+        Fill::Right => (selection, false),
+        Fill::Series(to) => extend(selection, to),
+    };
     if full.count() > MAX_CELLS {
         return Err("Select a smaller range to fill.".into());
     }
+    let visible = Projection::new(sheet, results, full, None, tick)?;
+    let mut source = visible.local(selection).ok_or("Select at least one visible cell.")?;
+    match mode {
+        Fill::Down => source.cursor.row = source.anchor.row,
+        Fill::Right => source.cursor.col = source.anchor.col,
+        Fill::Series(_) => {}
+    }
+    let (a, b) = source.corners();
     let original = sheet.clone();
     let length = if down { b.row - a.row + 1 } else { b.col - a.col + 1 };
-    for row in start.row..=end.row {
-        tick(row - start.row)?;
-        if down && (a.row..=b.row).contains(&row) {
+    let width = visible.cols.last().unwrap() + 1;
+    for (y, &row) in visible.rows.iter().enumerate() {
+        tick(y)?;
+        if down && (a.row..=b.row).contains(&y) {
             continue;
         }
         let mut dest = original.row(row).to_vec();
-        dest.resize(dest.len().max(end.col + 1), Arc::from(""));
-        for (col, text) in dest.iter_mut().enumerate().take(end.col + 1).skip(start.col) {
-            let at = Cell { row, col };
-            if source.contains(at) {
+        dest.resize(dest.len().max(width), Arc::from(""));
+        for (x, &col) in visible.cols.iter().enumerate() {
+            if source.contains(Cell { row: y, col: x }) {
                 continue;
             }
-            let first = if down { Cell { row: a.row, col } } else { Cell { row, col: a.col } };
-            let step = if down { row as isize - a.row as isize } else { col as isize - a.col as isize };
-            let i = step.rem_euclid(length as isize);
-            let from = if down { first.offset(i, 0) } else { first.offset(0, i) };
-            let second = if down { first.offset(1, 0) } else { first.offset(0, 1) };
-            let start = original.text(first).parse::<f64>().ok().filter(|v| v.is_finite());
-            let increment = if length > 1 {
-                original.text(second).parse::<f64>().ok().zip(start).map(|(b, a)| b - a)
-            } else if original.style(first).number.to_ascii_lowercase().contains("yy") {
-                Some(1.)
+            let at = Cell { row, col };
+            let step = if down { y as isize - a.row as isize } else { x as isize - a.col as isize };
+            let seed = |i| if down { visible.at(Cell { row: a.row + i, col: x }) } else { visible.at(Cell { row: y, col: a.col + i }) };
+            let from = seed(step.rem_euclid(length as isize) as usize);
+            let sequence = if matches!(mode, Fill::Series(_)) {
+                let first = seed(0);
+                let start = original.text(first).parse::<f64>().ok().filter(|v| v.is_finite());
+                let increment = if length > 1 {
+                    original.text(seed(1)).parse::<f64>().ok().zip(start).map(|(b, a)| b - a)
+                } else if original.style(first).number.to_ascii_lowercase().contains("yy") {
+                    Some(1.)
+                } else {
+                    None
+                };
+                start.zip(increment)
             } else {
                 None
             };
-            *text = if let Some((begin, change)) = start.zip(increment) {
+            dest[col] = if let Some((begin, change)) = sequence {
                 let number = begin + step as f64 * change;
                 if !number.is_finite() {
                     return Err("The series exceeds the numeric range.".into());
@@ -274,18 +374,23 @@ pub fn pivot(sheet: &Sheet, results: &Results, spec: Pivot, tick: &mut impl FnMu
     if !in_range(spec.group) || !in_range(spec.measure) || !spec.across.is_none_or(in_range) || a.row >= b.row {
         return Err("Choose a source with a header, data rows and the selected columns.".into());
     }
+    let label = |row, col| match value(sheet, results, Cell { row, col }) {
+        Value::Empty => String::new(),
+        Value::Text(text) => crate::sheet::literal(&text),
+        Value::Number(0.) => "0".into(),
+        Value::Number(n) => n.to_string(),
+    };
     let mut groups: BTreeMap<String, BTreeMap<String, Bucket>> = BTreeMap::new();
     let mut columns = BTreeSet::new();
     let mut totals = BTreeMap::<String, Bucket>::new();
     for row in a.row + 1..=b.row {
         tick(row - a.row)?;
-        let key = |col| value(sheet, results, Cell { row, col });
-        let group = key(spec.group).display();
+        let group = label(row, spec.group);
         if group.is_empty() {
             continue;
         }
-        let across = spec.across.map(|c| key(c).display()).unwrap_or_else(|| sheet.text(Cell { row: a.row, col: spec.measure }).to_owned());
-        let measure = key(spec.measure);
+        let across = spec.across.map(|c| label(row, c)).unwrap_or_else(|| label(a.row, spec.measure));
+        let measure = value(sheet, results, Cell { row, col: spec.measure });
         columns.insert(across.clone());
         if columns.len() >= COLS || groups.len() + 3 >= ROWS || (groups.len() + 3) * (columns.len() + 1) > MAX_CELLS {
             return Err("Choose fewer groups or column labels for this pivot table.".into());
@@ -296,17 +401,15 @@ pub fn pivot(sheet: &Sheet, results: &Results, spec: Pivot, tick: &mut impl FnMu
     if groups.is_empty() {
         return Err("The selected group column is empty.".into());
     }
-    let literal = |s: &str| -> Arc<str> { if s.starts_with(['=', '\'']) { format!("'{s}").into() } else { s.into() } };
     let mut out = Sheet::default();
-    let heading = sheet.text(Cell { row: a.row, col: spec.group });
-    let mut first = vec![literal(heading)];
-    first.extend(columns.iter().map(|c| literal(c)));
+    let mut first = vec![Arc::from(label(a.row, spec.group))];
+    first.extend(columns.iter().map(|c| Arc::from(c.as_str())));
     out.set_row(0, first)?;
     let total = groups.len() + 1;
     let rows = groups.into_iter().chain(std::iter::once((olo_kit::words::tr("Total").into(), totals)));
     for (i, (group, fields)) in rows.enumerate() {
         tick(i)?;
-        let mut row = vec![literal(&group)];
+        let mut row = vec![Arc::from(group)];
         row.extend(columns.iter().map(|col| fields.get(col).map_or_else(|| Arc::from(""), |bucket| bucket.text(spec.aggregate))));
         out.set_row(i + 1, row)?;
     }
@@ -322,7 +425,10 @@ pub fn pivot(sheet: &Sheet, results: &Results, spec: Pivot, tick: &mut impl FnMu
 // Early workbooks identified the generated rows by their heading and
 // total formats. Infer only that rectangle, even if the sheet has notes
 // or additional data to its right.
-fn older_pivot(sheet: &Sheet) -> Option<Selection> {
+pub(super) fn pivot_output(sheet: &Sheet) -> Option<Selection> {
+    if let Some(range) = sheet.pivot.as_ref()?.output {
+        return Some(range);
+    }
     let marked = |row, col| sheet.styles.get(&Cell { row, col }).is_some_and(|s| s.bold && s.border);
     let width = (0..COLS).take_while(|&col| marked(0, col)).count();
     if width < 2 {
@@ -335,7 +441,7 @@ fn older_pivot(sheet: &Sheet) -> Option<Selection> {
 /// Refresh only the cells the pivot table generated. The sheet can
 /// also hold notes, other formulas, named ranges and charts.
 pub fn refresh_pivot(sheet: &mut Sheet, mut table: Sheet, tick: &mut impl FnMut(usize) -> Result<(), String>) -> Result<(), String> {
-    let previous = sheet.pivot.as_ref().and_then(|p| p.output).or_else(|| older_pivot(sheet)).ok_or("The previous pivot range is unknown. Create a new pivot table.")?;
+    let previous = pivot_output(sheet).ok_or("The previous pivot range is unknown. Create a new pivot table.")?;
     let (first, last) = previous.corners();
     let end = Cell { row: first.row + table.last.row, col: first.col + table.last.col };
     if !end.valid() {

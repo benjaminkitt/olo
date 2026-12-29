@@ -241,6 +241,7 @@ fn import_group(group: &usvg::Group, board: &mut Board, opacity: f32, weights: &
                 if let Some(f) = p.fill() {
                     let (start, end) = stops(f.paint())?;
                     ink.filled = true;
+                    ink.nonzero = f.rule() == usvg::FillRule::NonZero;
                     ink.fill_rgb = Some(start);
                     ink.gradient = end;
                     ink.opacity = (f.opacity().get() * 100.).round() as u8;

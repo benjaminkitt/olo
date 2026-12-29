@@ -59,6 +59,10 @@ fn extension(mut path: PathBuf, suffix: &str) -> PathBuf {
 }
 
 impl Workspace {
+    fn can_save_session(&self, cx: &WindowCx) -> bool {
+        self.clean(cx) && self.ready() && self.report.is_some() && self.editing.pending.is_none()
+    }
+
     fn choose(&mut self, purpose: Purpose, cx: &mut Cx<Self>) {
         if !self.idle() || self.composing(cx) {
             return;
@@ -174,6 +178,9 @@ impl Workspace {
             Purpose::Save(side) => self.plan_save(side, path, cx),
             Purpose::SessionOpen => self.read_session(path, cx),
             Purpose::SessionSave => {
+                if !self.can_save_session(cx) {
+                    return;
+                }
                 let value = self.session_data();
                 self.background(
                     tr!("Preparing the comparison…"),
@@ -386,21 +393,25 @@ impl Workspace {
         self.background(
             tr!("Merging changes…"),
             move |stop, _| {
-                let base = match ancestor.as_ref() {
-                    Some(path) => files::load(path, stop)?.0,
-                    None => git::base(&path, &d.revisions, stop)?,
+                let (base, version) = match ancestor.as_ref() {
+                    Some(path) => {
+                        let (text, version) = files::load(path, stop)?;
+                        (text, Some(version))
+                    }
+                    None => (git::base(&path, &d.revisions, stop)?, None),
                 };
                 let (text, m) = merge::three_way(&base, [d.text[0].as_str(), d.text[1].as_str()], stop)?;
                 d.text[2] = Arc::new(text);
                 d.merge = Some(Arc::new(m));
                 d.modified[2] = true;
-                Ok((d, ancestor))
+                Ok((d, ancestor, version))
             },
-            |v, (draft, ancestor), cx| {
+            |v, (draft, ancestor, version), cx| {
                 v.editing.install(draft);
                 v.editing.visible = true;
                 v.editing.unified = false;
                 v.editing.ancestor = ancestor;
+                v.editing.ancestor_version = version;
                 v.editing.output = None;
                 v.merge_requested = true;
                 v.editing.follow_conflict();
@@ -497,7 +508,7 @@ impl Workspace {
             .item("Open Comparison…", "session-open")
             .enabled(clean)
             .item("Save Comparison…", "session-save")
-            .enabled(clean && self.ready())
+            .enabled(self.can_save_session(cx))
             .close_quit();
 
         let field = self.inspector.focused(cx).map(|f| f.read(cx));
@@ -744,7 +755,7 @@ impl Workspace {
             "patch" => self.choose(Purpose::ApplyPatch(side), cx),
             "export" => self.choose(Purpose::Export, cx),
             "session-open" => self.choose(Purpose::SessionOpen, cx),
-            "session-save" if self.clean(cx) && self.ready() => self.choose(Purpose::SessionSave, cx),
+            "session-save" if self.can_save_session(cx) => self.choose(Purpose::SessionSave, cx),
             "save" | "save-as" => self.save(active, command == "save-as", cx),
             "save-left" => self.save(0, false, cx),
             "save-right" => self.save(1, false, cx),

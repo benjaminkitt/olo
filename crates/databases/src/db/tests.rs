@@ -136,6 +136,39 @@ fn a_reviewed_batch_checks_every_original_and_rolls_back_schema_and_data_togethe
 }
 
 #[test]
+fn a_grid_edit_cannot_follow_a_renamed_column_in_the_same_transaction() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let path = tmp.path().join("Directory.sqlite");
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "CREATE TABLE contacts(id INTEGER PRIMARY KEY, email TEXT, phone TEXT);
+                      INSERT INTO contacts VALUES(1,'old@example.invalid','555-0100')",
+    )?;
+    let grid = browse(File::open(&path)?, "contacts", 0, &stop)?;
+    let page = grid.page.unwrap();
+    let original = page.rows[0].clone();
+    let mut cells = original.cells.clone();
+    cells[1] = cell(Kind::Text, "new@example.invalid");
+    let mut edit = Group::new(&grid.at, "Edit Row", vec![Change::Save { original: Some(original), cells }]);
+    edit.columns = page.columns;
+
+    // The row still has the same ID and ordered values after the rename.
+    let mut rename = Group::new(&grid.at, "Rename", vec![]);
+    rename.sql.extend([
+        "ALTER TABLE contacts RENAME COLUMN email TO old_email".into(),
+        "ALTER TABLE contacts RENAME COLUMN phone TO email".into(),
+        "ALTER TABLE contacts RENAME COLUMN old_email TO phone".into(),
+    ]);
+    assert!(commit(&grid.at, &[rename, edit.clone()], &stop).is_err());
+    let contact = || db.query_row("SELECT email, phone FROM contacts", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+    assert_eq!(contact()?, ("old@example.invalid".into(), "555-0100".into()));
+    commit(&grid.at, &[edit], &stop)?;
+    assert_eq!(contact()?, ("new@example.invalid".into(), "555-0100".into()));
+    Ok(())
+}
+
+#[test]
 fn repeated_edits_follow_the_saved_key_and_generated_values_but_still_detect_conflicts() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let stop = Arc::new(AtomicBool::new(false));

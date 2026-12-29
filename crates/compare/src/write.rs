@@ -3,7 +3,7 @@
 //! bytes remain available by the backup name shown in the preview.
 
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     ffi::OsString,
     fs::File,
     io::{self, Read, Write},
@@ -32,7 +32,7 @@ pub(crate) enum Goal {
 pub(crate) enum Input {
     Text(Arc<String>),
     File(PathBuf, Version),
-    Directory,
+    Directory(PathBuf, Version),
 }
 
 pub(crate) struct Operation {
@@ -86,13 +86,17 @@ fn inspect(path: &Path) -> Result<Option<Version>, String> {
 }
 
 fn folder_id(path: &Path) -> Result<Option<(u64, u64)>, String> {
+    Ok(folder_version(path)?.map(|v| v.id))
+}
+
+fn folder_version(path: &Path) -> Result<Option<Version>, String> {
     match engine::pin(path) {
         Ok(file) => {
             let meta = file.metadata().map_err(|e| e.to_string())?;
             if !meta.is_dir() {
                 return Err(tr!("Choose a folder. “{}” is not a folder or is a link.", path.display()));
             }
-            Ok(Some((meta.dev(), meta.ino())))
+            Ok(Some(Version::of(&meta)))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(tr!("Couldn’t open “{}”. {}", path.display(), e)),
@@ -128,7 +132,7 @@ impl Operation {
     }
 
     pub fn verb(&self) -> &'static str {
-        if matches!(self.input, Input::Directory) {
+        if matches!(self.input, Input::Directory(..)) {
             tr!("Create folder")
         } else if self.previous.is_some() {
             tr!("Replace and keep backup")
@@ -139,9 +143,17 @@ impl Operation {
 
     pub fn size(&self) -> u64 {
         match &self.input {
-            Input::Directory => 0,
+            Input::Directory(..) => 0,
             Input::Text(data) => data.len() as u64,
             Input::File(_, version) => version.size,
+        }
+    }
+
+    fn verify_source(&self) -> Result<(), String> {
+        match &self.input {
+            Input::Directory(path, version) if folder_version(path)? != Some(*version) => Err(stale(path)),
+            Input::File(path, version) if Version::file(&engine::open(path)?)? != *version => Err(stale(path)),
+            _ => Ok(()),
         }
     }
 
@@ -154,11 +166,7 @@ impl Operation {
         if inspect(&self.to)? != self.previous {
             return Err(stale(&self.to));
         }
-        if let Input::File(from, version) = &self.input
-            && Version::file(&engine::open(from)?)? != *version
-        {
-            return Err(stale(from));
-        }
+        self.verify_source()?;
         if let Some(backup) = &self.backup
             && inspect(backup)?.is_some()
         {
@@ -176,7 +184,7 @@ impl Operation {
         }
         let sync = fs::openat(&dir, ".", OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()).map(File::from).map_err(|e| e.to_string())?;
         let target = self.to.file_name().unwrap();
-        if matches!(self.input, Input::Directory) {
+        if matches!(self.input, Input::Directory(..)) {
             fs::mkdirat(&dir, target, Mode::from_raw_mode(0o700)).map_err(|e| e.to_string())?;
             sync.sync_all().map_err(|e| e.to_string())?;
             return Ok(None);
@@ -206,7 +214,7 @@ impl Operation {
                         source.as_mut().unwrap().read_exact(&mut bytes[..n]).map_err(|e| e.to_string())?;
                         &bytes[..n]
                     }
-                    Input::Directory => unreachable!(),
+                    Input::Directory(..) => unreachable!(),
                 };
                 f.write_all(part).map_err(|e| e.to_string())?;
                 pos += n as u64;
@@ -235,6 +243,9 @@ impl Operation {
             {
                 return Err(stale(&self.to));
             }
+            // Moving a source folder leaves an open file's version
+            // unchanged. The chosen path must still name that file.
+            self.verify_source()?;
             check(stop)?;
             let how = if self.previous.is_some() { RenameFlags::EXCHANGE } else { RenameFlags::NOREPLACE };
             fs::renameat_with(&dir, scratch, &dir, target, how).map_err(|e| e.to_string())?;
@@ -283,7 +294,7 @@ impl Plan {
         if roots[0].starts_with(&roots[1]) || roots[1].starts_with(&roots[0]) || folder_id(&roots[0])? == folder_id(&roots[1])? {
             return Err(tr!("Choose two separate folders.").into());
         }
-        let mut dirs = BTreeSet::new();
+        let mut dirs = BTreeMap::new();
         let mut files = vec![];
         for row in rows {
             check(stop)?;
@@ -301,14 +312,11 @@ impl Plan {
             };
             let mut ancestor = parent(&to)?;
             while ancestor != roots[target] && folder_id(ancestor)?.is_none() {
-                dirs.insert(ancestor.to_owned());
+                dirs.entry(ancestor.to_owned()).or_insert(None);
                 ancestor = parent(ancestor)?;
             }
             if row.sizes[source].is_none() {
-                if folder_id(&from)? != Some(version.id) {
-                    return Err(stale(&from));
-                }
-                dirs.insert(to);
+                dirs.insert(to, Some(version));
                 continue;
             }
             let op = Operation::new(to, Input::File(from, version), row.versions[target])?;
@@ -316,9 +324,15 @@ impl Plan {
             files.push(op);
         }
         let mut ops = Vec::new();
-        for dir in dirs {
+        for (dir, expected) in dirs {
             check(stop)?;
-            let op = Operation::new(dir, Input::Directory, None)?;
+            let from = roots[source].join(dir.strip_prefix(&roots[target]).map_err(|_| stale(&dir))?);
+            // A filename filter can include a file but omit its parents.
+            let version = match expected {
+                Some(version) => version,
+                None => folder_version(&from)?.ok_or_else(|| stale(&from))?,
+            };
+            let op = Operation::new(dir, Input::Directory(from, version), None)?;
             op.verify()?;
             ops.push(op);
         }
@@ -342,7 +356,7 @@ impl Plan {
             let p = parent(&op.to)?;
             let expected = op.parent.or_else(|| created.get(p).copied()).ok_or_else(|| stale(p))?;
             version = op.write(expected, stop, &mut |bytes| progress(i, bytes)).map_err(|why| tr!("{} of {} operations completed. “{}” · {}", i, self.ops.len(), op.to.display(), why))?;
-            if matches!(op.input, Input::Directory) {
+            if matches!(op.input, Input::Directory(..)) {
                 created.insert(op.to.clone(), folder_id(&op.to)?.ok_or_else(|| stale(&op.to))?);
             }
         }

@@ -69,8 +69,7 @@ impl Mode {
 
 struct FolderVisit {
     paths: [PathBuf; 2],
-    entries: Option<Arc<Vec<Entry>>>,
-    list: ListModel,
+    selected: Option<PathBuf>,
 }
 
 pub struct Workspace {
@@ -129,7 +128,7 @@ enum Event {
     Approval(bool),
     Discard(bool, bool),
     External,
-    Watching(Option<olo_kit::watch::Watch>),
+    Watching(Option<olo_kit::watch::Watch>, bool),
 }
 
 impl Workspace {
@@ -266,12 +265,12 @@ impl Workspace {
             self.paths = Default::default();
             self.mode = next;
             if next == Mode::Folders
-                && let Some(visit) = self.folders.take()
+                && let Some(visit) = &self.folders
             {
-                self.paths = visit.paths;
-                self.list = visit.list;
-                self.report = visit.entries.map(Report::Folders);
-                self.watch(cx);
+                // The directory watches stopped while inspecting a pair.
+                self.paths = visit.paths.clone();
+                self.start(None, cx);
+                return;
             }
         }
         if self.editing.merging() && mode != "merge" {
@@ -435,6 +434,7 @@ impl Workspace {
         if self.editing.dirty() || self.writing {
             return;
         }
+        let entry = if self.mode == Mode::Folders { self.folders.take().and_then(|v| v.selected).or_else(|| selection.and_then(|_| self.selected()).map(|r| r.path.clone())) } else { None };
         // An edit on the other side may still be redoable after an
         // automatic refresh. Never replay it against a different file.
         let history =
@@ -455,11 +455,16 @@ impl Workspace {
             let stop = self.stop.clone();
             cx.work(
                 move || {
-                    engine::run(mode, &paths, &filters, page, &stop, |status, rows| {
+                    let report = engine::run(mode, &paths, &filters, page, &stop, |status, rows| {
                         notify.send(Update(task, Event::Progress(status, rows)));
-                    })
+                    });
+                    let selected = match (&report, entry) {
+                        (Ok(Report::Folders(rows)), Some(name)) => rows.iter().position(|r| r.path == name).or(selection),
+                        _ => selection,
+                    };
+                    (report, selected)
                 },
-                move |result| {
+                move |(result, selection)| {
                     Update(
                         task,
                         Event::Apply(Box::new(move |v, cx| {
@@ -486,9 +491,9 @@ impl Workspace {
     fn inspect(&mut self, mode: Option<Mode>, cx: &mut Cx<Self>) {
         let Some(row) = self.selected().filter(|r| r.can_open()) else { return };
         let mode = mode.unwrap_or_else(|| if image::ImageFormat::from_path(&row.path).is_ok() { Mode::Images } else { Mode::Files });
-        let paths = self.paths.each_ref().map(|dir| dir.join(&row.path));
-        let Some(Report::Folders(entries)) = self.report.take() else { return };
-        self.folders = Some(FolderVisit { paths: std::mem::replace(&mut self.paths, paths), entries: Some(entries), list: self.list.clone() });
+        let selected = row.path.clone();
+        let paths = self.paths.each_ref().map(|dir| dir.join(&selected));
+        self.folders = Some(FolderVisit { paths: std::mem::replace(&mut self.paths, paths), selected: Some(selected) });
         self.mode = mode;
         self.image.kind = images::Display::Pair;
         self.start(None, cx);
@@ -657,9 +662,14 @@ impl View for Workspace {
             }
             return;
         }
-        if let Event::Watching(watch) = event {
+        if let Event::Watching(watch, changed) = event {
             if self.watch_generation == task {
                 self.watcher = watch;
+                if changed {
+                    self.stale = true;
+                    self.warn_disk_change();
+                    cx.invalidate();
+                }
             }
             return;
         }
@@ -726,7 +736,7 @@ impl View for Workspace {
                     cx.cancel_deferred_close();
                 }
             }
-            Event::External | Event::Watching(_) => {}
+            Event::External | Event::Watching(..) => {}
         }
         cx.invalidate();
     }

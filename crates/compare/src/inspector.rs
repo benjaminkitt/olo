@@ -331,7 +331,7 @@ impl Workspace {
                         c.name_with(g, display_path(path), olo_kit::style::ui_font(olo_kit::FontWeight::NORMAL), c.text_color);
                     }
                     2 => {
-                        if !matches!(op.input, Input::Directory) {
+                        if !matches!(op.input, Input::Directory(..)) {
                             c.text(g, olo_kit::files::byte_count(op.size()));
                         }
                     }

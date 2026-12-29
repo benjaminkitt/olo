@@ -77,10 +77,22 @@ fn a_cancelled_save_or_a_replaced_destination_leaves_the_existing_file_alone() {
     let asked = Identity::at(&dest).unwrap();
     let clip = Clip::open(&path, |_, _| Ok(())).unwrap();
     let take = clip.take;
-    assert!(take.save(0..100, &dest, asked, |done, _| if done > 0 { Err("cancel".into()) } else { Ok(()) }).is_err());
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    assert!(take.save(0..100, &dest, asked, &stop, |done, _| if done > 0 { Err("cancel".into()) } else { Ok(()) }).is_err());
+    assert_eq!(fs::read(&dest).unwrap(), b"old take");
+
+    // Stop can arrive after the last block but before the rename.
+    let mut cancel = |done, total| {
+        if done == total {
+            stop.store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(())
+    };
+    assert!(super::files::export(&Mix::of(&doc(&path)), 0..100, &dest, asked, &mut cancel, &stop).is_err());
     assert_eq!(fs::read(&dest).unwrap(), b"old take");
     fs::write(&dest, b"another take").unwrap();
-    assert!(take.save(0..100, &dest, asked, |_, _| Ok(())).is_err());
+    stop.store(false, std::sync::atomic::Ordering::Release);
+    assert!(take.save(0..100, &dest, asked, &stop, |_, _| Ok(())).is_err());
     assert_eq!(fs::read(&dest).unwrap(), b"another take");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }
@@ -93,10 +105,11 @@ fn a_read_only_take_survives_replacement_in_a_writable_folder() {
     let clip = Clip::open(&path, |_, _| Ok(())).unwrap();
     let asked = Identity::at(&path).unwrap();
     let original = fs::read(&path).unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
     let protect = || fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
     assert!(
         clip.take
-            .save(0..100, &path, asked, |done, total| {
+            .save(0..100, &path, asked, &stop, |done, total| {
                 if done == total {
                     protect();
                 }
@@ -104,7 +117,7 @@ fn a_read_only_take_survives_replacement_in_a_writable_folder() {
             })
             .is_err()
     );
-    assert!(clip.take.save(0..100, &path, asked, |_, _| Ok(())).is_err());
+    assert!(clip.take.save(0..100, &path, asked, &stop, |_, _| Ok(())).is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
 }
 
@@ -263,6 +276,165 @@ fn mixdown(d: &Document) -> Vec<[f32; 2]> {
         })
         .unwrap();
     out
+}
+
+#[test]
+fn joining_boosted_clips_keeps_the_mix_and_undo_after_reopening() {
+    let folder = tempfile::tempdir_in("/var/tmp").unwrap();
+    let source = folder.path().join("original.wav");
+    stereo(&source);
+    let mut d = doc(&source);
+    assert!(d.effect("Apply gain", Some(Effect::Gain(12.))));
+    assert!(d.change("Track volume", |scene, i| scene.tracks[i].gain = -12));
+    d.seek(200, false);
+    assert!(d.edit("split"));
+    d.seek(360, false);
+    d.seek(80, true);
+    let before = mixdown(&d);
+    assert!(before[300][0] > 0.35);
+    let joined = Mix::isolated(&d).join(d.target(), |_, _| Ok(())).unwrap();
+    d.add(joined, String::new(), Placement::Join).unwrap();
+    let project = folder.path().join("joined.olorec");
+    project::write(&d, &mut fs::File::create(&project).unwrap(), |_, _| Ok(())).unwrap();
+    fs::remove_file(source).unwrap();
+    let mut reopened = project::open(&project, |_, _| Ok(())).unwrap();
+    assert_eq!(mixdown(&reopened)[300], before[300], "Join clipped the signal before applying the track fader");
+    assert!(mixdown(&reopened) == before);
+    assert!(reopened.edit("undo"));
+    assert_eq!(reopened.edit.selection(), 80..360);
+    assert!(reopened.dirty() && mixdown(&reopened) == before);
+    assert!(reopened.edit("redo"));
+    assert!(!reopened.dirty() && mixdown(&reopened) == before);
+}
+
+#[test]
+fn a_boosted_join_exports_the_playback_samples_but_keeps_project_headroom() {
+    let folder = tempfile::tempdir_in("/var/tmp").unwrap();
+    let source = folder.path().join("original.wav");
+    stereo(&source);
+    let mut d = doc(&source);
+    assert!(d.effect("Apply gain", Some(Effect::Gain(12.))));
+    d.seek(200, false);
+    assert!(d.edit("split"));
+    d.seek(0, false);
+    d.seek(400, true);
+    let span = d.target();
+    let compare = |d: &Document, name: &str| {
+        let path = folder.path().join(name);
+        let live = Mix::live(d).0.playback(span.clone()).open().unwrap().0;
+        let preview = WavReader::new(live).unwrap().into_samples::<f32>().take(2 * span.len()).collect::<hound::Result<Vec<_>>>().unwrap();
+        super::files::export(&Mix::of(d), span.clone(), &path, None, &mut |_, _| Ok(()), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let saved = WavReader::open(path).unwrap().into_samples::<f32>().collect::<hound::Result<Vec<_>>>().unwrap();
+        assert_eq!(preview[600..602], [1., -1.]);
+        assert_eq!(saved[600..602], preview[600..602], "{name} exceeded the playback level");
+        assert!(saved == preview);
+        saved
+    };
+    let expected = compare(&d, "before.wav");
+    let clip = Mix::isolated(&d).join(span.clone(), |_, _| Ok(())).unwrap();
+    d.add(clip, String::new(), Placement::Join).unwrap();
+    assert!(compare(&d, "joined.wav") == expected);
+    let project = folder.path().join("joined.olorec");
+    project::write(&d, &mut fs::File::create(&project).unwrap(), |_, _| Ok(())).unwrap();
+    let reopened = project::open(&project, |_, _| Ok(())).unwrap();
+    assert!(mixdown(&reopened)[300][0] > 1., "The project lost its pre-fader headroom");
+    assert!(compare(&reopened, "reopened.wav") == expected);
+}
+
+#[test]
+fn exporting_a_long_float_take_limits_only_the_selected_mono_samples() {
+    let folder = tempfile::tempdir_in("/var/tmp").unwrap();
+    let source = folder.path().join("mono.wav");
+    let spec = WavSpec { channels: 1, sample_rate: 44_100, bits_per_sample: 32, sample_format: SampleFormat::Float };
+    let mut writer = WavWriter::create(&source, spec).unwrap();
+    // The samples outside this selection share waveform bins with its
+    // endpoints. Neither should turn a clean mono excerpt into stereo.
+    let mut samples = vec![0.125_f32; 65_538];
+    samples[0] = 1.5;
+    samples[1] = -1.;
+    samples[65_536] = 1.;
+    samples[65_537] = -1.5;
+    for &sample in &samples {
+        writer.write_sample(sample).unwrap();
+    }
+    writer.finalize().unwrap();
+    let mix = Mix::of(&doc(&source));
+    for (name, span) in [("excerpt.wav", 1..65_537), ("full.wav", 0..65_538)] {
+        let path = folder.path().join(name);
+        super::files::export(&mix, span.clone(), &path, None, &mut |_, _| Ok(()), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let reader = WavReader::open(path).unwrap();
+        assert_eq!(reader.spec(), spec);
+        let output = reader.into_samples::<f32>().collect::<hound::Result<Vec<_>>>().unwrap();
+        assert_eq!(output.len(), span.len());
+        assert!(output.iter().zip(&samples[span]).all(|(actual, expected)| actual.to_bits() == expected.clamp(-1., 1.).to_bits()));
+    }
+}
+
+#[test]
+fn stop_after_the_last_block_keeps_a_trim_but_acknowledges_a_published_save() {
+    let _lint = lint::Lint::new();
+    let folder = tempfile::tempdir_in("/var/tmp").unwrap();
+    let source = folder.path().join("take.wav");
+    stereo(&source);
+    let project = folder.path().join("take.olorec");
+    project::write(&doc(&source), &mut fs::File::create(&project).unwrap(), |_, _| Ok(())).unwrap();
+    let mut d = project::open(&project, |_, _| Ok(())).unwrap();
+    let original = d.opened;
+    d.seek(350, false);
+    d.seek(50, true);
+    assert!(d.edit("trim"));
+    let expected = mixdown(&d);
+    let reopen = project.clone();
+    let window = olo_kit::open_window(WindowOptions::new("Sound Recorder", 620., 300.), move |cx| {
+        let mut w = Workspace::new(cx);
+        w.loaded(d, cx);
+        let stop = cx.doer();
+        w.file_task(
+            super::Operation::Open,
+            cx,
+            move |progress, _| {
+                let opened = project::open(&reopen, progress)?;
+                // Deliver Stop just ahead of the completed worker result.
+                stop.run(|w, cx| {
+                    w.command("stop", cx);
+                });
+                Ok(opened)
+            },
+            Workspace::loaded,
+        );
+        w
+    });
+    lint::until_drawn(&window, "cancelled open", |w, _| w.idle());
+    let current = || drawn(&window, |cx| cx.update_main_view(|w: &mut Workspace, _| w.doc.clone().unwrap()).unwrap());
+    let edited = current();
+    assert!(edited.dirty(), "Stop let Open replace the unsaved edit");
+    assert!(mixdown(&edited) == expected);
+
+    // A Stop queued after the rename cannot undo the write. Hold the
+    // test window's completion dispatch until the filesystem reports it.
+    let (published, renamed) = mpsc::channel();
+    let target = project.clone();
+    let _watch = olo_kit::watch::watch([target.clone()], move |_| {
+        if Identity::at(&target).ok().flatten().is_some_and(|id| Some(id) != original) {
+            let _ = published.send(());
+        }
+    })
+    .unwrap();
+    drawn(&window, move |cx| {
+        cx.update_main_view(|w: &mut Workspace, cx| {
+            assert!(w.command("save", cx));
+            renamed.recv_timeout(Duration::from_secs(5)).expect("the saved project to replace the original");
+            assert!(w.command("stop", cx));
+        })
+        .unwrap();
+    });
+    lint::until_drawn(&window, "published project", |w, _| w.idle());
+    let saved = current();
+    let disk = project::open(&project, |_, _| Ok(())).unwrap();
+    assert!(!saved.dirty());
+    assert_eq!(saved.opened, disk.opened);
+    assert!(mixdown(&disk) == expected);
+    window.close();
 }
 
 #[test]
@@ -567,7 +739,7 @@ fn only_private_reload_keeps_the_original_destination_and_rejects_a_later_replac
     let recovered = project::recover(dir.path(), |_, _| Ok(())).unwrap();
     assert!(recovered.path.is_none() && recovered.opened.is_none() && recovered.dirty());
     fs::write(&path, b"someone else's file").unwrap();
-    assert!(super::audio::publish(&path, restored.opened, |out| project::write(&restored, out, |_, _| Ok(()))).is_err());
+    assert!(super::audio::publish(&path, restored.opened, &std::sync::atomic::AtomicBool::new(false), |out| project::write(&restored, out, |_, _| Ok(()))).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"someone else's file");
 }
 

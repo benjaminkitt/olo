@@ -159,9 +159,9 @@ pub(super) fn export(mix: &Mix, span: Range<usize>, path: &Path, replacing: Opti
     if matches!(format.as_str(), "wav" | "wave")
         && let Some((take, range)) = mix.direct(span.clone())
     {
-        return take.save(range, path, replacing, progress);
+        return take.save(range, path, replacing, stop, progress);
     }
-    audio::publish(path, replacing, |out| {
+    audio::publish(path, replacing, stop, |out| {
         if matches!(format.as_str(), "wav" | "wave") {
             copy_bytes(mix, span, out, u32::MAX as usize, progress)
         } else {
@@ -343,8 +343,8 @@ impl Workspace {
         self.file_task(
             Operation::Save,
             cx,
-            move |progress, _| {
-                let id = audio::publish(&path, replacing, |output| project::write(&doc, output, progress))?;
+            move |progress, stop| {
+                let id = audio::publish(&path, replacing, stop, |output| project::write(&doc, output, progress))?;
                 Ok((path, id))
             },
             move |w, (path, id), cx| {
@@ -605,11 +605,17 @@ impl Workspace {
                 &stop,
             );
             owner.run(move |w, cx| match result {
-                Ok(value) => finish(w, value, cx),
-                Err(_) if matches!(operation, Operation::Open | Operation::Library | Operation::Devices) && w.closing => {
+                // Stop can reach the window after the worker's final check.
+                // Honor it for pending edits and reads. A published file
+                // needs its new identity, and a reload owns the only take.
+                Ok(value) if !stop.load(Ordering::Acquire) || matches!(operation, Operation::Save | Operation::Export) || operation == Operation::Restore && w.recovering.is_some() => {
+                    finish(w, value, cx)
+                }
+                _ if matches!(operation, Operation::Open | Operation::Library | Operation::Devices) && w.closing => {
                     w.begin(Activity::Idle, cx);
                     cx.request_close();
                 }
+                Ok(_) => w.cancel_panel(cx),
                 Err(why) => {
                     w.cancel_panel(cx);
                     w.error = (!why.is_empty() && !stop.load(Ordering::Acquire)).then_some(why);

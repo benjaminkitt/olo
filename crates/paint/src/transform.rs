@@ -207,7 +207,11 @@ impl Document {
             }
         }
         self.layers[self.active] = next;
-        self.selection = selection;
+        // Moving the mask alone uses the whole canvas as its source.
+        // The uncovered strip remains editable without a Deselect.
+        if !whole {
+            self.selection = selection;
+        }
         Ok(())
     }
 
@@ -219,6 +223,11 @@ impl Document {
             return Err(TOO_LARGE.into());
         }
         check(stop)?;
+        // The saved pixels include the resampling already applied to
+        // this text. Rebuilding an unchanged layer loses those edges.
+        if !new && self.current().props.text.as_ref() == Some(&text) {
+            return Ok(());
+        }
         let raster = olo_font_book::text::rasterize(&text.family, &text.text, f32::from(text.size), text.bold, text.italic, text.ink)?;
         let inverse = text.inverse().ok_or(TOO_LARGE)?;
         let cols = self.cols();

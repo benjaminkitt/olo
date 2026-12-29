@@ -183,10 +183,11 @@ impl Workspace {
         if commit && (self.history.detached || !self.can_write()) {
             return;
         }
-        let message = if commit {
-            tr!("Commit all {} operations? You can’t undo them after they’re saved.", self.history.groups.len())
-        } else {
-            tr!("Discard all {} pending operations?", self.history.groups.len())
+        let message = match (commit, self.history.groups.len()) {
+            (true, 1) => tr!("Commit this operation? You can’t undo it after it’s saved.").into(),
+            (false, 1) => tr!("Discard this pending operation?").into(),
+            (true, count) => tr!("Commit all {} operations? You can’t undo them after they’re saved.", count),
+            (false, count) => tr!("Discard all {} pending operations?", count),
         };
         let action = if commit { "Commit" } else { "Discard" };
         let answer = cx.listener(move |v, choice: &Option<usize>, cx| {

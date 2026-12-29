@@ -46,7 +46,7 @@ fn filling_and_copying_adjust_relative_references_without_rewriting_text_or_fixe
     let mut sheet = Sheet::default();
     let mut tick = |_| Ok(());
     sheet.paste(at("A1"), "2\t=IF(A1>0,$A1*A$1,\"A1\")\n5", None, &mut tick).unwrap();
-    sheet.fill(Selection { anchor: at("B1"), cursor: at("B2") }, true, &mut tick).unwrap();
+    data::fill(&mut sheet, &Results::new(), range("B1", "B2"), data::Fill::Down, &mut tick).unwrap();
     assert_eq!(sheet.text(at("B2")), "=IF(A2>0,$A2*A$1,\"A1\")");
     assert_eq!(evaluate(&sheet, &["B1", "B2"]), ["4", "10"]);
     let text = sheet.copy(Selection::single(at("B2")), &mut tick).unwrap();
@@ -121,6 +121,34 @@ fn typing_in_the_grid_commits_on_tab_and_return_and_escape_keeps_the_original_ce
     assert_eq!(cell("A1").value.as_deref(), Some("21"));
     assert_eq!(cell("B1").value.as_deref(), Some("42"));
     assert_eq!(cell("B1").selected, Some(true));
+}
+
+#[test]
+fn fill_down_respects_the_filter_after_committing_the_formula_bar() {
+    use olo_kit::lint::drawn;
+    let _lint = lint::Lint::new();
+    let mut sheet = Sheet::from_csv("Keep,Units\n1,1\n=$B$2,99\n1,0\n", &mut |_| Ok(())).unwrap();
+    sheet.layout.filter = Some(workbook::Filter { range: range("A2", "B4"), col: 0, expression: "=1".into() });
+    let state = json!({"workbook": Workbook::single(sheet).encode().unwrap(), "selection": range("B4", "B2")});
+    let window = open_window(WindowOptions::new("Tables", 720., 480.), Workspace::new);
+    drawn(&window, move |cx| cx.update_main_view(|v: &mut Workspace, cx| v.restore(&state, cx)));
+    lint::until_drawn(&window, "the initial filter", |v, _| !v.locked() && v.calculating.is_none());
+    let nodes = || drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+    let command = |name: &'static str| {
+        assert!(drawn(&window, move |cx| cx.update_main_view(|v: &mut Workspace, cx| v.command(name, cx)).unwrap()));
+        lint::until_drawn(&window, name, |v, _| !v.locked() && v.calculating.is_none());
+    };
+    assert!(nodes().iter().any(|n| n.name.as_deref() == Some("B3") && n.value.as_deref() == Some("99")));
+    drawn(&window, |cx| cx.headless_text_input(TextInputEvent::Insert("2".into())));
+    command("fill-down");
+    assert!(!nodes().iter().any(|n| n.role == "Cell" && n.name.as_deref() == Some("B3")));
+    command("clear-filter");
+    let cells = nodes();
+    window.close();
+    let cell = |name: &str| cells.iter().find(|n| n.role == "Cell" && n.name.as_deref() == Some(name)).unwrap();
+    assert_eq!(cell("B2").value.as_deref(), Some("2"));
+    assert_eq!(cell("B3").value.as_deref(), Some("99"));
+    assert_eq!(cell("B4").value.as_deref(), Some("2"));
 }
 
 #[test]
@@ -273,7 +301,7 @@ fn fill_handle_and_native_clipboard_transfer_series_formulas_formats_and_rules()
     let mut sheet = Sheet::default();
     sheet.paste(at("A1"), "1\t=A1*2\n3\t=A2*2", None, &mut tick).unwrap();
     sheet.set_style(range("B1", "B2"), format::Style { number: "0.0%".into(), ..Default::default() }).unwrap();
-    data::series(&mut sheet, range("A1", "B2"), at("B5"), &mut tick).unwrap();
+    data::fill(&mut sheet, &Results::new(), range("A1", "B2"), data::Fill::Series(at("B5")), &mut tick).unwrap();
     assert_eq!(sheet.text(at("A5")), "9");
     assert_eq!(sheet.text(at("B5")), "=A5*2");
     sheet.rules.push(Rule { range: range("A4", "A5"), kind: RuleKind::Number { minimum: "0".into(), maximum: "10".into() } });
@@ -340,6 +368,67 @@ fn a_database_can_paste_displayed_values_without_splitting_multiline_fields_or_e
     assert_eq!(&records[0][1], "75.0%");
     assert_eq!(&records[1][0], "Stock");
     assert_eq!(&records[1][1], "ready");
+}
+
+fn filtered_orders() -> Sheet {
+    let mut sheet =
+        Sheet::from_csv("State,Units,Customer,Due\nactive,10,Blue,=B2*2\nhold,99,Private,=B3*2\nactive,20,Amber,=B4*2\nactive,88,Hidden,=B5*2\nactive,0,Red,=B6*2\nactive,5,Pink,=B7*2\n", &mut |_| {
+            Ok(())
+        })
+        .unwrap();
+    sheet.layout.filter = Some(workbook::Filter { range: range("A2", "D7"), col: 0, expression: "active".into() });
+    sheet.layout.hidden_rows.insert(4);
+    sheet.layout.hidden_cols.insert(2);
+    sheet
+}
+
+#[test]
+fn sorting_visible_orders_keeps_hidden_rows_in_place_and_customer_ids_with_their_records() {
+    let mut sheet = filtered_orders();
+    data::sort(&mut sheet, &Results::new(), range("A2", "D7"), 1, false, &mut |_| Ok(())).unwrap();
+    sheet.layout = Default::default();
+    assert_eq!(["C2", "C3", "C4", "C5", "C6", "C7"].map(|cell| sheet.text(at(cell))), ["Red", "Private", "Pink", "Hidden", "Blue", "Amber"]);
+    assert_eq!(evaluate(&sheet, &["D2", "D3", "D4", "D5", "D6", "D7"]), ["0", "198", "10", "176", "20", "40"]);
+}
+
+#[test]
+fn filling_visible_orders_skips_filtered_rows_and_hidden_columns() {
+    let mut sheet = filtered_orders();
+    data::fill(&mut sheet, &Results::new(), range("B2", "D7"), data::Fill::Down, &mut |_| Ok(())).unwrap();
+    sheet.layout = Default::default();
+    assert_eq!(["B3", "B5", "C6", "C7"].map(|cell| sheet.text(at(cell))), ["99", "88", "Red", "Pink"]);
+    assert_eq!(sheet.text(at("D6")), "=B6*2");
+    assert_eq!(evaluate(&sheet, &["D4", "D6", "D7"]), ["20", "20", "20"]);
+}
+
+#[test]
+fn a_series_uses_only_visible_orders_for_its_step_and_destination() {
+    let mut sheet = filtered_orders();
+    data::fill(&mut sheet, &Results::new(), range("B2", "D4"), data::Fill::Series(at("D7")), &mut |_| Ok(())).unwrap();
+    sheet.layout = Default::default();
+    assert_eq!(["B5", "B6", "B7", "C6", "C7"].map(|cell| sheet.text(at(cell))), ["88", "30", "40", "Red", "Pink"]);
+    assert_eq!(sheet.text(at("D7")), "=B7*2");
+    assert_eq!(evaluate(&sheet, &["D5", "D6", "D7"]), ["176", "60", "80"]);
+}
+
+#[test]
+fn pivot_labels_keep_imported_text_ids_distinct_in_rows_and_columns() {
+    use workbook::{Aggregate, Pivot};
+    let mut tick = |_| Ok(());
+    let mut src = import::Source::new(b"Code;Site;Cost\n001;02;7\n1;2;11\n".to_vec()).preview(&mut tick);
+    src.headers = true;
+    src.types = vec![1, 1, 2];
+    let sheet = src.read(&mut tick).unwrap();
+    let spec = Pivot { output: None, source: "Orders".into(), range: range("A1", "C3"), group: 0, across: Some(1), measure: 2, aggregate: Aggregate::Sum };
+    let table = data::pivot(&sheet, &Results::new(), spec, &mut tick).unwrap();
+    assert_eq!(["A2", "A3", "B1", "C1"].map(|cell| Value::plain(table.text(at(cell))).display()), ["001", "1", "02", "2"]);
+    assert_eq!(table.text(at("B2")), "7");
+    assert_eq!(table.text(at("C3")), "11");
+
+    let sheet = Sheet::from_csv("Group,Site,Cost\n0,-0,7\n-0,0,11\n", &mut tick).unwrap();
+    let spec = Pivot { output: None, source: "Orders".into(), range: range("A1", "C3"), group: 0, across: Some(1), measure: 2, aggregate: Aggregate::Sum };
+    let totals = data::pivot(&sheet, &Results::new(), spec, &mut tick).unwrap();
+    assert_eq!(["A2", "B1", "B2", "B3"].map(|cell| totals.text(at(cell))), ["0", "0", "18", "18"]);
 }
 
 #[test]
@@ -873,6 +962,35 @@ fn applying_one_property_to_a_range_and_removing_one_checkbox_leave_the_other_pr
 }
 
 #[test]
+fn sorting_visible_rows_keeps_notes_out_of_the_next_pivot_refresh() {
+    use workbook::{Aggregate, Pivot};
+    let mut tick = |_| Ok(());
+    let source = Sheet::from_csv("Edition,Orders\nA,5\nB,4\n", &mut tick).unwrap();
+    let spec = Pivot { source: "Sales".into(), range: range("A1", "B3"), group: 0, across: None, measure: 1, aggregate: Aggregate::Sum, output: None };
+    let table = data::pivot(&source, &Results::new(), spec, &mut tick).unwrap();
+    for has_extent in [true, false] {
+        let mut sheet = table.clone();
+        if !has_extent {
+            sheet.pivot.as_mut().unwrap().output = None;
+        }
+        sheet.paste(at("A5"), "Next month\t6\n0\t0", None, &mut tick).unwrap();
+        sheet.layout.hidden_rows.insert(at("A6").row);
+        // Sorting 5, 4, 9, 6 would swap the first two rows, then move
+        // the note into the total row. Reject the whole sort.
+        let before = sheet.csv();
+        assert!(data::sort(&mut sheet, &Results::new(), range("A2", "B6"), 1, false, &mut tick).is_err());
+        assert_eq!(sheet.csv(), before);
+
+        data::sort(&mut sheet, &Results::new(), range("A2", "B4"), 1, true, &mut tick).unwrap();
+        assert_eq!(sheet.text(at("B2")), "9");
+        sheet.paste(at("D2"), "9\n5\n4\n1", None, &mut tick).unwrap();
+        data::sort(&mut sheet, &Results::new(), range("D2", "D5"), 3, false, &mut tick).unwrap();
+        data::refresh_pivot(&mut sheet, table.clone(), &mut tick).unwrap();
+        assert_eq!(["B4", "A5", "B5", "B6", "D2", "D5"].map(|cell| sheet.text(at(cell))), ["9", "Next month", "6", "0", "1", "9"]);
+    }
+}
+
+#[test]
 fn refreshing_a_saved_pivot_keeps_notes_and_refuses_to_expand_over_them() {
     use crate::workbook::{Aggregate, Pivot};
     let mut tick = |_| Ok(());
@@ -896,6 +1014,17 @@ fn refreshing_a_saved_pivot_keeps_notes_and_refuses_to_expand_over_them() {
         }
         let mut source = sales.clone();
         source.edit(at("B2"), "7").unwrap();
+        use structure::{Axis, Change, Operation};
+        // A note moved inside the generated rectangle would be overwritten
+        // on the next refresh. Moving the whole table past it is safe.
+        let mut moving = copy.clone();
+        assert!(moving.restructure(Change::selected(Axis::Row, Selection::single(at("A5")), Operation::Move(3)), &mut tick).is_err());
+        assert!(moving.restructure(Change::selected(Axis::Column, Selection::single(at("B1")), Operation::Insert), &mut tick).is_err());
+        moving.restructure(Change::selected(Axis::Row, range("A1", "B4"), Operation::Move(1)), &mut tick).unwrap();
+        data::refresh_pivot(moving.sheet_mut(), summarize(&source), &mut tick).unwrap();
+        assert_eq!(moving.sheet().text(at("A1")), "Next month");
+        assert_eq!(moving.sheet().text(at("B3")), "10");
+        let out = copy.sheet_mut();
         data::refresh_pivot(out, summarize(&source), &mut tick).unwrap();
         assert_eq!(out.text(at("B2")), "10");
         assert_eq!(out.text(at("D2")), "=B2*2");
@@ -1035,6 +1164,24 @@ fn a_cell_in_a_large_sheet_can_be_undone_without_a_second_copy_of_the_sheet_in_t
     assert!(loaded.sheet().text(at("B1")).starts_with("44"));
     assert!(loaded.dirty());
     assert_eq!(loaded.sheet().text(at("A65")).len(), 32000);
+}
+
+#[test]
+fn conditional_totals_use_the_original_id_or_number_in_each_criterion() {
+    let mut sheet = Sheet::from_csv("Code,Cost\n'001,7\n'1,11\n1,59\n=1/3,77\n", &mut |_| Ok(())).unwrap();
+    for (cell, formula) in [
+        ("C2", "=COUNTIF(A2:A3,A2)"),
+        ("C3", "=SUMIF(A2:A5,A2,B2:B5)"),
+        ("C4", "=SUMIFS(B2:B5,A2:A5,A3)"),
+        ("C5", "=SUMIF(A2:A5,A4,B2:B5)"),
+        ("C6", "=COUNTIF(A2:A5,A5)"),
+        ("C7", "=AVERAGEIF(A2:A5,1/3,B2:B5)"),
+        ("C8", r#"=COUNTIF(A2:A3,"001")"#),
+        ("C9", r#"=SUMIF(A2:A5,"<1",B2:B5)"#),
+    ] {
+        sheet.edit(at(cell), formula).unwrap();
+    }
+    assert_eq!(evaluate(&sheet, &["C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"]), ["1", "7", "11", "59", "1", "77", "1", "77"]);
 }
 
 #[test]

@@ -113,8 +113,16 @@ pub struct Nib {
 
 pub struct Tile {
     pixels: Vec<Pixel>,
+    alpha: OnceLock<Alpha>,
     image: OnceLock<Option<Arc<RenderImage>>>,
     text: OnceLock<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Alpha {
+    Empty,
+    Binary,
+    Partial,
 }
 
 impl Clone for Tile {
@@ -125,13 +133,27 @@ impl Clone for Tile {
 
 impl Tile {
     pub fn new(pixels: Vec<Pixel>) -> Self {
-        Self { pixels, image: OnceLock::new(), text: OnceLock::new() }
+        Self { pixels, alpha: OnceLock::new(), image: OnceLock::new(), text: OnceLock::new() }
+    }
+
+    pub(super) fn alpha(&self) -> Alpha {
+        *self.alpha.get_or_init(|| {
+            let mut coverage = Alpha::Empty;
+            for pixel in &self.pixels {
+                match pixel[3] {
+                    0 => {}
+                    255 => coverage = Alpha::Binary,
+                    _ => return Alpha::Partial,
+                }
+            }
+            coverage
+        })
     }
 
     pub fn image(&self) -> Option<&Arc<RenderImage>> {
         self.image
             .get_or_init(|| {
-                if self.pixels.iter().all(|p| p[3] == 0) {
+                if self.alpha() == Alpha::Empty {
                     return None;
                 }
                 let mut bytes = self.pixels.as_flattened().to_vec();
@@ -166,6 +188,7 @@ impl Tile {
     }
 
     fn edit(&mut self) -> &mut [Pixel] {
+        self.alpha.take();
         self.image.take();
         self.text.take();
         &mut self.pixels
@@ -299,9 +322,9 @@ impl Document {
                 tile.text();
             }
         }
-        if self.composite_needed() {
-            for id in 0..self.current().tiles.len() {
-                check(stop)?;
+        for id in 0..self.current().tiles.len() {
+            check(stop)?;
+            if self.composite_needed(id) {
                 self.composite_tile(id);
             }
         }
@@ -438,6 +461,7 @@ pub fn check(stop: &AtomicBool) -> Result<(), String> {
     if stop.load(Ordering::Relaxed) { Err(CANCELLED.to_owned()) } else { Ok(()) }
 }
 
+#[derive(Clone)]
 pub(super) struct Step {
     pub(super) name: String,
     pub(super) document: Document,
@@ -445,7 +469,7 @@ pub(super) struct Step {
     pub(super) cost: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct History {
     pub(super) undo: Vec<Step>,
     pub(super) redo: Vec<Step>,
@@ -527,7 +551,12 @@ impl History {
         if let Some(mut step) = from.pop() {
             std::mem::swap(&mut step.document, current);
             std::mem::swap(&mut step.revision, &mut self.revision);
-            step.document.composite = Default::default();
+            // Undoing a stroke leaves most surfaces valid. Carry the
+            // cache forward and let the compositor check each stack.
+            let cache = std::mem::take(&mut step.document.composite);
+            if (step.document.width, step.document.height) == (current.width, current.height) {
+                current.composite = cache;
+            }
             to.push(step);
         }
     }

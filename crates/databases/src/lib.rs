@@ -95,6 +95,7 @@ pub struct Workspace {
     panel: bool,
     asking: bool,
     closing: bool,
+    close_vote: Option<u64>,
     objects: ListModel,
     rows: ListModel,
     schema: ListModel,
@@ -122,7 +123,8 @@ impl Workspace {
     pub fn new(cx: &mut Cx<Self>) -> Self {
         let (sql, sql_scroll) = notebook::editor(cx);
         let value_scroll = ScrollHandle::new();
-        let value = cx.new_view(|_| TextField::new().name("Value").max_len(db::MAX_VALUE + 1).multiline(false).scrolled_by(&value_scroll));
+        let value = cx.new_view(|_| TextField::new().name("Value").multiline(false).scrolled_by(&value_scroll));
+        cx.subscribe(&value, Self::value_too_long);
         cx.subscribe(&value, |v: &mut Self, e: &TextFieldEvent, cx| {
             if matches!(e, TextFieldEvent::Changed) {
                 v.value_changed(cx);
@@ -163,6 +165,7 @@ impl Workspace {
             panel: false,
             asking: false,
             closing: false,
+            close_vote: None,
             objects: ListModel::new(false),
             rows: ListModel::new(true),
             schema: ListModel::new(false),
@@ -882,6 +885,7 @@ impl View for Workspace {
     }
 
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
+        let approved = self.close_vote.take() == Some(self.revision);
         if self.closing {
             cx.defer_close();
             return false;
@@ -895,7 +899,7 @@ impl View for Workspace {
             self.stop(cx);
             return false;
         }
-        if self.resume.is_none() && self.recovery_revision(cx).is_none() {
+        if approved || (self.resume.is_none() && self.recovery_revision(cx).is_none()) {
             return true;
         }
         cx.defer_close();
@@ -920,10 +924,19 @@ impl Workspace {
             _ => "Discard all unsaved queries?",
         };
         self.closing = close;
+        let revision = self.revision;
         let answer = cx.listener(move |v, choice: &Option<usize>, cx| {
             v.asking = false;
             v.closing = false;
-            if *choice == Some(0) {
+            if close && *choice == Some(0) {
+                // Another tab can still cancel. Leave the work intact
+                // and approve only this revision on the next close vote.
+                v.close_vote = Some(revision);
+                cx.request_close();
+                // Both calls run on the window looper in order. If the
+                // host stops before asking us, the answer expires here.
+                cx.view_ref().update(cx, |v, _| v.close_vote = None);
+            } else if *choice == Some(0) {
                 v.resume = None;
                 v.tools.designer = None;
                 v.history = history::History::default();
@@ -931,11 +944,7 @@ impl Workspace {
                 v.sql_changed = false;
                 v.book = notebook::Book::default();
                 v.sql.update(cx, TextField::clear_secret);
-                if close {
-                    cx.request_close();
-                } else {
-                    v.suggest_sql(cx);
-                }
+                v.suggest_sql(cx);
             } else if close {
                 cx.cancel_deferred_close();
             }

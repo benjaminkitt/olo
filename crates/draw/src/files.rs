@@ -345,10 +345,23 @@ impl Workspace {
                     warning = Some(words::tr("The selection is too large for this page.").to_owned());
                 }
             }
-            (Reply::Merged(Ok(o)), Pending::Work(Operation::Combine, _, stop)) if !stop.load(Ordering::Acquire) => {
+            (Reply::Merged(Ok(mut o)), Pending::Work(Operation::Combine, _, stop)) if !stop.load(Ordering::Acquire) => {
                 if !self.editor.edit("Combine Paths", |p| {
                     let selected = p.selection.clone();
                     let first = *selected.iter().min().unwrap();
+                    let keep: Vec<_> = (0..p.drawing.objects.len()).filter(|&i| i == first || !selected.contains(&i)).collect();
+                    // Groups run from the innermost to the outermost. Preserve
+                    // shared parents that still contain an unmerged sibling.
+                    let mut parents = p.drawing.objects[first].groups.as_slice();
+                    for &i in &selected {
+                        while !p.drawing.objects[i].groups.ends_with(parents) {
+                            parents = &parents[1..];
+                        }
+                    }
+                    while !parents.is_empty() && !keep.iter().any(|&i| i != first && p.drawing.objects[i].groups.ends_with(parents)) {
+                        parents = &parents[1..];
+                    }
+                    o.groups = parents.to_vec();
                     p.revise().objects[first] = o;
                     for obj in &mut p.revise().objects {
                         obj.links = obj.links.map(|link| link.map(|i| if selected.contains(&i) { first } else { i }));
@@ -357,7 +370,6 @@ impl Workspace {
                         }
                     }
                     p.selection = vec![first];
-                    let keep: Vec<_> = (0..p.drawing.objects.len()).filter(|&i| i == first || !selected.contains(&i)).collect();
                     p.apply_order(&keep);
                 }) {
                     warning = Some(words::tr("The result is too complex for this page.").to_owned());

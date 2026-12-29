@@ -9,7 +9,7 @@ mod xlsx;
 use crate::{
     format::{Align, Style},
     formula::{self, Value},
-    sheet::{COLS, Cell, MAX_CELLS, MAX_FIELD, ROWS, Selection, Sheet, column},
+    sheet::{COLS, Cell, MAX_CELLS, MAX_FIELD, ROWS, Selection, Sheet, column, literal},
     workbook::{MAX_BOOK, MAX_SHEETS, NamedRange, Workbook},
 };
 use roxmltree::{Document, Node, ParsingOptions};
@@ -89,10 +89,6 @@ fn color(rgb: &str) -> Option<[u8; 3]> {
 fn hex([r, g, b]: [u8; 3]) -> String {
     format!("{r:02X}{g:02X}{b:02X}")
 }
-fn literal(value: &str) -> String {
-    if value.starts_with(['=', '\'']) || value.trim().parse::<f64>().is_ok() { format!("'{value}") } else { value.to_string() }
-}
-
 fn reference(s: &str) -> Result<Cell> {
     formula::address(s).map_err(|_| INVALID.to_owned())
 }

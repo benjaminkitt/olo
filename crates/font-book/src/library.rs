@@ -233,12 +233,16 @@ impl Opened {
         if font.source != Source::Opened {
             return None;
         }
-        let s = font.stamp;
-        Some(json!({
-            "path": font.path.as_os_str().as_bytes(),
+        Some(Self { path: font.path.clone(), stamp: font.stamp, index: font.index }.saved())
+    }
+
+    pub fn saved(&self) -> Value {
+        let s = self.stamp;
+        json!({
+            "path": self.path.as_os_str().as_bytes(),
             "stamp": [s.dev, s.ino, s.change, s.modified, s.bytes],
-            "index": font.index
-        }))
+            "index": self.index
+        })
     }
 
     pub fn restore(value: &Value) -> Option<Self> {
@@ -263,6 +267,17 @@ impl Opened {
             return Err(io::Error::other(olo_kit::tr!("This font can’t be read.")));
         }
         Ok(fonts)
+    }
+
+    /// After an explicit Open, accept a new stamp only for the original
+    /// path, file contents and face index in a collection.
+    pub fn reopen_same_face(&mut self, fonts: &[Font], key: &str) -> bool {
+        let Some(font) = fonts.get(self.index as usize) else { return false };
+        if font.source != Source::Opened || font.path != self.path || font.index != self.index || font.key != key {
+            return false;
+        }
+        self.stamp = font.stamp;
+        true
     }
 
     pub fn matches(&self, font: &Font) -> bool {
@@ -441,9 +456,42 @@ pub fn inspect(path: &Path, stamp: Stamp, bytes: &[u8], source: Source) -> io::R
 
 pub struct Batch {
     pub entries: Vec<Font>,
-    pub folders: Vec<PathBuf>,
     pub skipped: usize,
     pub complete: bool,
+}
+
+/// Keep one subscription across scans, including while a previous list
+/// is still on screen. An absent root is watched for its creation.
+pub struct Monitor {
+    watch: olo_kit::watch::Watch,
+    paths: HashSet<PathBuf>,
+}
+
+impl Monitor {
+    pub fn new(changed: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        let watch = olo_kit::watch::watch([], move |_| changed())?;
+        Some(Self { watch, paths: HashSet::new() })
+    }
+
+    fn follow<'a>(&mut self, folders: impl Iterator<Item = &'a PathBuf>) {
+        let mut added = Vec::new();
+        for path in folders {
+            if !self.paths.contains(path) {
+                self.paths.insert(path.clone());
+                added.push(path.clone());
+            }
+        }
+        if !added.is_empty() {
+            self.watch.add(added);
+        }
+    }
+
+    fn finish(&mut self, visited: &HashSet<PathBuf>) {
+        if self.paths.len() != visited.len() {
+            self.watch.remove(self.paths.difference(visited).cloned());
+            self.paths.retain(|p| visited.contains(p));
+        }
+    }
 }
 
 pub fn session_root() -> Option<PathBuf> {
@@ -475,7 +523,12 @@ pub fn roots() -> Vec<(PathBuf, Source)> {
     roots
 }
 
-pub fn scan(roots: Vec<(PathBuf, Source)>, previous: Vec<Font>, cancel: &AtomicBool, mut send: impl FnMut(Batch)) {
+pub fn scan(roots: Vec<(PathBuf, Source)>, previous: Vec<Font>, cancel: &AtomicBool, mut monitor: Option<&mut Monitor>, mut send: impl FnMut(Batch)) {
+    // Subscribe before reading. Another window can activate a font
+    // while the rest of the installed faces are still being inspected.
+    if let Some(monitor) = monitor.as_deref_mut() {
+        monitor.follow(roots.iter().map(|(p, _)| p));
+    }
     // Rebuild the list from the directory entries that still exist.
     // A collection's faces can all reuse the same file identity check.
     let mut known = HashMap::<PathBuf, Vec<Font>>::new();
@@ -504,6 +557,7 @@ pub fn scan(roots: Vec<(PathBuf, Source)>, previous: Vec<Font>, cancel: &AtomicB
                     continue;
                 }
             };
+            let first_child = stack.len();
             for item in files {
                 if cancel.load(Ordering::Relaxed) {
                     return;
@@ -533,11 +587,17 @@ pub fn scan(roots: Vec<(PathBuf, Source)>, previous: Vec<Font>, cancel: &AtomicB
                     }
                 }
                 if last.elapsed() >= Duration::from_millis(120) && !entries.is_empty() {
-                    send(Batch { entries: std::mem::take(&mut entries), skipped, folders: Vec::new(), complete: false });
+                    send(Batch { entries: std::mem::take(&mut entries), skipped, complete: false });
                     last = Instant::now();
                 }
             }
+            if let Some(monitor) = monitor.as_deref_mut() {
+                monitor.follow(stack[first_child..].iter().map(|(p, _)| p));
+            }
         }
     }
-    send(Batch { entries, skipped, folders: folders.into_iter().collect(), complete: true });
+    if let Some(monitor) = monitor {
+        monitor.finish(&folders);
+    }
+    send(Batch { entries, skipped, complete: true });
 }

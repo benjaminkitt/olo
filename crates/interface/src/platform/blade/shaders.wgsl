@@ -1530,14 +1530,21 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
 
     var color = sample;
-    // Olo: a texel as it is, not blended with its neighbours.
+    // Select the texel in local device coordinates. Interpolating an
+    // atlas offset first can send a centre on a boundary to either side.
     if ((sprite.nearest & 1u) != 0u) {
-        let dims = vec2<f32>(textureDimensions(t_sprite, 0));
-        color = textureLoad(t_sprite, vec2<i32>(floor(input.tile_position * dims)), 0);
+        let tile = sprite.tile.bounds;
+        let pixel = (input.position.xy - sprite.bounds.origin) * vec2<f32>(tile.size);
+        // Compare the centre with the nearest edge by multiplication.
+        // Flooring the quotient can round an exact tie down.
+        let edge = round(pixel / sprite.bounds.size);
+        let local = select(edge, edge - vec2<f32>(1.0), edge * sprite.bounds.size > pixel);
+        let texel = clamp(vec2<i32>(local), vec2<i32>(0), tile.size - vec2<i32>(1));
+        color = textureLoad(t_sprite, tile.origin + texel, 0);
     }
     if ((sprite.grayscale & 0xFFu) != 0u) {
         let grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
-        color = vec4<f32>(vec3<f32>(grayscale), sample.a);
+        color = vec4<f32>(vec3<f32>(grayscale), color.a);
     }
     let alpha = sprite.opacity * saturate(0.5 - distance);
     // Olo: a Display P3 image (bit 1): its numbers as they are in a

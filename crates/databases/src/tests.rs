@@ -177,6 +177,109 @@ fn staged_agent_edits_are_undoable_and_recovered_without_the_database_path() -> 
     Ok(())
 }
 
+fn reject_value_paste(window: &WindowHandle<Workspace>, text: String) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    olo_kit::clipboard::write_then(olo_kit::ClipboardItem::new_string(text), move |ok| {
+        let _ = tx.send(ok);
+    });
+    assert!(rx.recv_timeout(lint::HANG_GUARD).unwrap());
+    assert!(lint::drawn(window, |cx| cx.command("paste")));
+    let deadline = std::time::Instant::now() + lint::HANG_GUARD;
+    while olo_kit::ask_windows(deadline.saturating_duration_since(std::time::Instant::now()), |cx| {
+        let nodes = cx.agent_nodes();
+        let ok = nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::tr!("OK")))?;
+        cx.click_at(ok.bounds.center());
+        Some(())
+    })
+    .is_empty()
+    {
+        assert!(std::time::Instant::now() < deadline, "No warning for the oversized paste");
+    }
+}
+
+#[test]
+fn undo_after_a_rejected_inline_paste_does_not_turn_null_into_empty_text() -> anyhow::Result<()> {
+    let _lint = lint::Lint::new();
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("Labels.sqlite");
+    let db = Connection::open(&path)?;
+    db.execute_batch("CREATE TABLE labels(name TEXT); INSERT INTO labels VALUES(NULL)")?;
+    let window = open_window(WindowOptions::new("Databases", 640., 400.), Workspace::new);
+    window.update(move |v, cx| v.open_files(vec![path], cx));
+    lint::until_drawn(&window, "opening the empty label", |v, _| v.job.is_none());
+    click_row(&window, "NULL");
+    assert!(lint::drawn(&window, |cx| cx.command("edit-cell")));
+    reject_value_paste(&window, "X".repeat(super::db::MAX_VALUE + 1));
+    lint::drawn(&window, |cx| cx.command("undo"));
+    assert!(lint::drawn(&window, |cx| cx.command("save")));
+    let grid = lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.agent_document(&serde_json::json!({"action":"inspect"}), cx).unwrap()).unwrap());
+    assert_eq!(grid["rows"][0][0]["kind"], "Null");
+    assert_eq!(grid["pending"], 0);
+    window.close();
+    Ok(())
+}
+
+#[test]
+fn a_rejected_multibyte_paste_in_the_row_form_preserves_redo() -> anyhow::Result<()> {
+    let _lint = lint::Lint::new();
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("Labels.sqlite");
+    let db = Connection::open(&path)?;
+    db.execute_batch("CREATE TABLE labels(name TEXT, notes TEXT, details TEXT)")?;
+    // The two other values leave five bytes for the label. Maple fits
+    // exactly, but two three-byte characters would exceed the row limit.
+    let notes = "a".repeat(super::db::MAX_VALUE);
+    let details = "b".repeat(super::db::MAX_ROW - notes.len() - 5);
+    db.execute("INSERT INTO labels VALUES('Cedar', ?1, ?2)", [notes, details])?;
+    let window = open_window(WindowOptions::new("Databases", 810., 520.), Workspace::new);
+    window.update(move |v, cx| v.open_files(vec![path], cx));
+    lint::until_drawn(&window, "opening the full row", |v, _| v.job.is_none());
+    click_row(&window, "Cedar");
+    assert!(lint::drawn(&window, |cx| cx.command("edit-row")));
+    assert!(lint::drawn(&window, |cx| cx.command("select-all")));
+    let field = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "TextInput" && n.focused).and_then(|n| n.value));
+    lint::drawn(&window, |cx| cx.headless_text_input(TextInputEvent::Insert("Maple".into())));
+    assert_eq!(field().as_deref(), Some("Maple"));
+    assert!(lint::drawn(&window, |cx| cx.command("undo")));
+    assert_eq!(field().as_deref(), Some("Cedar"));
+    reject_value_paste(&window, "茶葉".into());
+    assert_eq!(field().as_deref(), Some("Cedar"));
+    assert!(lint::drawn(&window, |cx| cx.command("redo")));
+    assert_eq!(field().as_deref(), Some("Maple"));
+    assert!(lint::drawn(&window, |cx| cx.command("save")));
+    lint::until_drawn(&window, "saving the redone label", |v, _| v.job.is_none());
+    assert_eq!(db.query_row("SELECT name FROM labels", [], |r| r.get::<_, String>(0))?, "Maple");
+    window.close();
+    Ok(())
+}
+
+#[test]
+fn an_oversized_inline_paste_keeps_the_previous_edit_for_reopening() -> anyhow::Result<()> {
+    let _lint = lint::Lint::new();
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("Labels.sqlite");
+    let db = Connection::open(&path)?;
+    db.execute_batch("CREATE TABLE labels(name TEXT); INSERT INTO labels VALUES('Cedar')")?;
+    let window = open_window(WindowOptions::new("Databases", 640., 400.), Workspace::new);
+    window.update(move |v, cx| v.open_files(vec![path], cx));
+    lint::until_drawn(&window, "opening the editable label", |v, _| v.job.is_none());
+    click_row(&window, "Cedar");
+    assert!(lint::drawn(&window, |cx| cx.command("edit-cell")));
+    lint::drawn(&window, |cx| cx.headless_text_input(TextInputEvent::Insert("Maple".into())));
+    assert!(lint::drawn(&window, |cx| cx.command("select-all")));
+    lint::drawn(&window, |cx| cx.headless_text_input(TextInputEvent::Insert("A".repeat(super::db::MAX_VALUE + 1).into())));
+    let saved = lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    window.close();
+    let restored = open_window(WindowOptions::new("Databases", 640., 400.), Workspace::new);
+    restored.update(move |v, cx| v.restore(&saved, cx));
+    lint::until_drawn(&restored, "reopening the edited label", |v, _| v.job.is_none());
+    assert!(lint::drawn(&restored, |cx| cx.command("save")));
+    lint::until_drawn(&restored, "saving the edited label", |v, _| v.job.is_none());
+    assert_eq!(db.query_row("SELECT name FROM labels", [], |r| r.get::<_, String>(0))?, "Maple");
+    restored.close();
+    Ok(())
+}
+
 #[test]
 fn inline_edits_and_pasted_rows_share_review_and_leave_disk_untouched_until_commit() -> anyhow::Result<()> {
     let _lint = lint::Lint::new();
@@ -335,11 +438,19 @@ fn changing_the_workbench_keeps_results_and_editor_history_in_the_same_window() 
     db.execute_batch("CREATE TABLE tasks(body TEXT); INSERT INTO tasks VALUES ('roundtrip')")?;
     let window = open_window(WindowOptions::new("Databases", 740., 480.), Workspace::new);
     window.update(move |v, cx| {
-        v.set_composition(Some(layout(false, true)), cx);
-        v.configure("query", cx);
+        let mut grid = Part { kind: "DataGrid".into(), key: "records".into(), ..Default::default() };
+        grid.props.insert("source".into(), "records".into());
+        v.set_composition(Some(Arc::new(grid)), cx);
         v.open_files(vec![path], cx);
     });
-    lint::until_drawn(&window, "loading the query workspace", |v, _| v.job.is_none());
+    lint::until_drawn(&window, "loading the records", |v, _| v.job.is_none());
+    // View > Query changes the mode before OTalk mounts the editor.
+    assert!(lint::drawn(&window, |cx| cx.command("query")));
+    window.update(|v, cx| v.set_composition(Some(layout(false, true)), cx));
+    assert!(lint::drawn(&window, |cx| {
+        let nodes = olo_kit::agent::tree(cx).nodes;
+        nodes.iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("SQL query")).expect("The query editor should be visible").focused
+    }));
     assert!(lint::drawn(&window, |cx| cx.command("select-all")));
     lint::drawn(&window, |cx| cx.headless_text_input(TextInputEvent::Insert("SELECT body FROM tasks".into())));
     assert!(lint::drawn(&window, |cx| cx.command("run-query")));

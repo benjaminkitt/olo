@@ -539,6 +539,25 @@ fn changing_opacity_during_compositing_draws_the_last_value_and_undo_restores_th
         v.command("paint-undo", cx);
     });
     let previous = rendered(&window, 20);
+    on(&window, move |v, cx| {
+        // A mark leaves the viewport before the next paint. Panning
+        // back during an opacity change must show the new pixel.
+        let mark = serde_json::json!({"action":"edit","op":"line","from":[0,0],"rgba":[18,77,150,255]});
+        v.agent_document(&mark, cx).unwrap();
+        let marked = v.doc.clone();
+        assert!(v.command("paint-opacity-40", cx));
+        assert!(marked.cached_tile(0).is_none());
+        let [r, g, b, a] = marked.sample(Dot(0, 0));
+        assert_ne!([r, g, b, a], previous);
+        let image = marked.composite_tile(0).unwrap();
+        assert_eq!(&image.as_bytes(0).unwrap()[..4], &[b, g, r, a]);
+    });
+    rendered(&window, 40);
+    on(&window, |v, cx| {
+        assert!(v.command("paint-undo", cx));
+        assert!(v.command("paint-undo", cx));
+    });
+    assert_eq!(rendered(&window, 20), previous);
     window.close();
     assert!(after[1] < previous[1]);
 }
@@ -616,4 +635,253 @@ fn changing_the_otalk_layout_keeps_one_bitmap_and_its_history() {
     assert_eq!(nodes.iter().filter(|n| n.name.as_deref() == Some("Painting")).count(), 1);
     assert!(!nodes.iter().any(|n| matches!(n.role.as_str(), "Button" | "Slider" | "ComboBox")));
     window.close();
+}
+
+#[test]
+fn merge_down_keeps_the_masked_blend_over_the_visible_backdrop_on_disk_and_through_undo() {
+    use super::{bitmap::Layer, layers::Blend};
+    let stop = AtomicBool::new(false);
+    let mut doc = Document::new(66, 2);
+    let cols = doc.cols();
+    doc.layers[0] = Layer::solid(0, cols, [255, 0, 0, 255]);
+    doc.layers[0].put(cols, Dot(64, 0), [255, 0, 0, 128]);
+    doc.layers[0].put(cols, Dot(65, 0), CLEAR);
+    doc.layers[1] = Layer::solid(1, cols, [0, 255, 0, 255]);
+    doc.layers[1].visible = false;
+    doc.add(false);
+    doc.add(false);
+    doc.layers[3] = Layer::solid(3, cols, [0, 0, 255, 255]);
+    doc.layers[3].props.blend = Blend::Multiply;
+    doc.add_mask(&stop).unwrap();
+    doc.layers[3].put(cols, Dot(63, 0), [0, 0, 0, 255]);
+    doc.layers[3].put(cols, Dot(64, 0), [128, 128, 128, 255]);
+
+    let pixels = |d: &Document| (62..66).map(|x| d.sample(Dot(x, 0))).collect::<Vec<_>>();
+    let expected = vec![[0, 0, 0, 255], [255, 0, 0, 255], [85, 0, 85, 192], [0, 0, 255, 255]];
+    assert_eq!(pixels(&doc), expected);
+    let _lint = lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Paint", 820., 550.), Workspace::new);
+    on(&window, move |v, cx| {
+        v.install(doc, None, None, false);
+        assert!(v.command("paint-merge", cx));
+    });
+    lint::until_drawn(&window, "Merge Down", |v, _| v.job.is_none());
+    let (merged, original, redone) = on(&window, |v, cx| {
+        let merged = v.doc.clone();
+        assert!(v.command("paint-undo", cx));
+        let original = v.doc.clone();
+        assert!(!v.dirty());
+        assert!(v.command("paint-redo", cx));
+        (merged, original, v.doc.clone())
+    });
+    window.close();
+    assert_eq!((merged.layers.len(), merged.active), (3, 2));
+    assert!(!merged.layers[1].visible);
+    assert_eq!(pixels(&merged), expected);
+    assert_eq!(merged.current().pixel(cols, Dot(64, 0))[3], 128);
+    assert_eq!(original.current().props.blend, Blend::Multiply);
+    assert_eq!(original.current().mask_at(cols, Dot(64, 0)), 128);
+    assert_eq!(pixels(&original), expected);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Over red.olopaint");
+    format::write(&redone, &path, None, false, &stop).unwrap();
+    let (mut reopened, _) = format::open(&path, &stop).unwrap();
+    assert_eq!(pixels(&reopened), expected);
+    let png = folder.path().join("Over red.png");
+    format::write(&reopened, &png, None, true, &stop).unwrap();
+    let (flattened, _) = format::open(&png, &stop).unwrap();
+    assert_eq!(pixels(&flattened), expected, "PNG export changed the masked blend at the tile edge");
+
+    // Check the actual surface prepared for the first pixel of tile 1.
+    // Both partial layer pixels and layer opacity can blend with the red.
+    let check_surface = |doc: &Document| {
+        doc.prepare_tiles(&stop).unwrap();
+        let [r, g, b, a] = doc.sample(Dot(64, 0));
+        let surface = doc.cached_tile(1).unwrap();
+        assert_eq!(&surface.as_bytes(0).unwrap()[..4], &[b, g, r, a]);
+    };
+    check_surface(&reopened);
+    reopened.layers[2].put(cols, Dot(64, 0), [48, 72, 151, 255]);
+    reopened.layers[2].opacity = 40;
+    check_surface(&reopened);
+    reopened.layers[2].opacity = 100;
+    reopened.layers[2].put(cols, Dot(64, 0), [128, 48, 19, 192]);
+    check_surface(&reopened);
+
+    // A white mask leaves the picture alone. Applying it and reloading
+    // must still round a pixel at half layer opacity to the same alpha.
+    reopened.layers[0].visible = false;
+    reopened.layers[2].opacity = 50;
+    reopened.layers[2].put(cols, Dot(64, 0), [18, 77, 150, 151]);
+    reopened.add_mask(&stop).unwrap();
+    check_surface(&reopened);
+    reopened.apply_mask(&stop).unwrap();
+    let restored = Document::restored(&reopened.snapshot()).unwrap();
+    assert_eq!(restored.sample(Dot(64, 0)), [18, 77, 150, 76]);
+    check_surface(&restored);
+
+    // Rounding the source and the paper separately gives blue 228.
+    reopened.layers[0].visible = true;
+    reopened.layers[0].put(cols, Dot(64, 0), [248, 246, 230, 255]);
+    reopened.layers[2].opacity = 100;
+    reopened.layers[2].put(cols, Dot(64, 0), [18, 77, 150, 4]);
+    assert_eq!(reopened.sample(Dot(64, 0)), [244, 243, 229, 255]);
+    check_surface(&reopened);
+}
+
+#[test]
+fn an_unrepresentable_merge_leaves_every_layer_intact() {
+    use super::bitmap::Layer;
+    let stop = AtomicBool::new(false);
+    let mut doc = Document::new(2, 1);
+    doc.layers[0].put(1, Dot(1, 0), [255, 0, 0, 128]);
+    doc.layers[1] = Layer::solid(1, 1, [0, 0, 0, 48]);
+    doc.add(true);
+    let original = doc.snapshot();
+    // Two translucent blacks give red 125 at alpha 171. A single
+    // normal layer over this red cannot get below 126 at that alpha.
+    assert_eq!(doc.sample(Dot(1, 0)), [125, 0, 0, 171]);
+    assert!(doc.merge(false, &stop).is_err());
+    assert!(doc.snapshot() == original);
+    doc.merge(true, &stop).unwrap();
+    assert_eq!(doc.sample(Dot(1, 0)), [125, 0, 0, 171]);
+}
+
+#[test]
+fn a_reload_mid_stroke_keeps_one_undo_step_and_discards_the_abandoned_redo() {
+    let _lint = lint::Lint::new();
+    let open = || olo_kit::open_window(WindowOptions::new("Paint", 960., 640.), Workspace::new);
+    let first = open();
+    on(&first, |v, cx| {
+        assert!(v.command("paint-add", cx));
+        assert!(v.command("paint-undo", cx));
+        v.configure("pixel/1", cx);
+    });
+    lint::until_drawn(&first, "a pencil target", |v, _| v.picture.get().is_some() && v.available.width > px(800.));
+    let picture = lint::nodes(&first).into_iter().find(|n| n.name.as_deref() == Some("Painting")).unwrap();
+    let at = point(px(picture.x + picture.width * 0.5), px(picture.y + picture.height * 0.5));
+    drawn(&first, move |cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+    let (state, dot, ink) = on(&first, |v, cx| {
+        let dot = v.drag.as_ref().unwrap().start;
+        let ink = v.doc.sample(dot);
+        assert_ne!(ink, [255; 4]);
+        (v.snapshot(cx), dot, ink)
+    });
+    first.close();
+    let second = open();
+    let (restored, undo, redo) = on(&second, move |v, cx| {
+        v.restore(&state, cx);
+        let restored = (v.doc.sample(dot), v.dirty(), v.history.can_redo());
+        let undo = (v.command("paint-undo", cx), v.doc.sample(dot), v.dirty());
+        let redo = (v.command("paint-redo", cx), v.doc.sample(dot), v.doc.layers.len());
+        (restored, undo, redo)
+    });
+    second.close();
+    assert_eq!(restored, (ink, true, false));
+    assert_eq!(undo, (true, [255; 4], false));
+    assert_eq!(redo, (true, ink, 2));
+}
+
+#[test]
+fn moving_a_whole_mask_does_not_prevent_painting_in_the_vacated_strip() {
+    use super::{bitmap::Layer, transform::Transform};
+    let stop = AtomicBool::new(false);
+    let mut doc = Document::new(66, 2);
+    let dot = Dot(0, 0);
+    let red = [204, 51, 24, 255];
+    doc.layers[1] = Layer::solid(1, doc.cols(), red);
+    doc.add_mask(&stop).unwrap();
+    doc.transform(Transform::Move(1, 0), true, &stop).unwrap();
+    assert_eq!(doc.sample(dot), [255; 4]);
+    doc.stroke(dot, dot, Nib { tool: Tool::Pixel, width: 1, ink: [255; 4], clip: doc.bounds() });
+    assert_eq!(doc.sample(dot), red);
+    assert!(doc.selection.is_none());
+}
+
+#[test]
+fn editing_a_valid_multiline_text_layer_keeps_the_entire_replacement_in_the_draft() {
+    use super::Lettering;
+    let _lint = lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Paint", 980., 680.), Workspace::new);
+    let original = "One row of names in the directory\n".repeat(36);
+    let full = original.replace("One", "Two");
+    on(&window, move |v, cx| {
+        let text = Lettering { text: original, family: "Synthetic".into(), size: 9, bold: false, italic: false, ink: [0, 0, 0, 255], placement: [1., 0., 0., 1., 0., 0.] };
+        assert!(text.valid());
+        v.doc.layers[1].props.text = Some(text.clone());
+        v.text_form(vec![text.family.clone()], text, false, cx);
+        cx.invalidate();
+    });
+    let replacement = full.clone();
+    drawn(&window, move |cx| cx.headless_text_input(TextInputEvent::Insert(replacement)));
+    let state = on(&window, |v, cx| v.snapshot(cx));
+    assert_eq!(state["options"]["text"]["text"].as_str().unwrap().len(), full.len());
+    assert_eq!(state["options"]["text"]["text"], full);
+
+    let paste = |input: String| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        olo_kit::clipboard::write_then(olo_kit::ClipboardItem::new_string(input), move |accepted| {
+            let _ = tx.send(accepted);
+        });
+        assert!(rx.recv_timeout(DRAWN_GUARD).unwrap());
+        on(&window, |v, cx| {
+            let Some(super::Form::Text { field, .. }) = &v.options else { panic!("Missing text editor") };
+            field.update(cx, olo_kit::widgets::TextField::select_all_text);
+            field.update(cx, olo_kit::widgets::TextField::paste_from_clipboard);
+        });
+    };
+    let pasted = full.replace("Two", "Three");
+    paste(pasted.replace('\n', "\r\n"));
+    let wanted = pasted.clone();
+    lint::until_drawn(&window, "a complete multiline paste", move |v, cx| matches!(&v.options, Some(super::Form::Text { field, .. }) if field.read(cx).text() == wanted));
+
+    // A rejected paste must not replace the selection with a prefix.
+    paste("桜".repeat(1500));
+    let deadline = std::time::Instant::now() + lint::HANG_GUARD;
+    while olo_kit::ask_windows(deadline.saturating_duration_since(std::time::Instant::now()), |cx| {
+        let nodes = cx.agent_nodes();
+        if !nodes.iter().any(|n| n.name.as_ref().is_some_and(|text| text.as_str() == olo_kit::words::tr(super::options::LONG_TEXT))) {
+            return None;
+        }
+        let ok = nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::tr!("OK")))?;
+        cx.click_at(ok.bounds.center());
+        Some(())
+    })
+    .is_empty()
+    {
+        assert!(std::time::Instant::now() < deadline, "No warning for the oversized paste");
+    }
+    let (kept, selected) = on(&window, |v, cx| {
+        let Some(super::Form::Text { field, .. }) = &v.options else { panic!("Missing text editor") };
+        (field.read(cx).text().to_owned(), field.read(cx).selection())
+    });
+    window.close();
+    assert_eq!(selected, 0..pasted.len());
+    assert_eq!(kept, pasted);
+}
+
+#[test]
+fn applying_unchanged_text_after_a_resize_preserves_the_saved_antialiasing() {
+    use super::{Lettering, bitmap::History, transform::Transform};
+    let stop = AtomicBool::new(false);
+    let text = Lettering { text: "Harbor".into(), family: "Noto Sans".into(), size: 22, bold: false, italic: false, ink: [34, 72, 110, 255], placement: [1., 0., 0., 1., 6., 7.] };
+    let mut doc = Document::new(120, 52);
+    doc.layers[0].visible = false;
+    doc.text_layer(text, true, &stop).unwrap();
+    doc.transform(Transform::Resize(181, 79, true), false, &stop).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Title.olopaint");
+    format::write(&doc, &file, None, false, &stop).unwrap();
+    let (mut edited, _) = format::open(&file, &stop).unwrap();
+    let original = edited.clone();
+    let same = edited.current().props.text.clone().unwrap();
+    edited.text_layer(same, false, &stop).unwrap();
+    for y in 0..edited.height {
+        for x in 0..edited.width {
+            assert_eq!(edited.sample(Dot(x, y)), original.sample(Dot(x, y)), "Text changed at ({x}, {y})");
+        }
+    }
+    let mut history = History::new(false);
+    history.record(original, &edited, "Text");
+    assert!(!history.dirty());
 }

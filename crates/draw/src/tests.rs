@@ -263,6 +263,57 @@ fn a_full_page_keeps_the_uncommitted_path_through_a_save_attempt() {
 }
 
 #[test]
+fn handoff_keeps_the_primary_group_for_a_mixed_text_selection() {
+    let _lint = lint::Lint::new();
+    let w = olo_kit::open_window(WindowOptions::new("Draw", 960., 640.), Workspace::new);
+    command(&w, "page-add");
+    for (x, label) in [(72, "Plan"), (288, "Build"), (504, "Review")] {
+        request(&w, json!({"action":"edit","op":"add","kind":"text","a":[x,96],"b":[x+144,144],"label":label})).unwrap();
+    }
+    command(&w, "bold");
+    request(&w, json!({"action":"edit","op":"select","ids":[0,1]})).unwrap();
+    command(&w, "group");
+    request(&w, json!({"action":"edit","op":"select","ids":[2,0]})).unwrap();
+    assert_eq!(inspect(&w)["selection"], json!([2, 0, 1]));
+    let state = drawn(&w, |cx| cx.update_main_view(|v: &mut Workspace, cx| v.snapshot(cx)).unwrap());
+    w.close();
+
+    let next = olo_kit::open_window(WindowOptions::new("Draw", 960., 640.), move |cx| {
+        let mut view = Workspace::new(cx);
+        view.restore(&state, cx);
+        view
+    });
+    command(&next, "bold");
+    let after = inspect(&next);
+    assert_eq!(after["active"], 1);
+    assert_eq!(after["objects"][0]["text"]["bold"], true, "Bold follows the last group selected");
+    command(&next, "undo");
+    assert_eq!(inspect(&next)["selection"], json!([2, 0, 1]));
+    next.close();
+}
+
+#[test]
+fn subtracting_inside_a_group_keeps_the_result_with_its_sibling() {
+    let _lint = lint::Lint::new();
+    let w = olo_kit::open_window(WindowOptions::new("Draw", 960., 640.), Workspace::new);
+    drag(&w, "rectangle", (96., 96.), (432., 432.));
+    drag(&w, "ellipse", (168., 168.), (360., 360.));
+    drag(&w, "diamond", (540., 168.), (708., 360.));
+    command(&w, "select-all");
+    command(&w, "group");
+    request(&w, json!({"action":"edit","op":"select","inside_groups":true,"ids":[0,1]})).unwrap();
+    let before = inspect(&w);
+    command(&w, "subtract");
+    ready(&w);
+    assert_eq!(inspect(&w)["total"], 2);
+    drag(&w, "select", (624., 264.), (624., 264.));
+    assert_eq!(inspect(&w)["selection"], json!([0, 1]), "the diamond should still select the cutout");
+    command(&w, "undo");
+    assert_eq!(inspect(&w)["objects"], before["objects"]);
+    w.close();
+}
+
+#[test]
 fn path_operations_preserve_holes_and_undo_to_the_original_objects() {
     let _lint = lint::Lint::new();
     let w = olo_kit::open_window(WindowOptions::new("Draw", 960., 640.), Workspace::new);
@@ -313,6 +364,72 @@ fn rich_clipboard_keeps_selected_connectors_attached_across_windows_and_cut_is_u
     }
     second.close();
     first.close();
+}
+
+#[test]
+fn svg_winding_survives_save_reopen_node_edits_and_export() {
+    use super::{document::Pt, formats};
+    let _lint = lint::Lint::new();
+    let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+    let file = dir.path().join("winding.olodraw");
+    let stop = AtomicBool::new(false);
+    let outer = "M24 48 C72 24 168 24 216 48 V216 H24 Z";
+    let same = format!("{outer} M72 72 H168 V168 H72 Z");
+    let opposite = format!("{outer} M72 72 V168 H168 V72 Z");
+    let source = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600">
+        <defs><linearGradient id="shade"><stop stop-color="blue"/><stop offset="1" stop-color="green"/></linearGradient></defs>
+        <path d="{same}" fill="url(#shade)"/>
+        <path transform="translate(240 0)" d="{opposite}"/>
+        <g style="fill-rule:evenodd">
+          <path transform="translate(480 0)" d="{same}"/>
+          <g style="fill-rule:nonzero">
+            <path transform="translate(720 0)" d="{same}"/>
+            <path transform="translate(0 240)" fill-rule="evenodd" d="{same}" fill="url(#shade)"/>
+          </g>
+        </g>
+    </svg>"#
+    );
+    let mut drawing = Drawing::default();
+    drawing.pages[0] = std::sync::Arc::new(formats::import(source.as_bytes(), true, &stop).unwrap());
+    storage::save(&drawing, &file, None, storage::Output::Drawing, &stop).unwrap();
+    let (reopened, _) = storage::open(&file, &stop).unwrap();
+    let png = formats::decode(&formats::png(&reopened, true, &stop).unwrap()).unwrap();
+    let exported = storage::svg(&reopened, false, true);
+    let again = formats::import(exported.as_bytes(), true, &stop).unwrap();
+    for (x, y, filled) in [(120, 120, true), (360, 120, false), (600, 120, false), (840, 120, true), (120, 360, false)] {
+        assert_eq!(png.get_pixel(x, y)[3] == 255, filled, "exported centre at {x}, {y}");
+        let centre = Pt::new(x as f32, y as f32);
+        assert_eq!(reopened.hit(centre, 1., false).is_some(), filled);
+        assert_eq!(again.hit(centre, 1., false).is_some(), filled);
+    }
+    let pdf = super::pdf::export(&reopened, &stop).unwrap();
+    let stream = String::from_utf8_lossy(&pdf);
+    for operator in ["W", "W*"] {
+        assert!(stream.split_ascii_whitespace().any(|op| op == operator), "missing PDF gradient clipping rule {operator}");
+    }
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    legacy["pages"][0]["objects"][0]["ink"].as_object_mut().unwrap().remove("nonzero");
+    let old = storage::parse(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert!(old.hit(Pt::new(120., 120.), 1., false).is_none(), "earlier Draw files used even-odd fill");
+
+    let w = olo_kit::open_window(WindowOptions::new("Draw", 960., 640.), Workspace::new);
+    w.update(move |v, cx| v.open_files(vec![file], cx));
+    lint::until_drawn(&w, "reopened compound paths", |v, _| !v.document_paths().is_empty());
+    drag(&w, "select", (120., 120.), (120., 120.));
+    let nodes = || request(&w, json!({"action":"inspect","count":1,"nodes":true})).unwrap()["objects"][0]["nodes"].clone();
+    let before = nodes();
+    assert_ne!(before[0][1]["outgoing"], before[0][1]["p"]);
+    drag(&w, "nodes:grid", (24., 48.), (48., 72.));
+    assert_ne!(nodes(), before);
+    command(&w, "undo");
+    assert_eq!(nodes(), before);
+    drag(&w, "rectangle:grid", (96., 96.), (144., 144.));
+    request(&w, json!({"action":"edit","op":"select","ids":[0,5]})).unwrap();
+    command(&w, "intersect");
+    ready(&w);
+    assert_eq!(inspect(&w)["total"], 5, "the centre is solid during path operations");
+    w.close();
 }
 
 #[test]
@@ -454,6 +571,37 @@ fn inspector_keeps_unapplied_coordinates_during_handoff_and_commits_them_on_appl
     command(&next, "undo");
     assert_eq!(inspect(&next)["objects"][0]["a"]["x"], 120.);
     next.close();
+}
+
+#[test]
+fn saving_an_untouched_pasted_label_keeps_its_indentation() {
+    let _lint = lint::Lint::new();
+    let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+    let path = dir.path().join("schedule.olodraw");
+    let stop = AtomicBool::new(false);
+    storage::save(&Drawing::default(), &path, None, storage::Output::Drawing, &stop).unwrap();
+    let w = olo_kit::open_window(WindowOptions::new("Draw", 960., 640.), Workspace::new);
+    let initial = path.clone();
+    w.update(move |v, cx| v.open_files(vec![initial], cx));
+    lint::until_drawn(&w, "open drawing", |v, _| !v.document_paths().is_empty());
+    command(&w, "page-add");
+    let label = "    Southbound  ";
+    let (tx, rx) = std::sync::mpsc::channel();
+    olo_kit::clipboard::write_then(olo_kit::ClipboardItem::new_string(label.into()), move |ok| {
+        let _ = tx.send(ok);
+    });
+    assert!(rx.recv_timeout(DRAWN_GUARD).unwrap());
+    command(&w, "paste");
+    ready(&w);
+    assert_eq!(inspect(&w)["objects"][0]["label"], label);
+    command(&w, "label");
+    command(&w, "save");
+    ready(&w);
+    let (saved, _) = storage::open(&path, &stop).unwrap();
+    assert_eq!(saved.pages[1].objects[0].label, label);
+    command(&w, "undo");
+    assert_eq!(inspect(&w)["total"], 0, "Undo should remove the paste");
+    w.close();
 }
 
 #[test]

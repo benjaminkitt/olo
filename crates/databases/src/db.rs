@@ -333,6 +333,11 @@ pub fn size(cells: &[Cell]) -> usize {
     cells.iter().map(|v| v.text.len()).sum()
 }
 
+/// Other columns keep their share of the row while this cell is open.
+pub fn edit_limit(cells: &[Cell], column: usize) -> usize {
+    MAX_VALUE.min(MAX_ROW.saturating_sub(size(cells) - cells[column].text.len()))
+}
+
 #[derive(Clone, Debug)]
 pub struct Page {
     pub columns: Vec<String>,

@@ -216,7 +216,7 @@ impl Workspace {
         }
         match drag {
             Some(Drag::Fill(to)) if !self.selection.contains(to) => {
-                self.edit_book("Fill Series", cx, move |book, source, progress| data::series(book.sheet_mut(), source, to, &mut |n| progress.tick(n)));
+                self.fill(data::Fill::Series(to), cx);
             }
             Some(Drag::Resize { axis, index, extent, value, .. }) if extent != value => {
                 self.edit_book("Resize Cells", cx, move |book, selection, _| {

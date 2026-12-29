@@ -98,6 +98,21 @@ pub fn commit(at: &Location, groups: &[Group], stop: &Arc<AtomicBool>) -> Result
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = tx.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
     ensure!(at.version == version && groups.iter().all(|g| g.version == version), "The schema has changed. Refresh the database before editing.");
+    // A staged ALTER can change the meaning of a column without changing
+    // the row ID or any of its values. Keep the original table definition
+    // for grid edits that follow SQL, including edits from old handoffs.
+    let mut layouts = std::collections::HashMap::new();
+    if let Some(first) = groups.iter().position(|g| !g.sql.is_empty()) {
+        for group in &groups[first + 1..] {
+            if group.changes.iter().any(|c| !matches!(c, Change::Create { .. }))
+                && let std::collections::hash_map::Entry::Vacant(slot) = layouts.entry(group.table.as_str())
+            {
+                check_stop(stop)?;
+                let sql: String = tx.query_row("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", [&group.table], |r| r.get(0)).context("The table no longer exists.")?;
+                slot.insert(sql);
+            }
+        }
+    }
     let mut next = at.clone();
     // Later grid edits refer to the values shown in the pending preview.
     // SQLite can change the rowid, coerce a value or recompute a column.
@@ -117,7 +132,14 @@ pub fn commit(at: &Location, groups: &[Group], stop: &Arc<AtomicBool>) -> Result
             } else {
                 if info.is_none() {
                     let table = tables(&tx)?.into_iter().find(|t| t.name == group.table).context("The table no longer exists.")?;
-                    info = Some(details(&tx, &table)?);
+                    let current = details(&tx, &table)?;
+                    if let Some(original) = layouts.get(group.table.as_str()) {
+                        ensure!(
+                            current.definitions.iter().any(|(kind, _, sql)| kind == "table" && sql == original),
+                            "A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change."
+                        );
+                    }
+                    info = Some(current);
                 }
                 let table = group.table.as_str();
                 let prior = match change {

@@ -87,6 +87,7 @@ impl Workspace {
         self.value.update(cx, |f, cx| {
             // A paste already on its way and the undo history belong to the previous column.
             f.clear_secret(cx);
+            f.set_byte_limit(Some(db::edit_limit(cells, index)));
             f.set_enabled(!column.generated, cx);
             f.set_name(column.name.clone(), cx);
             f.set_hint(
@@ -120,12 +121,20 @@ impl Workspace {
         self.show_field(self.field, cx);
     }
 
+    pub(super) fn value_too_long(&mut self, _: &olo_kit::widgets::ByteLimitExceeded, cx: &mut Cx<Self>) {
+        self.error("Use at most 4 KiB per value and 8 KiB per row.", cx);
+    }
+
     pub(super) fn value_changed(&mut self, cx: &mut Cx<Self>) {
         let Some(Change::Save { cells, .. }) = &mut self.draft else { return };
-        let text = self.value.read(cx).text();
+        let input = if self.grid.inline.is_some() { &self.grid.cell } else { &self.value };
+        let text = input.read(cx).text();
         let previous = &cells[self.field].text;
-        if text.len() > db::MAX_VALUE || db::size(cells) - previous.len() + text.len() > db::MAX_ROW {
-            self.value.update(cx, |f, cx| f.set_text(previous, cx));
+        if text == previous {
+            return;
+        }
+        if text.len() > db::edit_limit(cells, self.field) {
+            input.update(cx, |f, cx| f.set_text(previous, cx));
             self.error("Use at most 4 KiB per value and 8 KiB per row.", cx);
             return;
         }

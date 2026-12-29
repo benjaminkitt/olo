@@ -1,11 +1,7 @@
 //! OTalk decides which controls appear and how they are arranged. Its
 //! document tree contains no file names, text, pixels or write approvals.
 
-use crate::{
-    Mode, Report, Workspace,
-    controls::{label, row},
-    images::Display,
-};
+use crate::{Mode, Report, Workspace, images::Display};
 use olo_kit::{
     Bounds, Cx, Element, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, Pixels, Styled as _, div, metrics as m,
     parts::Part,
@@ -53,7 +49,7 @@ impl Workspace {
         if self.progress.is_none()
             && let Some(note) = &self.notice
         {
-            root = root.child(row().child(label(note.clone())).child(self.action("Dismiss", "dismiss", cx)));
+            root = root.child(self.notice_bar(note, cx));
         }
         let layout = self.composition.clone();
         let tree = layout.as_deref().unwrap_or_else(|| legacy(self.mode));
@@ -69,7 +65,8 @@ impl Workspace {
     fn control(&mut self, part: &Part, cx: &mut Cx<Self>) -> Option<Element> {
         let width = f32::from(self.room.width);
         let height = f32::from(self.room.height);
-        let sources = !self.distraction_free && height >= 135. && self.paths.iter().any(|p| !p.as_os_str().is_empty());
+        let source_height = if self.notice.is_some() && self.progress.is_none() { height - m::CONTROL_HEIGHT - m::TIGHT } else { height };
+        let sources = !self.distraction_free && source_height >= 135. && self.paths.iter().any(|p| !p.as_os_str().is_empty());
         match part.kind.as_str() {
             "ToolStrip" if !self.distraction_free && height >= 222. => Some(if self.composition.is_some() {
                 part.toolbar(

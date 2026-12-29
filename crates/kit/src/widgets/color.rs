@@ -4,8 +4,8 @@
 //! beside them, their text following the colour unless being typed in.
 //! [`ColorWell`] is its sample.
 //!
-//! It keeps its fields with the window, by its id, so it's built with
-//! the window to hand: `ColorControl::new("accent", rgb).on_change(..).build(cx)`.
+//! Give each control in a view its own id, for example
+//! `ColorControl::new("accent", rgb).on_change(..).build(cx)`.
 
 use std::{
     cell::{Cell, RefCell},
@@ -13,7 +13,7 @@ use std::{
 };
 
 use olo_interface::{
-    Bounds, Child, Element, Hsla, InteractiveElement as _, IntoElement, MouseButton, Painter, ParentElement as _, Pixels, SharedString, Styled as _, WindowCx, agent, canvas, div, point, px,
+    Bounds, Child, Cx, Element, Hsla, InteractiveElement as _, IntoElement, MouseButton, Painter, ParentElement as _, Pixels, SharedString, Styled as _, View, WindowCx, agent, canvas, div, point, px,
     rgb as hex,
 };
 use olo_kit_base::metrics as m;
@@ -31,9 +31,8 @@ fn height() -> f32 {
 
 type OnChange = Rc<dyn Fn(&[u8; 3], &mut WindowCx)>;
 
-/// What the control keeps with its window, by its id: its fields, the
-/// lane a press began in, and the latest callback (the fields' typing
-/// goes to it).
+/// The view keeps its three fields across redraws. Typing in any field
+/// calls the most recent handler. A drag stays in the lane it started in.
 struct ColorState {
     fields: [Child<TextField>; 3],
     lane: Cell<Option<usize>>,
@@ -73,19 +72,16 @@ impl ColorControl {
         self
     }
 
-    /// The control, in the window `cx` is (which keeps its fields, by
-    /// its id).
-    pub fn build(self, cx: &mut WindowCx) -> Element {
-        let key = SharedString::from(format!("olo-color-{}", self.id));
-        let state: Rc<ColorState> = cx.keyed_state(key, |cx| ColorState {
-            fields: std::array::from_fn(|_| cx.new_view(|_| TextField::new().max_len(3))),
-            lane: Cell::new(None),
-            rgb: Cell::new([0; 3]),
-            on_change: RefCell::new(None),
+    /// Builds the control with the fields its view keeps under this id.
+    pub fn build<V: View>(self, cx: &mut Cx<V>) -> Element {
+        let ColorControl { id, rgb, ramp_width, enabled, on_change } = self;
+        let mut first = false;
+        let state = cx.keyed_view_state(id, |cx| {
+            first = true;
+            ColorState { fields: std::array::from_fn(|_| cx.new_view(|_| TextField::new().max_len(3))), lane: Cell::new(None), rgb: Cell::new(rgb), on_change: RefCell::new(None) }
         });
-        // A number typed is the colour's (heard once: the fields are
-        // kept).
-        if Rc::strong_count(&state) == 2 {
+        // Subscribe only when creating the fields. A hidden control keeps them.
+        if first {
             for i in 0..3 {
                 let typed = Rc::downgrade(&state);
                 cx.subscribe_to(&state.fields[i], move |e: &TextFieldEvent, cx| {
@@ -106,7 +102,6 @@ impl ColorControl {
                 });
             }
         }
-        let ColorControl { id, rgb, ramp_width, enabled, on_change } = self;
         let labels = ["Red:", "Green:", "Blue:"];
         let divider = divider_for(&labels).max(FIELD_W - NUMBER_W);
         let column = divider + NUMBER_W;
@@ -172,7 +167,6 @@ impl ColorControl {
             .gap(px(m::TIGHT))
             .w(px(column))
             .children(state.fields.iter().zip(labels).map(|(f, label)| TextControl::new(cx, f).label(label).divider(divider).width(column).into_element()).collect::<Vec<_>>());
-        let _ = id;
         div().flex().flex_row().gap(px(m::SPACING)).child(ramps).child(numbers)
     }
 }
@@ -255,23 +249,62 @@ pub fn color_control_height() -> f32 {
 #[cfg(all(test, feature = "lint"))]
 mod tests {
     use super::*;
-    use crate::{Cx, View, WindowOptions, lint, open_window};
+    use crate::{WindowOptions, lint, open_window};
 
-    struct Picker;
+    struct Picker([u8; 3]);
 
     impl View for Picker {
         type Message = ();
 
         fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-            div().size_full().p(px(m::WINDOW_INSET)).child(ColorControl::new("paint", [255, 180, 128]).ramp_width(116.).build(cx))
+            let picker = ColorControl::new("paint", self.0).ramp_width(116.).on_change(cx.listener(|view, rgb: &[u8; 3], cx| {
+                view.0 = *rgb;
+                cx.invalidate();
+            }));
+            div().size_full().p(px(m::WINDOW_INSET)).child(picker.build(cx))
         }
+    }
+
+    #[test]
+    fn side_by_side_previews_keep_their_own_rgb_fields_and_edits() {
+        struct Comparison([Child<Picker>; 2]);
+
+        impl View for Comparison {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().size_full().flex().flex_row().children(self.0.iter().map(|p| div().w(px(256.)).h_full().child(p.element())))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Comparison", 512., 116.), |cx| Comparison([cx.new_view(|_| Picker([26, 98, 214])), cx.new_view(|_| Picker([9, 102, 75]))]));
+        let nodes = || lint::drawn(&window, |cx| crate::agent::tree(cx).nodes);
+        let fields = |left: bool| {
+            let mut fields: Vec<_> = nodes().into_iter().filter(|n| n.role == "TextInput" && (n.x < 256.) == left).collect();
+            fields.sort_by(|a, b| a.y.total_cmp(&b.y));
+            fields.into_iter().map(|n| n.value.unwrap().parse::<u8>().unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(fields(true), [26, 98, 214]);
+        assert_eq!(fields(false), [9, 102, 75]);
+
+        let well = nodes().into_iter().find(|n| n.role == "ColorWell" && n.x < 256.).unwrap();
+        let red = point(px(well.x + well.width * 0.5), px(well.y + well.height * 0.375));
+        for down in [true, false] {
+            lint::drawn(&window, move |cx| cx.headless_button(red, MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        }
+        let left = fields(true);
+        assert!((120..=136).contains(&left[0]));
+        assert_eq!(left[1..], [98, 214]);
+        assert_eq!(fields(false), [9, 102, 75]);
+        window.close();
     }
 
     #[test]
     fn portuguese_rgb_fields_line_up_and_fit_three_digits_in_paint() {
         crate::test_language::in_language("pt-BR", || {
             let _lint = lint::Lint::new();
-            let window = open_window(WindowOptions::new("Paint", 256., 116.), |_| Picker);
+            let window = open_window(WindowOptions::new("Paint", 256., 116.), |_| Picker([255, 180, 128]));
             for scale in [1., 1.25, 1.5, 1.75, 2.] {
                 lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
                 lint::until_drawn(&window, "the scaled RGB fields", move |_, cx| cx.scale_factor() == scale);

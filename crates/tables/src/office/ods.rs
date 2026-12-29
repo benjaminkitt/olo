@@ -336,6 +336,7 @@ fn write_text(data: &mut String, t: &str) {
         }
         match c {
             Some('\n') => data.push_str("</text:p><text:p>"),
+            Some('\r') => data.push_str("&#13;"),
             Some('\t') => data.push_str("<text:tab/>"),
             Some('&') => data.push_str("&amp;"),
             Some('<') => data.push_str("&lt;"),
