@@ -528,7 +528,14 @@ in_image() {
     $DOCKER run --rm "${USERNS[@]}" "${NOPROXY[@]}" "${CONTAINER_OPTS[@]}" --user "$(id -u):$(id -g)" \
         -v "$SRC_AT:$ROOT" -v "$TARGET_AT:$ROOT/target" -v "$GIT_DIR_OF_ALL:$GIT_DIR_OF_ALL:ro" ${GIT_OBJECTS[@]+"${GIT_OBJECTS[@]}"} -v "$REGISTRY_AT:/home/builder/.cargo/registry" \
         -v "$JATO_AT:/usr/local/bin/jato:ro" -v "$JATO_CACHE_AT:/jato" -e JATO_CACHE_DIR=/jato -e HOME=/home/builder ${JATO_BUDGET[@]+"${JATO_BUDGET[@]}"} \
-        --platform "$OLO_PLATFORM" --pull=never "$@" -w "$ROOT" "$IMAGE_ID" sh -c "git config --global --add safe.directory '$ROOT'; git config --global --add safe.directory '$REPO'; git config --global --add safe.directory '${GIT_DIR_OF_ALL%/.git}'; $IN"
+        --platform "$OLO_PLATFORM" --pull=never "$@" -w "$ROOT" "$IMAGE_ID" sh -c '
+            script=$1
+            shift
+            for directory in "$@"; do
+                git config --global --add safe.directory "$directory" || exit 1
+            done
+            exec sh -c "$script"
+        ' sh "$IN" "$ROOT" "$REPO" "${GIT_DIR_OF_ALL%/.git}"
 }
 
 step "1. the commit"
@@ -1059,7 +1066,7 @@ suite_failed() {
     if [ -n "$MACHINE" ]; then
         rm -rf "$WORK/suite"
         mkdir -p "$WORK/suite"
-        guest sh -c "cp /var/tmp/olo-test-budget-* '$WORK/suite/'" >> "$LOG" 2>&1 || true
+        guest sh -c 'cp /var/tmp/olo-test-budget-* "$1"' sh "$WORK/suite/" >> "$LOG" 2>&1 || true
         say "the suite's own output, copied out of the machine: $WORK/suite"
         # (Where the copy lacked a crate, Cargo's words say it wasn't there
         # offline, and the crate is named. Any other error is said as Cargo
