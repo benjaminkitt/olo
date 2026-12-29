@@ -4972,6 +4972,44 @@ mod tests {
     }
 
     #[test]
+    fn german_history_shows_the_time_filter_and_the_selected_speed_beside_the_screen_list() {
+        let test = concat!(module_path!(), "::german_history_shows_the_time_filter_and_the_selected_speed_beside_the_screen_list");
+        if crate::private_test_process_with(test, "pane-replay-", |cmd| {
+            cmd.env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        }) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let mut missing = Vec::new();
+        // 548 points remain beside both lists in Armada’s 1060-point window.
+        for (width, stopped) in [(1050., false), (548., false), (548., true)] {
+            let (callbacks, history) = mpsc::channel();
+            let mut source = MockSource::local_running("work");
+            if stopped {
+                source.info.lock().unwrap().state = ScreenState::Stopped;
+            }
+            Arc::get_mut(&mut source).unwrap().history_callbacks = Some(callbacks);
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("History", width, 540.), move |cx| {
+                let mut pane = ScreenPane::new(Tab::History, cx);
+                pane.set_source(Some(source), cx);
+                pane.set_tab(Tab::History, cx);
+                pane
+            });
+            let history = history.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+            history(HistoryEvent::loaded(vec![history::Action { at: 100, kind: "click".into(), ..Default::default() }], true, Arc::default()));
+            olo_kit::lint::until_drawn(&window, "loaded history", |pane, cx| pane.latest_used(cx).is_some_and(|(_, time)| time == 100));
+            window.update(|pane, cx| pane.set_playback_speed(2, cx));
+            let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            let menus: Vec<_> = nodes.iter().filter(|n| n.role == "ComboBox" && !n.offscreen).map(|n| (n.name.clone(), n.value.clone())).collect();
+            if !menus.iter().any(|(_, v)| v.as_deref() == Some("4×")) || width == 1050. && !menus.iter().any(|(k, _)| k.as_deref() == Some("Wann")) {
+                missing.push((width, stopped, menus));
+            }
+            window.close();
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
     fn the_control_notice_fits_beside_the_german_release_button_or_stays_out() {
         let test = concat!(module_path!(), "::the_control_notice_fits_beside_the_german_release_button_or_stays_out");
         if crate::private_test_process_with(test, "pane-control-", |cmd| {

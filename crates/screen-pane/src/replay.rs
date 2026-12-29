@@ -157,6 +157,13 @@ const STEP_W: f32 = 24.0;
 const PLAY_W: f32 = 24.0;
 const SPEED_W: f32 = 58.0;
 const LATEST_W: f32 = 86.0;
+const LIST_MIN: f32 = 200.0;
+
+struct TransportButtons {
+    follow_label: SharedString,
+    follow_w: f32,
+    speed: bool,
+}
 
 /// Pure tracking of the displayed, requested, and terminally missed frame
 /// across scrubs and history resets so late worker replies can never overwrite
@@ -958,8 +965,7 @@ impl Replay {
                 kind = kind.value(*v, tr(label), Some(n));
             }
             let result = Facet::new("result", tr("Result")).value("failed", tr("Failed"), Some(self.failed)).value("ok", tr("Succeeded"), Some(self.actions.len() - self.failed));
-            // ("Time" is English in every language: the catalogs' is a clock's time.)
-            let mut since = Facet::new("since", "Time").any(tr("All Time"));
+            let mut since = Facet::new("since", tr("When")).any(tr("All Time"));
             for (v, label, _) in TIMES {
                 since = since.value(v, tr(label), None);
             }
@@ -1257,7 +1263,7 @@ impl Replay {
 
     /// Stepping, play, speed, the scrubber and Latest; or the export
     /// under way in the scrubber's place.
-    fn transport(&mut self, width: f32, disabled: bool, cx: &mut Cx<Self>) -> Element {
+    fn transport(&mut self, width: f32, disabled: bool, controls: TransportButtons, cx: &mut Cx<Self>) -> Element {
         let (start, end) = self.range();
         let following = !disabled && self.follow && self.playhead >= end;
         let running = self.running;
@@ -1350,18 +1356,14 @@ impl Replay {
         .on_click(on(|r, cx| r.step(1, cx)));
 
         let mut buttons = div().flex().flex_row().items_center().h(px(m::CONTROL_HEIGHT)).gap(px(m::TIGHT)).child(back_btn).child(play_btn).child(next_btn);
-        // The speed where there's room for it.
-        let used = 2.0 * STEP_W + PLAY_W + 2.0 * m::TIGHT;
-        if used + m::TIGHT + SPEED_W + m::SPACING + LATEST_W <= width {
+        let TransportButtons { follow_label, follow_w, speed } = controls;
+        if speed {
             let speeds: Vec<SharedString> = SPEEDS.iter().map(|s| SharedString::from(*s)).collect();
             buttons = buttons.child(div().child(MenuField::new(format!("replay-speed-{}", self.id_key), speeds, self.speed).width(SPEED_W).enabled(!disabled).on_change(cx.listener(
                 |r: &mut Replay, i: &usize, cx| r.set_speed(*i, cx),
             ))));
         }
-        // Opus #5, #6 & #8: "Follow Live", regular-weight label, disabled on 0 matches.
-        let follow_label: SharedString = SharedString::from(if running { tr!("Follow Live") } else { tr!("Latest") });
         let follow_enabled = !disabled && (!following || running);
-        let follow_w = (f32::from(style::text_width(follow_label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CONTROL_PAD).max(LATEST_W).ceil();
         let follow_label_paint = follow_label.clone();
         let latest = control("replay-latest", follow_w, m::CONTROL_HEIGHT, move |g, r, s| {
             button_face(g, r, ControlState { pressed: s.pressed || following, ..s });
@@ -1677,7 +1679,15 @@ impl View for Replay {
             tr!("{} of {}", style::thousands(self.shown.len()), style::thousands(self.actions.len()))
         };
         // The screen as it was, the action under it, and the transport.
-        let list_w = (width * 0.42).clamp(260.0, 440.0).min(width - 240.0).max(200.0);
+        // Give the speed field room beside the translated button before
+        // giving the action list extra width.
+        let follow_label: SharedString = SharedString::from(if self.running { tr!("Follow Live") } else { tr!("Latest") });
+        let follow_w = (f32::from(style::text_width(follow_label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CONTROL_PAD).max(LATEST_W).ceil();
+        let with_speed = 2.0 * STEP_W + PLAY_W + 3.0 * m::TIGHT + SPEED_W + m::SPACING + follow_w;
+        let speed = LIST_MIN + m::SPACING + with_speed <= width;
+        let buttons = TransportButtons { follow_label, follow_w, speed };
+        let reserve = if speed { m::SPACING + with_speed } else { 240.0 };
+        let list_w = (width * 0.42).clamp(260.0, 440.0).min(width - reserve).max(LIST_MIN);
         let right_w = width - list_w - m::SPACING;
         // Opus #5: align SearchField right edge flush with the table's right edge
         // (including scrollbar) and start `Kind: All Actions` flush with the
@@ -1786,7 +1796,7 @@ impl View for Replay {
                 .child(Button::new("Clear Search").id("replay-clear-search").min_width(0.0).on_click(cx.listener(|r: &mut Replay, _, cx| r.clear_search(cx))))
         });
         let detail = self.detail(no_matches);
-        let transport = self.transport(right_w, no_matches, cx);
+        let transport = self.transport(right_w, no_matches, buttons, cx);
         let discontiguous_note = self.export_discontiguous_blocked().then(|| {
             let note = SharedString::from(match self.source.remedy() {
                 crate::source::Remedy::UpdateOlo => tr!("Update Olo on this host to export non-adjacent actions."),
