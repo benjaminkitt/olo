@@ -18,6 +18,7 @@ use std::{
     collections::VecDeque,
     io::{self, Write as _},
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
+    os::unix::net::UnixStream,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -57,7 +58,7 @@ pub struct Drain {
     predecessor: Mutex<Option<Predecessor>>,
     /// Retired: the end of the pipe this copy keeps until it has finished
     /// (`finishing`), which is how the new copy knows it's still at work.
-    finishing: Mutex<Option<Arc<Finishing>>>,
+    finishing: Mutex<Option<(Arc<Finishing>, UnixStream)>>,
 }
 
 /// Keep the byte budget of 128 atomic writes. Most records are much
@@ -67,6 +68,9 @@ const PIPE_WAIT: Duration = Duration::from_secs(3);
 
 struct Finishing {
     pipe: std::fs::File,
+    // Drain keeps the other end until the final flush. Closing it
+    // wakes a stalled writer even if the successor never reads again.
+    stopped: UnixStream,
     pending: Mutex<Pending>,
     empty: olo_sync::Condvar,
 }
@@ -106,12 +110,14 @@ impl Finishing {
 
     fn flush(&self) {
         let mut q = self.pending.lock().unwrap();
-        let mut until = Instant::now() + PIPE_WAIT;
+        // The next copy can be waiting for the vault to open. While
+        // requests are running, a full pipe is not a failed handover.
+        let mut until = Instant::now() + MAX_RETIRED;
         while !q.bytes.is_empty() && !q.failed {
             match (&self.pipe).write(q.bytes.as_slices().0) {
                 Ok(n) if n != 0 => {
                     q.bytes.drain(..n);
-                    until = Instant::now() + PIPE_WAIT;
+                    until = Instant::now() + MAX_RETIRED;
                 }
                 Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {
                     drop(q);
@@ -122,38 +128,44 @@ impl Finishing {
                 _ => q.failed = true,
             }
         }
-        if q.failed && !q.bytes.is_empty() {
-            tracing::warn!("pool: the successor stopped reading with {} handover bytes left", q.bytes.len());
-            q.bytes.clear();
-        }
+        let lost = q.bytes.len();
+        q.bytes.clear();
         self.empty.notify_all();
+        drop(q);
+        if lost != 0 {
+            tracing::warn!("pool: the successor stopped reading with {lost} handover bytes left");
+        }
     }
 
     fn writable(&self, until: Instant) -> bool {
-        let mut fd = libc::pollfd { fd: self.pipe.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+        let mut fds = [libc::pollfd { fd: self.pipe.as_raw_fd(), events: libc::POLLOUT, revents: 0 }, libc::pollfd { fd: self.stopped.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
         loop {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
             }
-            // SAFETY: the worker owns a reference to the open pipe and
-            // passes one initialized pollfd for the duration of poll.
-            let n = unsafe { libc::poll(&mut fd, 1, left.as_millis().max(1) as i32) };
+            // SAFETY: both descriptors stay open for the duration of poll.
+            let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, left.as_millis().max(1) as i32) };
             if n >= 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                return n > 0 && fd.revents & libc::POLLOUT != 0;
+                return n > 0 && fds[1].revents == 0 && fds[0].revents & libc::POLLOUT != 0;
             }
         }
     }
 
-    fn finish(&self) {
+    fn finish(&self, stop: UnixStream) {
         // The host can exit as soon as this returns. Give a slow
         // reader time to catch up, even if nobody sends another line.
         let q = self.pending.lock().unwrap();
         let (mut q, _) = self.empty.wait_timeout_while(q, PIPE_WAIT, |q| !q.bytes.is_empty()).unwrap();
-        if !q.bytes.is_empty() {
+        let lost = q.bytes.len();
+        if lost != 0 {
             q.failed = true;
-            tracing::warn!("pool: the handover ended with {} bytes still waiting", q.bytes.len());
             q.bytes.clear();
+        }
+        drop(q);
+        drop(stop);
+        if lost != 0 {
+            tracing::warn!("pool: the handover ended with {lost} bytes still waiting");
         }
     }
 }
@@ -354,7 +366,9 @@ impl Drain {
         if unsafe { libc::fcntl(w.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } != 0 {
             return None;
         }
-        *self.finishing.lock().unwrap() = Some(Arc::new(Finishing { pipe: std::fs::File::from(w), pending: Mutex::new(Pending::default()), empty: olo_sync::Condvar::new() }));
+        let (stop, stopped) = UnixStream::pair().ok()?;
+        let writer = Arc::new(Finishing { pipe: std::fs::File::from(w), stopped, pending: Mutex::new(Pending::default()), empty: olo_sync::Condvar::new() });
+        *self.finishing.lock().unwrap() = Some((writer, stop));
         Some(r)
     }
 
@@ -364,7 +378,7 @@ impl Drain {
         if !self.retired() || line.len() >= HANDOVER_BYTES || line.contains('\n') {
             return false;
         }
-        self.finishing.lock().unwrap().as_ref().is_some_and(|out| out.send(line))
+        self.finishing.lock().unwrap().as_ref().is_some_and(|(out, _)| out.send(line))
     }
 
     /// The copy this one took over from, as it tells what finished there
@@ -387,8 +401,8 @@ impl Drain {
     /// the copy it handed over to has the store to itself.
     pub fn finished(&self) {
         let out = self.finishing.lock().unwrap().take();
-        if let Some(out) = out {
-            out.finish();
+        if let Some((out, stop)) = out {
+            out.finish(stop);
         }
     }
 
@@ -709,6 +723,56 @@ mod tests {
     #[test]
     fn a_full_handover_pipe_can_close_if_an_old_copy_never_reads() {
         full_handover_pipe(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_handover_pipe_can_resume_a_partial_record_and_close_the_next_writer() {
+        use std::io::Read as _;
+        let sender = Arc::new(Drain::default());
+        let pipe = sender.finishing().unwrap();
+        sender.retire();
+        // SAFETY: this is the private read end. The kernel may round
+        // the requested capacity up to its page size.
+        let capacity = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETPIPE_SZ, 4096) };
+        assert!(capacity > 0);
+        let line = json!({"late":"seen","id":"work","at":1,"windows":[],"model_cooldown":["m".repeat(capacity as usize * 2),300]}).to_string();
+        let ready = |file: &std::fs::File, wait_for| {
+            let mut fd = libc::pollfd { fd: file.as_raw_fd(), events: wait_for, revents: 0 };
+            // SAFETY: the open file outlives this single pollfd.
+            assert_eq!(unsafe { libc::poll(&mut fd, 1, 5000) }, 1, "the handover pipe did not become ready");
+            assert_ne!(fd.revents & wait_for, 0);
+        };
+        let mut reader = std::fs::File::from(pipe);
+        assert!(sender.tell(&line));
+        ready(&reader, libc::POLLIN);
+        // The successor is still opening its vault. The old copy is
+        // still serving requests, so its shutdown budget has not begun.
+        std::thread::sleep(PIPE_WAIT + Duration::from_millis(250));
+        let next = r#"{"late":"seen","id":"other","at":2,"windows":[]}"#;
+        assert!(sender.tell(next), "a slow reader disabled the rest of the handover");
+        let expected = format!("{line}\n{next}\n");
+        let mut got = vec![0; expected.len()];
+        let (tx, delivered) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            reader.read_exact(&mut got).unwrap();
+            let _ = tx.send((reader, got));
+        });
+        let (reader, got) = delivered.recv_timeout(Duration::from_secs(5)).expect("a record was cut short");
+        assert!(got == expected.as_bytes(), "a partial record was repeated or reordered");
+
+        // Start another write, this time without resuming the reader.
+        assert!(sender.tell(&line));
+        ready(&reader, libc::POLLIN);
+        let (tx, closed) = std::sync::mpsc::channel();
+        let old = sender.clone();
+        std::thread::spawn(move || {
+            old.finished();
+            let _ = tx.send(());
+        });
+        closed.recv_timeout(PIPE_WAIT + Duration::from_secs(5)).expect("shutdown waited for a stalled reader");
+        ready(&reader, libc::POLLHUP);
+        assert!(!sender.tell(next), "a new request went to the retired writer");
     }
 
     fn full_handover_pipe(reads: bool) {
