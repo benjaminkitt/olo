@@ -778,6 +778,8 @@ pub struct ArmadaEngine {
     clock_ahead_ms: AtomicI64,
     /// The last view's place in the daemon's order ([`Self::view_order`]).
     views_made: std::sync::atomic::AtomicU64,
+    /// The latest pending board read for each project, after a saved edit.
+    board_reads: Mutex<HashMap<String, u64>>,
     /// Pins' changes counted and not yet written ([`activity::PinChanges`]).
     pin_changes: Arc<activity::PinChanges>,
     /// Agents' board items taken off by someone else, held a moment before they are told
@@ -2289,6 +2291,7 @@ impl ArmadaEngine {
             agy_awaiting_chat: Mutex::new(HashMap::new()),
             clock_ahead_ms: AtomicI64::new(0),
             views_made: std::sync::atomic::AtomicU64::new(0),
+            board_reads: Mutex::default(),
             #[cfg(test)]
             clock_held: Mutex::new(None),
             #[cfg(test)]
@@ -3012,6 +3015,27 @@ impl ArmadaEngine {
     /// presence channels after releasing the caller's state lock.
     pub(crate) fn enqueue_push(&self, push: &ServerPush) -> Vec<u64> {
         send_push_subs(&self.push_subs, push, |_| true)
+    }
+
+    /// A later edit reads the whole board, including every earlier commit.
+    /// Keep the database read outside the lock and check its ticket when
+    /// queuing the update. An older snapshot must never replace a newer one.
+    fn publish_board(&self, tree_id: &str) -> Result<Vec<olo_armada_proto::BoardEntry>, crate::db::DbError> {
+        let pending = || self.board_reads.lock().unwrap_or_else(|e| e.into_inner());
+        let ticket = self.view_order();
+        pending().insert(tree_id.to_owned(), ticket);
+        let entries = self.db.list_board(tree_id);
+        let wire = entries.as_ref().ok().map(|entries| Arc::new(presence::WirePush::new(ServerPush::BoardUpdated { tree_id: tree_id.to_owned(), entries: entries.clone() })));
+        let mut reads = pending();
+        if reads.get(tree_id) == Some(&ticket) {
+            reads.remove(tree_id);
+            if let Some(wire) = wire {
+                let evicted = send_push_subs_wire(&self.push_subs, &wire, |_| true);
+                drop(reads);
+                self.evict_present(&evicted);
+            }
+        }
+        entries
     }
 
     pub(crate) fn broadcast(&self, push: ServerPush) {
@@ -8104,8 +8128,7 @@ impl ArmadaEngine {
                 // host knew them: the card says so.)
                 let by = crate::db::BoardBy { name: agent.as_deref().or(actor.person.as_deref()).unwrap_or("system"), person: actor.person.as_ref().and(actor.known) };
                 let entry = self.db.add_board_entry(&tree_id, section, &text, owner.as_deref(), &by).map_err(dbe)?;
-                let entries = self.db.list_board(&tree_id).map_err(dbe)?;
-                self.broadcast(ServerPush::BoardUpdated { tree_id: tree_id.clone(), entries: entries.clone() });
+                let entries = self.publish_board(&tree_id).map_err(dbe)?;
                 let asks = section == olo_armada_proto::BoardSection::DecisionsForOwner;
                 let _ = self.emit(&tree_id, None, agent.as_deref(), EventKind::BoardUpdated, format!("board [{}]: {text}", section.label()), board_said(&actor, &entry.id, section, &text, asks), None);
                 if asks {
@@ -8117,8 +8140,7 @@ impl ArmadaEngine {
             Request::BoardRemove { tree_id, entry_id } => {
                 let actor = self.acting(caller)?;
                 let removed = self.db.remove_board_entry(&tree_id, &entry_id).map_err(dbe)?;
-                let entries = self.db.list_board(&tree_id).map_err(dbe)?;
-                self.broadcast(ServerPush::BoardUpdated { tree_id: tree_id.clone(), entries: entries.clone() });
+                let entries = self.publish_board(&tree_id).map_err(dbe)?;
                 // (Every removal is the project's event, whoever removed it: a person, the
                 // item's owner or another agent. Its owner is told where it is another agent:
                 // one that keeps the board and isn't told puts the item back at its next
@@ -8144,8 +8166,7 @@ impl ArmadaEngine {
                 if !self.db.move_board_entry(&tree_id, &entry_id, section, owner.as_ref().map(|o| o.as_deref()), &by).map_err(dbe)? {
                     return Err(("no_such_entry".into(), format!("the board of `{tree_id}` has no entry `{entry_id}`")));
                 }
-                let entries = self.db.list_board(&tree_id).map_err(dbe)?;
-                self.broadcast(ServerPush::BoardUpdated { tree_id: tree_id.clone(), entries: entries.clone() });
+                let entries = self.publish_board(&tree_id).map_err(dbe)?;
                 let text = entries.iter().find(|e| e.id == entry_id).map(|e| e.text.clone()).unwrap_or_default();
                 let asks = section == olo_armada_proto::BoardSection::DecisionsForOwner && !was_asked;
                 let _ = self.emit(&tree_id, None, agent.as_deref(), EventKind::BoardUpdated, format!("board [{}]: {text}", section.label()), board_said(&actor, &entry_id, section, &text, asks), None);
