@@ -842,26 +842,34 @@ impl Lint {
         let window = crate::open_window(options.clone(), build);
         on(&window, |cx| cx.set_headless_scale(1.0));
         settle(&window);
-        let menu = on(&window, open).flatten().expect("the menu opens");
-        // (Whether a size the menu asked for is still to come; None until it shows.)
-        let pending = move || olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == menu).then(|| cx.resize_pending())).first().copied();
-        let began = Instant::now();
-        let mut narrowed = narrow.is_none();
-        while began.elapsed() < WAIT {
-            match pending() {
-                Some(false) if !narrowed => {
-                    let width = px(narrow.unwrap_or_default());
-                    olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == menu).then(|| cx.resize_window(olo_interface::size(width, cx.viewport_size().height))));
-                    narrowed = true;
+        // The popup belongs to the window's looper. Keep its handle so
+        // the wait ends when that menu closes, even if another opens.
+        let menu = on(&window, move |cx| {
+            let id = open(cx)?;
+            olo_interface::with_window_on(cx.looper(), id, |cx| olo_interface::LocalWindow::<crate::menu::MenuPopup>::of(cx).handle(cx))
+        })
+        .flatten();
+        let answers = menu.as_ref().and_then(|menu| {
+            let narrow = std::cell::Cell::new(narrow);
+            let (title, surface) = after_draw(menu, Instant::now() + WAIT, move |cx| {
+                if cx.commit_held() || cx.resize_pending() {
+                    return None;
                 }
-                Some(false) => break,
-                _ => std::thread::sleep(Duration::from_millis(3)),
-            }
+                if let Some(width) = narrow.take() {
+                    cx.resize_window(olo_interface::size(px(width), cx.viewport_size().height));
+                }
+                (!cx.resize_pending()).then(|| (cx.window_title().to_string(), cx.surface_id()))
+            })
+            .ok()?;
+            let reviews = (crate::agent::reviews(false), crate::agent::reviews(true));
+            let shown = reviews.1.iter().any(|r| r.menu && !r.resizing && r.title == title && r.surface == surface);
+            shown.then_some(reviews)
+        });
+        if let Some(menu) = menu {
+            menu.close();
         }
-        let answers = (crate::agent::reviews(false), crate::agent::reviews(true));
-        olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == menu).then(|| cx.close_window()));
         window.close();
-        answers
+        answers.expect("the menu did not finish drawing before the review")
     }
 }
 
@@ -971,20 +979,32 @@ mod tests {
         assert!(receive.try_recv().unwrap(), "The view reported the error before its frame changed");
     }
 
+    struct Empty;
+    impl View for Empty {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> olo_interface::Element {
+            olo_interface::div()
+        }
+    }
+
     #[test]
     #[should_panic(expected = "the window did not finish the test change")]
     fn tree_after_fails_the_test_when_the_window_change_panics() {
-        struct Empty;
-        impl View for Empty {
-            type Message = ();
-
-            fn body(&mut self, _: &mut Cx<Self>) -> olo_interface::Element {
-                olo_interface::div()
-            }
-        }
-
         let mut lint = Lint::new();
         lint.tree_after(&WindowOptions::new("Files", 320., 240.), |_| Empty, |_, _| panic!("the Back button is disabled"));
+    }
+
+    #[test]
+    #[should_panic(expected = "the menu did not finish drawing")]
+    fn a_menu_closed_before_review_fails_the_lint() {
+        let open = |cx: &mut WindowCx| {
+            let more = crate::menu::Menu::new("More").item("Archive", "archive");
+            let menu = crate::menu::context_menu(cx, more, point(px(20.), px(20.)), |_, _| {})?;
+            menu.with(cx, |cx| cx.close_window())?;
+            Some(menu.id())
+        };
+        Lint::new().menu_reviews(&WindowOptions::new("Files", 320., 240.), |_| Empty, open, Some(120.));
     }
 
     /// Whether the test `test` set this program up: it started it marked
