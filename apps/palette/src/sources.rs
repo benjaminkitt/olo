@@ -1094,7 +1094,10 @@ pub fn perform(action: Action, front: Option<u64>, version: u64, gone: std::sync
                 }
                 Ok(())
             }
-            Action::Search(text) => olo_protocol::launch::open(&olo_xdg::open::Target::Url(search_url(&text))).map_err(|e| e.to_string()),
+            Action::Search(text) => Client::connect_until(std::time::Instant::now() + Duration::from_secs(3))
+                .map_err(|e| e.to_string())
+                .and_then(|mut client| search_url(&mut client, &text))
+                .and_then(|url| olo_protocol::launch::open(&olo_xdg::open::Target::Url(url)).map_err(|e| e.to_string())),
         };
         if let Err(e) = result {
             tracing::warn!("palette: {e}");
@@ -1102,17 +1105,29 @@ pub fn perform(action: Action, front: Option<u64>, version: u64, gone: std::sync
     });
 }
 
-/// A web search for `text` (Google, as Chrome would), percent-encoded.
-fn search_url(text: &str) -> String {
+/// Use Browser's current choice. If it can't be read, don't send a
+/// query to another provider.
+fn search_url(client: &mut Client, text: &str) -> Result<String, String> {
+    use olo_protocol::browser::Search;
+
+    let Reply::Settings { settings } = client.request(&Request::GetSettings).map_err(|e| e.to_string())? else {
+        return Err("app_server didn't return Browser's search settings".into());
+    };
+    let base = match settings.browser.search {
+        Search::DuckDuckGo => "https://duckduckgo.com/",
+        Search::Google => "https://www.google.com/search",
+        Search::Bing => "https://www.bing.com/search",
+        Search::Brave => "https://search.brave.com/search",
+    };
     let mut q = String::new();
     for b in text.trim().bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => q.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => q.push(b as char),
             b' ' => q.push('+'),
             _ => q.push_str(&format!("%{b:02X}")),
         }
     }
-    format!("https://www.google.com/search?q={q}")
+    Ok(format!("{base}?q={q}"))
 }
 
 /// A search belongs to one uninterrupted choice of Olo Passwords.
@@ -1721,8 +1736,31 @@ mod tests {
     }
 
     #[test]
-    fn search_urls() {
-        assert_eq!(search_url(" rust & café "), "https://www.google.com/search?q=rust+%26+caf%C3%A9");
+    fn search_urls_follow_browser_without_guessing_on_a_read_failure() {
+        use olo_protocol::browser::Search;
+        use std::{io::{BufRead, BufReader, Write}, os::unix::net::UnixStream, time::Instant};
+
+        let (client, server) = UnixStream::pair().unwrap();
+        let guard = Duration::from_secs(5);
+        server.set_read_timeout(Some(guard)).unwrap();
+        server.set_write_timeout(Some(guard)).unwrap();
+        let mut client = Client::from_connected_until(client, Instant::now() + guard).unwrap();
+        let serve = std::thread::spawn(move || {
+            let mut reader = BufReader::new(server);
+            for search in Search::ALL {
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                assert_eq!(serde_json::from_str::<Request>(&request).unwrap(), Request::GetSettings);
+                let mut settings = olo_protocol::Settings::default();
+                settings.browser.search = search;
+                writeln!(reader.get_mut(), "{}", serde_json::to_string(&Reply::Settings { settings }).unwrap()).unwrap();
+            }
+        });
+        for site in ["duckduckgo.com/", "www.google.com/search", "www.bing.com/search", "search.brave.com/search"] {
+            assert_eq!(search_url(&mut client, " rust & café + ").unwrap(), format!("https://{site}?q=rust+%26+caf%C3%A9+%2B"));
+        }
+        serve.join().unwrap();
+        assert!(search_url(&mut client, "private").is_err());
     }
 
     #[test]
