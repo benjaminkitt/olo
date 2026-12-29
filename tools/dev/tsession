@@ -1263,6 +1263,8 @@ def main():
                 continue
             print(os.path.basename(os.path.dirname(d)), e.get("WAYLAND_DISPLAY", "?"), running_for(e))
         return
+    if cmd == "key" and len(sys.argv) < 4:
+        sys.exit("tsession key needs a desktop name and at least one evdev key code.")
     name, a = sys.argv[2], sys.argv[3:]
     if cmd == "start":
         start(name, a)
@@ -1339,7 +1341,16 @@ def main():
         synth(name, [{"type": "button", "button": 0x110, "pressed": False}])
         time.sleep(0.15)
     elif cmd == "key":
-        press(name, [int(c) for c in a])
+        codes = []
+        for word in a:
+            try:
+                code = int(word)
+            except ValueError:
+                sys.exit(f"tsession key expected a numeric evdev code, got {word!r}. Use 29 for Ctrl or 42 for Shift.")
+            if not 0 <= code <= 0xffffffff:
+                sys.exit(f"tsession key can't send {word!r}. An evdev code must fit in an unsigned 32-bit number.")
+            codes.append(code)
+        press(name, codes)
         time.sleep(0.1)
     elif cmd == "type":
         for ch in " ".join(a):
