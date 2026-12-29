@@ -19828,7 +19828,7 @@ spaces when another filter changes. Four tests, each failing on main
   storage and worktrees reduce `fsync` contention across concurrent agents.
   Retain ordinary directories on other filesystems.
 
-- **P2 · Armada client refresh, Jobs, Pins, and Vault state races (`apps/armada/src/main.rs:2269-2270,2345-2354,2802-2803,2827-2842,5213-5215,5240,7449-7472,7515-7521,8221-8233,9749-9750,9975-9978,10114,10147-10154,10246`, `jobs_view.rs:437-444,492-498,1246-1256,1271-1283,1327-1332,1483-1498,1617-1662,2047-2074,2112`, `activity_tab.rs:1739-1742`, `pins.rs:981-984,1048,1093-1115,1537-1541,2753-2759`, `pin_attach.rs:298-318`, `vault_import_dialog.rs:354-373,403-412,443-452,632-637,694-701`, `integrations_tab/dialog.rs:617-618,872-885`, `crates/armada-core/src/vault_requests.rs:240,529-532`, `vault_store.rs:185-193`, `db.rs:3313`, `crates/armada-proto/src/op_cli.rs:453-460`):** (a) Partial full Refresh erases known slots, locks, or board rows on busy subreply refusal; stale `Msg::Refreshed` from an earlier A->B->A visit overwrites newer A data; and refused project reads (`Msg::Refreshed(Err(_))`, promoted from Batch 6 P3) lose project identity and overwrite another project's load state; (b) late `JobShow` (`Looked`) and `Run Again` (`Reran`) replies lack connection/project generation guards, older in-flight `reload_jobs` landing after `Reran` or `Looked` clears selection/detaches output, opening an Activity job by ID when cached `self.jobs` is empty never calls `JobShow`, and opening a listed Activity job in a quarter tile before Jobs draws leaves the pane on the list; (c) temporary `PinList` refusal discards unsent staged attach files and clears table sorts, and Pin form submit success clears non-kept edits typed while the reply was in flight; (d) Vault Import dialog Key Use tracks only `item.id` across vaults, closing Import during an unresponsive `op item list` leaks the blocking worker, concurrent Vault imports can broadcast `VaultUpdated` snapshots out of order, and screen-fill/integration menus still offer duplicate legacy summary `field_keys` (e.g. `[totp, totp]`).
+- **P2 · Armada client refresh, Jobs, Pins, and Vault state races (`apps/armada/src/main.rs:2269-2270,2345-2354,2802-2803,2827-2842,5213-5215,5240,7449-7472,7515-7521,8221-8233,9749-9750,9975-9978,10114,10147-10154,10246`, `jobs_view.rs:437-444,492-498,1246-1256,1271-1283,1327-1332,1483-1498,1617-1662,2047-2074,2112`, `activity_tab.rs:1739-1742`, `pins.rs:981-984,1048,1093-1115,1537-1541,2753-2759`, `pin_attach.rs:298-318`, `vault_import_dialog.rs:354-373,403-412,443-452,632-637,694-701`, `integrations_tab/dialog.rs:617-618,872-885`, `crates/armada-core/src/vault_requests.rs:240,529-532`, `vault_store.rs:185-193`, `db.rs:3313`, `crates/armada-proto/src/op_cli.rs:453-460`):** (a) Partial full Refresh erases known slots, locks, or board rows on busy subreply refusal; (b) late `JobShow` (`Looked`) and `Run Again` (`Reran`) replies lack connection/project generation guards; (c) temporary `PinList` refusal discards unsent staged attach files and clears table sorts, and Pin form submit success clears non-kept edits typed while the reply was in flight; (d) Vault Import dialog Key Use tracks only `item.id` across vaults, closing Import during an unresponsive `op item list` leaks the blocking worker, concurrent Vault imports can broadcast `VaultUpdated` snapshots out of order, and screen-fill/integration menus still offer duplicate legacy summary `field_keys` (e.g. `[totp, totp]`).
 - **P2 · Armada busy-terminal follow-ups and pre-existing presence/board races (`crates/armada-core/src/{engine.rs:6398-6440,6494-6507,6631-6641,presence.rs:490-587}`, `apps/armada/src/{terminal_view/picture.rs:90-94,163-186,term_sync.rs:66-69,312-341,421-431}`):** (a) Move scoped terminal output onto a dedicated QUIC stream (or trim per-stream buffering) so control pushes bypass in-flight 8 MiB QUIC stream buffers; (b) allow interrupting a continuously flooding terminal (`Ctrl+C`) instead of dropping held input after 2 s while `attached_pty` stays `None`; (c) bound manifest project IDs in `tree_create` to 160 bytes so `PresenceSays` never exceeds `SAYS_LINE_MOST`; (d) handle >8 MiB post-snapshot contiguous output in `TermSync::keep` without evicting the first post-snapshot change; (`JobsPane` `view_seq` landed in `97d6581a9`); (f) recompute and republish `PresenceUpdated` to surviving peers after evicting a full-queue peer; (g) serialize `BoardAdd`/`BoardRemove`/`BoardMove` read+publish (or tag snapshots with a monotonic revision).
 - **P2 · Browser session.** Save and reopen local `file://` tabs through `session::reopen` across restarts/upgrades (keeping History and Bookmarks excluding local pages).
 - **P2 · Armada Copy/Move Name Conflicts alert opens without keyboard focus (`apps/armada/src/home_ops.rs:1262,1275`):** `cx.activate_window()` is called on the parent Armada window after `open_alert(...)`, stealing keyboard focus back from the alert so Tab, Return, and Escape act on the window behind (pointer still works, and Upload Name Conflicts at `home_upload.rs:845` keeps focus); activate the parent before opening the alert.
@@ -19843,8 +19843,8 @@ spaces when another filter changes. Four tests, each failing on main
 #### P3
 
 - **P3 · Armada Fleet, Helm, Status, sidebar, and MCP/Activity polish (`apps/armada/src/{fleet.rs,helm_table.rs,helm_tiles.rs,shell.rs,sidebar_filter.rs,navigation.rs,activity_tab.rs,screens_tab.rs,pins.rs,main.rs,terminal_view/picture.rs}`, `crates/armada-core/src/harness.rs`, `crates/kit/src/{search.rs,widgets/list.rs}`):** Fix Fleet 2x label vertical offsets and `"Show"`/date 2 px alignment, Helm horizontal-third sidebar spacing and vertical-half/quarter `"Read only"` near-edge, Status List `"0 items"` 1 px double-draw, 2 px host/project heading offset across Pins/Activity/Vault/Providers, sidebar divider drag selecting a terminal cell, `FilterBar`/`sidebar_filter.rs` single-digit count alignment, and Helm jump to offscreen row / search-time latch toggle; fix `screens_tab.rs:2169` empty-state list height, double-clicking another agent's disclosure latch opening its terminal, Pins Show Lead vs `TreeSummary.lead` disagreement, `ordered_agents` omitting parent-cycle agents, MCPs & Skills error banner naming only the first scope (and using 4.11:1 `p.failure`), missing Pi project `.pi/mcp.json`/`.pi/extensions` discovery (`~/.pi/agent/mcp.json` landed in `20ff9c036`), stale pre-attach preview frame on theme change, host-wide vs project-scoped cut-off strip, File Manager `go-to:PATH`, offline startup `Queued` status wording, and cross-filesystem Trash refusal on Replace/Cut.
-- **P3 · Armada CLI, non-UTF-8 daemon env, and transport/saving minor edge cases (`apps/armadad/src/{main.rs,bin/oa.rs,pin_cmd.rs}`, `crates/armada-core/src/{engine.rs,jobs.rs}`, `crates/armada-pty/src/pty.rs:458`, `apps/armada/src/{saving.rs,host_wizard.rs,transport.rs,connections.rs,pin_files.rs,activity_tab.rs}`):** Use `args_os()` in `oa`/`olo-armadad`, preserve non-UTF-8 `PATH`/`XDG_STATE_HOME`/jobs dir in `engine.rs`/`jobs.rs`, and validate `=` in PTY override env keys; check caller role in `oa pin set --attention` before updating pin title; reject oversized `by_sh` lines before opening SSH channels (`transport.rs:2621-2839`); move `HostKey::trust` off main looper, surface `host_wizard.rs:2464` errors, and retain certificate signer in `HostKey`; check Stop during `conn.open_files` open and numbered-name collisions (`saving.rs`); keep other pins' Save buttons enabled during one save, scope Activity file-saving state to host origin, stop caching empty rows on failed `PinList`, and skip activation rechecks when narrow sidebar covers Activity.
-- **P3 · Armada daemon skills, jobs, status, and board minor edge cases (`crates/armada-core/src/{managed_skills.rs,skill_launch.rs,conversations.rs,endpoints.rs,prune.rs,programs.rs,agy_auth.rs,provider_accounts.rs,status.rs,follow.rs,home_upload.rs,quota/installed.rs,engine.rs,jobs.rs}`, `apps/armada/src/{board.rs,jobs_view.rs,main.rs}`):** Improve `managed_skills.rs`/`skill_launch.rs` refusal wording and re-verify cached `claude()` bundle bytes; add `prune.rs:41` agent-folder description; audit `engine.rs:8198` folder reads under `_admitted`; fix `Request::Watch` vs Auto Approve quiet-mark race (`engine.rs:6012`); avoid running `programs.rs --version` in real `$HOME`, preserve Customize prefix in `agy_auth.rs`, emit mode-change Activity notice with zero agents of that CLI, wire or remove unused `Trusted::remember`, filter zombies in `follow.rs` `asker_pid`, guard closed-stdio fds in `quota/installed.rs:56`, clean up `board.rs` quadratic scans / passive confirm focus steal, and polish `JobsMsg::Cancel` handler guard, single-item confirm invalidation, failed `JobList` + `JobShow` empty state, silent exit after mid-sequence attach refusal, and history-held job re-lookup.
+- **P3 · Armada CLI, non-UTF-8 daemon env, and transport/saving minor edge cases (`apps/armadad/src/{main.rs,bin/oa.rs,pin_cmd.rs}`, `crates/armada-core/src/{engine.rs,jobs.rs}`, `crates/armada-pty/src/pty.rs:458`, `apps/armada/src/{saving.rs,host_wizard.rs,transport.rs,connections.rs,pin_files.rs,activity_tab.rs}`):** Use `args_os()` in `oa`/`olo-armadad`, preserve non-UTF-8 `PATH`/`XDG_STATE_HOME`/jobs dir in `engine.rs`/`jobs.rs`, and validate `=` in PTY override env keys; check caller role in `oa pin set --attention` before updating pin title; reject oversized `by_sh` lines before opening SSH channels (`transport.rs:2621-2839`); move `HostKey::trust` off main looper, surface `host_wizard.rs:2464` errors, and retain certificate signer in `HostKey`; check Stop during `conn.open_files` open and numbered-name collisions (`saving.rs`); stop caching empty rows on failed `PinList`.
+- **P3 · Armada daemon skills, jobs, status, and board minor edge cases (`crates/armada-core/src/{managed_skills.rs,skill_launch.rs,conversations.rs,endpoints.rs,prune.rs,programs.rs,agy_auth.rs,provider_accounts.rs,status.rs,follow.rs,home_upload.rs,quota/installed.rs,engine.rs,jobs.rs}`, `apps/armada/src/{board.rs,jobs_view.rs,main.rs}`):** Improve `managed_skills.rs`/`skill_launch.rs` refusal wording and re-verify cached `claude()` bundle bytes; add `prune.rs:41` agent-folder description; fix `Request::Watch` vs Auto Approve quiet-mark race (`engine.rs:6012`); avoid running `programs.rs --version` in real `$HOME`, preserve Customize prefix in `agy_auth.rs`, emit mode-change Activity notice with zero agents of that CLI, wire or remove unused `Trusted::remember`, filter zombies in `follow.rs` `asker_pid`, guard closed-stdio fds in `quota/installed.rs:56`.
 - **Agent Screens move alerts.** Translate the remaining English IPC
   errors in Move Windows To and make the alert headings consistent.
 - **Agent Screens follow-ups.** Check the remaining readers of
@@ -19904,7 +19904,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 ### Added 2026-12-20 (Batch 6: pre-existing P2 and P3 items from pre-release QA and Wave 1 reviews)
 
-- P2 (pre-existing, `crates/pool/src/managed.rs:351,367-369,394-407,458,1131`): A second independent edit of the same file during one quota check can leave the check without a repair copy (`.original-NAME` was renamed away on the first conflict, so moving `NAME.before-check` back and editing again before `F` fails `fingerprint` with `Invalid`/`incomplete` and leaves nothing to restore). Keep a private source copy until reconciliation succeeds and publish a separate no-replace copy beside the edited file.
 - P2 (pre-existing, `crates/armada-core/src/projects.rs:77-100` & `db.rs:517-537`, code review): A direct `project_edit` checks lead authorization before resolving the folder and taking the update lock, so a concurrent change of lead (`engine.rs:4783`) can complete while the former lead's rename/folder/accent edit still lands (lead manifests separately recheck under the write lock at `db.rs:640-647`).
 - **P2 (non-Linux / macOS) · `display.rs:382,394` and `platform/macos/mod.rs:78,81` disagree on `session_lock` callback arguments:** Pre-existing macOS compile mismatch outside the Linux release.
 - **P2 (non-Linux / macOS, pre-existing, code review) · `crates/interface/src/app.rs:412` & `window.rs:1507` call `client.after_input` which `MacClient` (`platform/macos/mod.rs:378-405`) lacks:** Gate on Linux or add a no-op on `MacClient` so macOS compiles cleanly.
@@ -19928,7 +19927,6 @@ spaces when another filter changes. Four tests, each failing on main
   clock format. A German panel can show AM and PM with a 12-hour
   clock. Check navigation when a Save As name starts with `/`.
 - P3 (pre-existing, `apps/armada/src/host_setup.rs:4435`): Live test `a_host_with_another_build_of_the_daemon_is_updated_and_keeps_its_agents` downloads `brush` from GitHub inside the test container under a 180 s remote timeout and can flake when GitHub is slow.
-- P3 (pre-existing, `crates/armada-core/src/projects.rs:151-154` & `db.rs:691-710`, code review): Two simultaneous `project_edit` calls can broadcast `TreesUpdated` out of order so the older project list reaches Armada last until the next update.
 - **P3 · `account_login.rs` hard stop mid-pool-commit reports `"No account added"` even when the pool saved the account (`crates/armada-core/src/account_login.rs:603-620`, `crates/pool/src/login.rs:185-196`):** If a scheduler hard stop lands *after* `Stage::capture` has already written `C`/`Y`/`R` to the pool, `stop_private_login` shuts the socket's read half, so the pool's `A` reply hits EPIPE and the daemon gets EOF and tells the app `"No account added"` even though the pool committed the account (keeping its `.pending-login` receipt so the next sign-in returns `R` for retry). Fix: take the socket out of `session.pool` under the lock as `capture` writes, then shut the read half after reading the reply if `stop` became true meanwhile, with a test holding the fake pool's reply across a hard stop and asserting `Added`.
 - **P3 · `alert_title` missing 3 pt `MESSAGE_RISE` (`crates/kit/src/widgets/alert.rs:123`, `:425`, `:593`):** `alert()` raises its message 3 pt (`MESSAGE_RISE`) so the first line's capitals start level with the top of the icon's art, whereas `alert_title` is a plain 16 pt row whose capitals start ~3 pt below the icon top (flagged as `near-level` by `tsession review` on titled alerts in `host_wizard`, `approve`, `choose`, `access`, `shortcuts`, `manual`, `sync`, `keyring`). Fix centrally in `crates/kit/src/widgets/alert.rs` as its own visual item with before/after shots.
 - **P3 · `host_setup.rs:4435` live test downloads from GitHub with a 180 s limit:** Replace network dependency or isolate from standard live suites and keep hang guards within policy.
@@ -19955,14 +19953,10 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (polish, live QA `FINDING 030` on `724c44eae` / `8529eb4eb` + `5ccf88a5f`) · Armada Add Account ignores Esc on final single-button Close cards (`"Account added"` and `"This account is already active."`):** Return closes them and Esc closes `"Sign-in ended"` / `"No account added"`, so Esc should dismiss these final single-button Close cards consistently too.
 - **P3 (pre-existing layout, live QA `FINDING 086` on `724c44eae`) · Armada Add Account keeps stale horizontal `Frame` scroll offset when switching pages on narrow screens:** Scrolling right on the ended terminal page and then advancing to the `"No account added"` card leaves the new card scrolled right with its warning icon and title clipped on the left; reset scroll offset on page transition.
 - **P3 (pre-existing hygiene, live QA) · `olo-screen delete` leaves 3 zero-byte lock files per screen name in the runtime `olo-screens` folder:** Clean up the per-screen lock files on `delete` so unique screen names don't accumulate stale lock files.
-- **P3 (pre-existing, review & design review) · `crates/kit/src/style.rs` `fit_words` (`end_at_a_word`) cuts before an unclosed `“` and hides a quoted long name in narrow status lines:** Any status line of the shape `… “{long name}” …` in a narrow window cuts before the opening quote (e.g. `"The accent colour of…"`). Design shape: when the cut falls inside `“ ”` and at least 3 letters of the quotation fit, keep from opening mark to last fitting letter + `"…"` + closing mark (e.g. `The accent colour of “Cedar Market Custo…”`); if fewer than 3 letters fit, cut before the quote as today; brackets keep today's rule; verify with light/dark shots on Armada 632 pt refusal and Rex Hosts & Ports.
 - **P3 (pre-existing layout, design review, base `main`) · `apps/armada/src/helm_table.rs:528,590` Latest activity cell's first line starts 3 pt right of heading and second line:** At 2× `"pinned"` starts at `x 1744` while `"Latest activity"` and `"Reading every landing"` start at `x 1738` (1×: `872` vs `869`). Align both lines of Latest activity with the column heading like Project and Lead.
 - **P3 (pre-existing layout, review) · Folded Armada agent page `"Agent"` field (`x 22`) and agent name (`x 26`) sit 4 pt apart on the left:** Near-miss alignment on `main` in every folded layout (also noted beside Helm `"With open requests"` / `"Projects (3)"` 6 px offset).
 - **P3 (pre-existing, review) · Remaining `trim_end_matches(':')` label trims outside kit (`apps/activity/src/sections.rs:2263`, `apps/kache/src/data.rs:928`, `apps/preferences/src/lint.rs:208,277,328`):** Leave French narrow spaces and Chinese full-width colons (`：`); migrate to `olo_kit::words::label_name`.
 - **P3 (feature follow-up, design review) · Tracker confirmation before one request opens many folder windows:** Rather than capping at 256 in `RaiseGroup`, ask before a single reveal/open request opens more than a reasonable threshold of folder windows.
-- **P3 (pre-existing, design review, `crates/interface/src/platform.rs:468-474`) · Kit/interface has no call to notify the input method that a composition stopped (`B_INPUT_METHOD_STOPPED`):** Paste and Cut during an active composition drop the mark without notifying the IME, and with an IME-stop call, Undo during a composition could cancel the composition alone instead of doing nothing. Queue platform IME-stop notification and update Paste/Cut/Undo together.
-- **P3 (pre-existing, design review, `crates/kit/src/widgets/text_field.rs:725`) · Single-line Paste turns leading/trailing line breaks into leading/trailing spaces and leaves U+2028/U+2029 unchanged:** Drop leading/trailing line breaks when pasting into a one-line field (only interior breaks become spaces) and check/handle U+2028/U+2029.
-- **P3 (pre-existing test tooling, review) · Seven kit menu tests hard-code English words and fail when `OLO_LANGUAGE` is set (`crates/kit/src/menu.rs:3220,3240,3269,3283,3813,3922,3981`):** `move_to_window…`, `airplay_lists…`, `sorted_by_what_they_say…`, `the_verb_is_the_menus`, `a_field_asked_to_open_below…`, `typing_in_an_open_menu…`, and `a_field_of_several…` compare untranslated English strings; either run each under `in_language("en", …)` or translate expected strings with `tr`.
 - **P3 (pre-existing test tooling, code review) · `apps/armada/src/projects.rs:136-159` `serve_on` detaches listener threads without shutdown, and `comes_to`/`comes_to_show`/`drawn_sized` still poll at 20 ms (`main.rs:15125-35`, `projects.rs:193-202,232-249`):** Give `serve_on` a drop handle that wakes/closes its accept loop and migrate the remaining 20 ms test-helper sleeps to event-driven flush waits.
 - **P3 (pre-existing, design review, `crates/kit/src/widgets/alert/save_all.rs:953-958`) · Save All failure report caps its list by row count (8) rather than height, so up to 8 failed rows with multi-line reasons overflow a short/2× screen and scroll the outer window Frame (hiding OK); cap the list by height so the list scrolls and OK stays in sight.**
 - **SSH certificate authorities.** `known_hosts` still ignores
@@ -20018,19 +20012,6 @@ spaces when another filter changes. Four tests, each failing on main
   SSH keys, and `op` in Rex in stages after the release ships, tested in
   private homes with a fake 1Password desktop socket. Leave issue #131
   open until this work lands.
-- **`app_server`: three pre-existing layer focus edge cases (P2,
-  pre-existing, review of PR #142).** (1) `input_handler.rs:935-946,
-  998-1002` and `shell/mod.rs:529-535`: an unmapped Top/Overlay layer
-  that committed `Exclusive` before its first buffer is already in the
-  output map, letting an ordinary key focus an invisible layer; check
-  for a buffer first. (2) `shell/xdg.rs:399-415,523-530`: if a focused
-  `OnDemand` layer opens a grabbed xdg popup, sets `None`, and closes
-  the popup while mapped, `unset_grab` leaves focus on the departed
-  popup instead of falling back to the front window. (3)
-  `lock.rs:181-182,439-441` and `shell/mod.rs:444-446`: if a focused
-  layer switches to `None` or hides while locked, unlock checks only
-  `alive` and restores focus to it; recheck visibility and keyboard
-  interactivity on unlock.
 - **Armada Add Account: duplicate stacked dialog, fast key bursts can
   abort sign-in, and crash/reload locks out sign-in for the rest of the
   600 s deadline (P2, pre-existing, live QA on `626daa2cc`).** (1)
@@ -20066,27 +20047,6 @@ spaces when another filter changes. Four tests, each failing on main
   `ScreenNow::read()` before registering watches and evaluates
   `ScreenNow::read()` outside the lock so an older read can overwrite a
   newer quiet transition.
-- **Armada and `oa`: direct sign-in paste form stops polling after the
-  URL arrives, `submit_code` rejects a code sent to an already-ended
-  sign-in, and `"New Sign-In Link"` starts over without checking the
-  in-hand sign-in (P2, pre-existing, accepted design).** Once the URL
-  arrives, the paste form stops polling
-  (`apps/armada/src/provider_login_dialog.rs:191-192,401-408`) even
-  though the driver accepts a valid staged file without a code
-  submission in non-line mode
-  (`crates/armada-core/src/agy_auth.rs:924-933`, e.g. if a provider
-  completes via a local callback such as full-screen `agy` redirecting
-  locally), leaving step 2 open over a changed account; `submit_code`
-  (`crates/armada-core/src/agy_auth.rs:399-403`) rejects a code
-  whenever the PTY is gone even if the account already changed; and
-  `ProviderLoginMsg::Restart` (`provider_login_dialog.rs:474`) starts a
-  new link without cancelling and checking whether the in-hand sign-in
-  already completed. Adopted design: poll once a second while the paste
-  form waits for a code (without disturbing focus, typed input, or
-  errors), let `submit_code` return a finished session's outcome, and
-  have `"New Sign-In Link"` cancel the in-hand sign-in and inspect the
-  reply first (handing on and closing if `Completed`, otherwise
-  starting the new link).
 - **Agent Screens coverage in native trees.** A named click, Set or
   Select now refuses a press that would land in another window or
   layer. The tree clips scrolled rows. Check how to expose coverage
@@ -20167,44 +20127,13 @@ spaces when another filter changes. Four tests, each failing on main
   frame delays, disposal modes, loop counts, and bounded memory across
   Tracker preview, Quick Look, Viewer, and other image surfaces, pausing
   at zero idle cost when hidden or off-screen.
-- **Armada and `oa`: direct sign-in and Antigravity edge cases (P3,
-  pre-existing and `a15099d8f`, live QA on `a15099d8f`).** (1)
-  `extract_oauth_url_from_screen` (`crates/armada-core/src/agy_auth.rs:
-  1079-1110`) appends trailing inline prose on the URL's first line;
-  stop at whitespace and strip trailing sentence punctuation. (2) The
-  daemon leaves `detail` stale as `"Exchanging authorization code with
-  Antigravity..."` after a rejected legacy re-prompt
-  (`agy_auth.rs:414,1017-1023`, rendered at
-  `provider_login_dialog.rs:541`). (3) Daemon-sent sentences in
-  `ProviderLoginDialog` (new `agy 1.6` errors, extending the existing
-  translation item below) and partial-install warnings routed via
-  `provider_login_dialog.rs:141` to Armada's main window alert
-  (`apps/armada/src/main.rs:6174-6185`) render in English under
-  `OLO_LANGUAGE=de` and lack `data/words/*.txt` keys. (4) Conditional
-  line-mode case: `agy_auth.rs:1010,1050-1053,1542-1548` handles
-  `invalid_grant` on exit, so only a line-mode binary that prints
-  `invalid_grant` and stays up re-prompting would wait until the
-  deadline. (5) `install_agy` writes the legacy token before failing to
-  remove `~/.gemini/antigravity-unified-session` on read-only `~/.gemini`
-  without rolling back or naming the file. (6) `oa agy login`
-  (`apps/armadad/src/cli.rs:3845-3848` cancels on blank/unreadable
-  lines) exits without sending `AgyLoginCancel` on Ctrl-C, an embedded
-  control character in a nonempty code, or legacy refusal. (7)
-  `submit_code` sends the trimmed input (`agy_auth.rs:405-407`), which
-  Linux's canonical PTY can silently truncate past 4,095 bytes (the
-  N_TTY 4,096-byte canonical buffer including the terminator). (8) `oa session use` (`account_pool.rs:752,756`,
-  `follow.rs:861`) prints `"/dev/null/projects/..."` when Claude Code is
-  on Account Pool with no active account. (9) Verify real `agy 1.6` exit
-  status when pressing `q` at the plan list.
-- **Armada Add Account dialog: Try Again missing initial `Size` and
-  specific `NoAccount` causes (P3, pre-existing and follow-up).**
-  `apps/armada/src/private_login.rs:63-68,106-110,140-144,165` and
-  `terminal_view.rs:660-668,769-775,794-814,1541-1559` do not send the
-  measured grid `Size` on a second `Key` at the same window size,
-  leaving the PTY at the daemon's 160x48 default (`agy_auth.rs:783-784`)
-  until resize; send measured grid on `Key`. Also carry a distinct cause
-  with `NoAccount` (10-minute deadline, scheduler stop, could not start)
-  for one-line UX wording from the designer.
+- **Antigravity plan prompt (P3).** Verify the exit status of
+  `agy 1.6` when someone presses Q at the plan list. The private
+  sign-in fixture can reproduce a rejected code or a plan prompt,
+  but cannot establish the program's exit status.
+- **Armada Add Account causes (P3).** The second attempt now sends
+  the terminal size with its key. Distinguish a ten-minute timeout,
+  a scheduler stop and a failure to start in the `NoAccount` reply.
 - **Armada UI, dialogs, localization, and navigation polish (P3,
   pre-existing, live QA on `a15099d8f` and `12d8946d6`).** (1)
   `apps/armada/src/main.rs` lacks `olo_kit_base::instance::forward` and
@@ -20340,30 +20269,6 @@ spaces when another filter changes. Four tests, each failing on main
   produces ungrammatical nominative case (currently pinned by
   `apps/armada/src/main.rs:11188`); use a dedicated local-host string
   (`'{} auf diesem Computer'`) in German and update the test.
-- **Armada: direct sign-in warning alert is dropped if the main window
-  switched hosts before completion (P3, follow-up to Antigravity Commit
-  1).** `ProviderAuthUpdated` returns early on a `connect_generation`
-  mismatch before opening the partial-install warning alert, and the
-  sign-in dialog does not block switching hosts underneath it; include
-  the host name in the alert and show it even after a host switch.
-- **Armada: direct sign-in dialog displays daemon detail and error
-  sentences untranslated (P3, pre-existing).**
-  `apps/armada/src/provider_login_dialog.rs:541,574-575` display daemon
-  detail and error sentences in English in every language rather than
-  catalogued strings in `data/words/`.
-- **Armada: direct sign-in daemon internal step names reach callers and
-  the dialog error line raw (P3, pre-existing).**
-  `crates/armada-core/src/agy_auth.rs:455,480,396,407,1219-1223` return
-  internal labels (`create staging dir`, `spawn … sign-in`,
-  `unknown provider login session` from `submit_code`,
-  `send authorization code`, `create/write/sync temp token file`,
-  `install provider token`) that reach the dialog error line directly
-  (including failed current polls at
-  `apps/armada/src/provider_login_dialog.rs:334-340,379-381,449-452,
-  574-575`). `poll_login` (`:383`) and `cancel_login` (`:432`) return
-  the same raw `unknown provider login session` label to daemon callers
-  (the dialog handles `Completed` on cancel at `:118-125`). Replace
-  those raw daemon labels with actionable user sentences.
 - **Backup CLI: `olo-preferences --import/--export/--inspect` prints
   English in every language (P3, pre-existing, live QA on
   `bd15f4cb4`).** `apps/preferences/src/main.rs:1213,1300` runs
@@ -20384,13 +20289,6 @@ spaces when another filter changes. Four tests, each failing on main
   in German across all 13 catalogs); and in German 2×, the empty Agent
   Screens row reads `"Keine Bildschirme in Cedar…rket"` instead of
   wrapping cleanly.
-- **Armada and `oa`: direct sign-in success line always says live agents
-  are restarting even when Token Manager skips the restart (P3,
-  pre-existing).** `apps/armadad/src/cli.rs:3926` and
-  `apps/armada/src/main.rs:6192` always announce live agent restarts on
-  completion, even when Token Manager serves Claude or Codex and
-  `crates/armada-core/src/engine.rs:9189-9196` skips the rolling
-  restart. Report whether a restart was actually scheduled or skipped.
 - **Armada: opening an inline page question leaves focus on the disabled
   trigger button instead of the question's default button (P3,
   pre-existing, proposed design).** `confirmation_row`
@@ -20487,31 +20385,11 @@ spaces when another filter changes. Four tests, each failing on main
   Mail mailboxes, Rex lists, and the replay list pass `focused=false`
   to sidebar selection; dark looks with dark ink mix selection text
   toward white (`crates/theme/src/looks.rs:950`).
-- **A window can report its first size as settled right before it
-  joins a group (P2).** A click sent then can miss. Check the order
-  in `shell/groups.rs` from the first frame to the group's resize.
-- **Restoring a window can bring it into Olo Rescue (P2).** Check
-  `restore_visible_tab` and `Request::Activate`. Both can bring back
-  a person's window and give it the keyboard while Rescue is up.
-- **Two shortcuts can hold the same key down (P2).** With the Mac
-  keymap, hold Command+Left in an editor and tap Up. The first
-  shortcut holds Home down. The second counts another press but
-  sends no Control+Home. Losing Shift+Home before a deletion can
-  join two lines instead of deleting to the start of the line.
-- **A shortcut can stay half entered after another command (P2).**
-  Press Command+D in Armada, then a key the desktop handles, then
-  H within five seconds. Choose Host still opens. Check a tiling
-  shortcut, a hint and the keyboard guide with a private window.
 - **A run can lose its sockets while Armada remakes them (P2).**
   The Agent Cut Off check twice failed at the second removal.
   Check the gap in `endpoints.rs` between binding the sockets and
   watching the new folder. A removal then could go unnoticed. Also
   check what happens when adding the watch fails.
-- **Activity can miss a changed pin after a page switch (P2).**
-  A direct page change can leave a seen pin among the new rows.
-  The next notice for it can then skip a refresh. Check the count
-  and the row on return. Agent Pins can also keep a stale “New” or
-  “Changed” mark after the host has heard that the pin was seen.
 - **A saved value can be hidden by an older session item (P2).**
   In a private keyring, saving a new GitHub token succeeds but a
   lookup can still return the older value in the session collection.
@@ -20732,20 +20610,6 @@ spaces when another filter changes. Four tests, each failing on main
   `glance::tests::a_provider_wakes_for_its_own_business_only`
   (`crates/kit/src/glance.rs`) failed once under `stay-home` on
   2026-12-17 and passed alone.
-- **Armada can apply replies to two reads of the same project out
-  of order (P3).** In `apps/armada/src/main.rs`, `Msg::Refreshed`
-  checks the connection, the project on a successful reply and
-  intervening pushes. It cannot tell which of two reads came first.
-  An error carries no project id. Test a late success and a late
-  error after a newer read has finished.
-- **A key sent right after a click can be lost (P3).** Check the
-  kit's synthetic input when a click gives the keyboard to a control
-  that has yet to draw. Compare it with a menu receiving Return
-  before its first frame. The menu case has a test reproduction.
-- **StyledEdit's tab stays yellow while the Palette has the keyboard
-  (P3).** Seen when checking the keyboard guide. Check the active
-  tab colour with the Palette open and after it closes. This also
-  happens without the guide changes.
 - **Older shared alerts mix straight and curly apostrophes (P3).**
   The English messages for a file that couldn't be opened, saved or
   written still use a straight apostrophe. The next sentence can
@@ -23986,7 +23850,7 @@ spaces when another filter changes. Four tests, each failing on main
   - *A screen's reference names whatever has the name now* (Astra 11): "Include a saved-screen identity that survives a stop and changes on recreation."
   - *Words*: the design look would name the noun ("Copy Agent Reference", "Copy Screen Reference": under Open in Tracker the bare item "reads as “copy the Tracker path”"); the item is Ben's own words as he gave them. The new menu words are in no catalog yet, as "Start Screen" is in none (`tools/dev/words gather`). A command's row has the agent's menu and was not pictured.
 - **Wave 2's Rex and Agent Screens pass: what was cut out of the change, each a change of its own to begin from its patch (2026-11-29; four cuts; the patches, the builder's report with its audit table, and the reviews are in `/var/tmp/olo-hs/wave2-patches/rex/`: `patches/` the first twelve, `patches/cut3/` thirteen more, `astra-r3.md`, `astra-confirming.md`, `opus-confirming.md`; the looks of Round 3 under the minder's `rex-r3/`):** what landed is drawing and layout alone (the Activity rows, badges and marks, the transcript's look, Agent Screens' sidebar, the windows' layouts, the kit's segmented control). Out:
-  - *What does something*: `stop-menus.patch` (every Stop / Close / Force Close menu and alert; Astra R3 1: "“Close Tab” can force-close a live agent … The child menu treats `AgentActivity::Done` as a process exit"; 2: "A confirmed window ID is still sent through a fuzzy stop selector … Use an exact-window operation which verifies the session and window in the service"; 4, 9, 10), `agent-kept.patch`, `auto-keys.patch`, `agent-unlock.patch`, `escalations.patch`, `host-actions.patch`, `host-link.patch`, `host-passwords.patch`, `host-tweaks.patch` (Astra R3 3: "The disconnected Host page paints over live controls"; 5), `move-inhibit.patch` and `move-actions.patch` (R3 6: "The Move window changes both Return and Close"), `account-data.patch` and `account-copy.patch`, `tracker.patch`, `chrome-window.patch`, `screens-process.patch` (with the layout lint's entry for Agent Screens), `screens-filters.patch` (R3 8: "The new filters change saved state and can undo an explicit screen-open request"), `activity-search.patch`, `folded-filter.patch`.
+  - *What does something*: `stop-menus.patch` (every Stop / Close / Force Close menu and alert; Astra R3 1: "“Close Tab” can force-close a live agent … The child menu treats `AgentActivity::Done` as a process exit"; 4, 9, 10), `agent-kept.patch`, `auto-keys.patch`, `agent-unlock.patch`, `escalations.patch`, `host-actions.patch`, `host-link.patch`, `host-passwords.patch`, `host-tweaks.patch` (Astra R3 3: "The disconnected Host page paints over live controls"; 5), `move-inhibit.patch` and `move-actions.patch` (R3 6: "The Move window changes both Return and Close"), `account-data.patch` and `account-copy.patch`, `tracker.patch`, `chrome-window.patch`, `screens-process.patch` (with the layout lint's entry for Agent Screens), `screens-filters.patch` (R3 8: "The new filters change saved state and can undo an explicit screen-open request"), `activity-search.patch`, `folded-filter.patch`.
   - *Drawing that wasn't ready*: `compact-switch.patch` (the 20-point segmented control: "drawn wrong", in no picture; the 420-point fold on one side of the Transcript switch: R3 13), `tree-pill.patch` (R3 14: "A multi-digit tab count outgrows its hit target"), `short-pane.patch` (R3 12; History's least size), `stats-labels.patch` (R3 16: "now" on a stopped screen's last hour), `keys-catalog.patch`, `words.patch` ("Auto-Approve": Ben's to say, above).
   - Five of `cut3/` apply as they are on what landed; eight need rebasing (HACKING's paragraphs).
 - **Calendar: a meeting's context menu, with its RSVP and Delete (Ben, 2026-12-01, CAL-RSVP):** "in calendar i need to be able to right click a meeting and change the rsvp status (and delete)". A right click (and the Menu key) on an event, in every view that shows one (day, week, month, the day list), opens a menu of that event: Going, Maybe, Not Going (the one it stands at checked; only for an event the person is invited to, and sent to its organiser as the editor's Going does), then Delete… (asked first; for a repeating event, this one or all, as the editor asks). The same commands in the Event menu for the event chosen, and for agents through the window's commands. A feature: after the bug fixes (CLAUDE.md, "The order of work").
@@ -24824,20 +24688,6 @@ spaces when another filter changes. Four tests, each failing on main
   no further review: its 1, 2 and 8 (after its end a connection's
   input alone is taken), 3, 9, 10, 12's name, 13's words, 14, 16; its
   words for the rest):
-  - 4: "The cloned reader and writer share the nonblocking file
-    status. If an owner holding Shift falls behind reading replies,
-    `write_all` can write part of a JSON line and return `WouldBlock`.
-    The inherited writer sets `dead`. The new exit calls `ipc_closed`
-    and synthesizes Shift-up while the peer is still connected … Keep a
-    bounded output queue with an offset for partial writes and request
-    writable readiness while bytes remain … retry an interrupted read
-    … instead of treating it as EOF." (A connection whose answer
-    couldn't be written whole was dropped before this change too, with
-    nothing let go.)
-  - 5: "Broadcasts, key-grab notifications, and screenshot completions
-    write outside the read callback … The next event write fails, but
-    setting `dead` does not wake the read-only source … Schedule the
-    same once-only finalizer from a terminal send failure."
   - 6: "An owner puts Shift down, then the person holds the same
     Shift. The hardware path enters the keymap directly, which ignores
     the second down. The owner's record survives, so disconnect removes
@@ -24847,13 +24697,6 @@ spaces when another filter changes. Four tests, each failing on main
     raw 58 in the keymap and left Ctrl in Smithay. An owner's duplicate
     Caps down passes the new lookup and is recorded. Its disconnect
     releases the person's Ctrl … Consult the keymap's raw held entry."
-  - 11: "A client pipelines many short requests and exits before the
-    server reads them … The new path processes the entire burst in one
-    calloop callback … Draining the front of the vector for each line
-    shifts the remaining bytes each time, giving quadratic copying. The
-    same cost already existed for open clients. Parse with a cursor and
-    compact the buffer once. Limit buffered input and work per
-    dispatch."
   - 12, the rest: "A killed checker leaves its compositor and bus
     running because it passes `--owner none` … pass the checker PID as
     owner, and clean up only that instance."
@@ -24862,12 +24705,6 @@ spaces when another filter changes. Four tests, each failing on main
     IPC owner dies … On a host stream the helper itself builds a
     touch-up on viewer EOF. If the pointer moved after a stationary
     touch, that up can still click the new target."
-  - 15: "Between case 5's `sendall` and `shutdown`, the server can read
-    the up, reach `WouldBlock`, and dispatch it normally … Add a
-    controlled reader test with two complete lines, an unfinished tail,
-    and EOF already pending before dispatch. Separately make the reply
-    writer fail after an owned press and assert one cleanup and a
-    released key."
 - **Left by the code review of `Request::OwnInput`** (Astra 6.2,
   2026-11-27, `/var/tmp/olo-reviews/astra-6e79d82c80/astra-review.md`,
   16 findings, "hold for fixes"; fixed: its 1, 2, 3 for another's
@@ -28304,16 +28141,13 @@ spaces when another filter changes. Four tests, each failing on main
     `app_server`; (2) Quit from child dialog routing through parent's
     unsaved-draft prompt (`crates/kit`); (3) `LinkButton` color role on
     lifted dark cards (`crates/kit`).
-  - *Mail engine and sync (Astra R3 #24, #34, #47).* Check how
+  - *Mail engine and sync (Astra R3 #24).* Check how
     to restore Gmail labels missing from the local copy on Trash
-    Undo. Mail restores the labels it knows for each message. Find
-    the old store and demo paths in a shipped release before adding
-    a migration.
-  - *Mail, Calendar and Deskbar (Astra R3 #40, #41, #55, #58).*
+    Undo. Mail restores the labels it knows for each message.
+  - *Calendar and Deskbar (Astra R3 #40, #41, #58).*
     Verify that Calendar distinguishes accounts with matching IDs
     and restores the pinned Create destination. Verify that a reminder
-    changes on time when Deskbar hides seconds. Identify old Quick
-    Look cache entries before removing any.
+    changes on time when Deskbar hides seconds.
 
 - ~~**Mail in Deskbar: widgets of its own**~~ Done (Wave 1B: Mail
   Unread/Inbox Deskbar glance widget + Preferences ▸ Deskbar options).
@@ -36913,6 +36747,56 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Keyboard and window focus (`bffc97790`, `8d413e0e5`).**~~
+  A field shown by a click takes the very next key. Undo cancels a
+  German dead key, and typing E then gives an ordinary e. Paste
+  keeps the spaces in a filename and drops the outer line breaks.
+  Overview, Hints, Show Places and tiling cancel a pending two-key
+  shortcut. Overlapping shortcuts each get a Home or End press.
+  Six accent cases and three private Wayland client tests passed.
+  Hidden layers give the keyboard back. Palette dims the active
+  tab. A tab still drawing at the wrong size stays marked as
+  settling. Rescue keeps personal windows out, including pinned
+  windows and picture-in-picture, then restores them on exit.
+- ~~**Armada Activity and Jobs (`0bc7ec9ce`).**~~ A project's
+  older listing or error no longer replaces a later answer. A new
+  connection starts its own count. A job opened in a narrow tile
+  shows its output even when the list is still empty. An earlier
+  listing cannot undo Run Again. A job that exits without drawing
+  its first terminal screen shows its log. Activity refreshes the
+  pin dot after a read. Stops, progress and errors follow their
+  own transfer, including two saves on different hosts. All 57
+  selected checks passed. The daemon already serializes project
+  listings through their broadcast (`bf7598350`).
+- ~~**Direct sign-in and quota checks (`83d178315`, `064cc504c`,
+  `4f57a3ec5`).**~~ Armada and `oa` notice a browser sign-in
+  that finished while waiting for a code. They report the number
+  of scheduled restarts when the host supplies it. Warnings name
+  the original host after a switch. Private checks covered a
+  failed legacy account switch, an interrupted CLI, a late reply
+  and a rejected code in German. Two independent edits during
+  one quota check each got their own repair copy. A slow project
+  settings read lets Account Pool proceed. The host checks again
+  before starting the agent.
+- ~~**Desktop connections and Rex (`bfb41b026`, `e20d66f1d`).**~~
+  A slow reader receives complete replies in order. A final key
+  release still arrived after a full write buffer, a disconnect or
+  an oversized request. Agent Screens split long input between
+  complete characters. Activity stops only the confirmed window
+  in the selected session. A different agent named after a closed
+  tab stayed open.
+- ~~**File checks and timers (`58c84527f`, `b33f57542`,
+  `bede39785`).**~~ Viewer checks the saved recording's identity
+  on the file it opens for editing. Armada leaves Trash records
+  in place even through a folder link. Replacing a long timer
+  behind a live one now reuses queue space. The first native
+  Mail release, v2026.11.29.2, already uses the current store,
+  demo and Quick Look paths and cleans up old previews.
+- ~~**Kit wording (`8c192d487`).**~~ A shortened name keeps
+  both quotes when three letters fit. The test includes an accent
+  written as a separate character. All 37 menu checks passed with
+  German settings.
 
 - ~~**Mail drafts and deliveries (`7bccbde23`).**~~ Reply starts
   above the quoted text and retains the message it answers on
