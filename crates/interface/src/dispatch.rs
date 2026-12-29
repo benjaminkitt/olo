@@ -794,7 +794,7 @@ impl WindowCx<'_> {
             .core
             .window_listeners
             .iter()
-            .filter(|id| !self.core.hovered.contains(id))
+            .filter(|id| !self.core.hovered.contains(id) && self.core.is_shown(**id))
             .filter_map(|id| self.core.nodes.get(*id).and_then(|n| n.inter.as_ref()))
             .flat_map(|i| i.mouse_up_out.iter().filter(|(b, _)| b.is_none_or(|b| b == button)).map(|(_, l)| l.clone()))
             .collect();
@@ -1022,11 +1022,19 @@ impl WindowCx<'_> {
         }
     }
 
-    /// Hands something to every node that hears the pointer wherever it
-    /// is in the window.
+    /// A pane can keep its listeners between visits. Only its visible
+    /// controls should hear the pointer elsewhere in the window.
     fn to_window_listeners<E>(&mut self, pick: impl Fn(&Interactivity) -> &SmallVec<[Listener<E>; 1]>, event: &E) {
-        let listeners: Vec<(NodeId, Listener<E>)> =
-            self.core.window_listeners.iter().filter_map(|id| Some((*id, self.core.nodes.get(*id)?.inter.as_ref()?))).flat_map(|(id, i)| pick(i).iter().cloned().map(move |l| (id, l))).collect();
+        let listeners: Vec<(NodeId, Listener<E>)> = self
+            .core
+            .window_listeners
+            .iter()
+            .filter_map(|id| {
+                let listeners = pick(self.core.nodes.get(*id)?.inter.as_ref()?);
+                (!listeners.is_empty() && self.core.is_shown(*id)).then_some((*id, listeners))
+            })
+            .flat_map(|(id, listeners)| listeners.iter().cloned().map(move |l| (id, l)))
+            .collect();
         for (id, listener) in listeners {
             self.core.current = Some(id);
             listener(event, self);

@@ -1216,7 +1216,7 @@ impl WindowCore {
             self.motion = Arc::new(motion);
         }
         let nodes = &self.nodes;
-        self.all_motion = self.window_listeners.iter().any(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.all_motion));
+        self.all_motion = self.window_listeners.iter().any(|id| nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.all_motion) && self.is_shown(*id));
         self.items_stale = false;
     }
 

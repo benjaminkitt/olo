@@ -974,8 +974,10 @@ How Olo keeps it (do the same):
   under a still pointer (`hover_again`) and for `mouse_position`. A move
   within 1.5 device pixels of an edge goes too: the stage places a
   scrolled layer by whole pixels, the looper's hit test by the exact
-  offset. `on_window_mouse_move` asks for every move (the looper woken
-  for each): only Screenshot's region picker does. What changes only
+  offset. `on_window_mouse_move` asks for every move while the view
+  is visible. Browser and Screenshot's region picker use it. A
+  detached view or hidden tab stops receiving window-wide pointer
+  events, including releases outside a control. What changes only
   over parts of itself says where they are as it draws, not by
   hearing every move over it: the ruler gives each marker a cursor's
   area (`Painter::set_cursor_style`), so the pointer over its scale
