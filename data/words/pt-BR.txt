@@ -39031,6 +39031,9 @@ Salvo
 Not saved
 Não salvo
 
+“{}” isn’t a folder.
+“{}” não é uma pasta.
+
 There isn’t enough room on the disk for “{}”.
 Não há espaço suficiente no disco para “{}”.
 

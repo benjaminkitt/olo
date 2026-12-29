@@ -39031,6 +39031,9 @@ Opgeslagen
 Not saved
 Niet opgeslagen
 
+“{}” isn’t a folder.
+‘{}’ is geen map.
+
 There isn’t enough room on the disk for “{}”.
 Er is niet genoeg ruimte op de schijf voor ‘{}’.
 

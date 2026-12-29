@@ -12882,6 +12882,7 @@ The computer didn’t shut down, and nothing was closed.
 Saved
 {} · Not saved
 Not saved
+“{}” isn’t a folder.
 There isn’t enough room on the disk for “{}”.
 You don’t have permission to change “{}”.
 You don’t have permission to save in “{}”.

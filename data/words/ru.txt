@@ -39787,6 +39787,9 @@ Saved
 Not saved
 Не сохранено
 
+“{}” isn’t a folder.
+«{}» не является папкой.
+
 There isn’t enough room on the disk for “{}”.
 На диске недостаточно места для «{}».
 

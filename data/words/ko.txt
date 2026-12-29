@@ -38653,6 +38653,9 @@ Saved
 Not saved
 저장되지 않음
 
+“{}” isn’t a folder.
+“{}”은(는) 폴더가 아닙니다.
+
 There isn’t enough room on the disk for “{}”.
 디스크에 ‘{}’을(를) 저장할 공간이 부족합니다.
 

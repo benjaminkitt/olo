@@ -38653,6 +38653,9 @@ Saved
 Not saved
 未保存
 
+“{}” isn’t a folder.
+「{}」はフォルダーではありません。
+
 There isn’t enough room on the disk for “{}”.
 ディスクに「{}」を保存する空き容量がありません。
 

@@ -39031,6 +39031,9 @@ Gesichert
 Not saved
 Nicht gesichert
 
+“{}” isn’t a folder.
+„{}“ ist kein Ordner.
+
 There isn’t enough room on the disk for “{}”.
 Auf dem Laufwerk ist nicht genug Platz für „{}“.
 

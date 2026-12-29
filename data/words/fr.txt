@@ -39031,6 +39031,9 @@ Enregistré
 Not saved
 Non enregistré
 
+“{}” isn’t a folder.
+« {} » n’est pas un dossier.
+
 There isn’t enough room on the disk for “{}”.
 L’espace disque est insuffisant pour « {} ».
 

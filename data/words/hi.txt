@@ -39031,6 +39031,9 @@ Saved
 Not saved
 सहेजा नहीं गया
 
+“{}” isn’t a folder.
+“{}” कोई फ़ोल्डर नहीं है।
+
 There isn’t enough room on the disk for “{}”.
 डिस्क पर “{}” के लिए पर्याप्त जगह नहीं है।
 

@@ -38653,6 +38653,9 @@ Saved
 Not saved
 未儲存
 
+“{}” isn’t a folder.
+「{}」不是資料夾。
+
 There isn’t enough room on the disk for “{}”.
 磁碟空間不足，無法儲存「{}」。
 
