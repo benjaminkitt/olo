@@ -253,6 +253,8 @@ pub struct MessageRow {
     pub(crate) with: Option<MessageTo>,
     /// Why nobody is, where it names nobody: its hint's first words.
     nobody: Option<String>,
+    /// In a short tab the reason has no line above the field.
+    short: bool,
     /// What is dragged over it now: files it would attach (it outlines itself), or why it
     /// won't take what it is (said in its line).
     dragged: Option<Result<(), String>>,
@@ -327,6 +329,7 @@ impl MessageRow {
             answering: false,
             with: None,
             nobody: None,
+            short: false,
             dragged: None,
             refused: HashMap::new(),
             history: HashMap::new(),
@@ -847,6 +850,7 @@ impl ArmadaApp {
         row.answering = answers.is_some();
         row.with = to.clone().or(would);
         row.nobody = nobody.as_ref().map(|hints| hints[0].clone());
+        row.short = short;
         let handle = to.as_ref().map_or("", |to| to.handle.as_str());
         let me = self.config.user.handle.clone();
         let refused = to.as_ref().is_some_and(|to| self.agents.iter().any(|a| a.tree_id == to.tree_id && a.handle == to.handle && a.refused.is_some()));
@@ -890,7 +894,7 @@ impl ArmadaApp {
         } else {
             vec![olo_kit::tr!("Message {} as {}: it’s told who wrote and from where…", handle, me), olo_kit::tr!("Message {} as {}…", handle, me), olo_kit::tr!("Message {}…", handle)]
         };
-        let hint = hints.iter().find(|hint| fits(hint)).or(hints.last()).cloned().unwrap_or_default();
+        let hint = hints.iter().find(|hint| fits(hint)).cloned().unwrap_or_else(|| olo_kit::words::tr("Message…").to_owned());
         let row = self.message_row(from);
         row.field.update(cx, |f, cx| f.set_hint(hint, cx));
         // (Where the keyboard is now: the field's own `is_focused` is where its body last found
@@ -1289,7 +1293,16 @@ impl ArmadaApp {
         }
         // (To the agent the bar named, whose draft it is: a row pressed and Send pressed
         // before the bar was drawn again sent one agent's words to the other.)
-        let (Some(to), Some(key)) = (self.message_row(from).named.clone(), self.message_row(from).holds.clone()) else { return };
+        let row = self.message_row(from);
+        let (Some(to), Some(key)) = (row.named.clone(), row.holds.clone()) else {
+            if row.short
+                && let Some(why) = row.nobody.clone()
+            {
+                self.message_said(from, (why, true));
+                cx.invalidate();
+            }
+            return;
+        };
         // (Nor where what it answers has changed since, so that it writes to another or to
         // nobody: Reply pressed, the answer let go, a host of an older build connected.)
         let would = self.bar_addressed(from).to;
@@ -2599,11 +2612,12 @@ mod tests {
                 app.connecting = true;
                 app.connected_host_id = Some("local".into());
                 app.active_tree = Some("site".into());
+                let handle = "release-compatibility-review";
                 let mut project = project("site", "Site", 1);
-                project.owner_role_handle = Some("lead".into());
+                project.owner_role_handle = Some(handle.into());
                 app.trees = vec![project];
-                app.agents = vec![agent("lead")];
-                app.selected_agent = Some("lead".into());
+                app.agents = vec![agent(handle)];
+                app.selected_agent = Some(handle.into());
                 app.status = Some(olo_armada_proto::DaemonStatus { message_files: true, ..status(true) });
                 app.tab = MainTab::Agent;
                 let key = app.draft_key(MessageFrom::Agent).unwrap();
@@ -2630,6 +2644,13 @@ mod tests {
             let (least, _) = drawn_at(&window, crate::MIN_WIDTH, |nodes| field_w(nodes) > 0.0);
             assert!(!has_pair(&least), "{lang}: history buttons did not give way at least width");
             assert!(field_w(&least) >= 80.0, "{lang}: field too narrow at least width ({})", field_w(&least));
+            // The handle alone is wider than this field. Its empty hint
+            // must still fit a single line beside Send.
+            let field = field_node(&least).unwrap();
+            let width = field.width;
+            let rows = ask(&window, move |app, cx| app.agent_message.field.read(cx).rows_at(px(width)));
+            assert_eq!(rows, 1, "{lang}: the hint wrapped in the {width} pt field");
+            assert!(field.height <= m::CONTROL_HEIGHT, "{lang}: the empty field is {} pt tall", field.height);
             ask(&window, |app, cx| assert!(app.command("message.earlier", cx)));
             assert_eq!(ask(&window, |app, cx| app.agent_message.field.read(cx).text().to_owned()), "earlier line");
 

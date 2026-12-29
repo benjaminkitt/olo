@@ -918,6 +918,33 @@ fn an_answer_waits_on_a_host_from_before_replies() {
     }
 }
 
+#[test]
+fn return_on_a_short_status_page_explains_why_the_draft_stays() {
+    let _lint = olo_kit::lint::Lint::new();
+    let desk = desk("short-status", 275.0, Vec::new(), true);
+    let bar = MessageFrom::Status;
+    ask(&desk.window, |app, cx| {
+        app.tab = MainTab::Board;
+        app.board_pane.view = crate::board::BoardView::List;
+        app.trees[0].owner_role_handle = None;
+        app.agents.retain(|a| a.handle != "lead");
+        app.toast = None;
+        cx.invalidate();
+    });
+    let launch = olo_kit::words::menu_path(&["Project", "Launch Lead Agent…"]);
+    let reason = format!("No lead to message in this project: {launch} starts one.");
+    desk.write(bar, "Anyone here?");
+    assert!(!desk.named("Button", "Send").enabled);
+    assert!(!desk.there("Label", &reason));
+    desk.key("enter");
+    assert_eq!(desk.bar(bar), ("Anyone here?".into(), 0));
+    assert_eq!(desk.said(), reason);
+    assert!(!desk.asked.try_iter().any(|r| matches!(r, Request::Send { .. })));
+    desk.write(bar, "Still waiting");
+    assert!(desk.said().is_empty());
+    desk.window.close();
+}
+
 /// On Status an answer keeps its agent, whatever is selected and when the entry it was begun
 /// at goes: the messages and Send stay that agent's, and what another's entry says doesn't go
 /// along. Let go, the words are for whom the selection says, and that is said; Send pressed
