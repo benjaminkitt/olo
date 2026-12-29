@@ -37,7 +37,7 @@ pub(crate) fn usable_area_in(display: olo_interface::Bounds<olo_interface::Pixel
     area_in(display, |u| Some(u.area))
 }
 
-fn area_in(display: olo_interface::Bounds<olo_interface::Pixels>, pick: impl FnOnce(&UsableArea) -> Option<olo_protocol::Frame>) -> Option<olo_protocol::Frame> {
+fn area_in<T>(display: olo_interface::Bounds<olo_interface::Pixels>, pick: impl FnOnce(&UsableArea) -> Option<T>) -> Option<T> {
     let (x, y) = (f32::from(display.origin.x), f32::from(display.origin.y));
     let (w, h) = (f32::from(display.size.width), f32::from(display.size.height));
     // (The one whose middle is on that display: an area is always within
@@ -53,9 +53,27 @@ fn area_in(display: olo_interface::Bounds<olo_interface::Pixels>, pick: impl FnO
 /// This includes Deskbar's corner column but excludes rows and other
 /// panels. An older window server supplies only the area for windows.
 pub fn free_area_in(display: olo_interface::Bounds<olo_interface::Pixels>) -> Option<olo_interface::Bounds<olo_interface::Pixels>> {
+    area_in(display, |u| u.free).map(|free| local_rect(display, free))
+}
+
+fn local_rect(display: olo_interface::Bounds<olo_interface::Pixels>, frame: olo_protocol::Frame) -> olo_interface::Bounds<olo_interface::Pixels> {
     use olo_interface::{Bounds, point, px, size};
-    let free = area_in(display, |u| u.free)?;
-    Some(Bounds::new(point(px(free.x as f32), px(free.y as f32)) - display.origin, size(px(free.width as f32), px(free.height as f32))))
+    Bounds::new(point(px(frame.x as f32), px(frame.y as f32)) - display.origin, size(px(frame.width as f32), px(frame.height as f32)))
+}
+
+/// Room for desktop icons, relative to the display's top left.
+#[derive(Default, PartialEq)]
+pub struct DesktopArea {
+    /// Space between edge panels. Older servers can omit it.
+    pub free: Option<olo_interface::Bounds<olo_interface::Pixels>>,
+    /// Areas where Bottom surfaces take clicks from the desktop.
+    pub exclusions: Vec<olo_interface::Bounds<olo_interface::Pixels>>,
+}
+
+/// Read the panels and Bottom surfaces from the same layout.
+pub fn desktop_area_in(display: olo_interface::Bounds<olo_interface::Pixels>) -> DesktopArea {
+    area_in(display, |area| Some(DesktopArea { free: area.free.map(|f| local_rect(display, f)), exclusions: area.desktop_exclusions.iter().map(|&f| local_rect(display, f)).collect() }))
+        .unwrap_or_default()
 }
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
@@ -76,16 +94,20 @@ pub fn on_free_areas_changed(f: impl Fn() + Send + Sync + 'static) {
 /// Where windows go now, kept: if it changed, the windows that fit what
 /// they show fit it again (their frames, each on its looper).
 fn apply_usable(areas: Vec<UsableArea>) {
-    let free_changed = {
+    let (windows_changed, free_changed) = {
         let mut kept = USABLE.write().unwrap_or_else(|e| e.into_inner());
         if *kept == areas {
             return;
         }
-        let changed = kept.len() != areas.len() || kept.iter().zip(&areas).any(|(a, b)| a.output != b.output || a.free != b.free);
+        let outputs = kept.len() != areas.len() || kept.iter().zip(&areas).any(|(a, b)| a.output != b.output);
+        let windows = outputs || kept.iter().zip(&areas).any(|(a, b)| a.area != b.area);
+        let icons = outputs || kept.iter().zip(&areas).any(|(a, b)| a.free != b.free || a.desktop_exclusions != b.desktop_exclusions);
         *kept = areas;
-        changed
+        (windows, icons)
     };
-    olo_interface::all_windows(|cx| cx.send_root::<crate::app::Frame>(crate::app::FrameMessage::Displays));
+    if windows_changed {
+        olo_interface::all_windows(|cx| cx.send_root::<crate::app::Frame>(crate::app::FrameMessage::Displays));
+    }
     if free_changed {
         let hooks: Vec<Hook> = FREE_AREAS_CHANGED.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for hook in hooks {
@@ -453,7 +475,7 @@ mod tests {
 
     fn area(width: i32) -> Vec<UsableArea> {
         let area = olo_protocol::Frame { x: 0, y: 0, width, height: 800 };
-        vec![UsableArea { output: "test-output".into(), area, free: Some(area) }]
+        vec![UsableArea { output: "test-output".into(), area, free: Some(area), desktop_exclusions: Vec::new() }]
     }
 
     fn output(hdr: bool) -> Vec<OutputInfo> {
@@ -649,6 +671,21 @@ mod tests {
     }
 
     #[test]
+    fn desktop_subscribers_follow_a_bottom_surface_without_a_panel_change() {
+        in_private_session(&["Bottom"], |_, _| {
+            let display = Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(800.)));
+            let (tx, rx) = mpsc::channel();
+            let mut layout = area(1280);
+            layout[0].desktop_exclusions.push(olo_protocol::Frame { x: 1080, y: 650, width: 200, height: 150 });
+            apply_usable(layout);
+            on_free_areas_changed(move || tx.send(desktop_area_in(display).exclusions).unwrap());
+            assert_eq!(rx.recv_timeout(TEST_GUARD).unwrap(), [Bounds::new(point(px(1080.), px(650.)), size(px(200.), px(150.)))]);
+            apply_usable(area(1280));
+            assert!(rx.recv_timeout(TEST_GUARD).unwrap().is_empty());
+        });
+    }
+
+    #[test]
     fn the_theme_follows_changes_during_startup_and_reconnect() {
         in_private_session(&["reconnect"], |_, socket| {
             let listener = UnixListener::bind(socket).unwrap();
@@ -791,12 +828,15 @@ mod tests {
     fn a_display_finds_its_own_usable_area() {
         let area = |x, w| olo_protocol::Frame { x, y: 0, width: w, height: 800 };
         let old = serde_json::json!({"output": "eDP-1", "area": area(0, 1104)});
-        *USABLE.write().unwrap() = vec![serde_json::from_value(old).unwrap(), UsableArea { output: "DP-1".into(), area: area(1360, 1664), free: Some(area(1360, 1840)) }];
+        *USABLE.write().unwrap() =
+            vec![serde_json::from_value(old).unwrap(), UsableArea { output: "DP-1".into(), area: area(1360, 1664), free: Some(area(1360, 1840)), desktop_exclusions: vec![area(3000, 200)] }];
         let display = |x: f32, w: f32| Bounds::new(point(px(x), px(0.0)), size(px(w), px(800.0)));
         assert_eq!(usable_area_in(display(0.0, 1280.0)), Some(area(0, 1104)));
         assert_eq!(usable_area_in(display(1280.0, 1920.0)), Some(area(1360, 1664)));
         assert_eq!(free_area_in(display(0.0, 1280.0)), None);
         assert_eq!(free_area_in(display(1280.0, 1920.0)), Some(display(80.0, 1840.0)));
+        assert!(desktop_area_in(display(0., 1280.)).exclusions.is_empty());
+        assert_eq!(desktop_area_in(display(1280., 1920.)).exclusions, [display(1720., 200.)]);
         assert_eq!(usable_area_in(display(-1920.0, 1920.0)), None);
         USABLE.write().unwrap().clear();
     }

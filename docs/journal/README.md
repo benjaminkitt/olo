@@ -4,6 +4,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-29
+
+### Trash stays within reach
+
+*01:09*
+
+Tracker moves Trash to a free cell while the clock is there. Close the clock and Trash returns to its corner.
+
+![Trash stays within reach](2026-12-29/010932-trash-stays-within-reach.png)
+
+### Tracker before the fix
+
+*01:09*
+
+A clock on the Bottom layer covers Trash and takes its clicks.
+
+![Tracker before the fix](2026-12-29/010932-tracker-before-the-fix.png)
+
 ## 2026-12-28
 
 ### Open OTalk apps from Deskbar

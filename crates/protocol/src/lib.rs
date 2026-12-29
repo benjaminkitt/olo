@@ -2207,6 +2207,10 @@ pub struct UsableArea {
     /// column below or above a corner Deskbar. Older servers omit it.
     #[serde(default)]
     pub free: Option<Frame>,
+    /// Where Bottom surfaces take clicks above the desktop, in desktop
+    /// coordinates. Full-display surfaces leave the icon layout alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub desktop_exclusions: Vec<Frame>,
 }
 
 /// Whether auto-tiling is on for a display (its connector).

@@ -11885,6 +11885,11 @@ desktop coordinates (`UsableArea::free`). It includes the column under
 a corner Deskbar. The kit translates it to the display's top left
 (`theme::free_area_in`) and calls `theme::on_free_areas_changed`
 subscribers when it changes. Older servers omit the rectangle.
+For desktop icons, `theme::desktop_area_in` also returns the parts of
+Bottom surfaces that take clicks. A change to those regions alone
+only wakes desktop subscribers. The server skips full-screen surfaces,
+uses a surface's bounds if its input region is too complex and sends up
+to 256 rectangles per display. Older servers send none.
 
 Scrolled down or across past the screen's room, a window's menu bar
 stays at its top, the rest scrolled under it (`menu::BarPinned`: the
@@ -35882,7 +35887,8 @@ deferred so the Tracker can update the window back):
     4 points on both axes (`inner`). The same rule applies to Trash,
     which can also return to its corner.
   - Tracker saves offsets from the screen's top right. If a panel
-    covers an icon, or its picture or name would be drawn over
+    or a Bottom surface that takes clicks covers an icon, or the
+    icon's picture or name would be drawn over
     Trash's, Tracker shows it in the nearest free cell until the
     saved position fits again. An icon beside Trash stays where you
     put it. In `desktop.json`, `Trash` identifies the system Trash.
@@ -35894,6 +35900,11 @@ deferred so the Tracker can update the window back):
   `items::Spring` opens a folder a drag rests on), and the window's
   drop handler gives the Tracker the drop. Drags out carry Olo's own
   types (the folder and file system they're from, whether to ask).
+  Tracker shifts a group left or up to fit the desktop and reserves
+  cells for each drop until the file job finishes. Only files the
+  job actually placed get those cells, under their final names.
+  If a new file takes another's name, it can't inherit a press or
+  double-click on its predecessor.
 - Paste reads the clipboard off the looper (`olo_kit::clipboard::paste_as`).
   It is in the folder's own menu (into the folder showing) and in the
   items' (`clipboard_items`, `paste_place`): of one folder chosen,
