@@ -108,12 +108,28 @@ pub fn audio(path: &Path) -> Result<Update, String> {
 }
 
 pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
+    video_from(path, cancel, open_held_regular_file(path)?, false)
+}
+
+/// Screenshot can save an MP4 with any extension. Check the receipt
+/// before the poster or player reads a byte from the opened file.
+#[cfg(feature = "kit")]
+pub(crate) fn recording(path: &Path, cancel: &Arc<AtomicBool>, check: impl FnOnce(&std::fs::Metadata) -> Result<(), String>) -> Result<Update, String> {
     let (file, metadata, entry) = open_held_regular_file(path)?;
+    check(&metadata)?;
+    video_from(path, cancel, (file, metadata, entry), true)
+}
+
+fn video_from(path: &Path, cancel: &Arc<AtomicBool>, (file, metadata, entry): (File, std::fs::Metadata, File), recording: bool) -> Result<Update, String> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let source = Some(crate::input::Input::held(path, entry, &metadata));
+    let mut input = crate::input::Input::held(path, entry, &metadata);
+    if recording {
+        input.ext = "mp4".into();
+    }
+    let matroska = matches!(input.ext.as_str(), "mkv" | "webm");
+    let source = Some(input);
     let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: "Video".into(), chapters: Vec::new(), source };
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let res = if matches!(ext.as_str(), "mkv" | "webm") { mkv(file, &mut m, cancel) } else { mp4(file, metadata.len(), &mut m, cancel) };
+    let res = if matroska { mkv(file, &mut m, cancel) } else { mp4(file, metadata.len(), &mut m, cancel) };
     if let Err(e) = res {
         tracing::debug!("video {}: {e}", path.display());
     }

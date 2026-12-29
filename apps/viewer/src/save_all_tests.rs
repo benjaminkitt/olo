@@ -58,6 +58,67 @@ fn opened(path: &Path) -> WindowHandle<Doc> {
 }
 
 #[test]
+fn screenshot_edit_checks_the_movie_it_opens_after_the_lookup() {
+    if !own_program("screenshot_edit_checks_the_movie_it_opens_after_the_lookup") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = crate::test_dir::new("viewer-receipt-");
+    let dir = scratch.path().canonicalize().unwrap();
+    let launch = |path: &Path| {
+        let id = olo_protocol::notifications::FileId::of(path).unwrap();
+        let args = vec!["--edit".to_owned(), format!("--saved-recording={id}"), path.to_str().unwrap().to_owned()];
+        hub(move |h| {
+            h.handle_args(&args, None);
+            h.docs.last().unwrap().window.clone()
+        })
+    };
+    let first = dir.join("First.mp4");
+    video_fixture(&first);
+    let original = launch(&first);
+    olo_kit::lint::until_drawn(&original, "the saved recording in its editor", |d, _| d.video_edit.is_some());
+
+    let movie = dir.join("Second.mp4");
+    std::fs::copy(&first, &movie).unwrap();
+    let replacement = dir.join("Replacement.mp4");
+    std::fs::copy(&first, &replacement).unwrap();
+    let (asked, answer) = crate::key_tests::stall(&movie);
+    let second = launch(&movie);
+    asked();
+    std::fs::rename(&replacement, &movie).unwrap();
+    drop(answer);
+    // Read the result in the same frame. The folder watch can start
+    // another load as soon as this one finishes.
+    let (send, received) = mpsc::channel();
+    olo_kit::lint::until_drawn(&second, "the answer to Edit", move |d, cx| {
+        let refused = match &d.content {
+            Content::Failed(_) => true,
+            Content::Other(p) if p.read(cx).failed() => true,
+            Content::Other(p) if p.read(cx).is_video() => false,
+            _ => return false,
+        };
+        send.send(refused).unwrap();
+        true
+    });
+    assert!(received.recv_timeout(HANG_GUARD).unwrap(), "the replacement recording reached Viewer");
+    // If Viewer already has the replacement open, Edit goes straight
+    // to its editor without asking the preview to load it again.
+    let existing = dir.join("Existing.mp4");
+    std::fs::copy(&first, &existing).unwrap();
+    let earlier = olo_protocol::notifications::FileId::of(&existing).unwrap();
+    std::fs::copy(&first, &replacement).unwrap();
+    std::fs::rename(&replacement, &existing).unwrap();
+    let current = opened(&existing);
+    hub(move |h| h.handle_args(&["--edit".to_owned(), format!("--saved-recording={earlier}"), existing.to_str().unwrap().to_owned()], None));
+    olo_kit::lint::until_drawn(&current, "the editor to check the open movie", |d, _| !d.opening_video);
+    assert_eq!(answer_alert("“Existing.mp4” changed outside this window.", "OK"), 1);
+    current.close();
+    original.close();
+    second.close();
+    ended.recv_timeout(HANG_GUARD).unwrap();
+}
+
+#[test]
 fn a_slow_watch_does_not_prevent_quitting_viewer() {
     if !own_program("a_slow_watch_does_not_prevent_quitting_viewer") {
         return;

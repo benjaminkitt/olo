@@ -131,6 +131,23 @@ enum ToHub {
     Test(Box<dyn FnOnce(&mut Hub) + Send>),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EditRequest {
+    Video,
+    Recording(olo_protocol::notifications::FileId),
+}
+
+impl EditRequest {
+    fn check(self, path: &Path, metadata: &std::fs::Metadata) -> Result<(), String> {
+        if let Self::Recording(receipt) = self
+            && receipt != olo_protocol::notifications::FileId::of_meta(metadata)
+        {
+            return Err(olo_kit::tr!("“{}” changed outside this window.", file_name(path)));
+        }
+        Ok(())
+    }
+}
+
 /// What a document's window is told: by its workers, and by the app.
 pub(crate) enum DocMsg {
     /// What the PDF worker of a load (`Doc::load_id`) sent, and the name
@@ -179,7 +196,7 @@ pub(crate) enum DocMsg {
     /// The video read for its editor, for the load it was asked in.
     VideoOpened(u64, Result<video_edit::Opened, String>),
     /// Opened again with `--edit`: its video's editor.
-    EditVideo,
+    EditVideo(EditRequest),
     /// The signatures changed.
     Signatures,
     /// The file and any image data gathered for a drag.
@@ -462,7 +479,7 @@ struct Doc {
     /// Its video being read for an editor (`start_video_edit`).
     opening_video: bool,
     /// Opened to be edited (`--edit`): the editor as soon as it shows.
-    pending_edit: bool,
+    pending_edit: Option<EditRequest>,
     /// How fast its sound or video plays (View ▸ Playback Speed): kept
     /// as it goes to the file before or after, and over an upgrade.
     speed: f64,
@@ -737,16 +754,16 @@ impl Hub {
     /// `speed`: how fast it plays, kept over an upgrade), or its window
     /// brought forward.
     fn open_file(&mut self, path: PathBuf, edit: bool, speed: Option<f64>) {
-        self.open_file_as(path, edit, speed, Shown::default());
+        self.open_file_as(path, edit.then_some(EditRequest::Video), speed, Shown::default());
     }
 
     /// [`Self::open_file`], shown as it was (after an upgrade in place).
-    fn open_file_as(&mut self, path: PathBuf, edit: bool, speed: Option<f64>, shown: Shown) {
+    fn open_file_as(&mut self, path: PathBuf, edit: Option<EditRequest>, speed: Option<f64>, shown: Shown) {
         self.docs.retain(|d| d.window.is_open());
         if let Some(doc) = self.docs.iter().find(|d| d.path == path) {
             olo_kit::raise(Some(&doc.window));
-            if edit {
-                doc.window.messenger().send(DocMsg::EditVideo);
+            if let Some(edit) = edit {
+                doc.window.messenger().send(DocMsg::EditVideo(edit));
             }
             return;
         }
@@ -794,6 +811,18 @@ impl Hub {
 
     fn handle_args(&mut self, args: &[String], cwd: Option<&Path>) {
         if self.show_saved_args(args) {
+            return;
+        }
+        // One receipt belongs to one absolute path, including when a
+        // running Viewer receives the request from another process.
+        if args.iter().any(|a| a.starts_with("--saved-recording")) {
+            let _hold = olo_kit::expect_window();
+            if let [flag, receipt, path] = args
+                && flag == "--edit" && Path::new(path).is_absolute()
+                && let Some(id) = receipt.strip_prefix("--saved-recording=").and_then(olo_protocol::notifications::FileId::parse)
+            {
+                self.open_file_as(path.into(), Some(EditRequest::Recording(id)), None, Shown::default());
+            }
             return;
         }
         let mut opened = false;
@@ -880,7 +909,7 @@ impl Hub {
 }
 
 impl Doc {
-    fn new(id: u64, shared: Arc<Shared>, path: PathBuf, edit: bool, speed: f64, shown: Shown, cx: &mut Cx<Self>) -> Doc {
+    fn new(id: u64, shared: Arc<Shared>, path: PathBuf, edit: Option<EditRequest>, speed: f64, shown: Shown, cx: &mut Cx<Self>) -> Doc {
         let busy_said = shared.activity().flag(false);
         let mut doc = Doc {
             id,
@@ -952,7 +981,7 @@ impl Doc {
         self.read_as = None;
         self.act_document_changed(cx);
         if path != self.path {
-            self.pending_edit = false;
+            self.pending_edit = None;
             self.close_after_copy = false;
         }
         self.path = path.clone();
@@ -974,7 +1003,7 @@ impl Doc {
         // last file's worker never reaches this one's view.)
         self.load_id += 1;
         self.opening_video = false;
-        if is_pdf(&path) {
+        if is_pdf(&path) && !matches!(self.pending_edit, Some(EditRequest::Recording(_))) {
             let tx = pdfwork::start(path.clone(), pdf_messages(to.clone(), self.load_id, &path));
             // (The page it was on before an upgrade in place, once.)
             let page = std::mem::take(&mut self.start_page);
@@ -1047,8 +1076,14 @@ impl Doc {
                 // in place, once.)
                 let page = std::mem::take(&mut self.start_page);
                 let (focus, view_only) = (self.focus.clone(), self.shared.view_only);
+                let edit = self.pending_edit;
                 let preview = cx.new_view(|cx| {
-                    let mut p = PreviewView::new(item, generation, true, cx);
+                    let mut p = if let Some(request @ EditRequest::Recording(_)) = edit {
+                        let path = item.path.clone();
+                        PreviewView::recording(item, generation, move |meta| request.check(&path, meta), cx)
+                    } else {
+                        PreviewView::new(item, generation, true, cx)
+                    };
                     p.start_at_page(page);
                     if !view_only {
                         p.offer_reveal();
@@ -1098,9 +1133,8 @@ impl Doc {
         // Opened to be edited (`--edit`): the editor, once the video
         // shows.
         let Content::Other(prev) = &self.content else { return };
-        if *e == PreviewEvent::Shown && self.pending_edit && prev.read(cx).is_video() {
-            self.pending_edit = false;
-            self.start_video_edit(cx);
+        if *e == PreviewEvent::Shown && prev.read(cx).is_video() && let Some(request) = self.pending_edit.take() {
+            self.edit_video_for(request, cx);
         }
         cx.invalidate();
     }
@@ -3086,11 +3120,11 @@ impl View for Doc {
             DocMsg::Chosen(load, purpose, path, after) if load == self.load_id || purpose == Purpose::Open => self.chosen(purpose, path, after, cx),
             DocMsg::Chosen(..) => {}
             DocMsg::VideoOpened(load, opened) => self.video_opened(load, opened, cx),
-            DocMsg::EditVideo => {
+            DocMsg::EditVideo(request) => {
                 if matches!(&self.content, Content::Other(prev) if prev.read(cx).is_video()) {
-                    self.start_video_edit(cx);
+                    self.edit_video_for(request, cx);
                 } else {
-                    self.pending_edit = true;
+                    self.pending_edit = Some(request);
                 }
             }
             DocMsg::Signatures => cx.invalidate(),
@@ -3477,7 +3511,10 @@ fn main() {
     olo_xdg::legacy::adopt();
     // (Before any other thread: the few that read the text in pictures.)
     olo_preview::kit::at_start();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Ok(args) = std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect::<Result<Vec<_>, _>>() else {
+        eprintln!("olo-viewer: the file name is not UTF-8");
+        std::process::exit(2);
+    };
     // (A look is its own process, which the panel that asked for it can
     // put away.)
     let look = args.iter().any(|a| a == "--look");
@@ -3547,7 +3584,7 @@ fn main() {
         match restored {
             Some(saved) if !saved.files.is_empty() => {
                 for (k, f) in saved.files.into_iter().enumerate() {
-                    hub.open_file_as(f, false, saved.speeds.get(k).copied(), saved.shown.get(k).copied().unwrap_or_default());
+                    hub.open_file_as(f, None, saved.speeds.get(k).copied(), saved.shown.get(k).copied().unwrap_or_default());
                 }
             }
             _ => hub.open_from_command_line(&args),
@@ -5835,7 +5872,7 @@ mod key_tests {
     fn open_as(path: PathBuf, follow: bool, view_only: bool) -> olo_kit::WindowHandle<Doc> {
         let (save_video, _) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared { look: follow, follow, view_only, copies: Arc::default(), signatures: Mutex::default(), video: Arc::default(), save_video, busy: Mutex::default() });
-        olo_kit::open_window(olo_kit::WindowOptions::new("Viewer", 480.0, 320.0), move |cx| Doc::new(1, shared, path, false, 1.0, Shown::default(), cx))
+        olo_kit::open_window(olo_kit::WindowOptions::new("Viewer", 480.0, 320.0), move |cx| Doc::new(1, shared, path, None, 1.0, Shown::default(), cx))
     }
 
     /// A look that only shows, on a copy its app deletes (Olo Agent

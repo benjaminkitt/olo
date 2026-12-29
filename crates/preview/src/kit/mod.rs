@@ -381,6 +381,15 @@ impl PreviewView {
         v
     }
 
+    /// A saved recording. The worker checks the file it opens before
+    /// sharing that same descriptor with the poster and the player.
+    pub fn recording(item: Item, generation: u64, check: impl FnOnce(&std::fs::Metadata) -> Result<(), String> + Send + 'static, cx: &mut Cx<Self>) -> PreviewView {
+        let v = Self::new_pending(item, generation, true, cx);
+        let (path, cancel) = (v.item.path.clone(), v.cancel.clone());
+        cx.work(move || media::recording(&path, &cancel, check).unwrap_or_else(Update::Failed), move |u| Msg::Loaded(generation, u));
+        v
+    }
+
     /// Quick Look starts with the smaller preview and requests more
     /// pixels on the first zoom that needs them.
     pub fn quick_look(&mut self, cx: &mut Cx<Self>) {

@@ -385,8 +385,11 @@ pub(crate) struct Opened {
 
 /// `path` read for its editor ([`Opened`]), a video Olo can make again,
 /// or why not. On a worker.
-fn open_to_edit(path: &Path) -> Result<Opened, String> {
+fn open_to_edit(path: &Path, request: crate::EditRequest) -> Result<Opened, String> {
     let (file, source) = pinned(path).map_err(|e| e.to_string())?;
+    if let crate::EditRequest::Recording(_) = request {
+        request.check(path, &file.metadata().map_err(|e| e.to_string())?)?;
+    }
     let at = by_descriptor(&file);
     let width = olo_video::read::Video::open(&at)?.width;
     Ok(Opened { source, width, marks: olo_video::export::marks_of(&at) })
@@ -764,6 +767,10 @@ impl Doc {
     /// Edit Video…: the editor under the video (it must be one Olo can
     /// make again: an MP4 of H.264, HEVC or AV1).
     pub(crate) fn start_video_edit(&mut self, cx: &mut Cx<Self>) {
+        self.edit_video_for(crate::EditRequest::Video, cx);
+    }
+
+    pub(crate) fn edit_video_for(&mut self, request: crate::EditRequest, cx: &mut Cx<Self>) {
         let Content::Other(prev) = &self.content else { return };
         if self.video_edit.is_some() || self.opening_video || self.trimming.is_some() || prev.read(cx).trimming().is_some() || !prev.read(cx).is_video() {
             return;
@@ -772,7 +779,7 @@ impl Doc {
         self.opening_video = true;
         cx.invalidate();
         let (load, path) = (self.load_id, self.path.clone());
-        cx.work(move || open_to_edit(&path), move |opened| DocMsg::VideoOpened(load, opened));
+        cx.work(move || open_to_edit(&path, request), move |opened| DocMsg::VideoOpened(load, opened));
     }
 
     /// The video read for its editor (`open_to_edit`): the editor under
