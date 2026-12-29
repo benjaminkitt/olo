@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Default Apps keeps a kind that could not be saved
+
+*01:52*
+
+If adding a file kind fails, the panel reports the error and keeps the name, extensions and app ready for another attempt.
+
+![Default Apps keeps a kind that could not be saved](2026-12-29/015258-default-apps-keeps-a-kind-that-could-not-be-save.png)
+
 ### Token Manager keeps the failure count in view
 
 *01:52*
