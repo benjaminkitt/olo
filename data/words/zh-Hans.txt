@@ -14200,6 +14200,9 @@ Other Updates
 Other releases:
 其他版本：
 
+Other secrets
+其他机密信息
+
 Other workspaces’ applications start collapsed
 默认折叠其他工作区的应用
 

@@ -14200,6 +14200,9 @@ Other Updates
 Other releases:
 기타 릴리스:
 
+Other secrets
+기타 비밀 정보
+
 Other workspaces’ applications start collapsed
 다른 작업 공간의 앱 목록은 접어서 시작
 

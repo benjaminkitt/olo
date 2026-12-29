@@ -4731,6 +4731,7 @@ Other Mice
 Other Programs
 Other Updates
 Other releases:
+Other secrets
 Other workspaces’ applications start collapsed
 Otherwise Pi asks as it always does: it has no auto mode.
 Otherwise it starts in Codex’s auto mode, with no sandbox: its commands and edits run unasked, as the host’s account. Codex’s reviewer, a second model at the same provider, is asked only about what Codex sends it, such as a forced rm. What it refuses isn’t run and isn’t put to you: the agent stops and asks, and your message saying to run it is its permission.

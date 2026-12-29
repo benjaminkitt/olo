@@ -13369,11 +13369,11 @@ lint at a time).
   `application=olo` and `purpose=backup-key` (Backup's own
   automatic-backup key), or an unknown entry holding all of a `KEPT`
   identity's attributes is refused as damaged before changing anything.
-  Unknown secrets outside `KEPT` are grouped under "A secret" across the
-  summary, selection, and import. Values that will be replaced are
-  listed once up front, captured even if not in `KEPT`, and verified by
-  attributes and bytes; if the draft cannot be sealed while values are
-  listed, the import refuses instead of falling back to an open draft.
+  Backup shows unknown items outside `KEPT` as "Other secrets" in the
+  selected language. Archives, saved selections and `--only` still use
+  "A secret". Backup lists every value it will replace, saves a copy
+  even for items outside `KEPT` and checks the attributes and bytes.
+  If it cannot seal the draft at that point, it refuses the import.
   If any target is missed or reading the existing GPU tuning file fails,
   the import refuses without changing anything and names the file or
   secret part. At write time, a keyring value is replaced only if what

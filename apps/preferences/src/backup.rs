@@ -446,6 +446,10 @@ impl Keyring for Login {
     }
 }
 
+// Older archives, saved selections and --only use this name for
+// keyring items that this version of Backup doesn't recognize.
+const UNKNOWN_SECRET: &str = "A secret";
+
 /// A secret of the keyring's, in a sealed backup.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct Secret {
@@ -461,7 +465,7 @@ impl Secret {
     }
 
     fn what(&self) -> &'static str {
-        self.kept().map_or("A secret", |k| k.what)
+        self.kept().map_or(UNKNOWN_SECRET, |k| k.what)
     }
 
     fn valid(&self) -> bool {
@@ -494,8 +498,12 @@ struct Change<'a> {
     incoming: Zeroizing<Vec<u8>>,
 }
 
+fn keyring_label(what: &str) -> &str {
+    if what == UNKNOWN_SECRET { olo_kit::words::tr("Other secrets") } else { part_name(what) }
+}
+
 fn missed_key(what: &str) -> String {
-    olo_kit::tr!("{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.", part_name(what))
+    olo_kit::tr!("{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.", keyring_label(what))
 }
 
 /// Only the fixed explanations from `secrets::trouble` can appear in a
@@ -514,7 +522,7 @@ fn keyring_reason(why: &str) -> &'static str {
 /// says its import is safe. Otherwise the note names the item's part, to
 /// import alone.
 fn uncertain_key(what: &str, replaced: bool, undo: Option<&Path>, full_undo: bool) -> String {
-    let name = part_name(what);
+    let name = keyring_label(what);
     if !replaced {
         return olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.", name);
     }
@@ -527,7 +535,7 @@ fn uncertain_key(what: &str, replaced: bool, undo: Option<&Path>, full_undo: boo
         "{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.",
         name,
         undo.display(),
-        part_name(&part)
+        keyring_label(&part)
     )
 }
 
@@ -3027,7 +3035,7 @@ pub fn import_selected(
             continue;
         }
         if elsewhere && k.is_none_or(|k| k.carry == Carry::SameComputer) {
-            notes.push(olo_kit::tr!("{}: sign in again on this computer (each computer signs in as itself).", part_name(what)));
+            notes.push(olo_kit::tr!("{}: sign in again on this computer (each computer signs in as itself).", keyring_label(what)));
             continue;
         }
         let incoming = Zeroizing::new(b64().decode(&item.secret).map_err(|_| olo_kit::words::tr("The backup is damaged.").to_string())?);
@@ -3368,8 +3376,8 @@ pub fn import_selected(
         let what = change.item.what();
         match change.install(keyring) {
             Ok(_) => stored += 1,
-            Err(InstallError::Refused(e)) => notes.push(olo_kit::tr!("{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.", part_name(what), e)),
-            Err(InstallError::Moved) => notes.push(olo_kit::tr!("Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.", part_name(what))),
+            Err(InstallError::Refused(e)) => notes.push(olo_kit::tr!("{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.", keyring_label(what), e)),
+            Err(InstallError::Moved) => notes.push(olo_kit::tr!("Olo skipped the backup’s copy of {} because the login keyring entry changed during the import.", keyring_label(what))),
             // The import has finished, so the whole undo backup is never
             // named here: it can put an old Token Manager vault back beside
             // the key this import brought. Items that share a name
@@ -4063,6 +4071,7 @@ fn part_label(part: &str) -> String {
     use olo_kit::words::{lookup, tr};
     let name = part_name(part);
     match name {
+        UNKNOWN_SECRET => keyring_label(name).to_owned(),
         "Todo reminders" => lookup("To-Do Reminders").unwrap_or(name).to_owned(),
         WIFI_PART => lookup(WIFI_SECRET).unwrap_or(name).to_owned(),
         POWER_PART => olo_kit::tr!("{} ({})", tr("Power"), tr("Preferences")),
@@ -8838,22 +8847,44 @@ mod tests {
 
     #[test]
     fn undo_leaves_an_unchecked_secret_alone() {
+        if private_backup_panel("de") {
+            return;
+        }
+        let mut lint = olo_kit::lint::Lint::new();
         let (base, roots) = dirs("other-secret");
         let keys = Memory::default();
         let me = on(&keys, &here("/home/local", "local"));
         let no = AtomicBool::new(false);
         let input = base.path().join("input.olo-backup");
-        let attrs = &[("service", "example")];
-        sealed_item(&input, attrs);
+        let item = secrets::Kept { label: "Example", attributes: &[("service", "example")], what: "A secret", carry: secrets::Carry::Anywhere };
+        sealed_item(&input, item.attributes);
         let terminal = roots[1].1.join("terminal.json");
         write_atomic(&terminal, b"old", 0o600).unwrap();
-        keys.put_secret("Example", attrs, None, b"original").unwrap();
-        let undo = import(&roots, &input, Some("fixture"), &me, &|_, _| {}, &no).unwrap().before.unwrap();
-        assert!(inspect(&undo).unwrap().parts().iter().any(|p| p.0 == "A secret"));
+        keys.put(item, b"original");
+        keys.unconfirmed.lock().unwrap().push(item);
+        let imported = import(&roots, &input, Some("fixture"), &me, &|_, _| {}, &no).unwrap();
+        let undo = imported.before.unwrap();
+        let selected = inspect_found(&undo).unwrap();
+        let parts = selected.manifest.parts().into_iter().map(|p| p.0).collect::<Vec<_>>();
+        assert!(Choice::only(&["A secret".into()], &parts).unwrap().has("A secret"));
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let nodes = lint.tree_after(
+            &olo_kit::WindowOptions::new("Backup", 548.0, 462.0).fits_content(),
+            |cx| PanelView::new(crate::panel::Panel::Backup, Default::default(), cx),
+            move |v, cx| {
+                let st = state_of(v).unwrap();
+                st.tab = 1;
+                st.take(Report::Inspected(selected.path.clone(), Ok(selected)));
+                cx.notify();
+            },
+        );
+        let label = "Andere Geheimnisse";
+        assert!(nodes.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(label)));
+        assert!(imported.notes.iter().any(|note| note.matches(label).count() == 2), "{:?}", imported.notes);
         let choice = Choice::selected(["Terminal".to_owned()]);
         import_only(&roots, &undo, None, &me, &choice, &|_, _| {}, &no).unwrap();
         assert_eq!(std::fs::read(terminal).unwrap(), b"old");
-        assert_eq!(keys.lookup(attrs).unwrap().unwrap(), b"incoming");
+        assert_eq!(keys.get(item).unwrap(), b"incoming");
     }
 
     #[test]

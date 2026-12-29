@@ -14280,6 +14280,9 @@ Outras atualizações
 Other releases:
 Outras versões:
 
+Other secrets
+Outros segredos
+
 Other workspaces’ applications start collapsed
 Iniciar com os apps dos outros espaços recolhidos
 

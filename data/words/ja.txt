@@ -14200,6 +14200,9 @@ Other Updates
 Other releases:
 その他のリリース：
 
+Other secrets
+その他の秘密情報
+
 Other workspaces’ applications start collapsed
 ほかのワークスペースのアプリは折りたたんで表示
 
