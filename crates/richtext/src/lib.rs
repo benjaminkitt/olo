@@ -41,6 +41,36 @@ pub struct List {
     pub level: u8,
 }
 
+/// Word and RTF reserve list 1 for bullets. Each run of numbered
+/// paragraphs gets a new list so numbering can restart in each cell.
+#[derive(Default)]
+struct Numbering {
+    count: u32,
+    active: bool,
+    counts: [u32; 9],
+}
+
+impl Numbering {
+    fn item(&mut self, list: Option<List>) -> Option<(u32, usize)> {
+        let Some(list) = list else {
+            self.active = false;
+            return None;
+        };
+        let level = list.level.min(8) as usize;
+        if !list.numbered {
+            return Some((1, level));
+        }
+        if !self.active {
+            self.active = true;
+            self.count += 1;
+            self.counts = [0; 9];
+        }
+        self.counts[level] += 1;
+        self.counts[level + 1..].fill(0);
+        Some((self.count + 1, level))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Paragraph {
     pub kind: Kind,
@@ -171,8 +201,8 @@ pub enum TabAlign {
 }
 
 /// A table: rows of cells, each cell paragraphs of its own (a table in
-/// a cell comes in as its paragraphs). Every row has a cell for each
-/// column, and every cell a paragraph at least (`Document::tidy`).
+/// a cell comes in as its paragraphs). Rows can have different lengths.
+/// Each cell has at least one paragraph (`Document::tidy`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Table {
     pub rows: Vec<Vec<Vec<Paragraph>>>,
@@ -345,26 +375,30 @@ pub(crate) fn bits(part: &str) -> Vec<Bit<'_>> {
 /// `{page}` and `{pages}`) made its three parts: one part alone goes where
 /// its paragraph's alignment puts it.
 pub(crate) fn parts(text: &str, align: Align) -> [String; 3] {
-    let text = text.trim_matches(['\n', ' ']);
-    let mut v: Vec<String> = text.split('\t').map(|s| s.trim().to_owned()).collect();
-    if v.len() == 1 {
-        let one = v.remove(0);
-        return match align {
-            Align::Center => [String::new(), one, String::new()],
-            Align::Right => [String::new(), String::new(), one],
-            _ => [one, String::new(), String::new()],
-        };
+    let mut fields = text.split('\t');
+    let first = fields.next().unwrap_or_default().to_owned();
+    if let Some(center) = fields.next() {
+        // Our page has three positions. Keep any extra text on the right.
+        let right = fields.filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        return [first, center.to_owned(), right];
     }
-    v.resize(3, String::new());
-    // (More than three: the rest goes on the right.)
-    let right = v[2..].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
-    [v[0].clone(), v[1].clone(), right]
+    match align {
+        Align::Center => [String::new(), first, String::new()],
+        Align::Right => [String::new(), String::new(), first],
+        _ => [first, String::new(), String::new()],
+    }
 }
 
 impl Document {
+    /// Write both parts when the user explicitly cleared the header and
+    /// footer. Omitting both would restore the default page number.
+    fn writes_page_part(&self, parts: &[String; 3]) -> bool {
+        parts.iter().any(|s| !s.is_empty()) || (self.page_set && self.header.iter().chain(&self.footer).all(String::is_empty))
+    }
+
     /// Neighbouring spans of the same style run together, empty ones go,
     /// and a paragraph holding a line break becomes two; tables' cells
-    /// likewise, every row as wide as the widest, every cell with a
+    /// likewise, each row keeping its cells, every cell with a
     /// paragraph, column widths shares of the width (or none), cell ends
     /// one a cell (or none when all are plain), and a table with no rows
     /// gone. A picture span keeps its place and is never run together
@@ -408,9 +442,9 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
             t.widths = if t.widths.is_empty() { Vec::new() } else { t.shares() };
             // One end a cell, its formatting alone, while an end of a
             // cell kept has some.
-            if ends.iter().any(|row| row.iter().take(columns).any(|e| !e.plain())) {
-                for row in &mut ends {
-                    row.resize_with(columns, Span::default);
+            if ends.iter().zip(&t.rows).any(|(row, cells)| row.iter().take(cells.len()).any(|e| !e.plain())) {
+                for (row, cells) in ends.iter_mut().zip(&t.rows) {
+                    row.resize_with(cells.len(), Span::default);
                     for end in row.iter_mut() {
                         (end.text, end.picture, end.link) = (String::new(), None, None);
                     }
@@ -418,7 +452,6 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
                 t.ends = ends;
             }
             for row in &mut t.rows {
-                row.resize_with(columns, Vec::new);
                 for cell in row.iter_mut() {
                     *cell = tidy(std::mem::take(cell));
                     if cell.is_empty() {
@@ -693,12 +726,32 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_tables_keep_their_widths_short_rows_and_numbered_cells() {
+        let p = |text: &str| Paragraph { spans: vec![Span::default().with_text(text)], ..Paragraph::default() };
+        let numbered = |text| Paragraph { list: Some(List { numbered: true, level: 0 }), ..p(text) };
+        let table = |header, widths, rows| Paragraph { table: Some(Table { header, widths, rows, ..Table::default() }), ..Paragraph::default() };
+        let doc = Document {
+            paragraphs: vec![
+                table(true, vec![0.25, 0.75], vec![vec![vec![p("Header")]], vec![vec![numbered("one"), numbered("two")], vec![p("second cell")]]]),
+                table(false, vec![0.5, 0.5], vec![vec![vec![p("left")], vec![numbered("one again")]], vec![vec![p("last")]]]),
+            ],
+            ..Document::default()
+        };
+        for (bytes, name) in [write_rtf(&doc), write_docx(&doc), write_odt(&doc)].into_iter().zip(["tables.rtf", "tables.docx", "tables.odt"]) {
+            assert_eq!(read_bytes(Path::new(name), &bytes.unwrap()).unwrap().paragraphs, doc.paragraphs, "{name}");
+        }
+    }
+
+    #[test]
     fn odt_round_trip() {
         let mut doc = sample();
         // (OpenDocument has no place for a cell's end.)
         for p in &mut doc.paragraphs {
             if let Some(t) = &mut p.table {
                 t.ends.clear();
+            }
+            for pic in p.picture.iter_mut().chain(p.spans.iter_mut().filter_map(|s| s.picture.as_mut())) {
+                pic.alt = "  A & B <printer>  ".into();
             }
         }
         let back = read_odt(&write_odt(&doc).unwrap()).unwrap();
@@ -745,6 +798,20 @@ mod tests {
         to.finish().unwrap().into_inner()
     }
 
+    #[test]
+    fn page_fields_keep_spaces_extra_text_and_an_explicitly_blank_page_number() {
+        let mut doc = Document { page_set: true, header: [" A ".into(), " B ".into(), "C\tD".into()], footer: ["  ".into(), " {page} of {pages} ".into(), " Right  ".into()], ..Document::default() };
+        for (bytes, name) in [write_rtf(&doc), write_docx(&doc), write_odt(&doc)].into_iter().zip(["page.rtf", "page.docx", "page.odt"]) {
+            let back = read_bytes(Path::new(name), &bytes.unwrap()).unwrap();
+            assert_eq!(back.header, [" A ", " B ", "C D"], "{name}");
+            assert_eq!(back.footer, doc.footer, "{name}");
+        }
+        doc.header = Default::default();
+        doc.footer = Default::default();
+        assert!(read_docx(&write_docx(&doc).unwrap()).unwrap().page_set);
+        assert!(read_odt(&write_odt(&doc).unwrap()).unwrap().page_set);
+    }
+
     /// An OpenDocument header and footer with nothing in them, not even
     /// a paragraph, are set still: their pages print no number.
     #[test]
@@ -778,6 +845,24 @@ mod tests {
         assert_eq!(read_odt(&odt).unwrap().paragraphs, doc.paragraphs);
     }
 
+    #[test]
+    fn word_text_boxes_keep_the_text_and_formatting_around_their_anchor() {
+        let docx = rezipped(&write_docx(&Document::default()).unwrap(), "word/document.xml", |_| {
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Before </w:t>
+            <w:drawing><w:txbxContent>
+              <w:p><w:r><w:t>Inside</w:t></w:r></w:p>
+              <w:p><w:r><w:t>Second line</w:t></w:r></w:p>
+            </w:txbxContent></w:drawing><w:t>after</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Next</w:t></w:r></w:p>
+            </w:body></w:document>"#
+                .into()
+        });
+        let paragraph = |text| Paragraph { spans: vec![Span::default().with_text(text)], ..Paragraph::default() };
+        let outside = Paragraph { align: Align::Right, spans: vec![Span { bold: true, ..Span::default().with_text("Before after") }], ..Paragraph::default() };
+        assert_eq!(read_docx(&docx).unwrap().paragraphs, [outside, paragraph("Inside"), paragraph("Second line"), paragraph("Next")]);
+    }
+
     /// Word's record of what a run's, a paragraph mark's or a
     /// paragraph's formatting was before a tracked change
     /// (`w:rPrChange`, `w:pPrChange`) is history: the text, a cell's end
@@ -792,5 +877,9 @@ mod tests {
                 .replace("</w:pPr>", &format!("<w:pPrChange {change}><w:pPr><w:pStyle w:val=\"Heading1\"/><w:jc w:val=\"right\"/></w:pPr></w:pPrChange></w:pPr>"))
         });
         assert_eq!(read_docx(&docx).unwrap(), doc);
+
+        let docx =
+            rezipped(&docx, "word/header1.xml", |_| r#"<w:hdr><w:p><w:pPr><w:pPrChange><w:pPr><w:jc w:val="right"/></w:pPr></w:pPrChange></w:pPr><w:r><w:t>Left</w:t></w:r></w:p></w:hdr>"#.into());
+        assert_eq!(read_docx(&docx).unwrap().header, ["Left", "", ""]);
     }
 }
