@@ -13339,6 +13339,66 @@ mod box_tests {
         assert_eq!(bad.code, 124, "{bad:?}");
     }
 
+    #[tokio::test]
+    async fn a_watch_buffered_on_the_host_is_replayed_if_the_desktop_never_confirms_it() {
+        use olo_rex_link::agents::wire::{WATCH_RECEIVED, WATCH_RELAY, WatchDelivery};
+        use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({"content":asking_screen("check the project")});
+        let child = service.lock().reg.entries[0].clone();
+        let looked = service.look(&child, false).await;
+        let mut event = service.event_of(&child, SubagentLiveState::WaitingApproval, Some("check the project".into()), "ap:standing".into());
+        event.approval = looked.cls.approval.as_ref().map(|ap| Service::approval_json_of(ap, &[], looked.boxed.as_ref()));
+        service.record(event);
+        let later = service.record(service.event_of(&test_entry("sa-other", "other"), SubagentLiveState::Working, None, "w".into())).to_string();
+        let args = ["worker", "--since", &later, "--on", "approval", "--watcher", "private-desktop", "--timeout", "1", "--json"];
+        let request = Request { proto: PROTO, op: "watch".into(), session: "sess-1".into(), block: "block:blk-lead".into(), args: args.map(str::to_owned).to_vec(), ..Default::default() };
+        for confirm in [false, true] {
+            let (proxy, host) = tokio::net::UnixStream::pair().unwrap();
+            let (pipe, mut desktop) = tokio::net::UnixStream::pair().unwrap();
+            desktop.write_all(format!("{WATCH_RELAY} {}\n", serde_json::to_string(&request).unwrap()).as_bytes()).await.unwrap();
+            let serving = tokio::spawn(service.clone().serve_one(host));
+            let forwarding = tokio::task::spawn_blocking(move || {
+                let (proxy, pipe) = (proxy.into_std().unwrap(), pipe.into_std().unwrap());
+                proxy.set_nonblocking(false).unwrap();
+                pipe.set_nonblocking(false).unwrap();
+                crate::agentd::client::forward_watch_on(proxy, pipe);
+            });
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let finished = async move {
+                    forwarding.await.unwrap();
+                    serving.await.unwrap();
+                };
+                tokio::pin!(finished);
+                if !confirm {
+                    // The pipe accepts the whole line, but the desktop is gone.
+                    // Leave the bytes buffered until the proxy and service finish.
+                    desktop.shutdown().await.unwrap();
+                    finished.as_mut().await;
+                }
+                let mut reader = tokio::io::BufReader::new(desktop.take(64 * 1024));
+                let mut response = String::new();
+                reader.read_line(&mut response).await.unwrap();
+                assert_eq!(response, format!("{WATCH_RELAY}\n"));
+                response.clear();
+                reader.read_line(&mut response).await.unwrap();
+                let delivery: WatchDelivery = serde_json::from_str(&response).unwrap();
+                let data = &delivery.answer.data;
+                assert!(delivery.held && delivery.answer.ok && data["id"] == "sa-w" && data["standing"] == true, "{delivery:?}");
+                assert!(data.get("receipt").is_none());
+                if confirm {
+                    reader.get_mut().get_mut().write_all(WATCH_RECEIVED).await.unwrap();
+                    finished.await;
+                }
+            })
+            .await
+            .expect("private watch proxy and service");
+        }
+        let after = target.ask("watch", &args).await;
+        assert_eq!(after.code, 124, "the same approval was delivered after confirmation: {after:?}");
+    }
+
     /// when a tab-minder or lead starts multiple children back-to-back (or bumps its
     /// cursor from `status`) and child A enters `waiting_approval` at or before `since`,
     /// `watch --all --since` must immediately catch A's standing approval without

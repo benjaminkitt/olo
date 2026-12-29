@@ -50928,9 +50928,16 @@ agents through the night, could not move to it.
   where none comes. A receipt is its words and its newline, read no
   further; one unended is none, and an answer of the client's that is
   unended is lost to it too. The token is the wire's: never in what is
-  printed. The CLI and the desktop's `agent request` give it only once what
-  they were told is on their output, flushed
-  (`every_delivery_is_kept_for_its_receipt_until_it_is_passed_on`).
+  printed. The CLI and older desktops acknowledge a reply after the
+  helper flushes its output. For a current desktop's `watch` or `wait`,
+  the helper echoes `watch-receipt-v1` on the request channel and
+  holds the receipt until the desktop parses the complete reply,
+  verifies the same connection and sends `received` on that channel.
+  If the desktop disconnects first, the service can offer the event
+  again. The service protocol stays at version 1. An explicit local
+  helper that reports only version 1 still uses the original framing.
+  See `every_delivery_is_kept_for_its_receipt_until_it_is_passed_on`
+  and `a_watch_buffered_on_the_host_is_replayed_if_the_desktop_never_confirms_it`.
   A minder's deliveries are kept for theirs alike (round 2, 2026-11-29):
   its roster and rules updates, its children's states (`Moved::Minding`,
   `Moved::Seen`), the rules revision a delivery tells let go of once its

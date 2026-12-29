@@ -15856,7 +15856,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         block_id: Option<String>,
         within: Option<Duration>,
     ) -> bridge::BridgeResponse {
-        use olo_rex_link::agents::wire::{PROTO, Request, Response};
+        use olo_rex_link::agents::wire::{PROTO, Request};
         let mut req = Request { proto: PROTO, op: op.to_owned(), session: session_id.unwrap_or_default(), block: block_id.unwrap_or_default(), ..Default::default() };
         if let Some(v) = args {
             req.cwd = v.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -15874,9 +15874,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             "stop" | "close" | "kill" => Duration::from_secs(300),
             _ => Duration::from_secs(60),
         });
-        let Ok(line) = serde_json::to_string(&req) else { return bridge::BridgeResponse::err("olo agent: the request couldn't be written\n") };
-        let answer = crate::activity_watch::run_host_link_within_pinned(&self.state, host_key, pin, &["agent", "request"], Some(&(line + "\n")), within).await;
-        let Some(answer) = answer.and_then(|out| serde_json::from_str::<Response>(out.trim()).ok()) else {
+        let Some(answer) = crate::activity_watch::run_host_link_within_pinned(&self.state, host_key, pin, &req, within).await else {
             return bridge::BridgeResponse {
                 ok: false,
                 stdout: None,

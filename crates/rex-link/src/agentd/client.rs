@@ -6,6 +6,7 @@
 //! desktop so that only that host can receive it.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::os::fd::{AsFd as _, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 pub(super) mod bridge;
 
 use olo_rex_link::agents::AgentTell;
-use olo_rex_link::agents::wire::{PROTO, Paths, Request, Response, server_socket};
+use olo_rex_link::agents::wire::{PROTO, Paths, Request, Response, WATCH_HELLO_WITHIN, WATCH_RECEIVED, WATCH_RELAY, WATCH_REPLY_MAX, WATCH_REQUEST_MAX, WatchDelivery, server_socket};
 use serde_json::{Value, json};
 
 const USAGE: &str = "usage: olo agent <start|run|list|status|read|watch|send|tell|targets|approve|mind|escalate|stop|prune|focus> [ARGS…]\n\nList connected hosts, sessions and agent references with olo agent targets [--json].\nSend a message by a reference from Rex Activity or by block:ID on this server:\n  olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"   (or --file PATH; --wait SECS; --json)";
@@ -45,6 +46,8 @@ pub fn run(mut args: Vec<String>) -> i32 {
         "--protocol" | "protocol" => {
             if rest.first().is_some_and(|s| s == "tell") {
                 println!("routed-tell");
+            } else if rest.first().is_some_and(|s| s == WATCH_RELAY) {
+                println!("{WATCH_RELAY}");
             } else {
                 println!("{PROTO}");
             }
@@ -91,37 +94,14 @@ pub fn run(mut args: Vec<String>) -> i32 {
         // (`--escalations`: each escalation too, a line of its own beside the
         // frames, `wire::Told`. A helper of before passes the word over.)
         "follow" => follow(&server, &paths, rest.iter().any(|a| a == "--escalations"), rest.iter().any(|a| a == "--tabs")),
-        "request" => {
-            // The desktop's: one request as JSON on the input, its answer as JSON.
-            let mut text = String::new();
-            let _ = std::io::stdin().read_to_string(&mut text);
-            let Ok(mut req) = serde_json::from_str::<Request>(text.trim()) else {
-                println!("{}", json!({ "ok": false, "stderr": "olo agent: a request that isn't one\n", "code": 2 }));
-                return 2;
-            };
-            req.proto = PROTO;
-            // (Asked through the desktop: answered as such askings were
-            // before `Request::caps`, standing prompts caught up; and a
-            // delivery kept until this helper has read it whole.)
-            for cap in caps() {
-                if !req.caps.contains(&cap) {
-                    req.caps.push(cap);
-                }
-            }
-            // (Its receipt given only once the answer is on this helper's
-            // output, flushed: given as it was read, an answer this helper
-            // never passed on was taken to have reached the desktop, and
-            // its standing prompt was never told again. Astra, round 1.)
-            let (answer, receipt) = ask_held(&server, &paths, &req, retriable(&req.op));
-            let line = serde_json::to_string(&answer).unwrap_or_default() + "\n";
-            let mut out = std::io::stdout().lock();
-            if out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_ok()
-                && let Some(receipt) = receipt
-            {
-                receipt.give();
-            }
-            0
+        "request" if rest == [WATCH_RELAY] => {
+            // Use unbuffered descriptors. Each wait on the desktop
+            // has its own deadline, including a partial receipt line.
+            let (Ok(input), Ok(output)) = (std::io::stdin().as_fd().try_clone_to_owned(), std::io::stdout().as_fd().try_clone_to_owned()) else { return UNAVAILABLE };
+            let result = watch_proxy(std::fs::File::from(input), std::fs::File::from(output), |req| ask_held(&server, &paths, req, false));
+            if result.is_some() { 0 } else { UNAVAILABLE }
         }
+        "request" => plain_request(std::io::stdin().lock(), std::io::stdout().lock(), |req| ask_held(&server, &paths, req, retriable(&req.op))),
         "adopt" => {
             let mut text = String::new();
             let _ = std::io::stdin().read_to_string(&mut text);
@@ -865,6 +845,123 @@ fn print_held(answer: Response, receipt: Option<Receipt>) -> i32 {
     print_answer(Response { stdout: String::new(), ..answer })
 }
 
+/// Earlier desktops close their input after a single JSON request.
+/// They have no return channel for receipts.
+fn plain_request(mut input: impl std::io::Read, mut out: impl std::io::Write, ask: impl FnOnce(&Request) -> (Response, Option<Receipt>)) -> i32 {
+    let mut text = String::new();
+    let _ = input.read_to_string(&mut text);
+    let Ok(mut req) = serde_json::from_str::<Request>(text.trim()) else {
+        let _ = writeln!(out, "{}", json!({ "ok": false, "stderr": "olo agent: a request that isn't one\n", "code": 2 }));
+        return 2;
+    };
+    req.proto = PROTO;
+    for cap in caps() {
+        if !req.caps.contains(&cap) {
+            req.caps.push(cap);
+        }
+    }
+    let (answer, receipt) = ask(&req);
+    let line = serde_json::to_string(&answer).unwrap_or_default() + "\n";
+    if out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_ok()
+        && let Some(receipt) = receipt
+    {
+        receipt.give();
+    }
+    0
+}
+
+fn ready(fd: i32, events: i16, by: Instant) -> Option<()> {
+    let mut item = libc::pollfd { fd, events, revents: 0 };
+    loop {
+        let left = by.checked_duration_since(Instant::now())?;
+        let ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+        // SAFETY: the caller still owns this descriptor. Poll writes
+        // the returned flags into the one entry supplied here.
+        let n = unsafe { libc::poll(&mut item, 1, ms) };
+        if n >= 0 {
+            return (n == 1 && item.revents & events != 0).then_some(());
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
+}
+
+fn desktop_line(input: &mut (impl std::io::Read + AsRawFd), limit: usize, by: Instant) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut buf = [0; 8192];
+    while line.len() < limit {
+        ready(input.as_raw_fd(), libc::POLLIN, by)?;
+        let room = (limit - line.len()).min(buf.len());
+        let n = input.read(&mut buf[..room]).ok()?;
+        if n == 0 {
+            break;
+        }
+        line.extend_from_slice(&buf[..n]);
+        if buf[..n].contains(&b'\n') {
+            return (line.iter().position(|&b| b == b'\n') == Some(line.len() - 1)).then_some(line);
+        }
+    }
+    None
+}
+
+fn desktop_write(out: &mut (impl std::io::Write + AsRawFd), mut bytes: &[u8], by: Instant) -> Option<()> {
+    while !bytes.is_empty() {
+        ready(out.as_raw_fd(), libc::POLLOUT, by)?;
+        // A writable pipe has room for an atomic write. A full answer
+        // may be much larger, so check the deadline between chunks.
+        let n = out.write(&bytes[..bytes.len().min(libc::PIPE_BUF)]).ok()?;
+        if n == 0 {
+            return None;
+        }
+        bytes = &bytes[n..];
+    }
+    out.flush().ok()
+}
+
+fn watch_proxy(mut input: impl std::io::Read + AsRawFd, mut output: impl std::io::Write + AsRawFd, ask: impl FnOnce(&Request) -> (Response, Option<Receipt>)) -> Option<()> {
+    let by = Instant::now() + WATCH_HELLO_WITHIN;
+    let request = desktop_line(&mut input, WATCH_REQUEST_MAX, by)?;
+    let json = request.strip_prefix(WATCH_RELAY.as_bytes())?.strip_prefix(b" ")?;
+    let mut req: Request = serde_json::from_slice(json).ok()?;
+    if !matches!(req.op.as_str(), "watch" | "wait") {
+        return None;
+    }
+    req.proto = PROTO;
+    req.caps = caps();
+    desktop_write(&mut output, format!("{WATCH_RELAY}\n").as_bytes(), by)?;
+    let (answer, receipt) = ask(&req);
+    // The service allows five seconds for a held reply. Give back
+    // its token only after the desktop has read and parsed the line.
+    let by = Instant::now() + Duration::from_secs(4);
+    let mut bytes = serde_json::to_vec(&WatchDelivery { held: receipt.is_some(), answer }).ok()?;
+    bytes.push(b'\n');
+    if bytes.len() > WATCH_REPLY_MAX {
+        return None;
+    }
+    desktop_write(&mut output, &bytes, by)?;
+    if let Some(receipt) = receipt {
+        if desktop_line(&mut input, WATCH_RECEIVED.len() + 1, by)? != WATCH_RECEIVED {
+            return None;
+        }
+        receipt.give();
+    }
+    Some(())
+}
+
+#[cfg(test)]
+pub(super) fn forward_watch_on(stream: UnixStream, desktop: UnixStream) {
+    let limit = Duration::from_secs(3);
+    desktop.set_write_timeout(Some(limit)).unwrap();
+    desktop.set_read_timeout(Some(limit)).unwrap();
+    stream.set_write_timeout(Some(limit)).unwrap();
+    let _ = watch_proxy(desktop.try_clone().unwrap(), desktop, |req| match exchange_within(stream, req, limit) {
+        Asked::Held(answer, receipt) => (answer, Some(receipt)),
+        Asked::Answer(answer) => (answer, None),
+        _ => panic!("private service never answered the watch"),
+    });
+}
+
 fn print_answer(answer: Response) -> i32 {
     let _ = std::io::stdout().write_all(answer.stdout.as_bytes());
     let _ = std::io::stdout().flush();
@@ -890,6 +987,7 @@ struct Receipt {
 
 impl Receipt {
     fn give(mut self) {
+        let _ = self.stream.set_write_timeout(Some(WATCH_HELLO_WITHIN));
         if self.stream.write_all(format!("{} {}\n", olo_rex_link::agents::wire::RECEIPT_ACK, self.token).as_bytes()).is_ok() {
             let _ = self.stream.flush();
             // Wait (bounded) for the service to finish persisting the watermark
@@ -971,6 +1069,9 @@ fn service_line(req: &Request, release: Option<&str>) -> serde_json::Result<Stri
 fn exchange_from(mut stream: UnixStream, req: &Request, within: Duration, release: Option<&str>) -> Asked {
     let Ok(mut line) = service_line(req, release) else { return Asked::NotTaken };
     line.push('\n');
+    if matches!(req.op.as_str(), "watch" | "wait") && stream.set_write_timeout(Some(within.min(WATCH_HELLO_WITHIN))).is_err() {
+        return Asked::NotTaken;
+    }
     if stream.write_all(line.as_bytes()).is_err() {
         return Asked::NotTaken;
     }
@@ -978,7 +1079,8 @@ fn exchange_from(mut stream: UnixStream, req: &Request, within: Duration, releas
     let late = |e: &std::io::Error| matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
     let mut lines = BufReader::new(stream);
     let mut taken = String::new();
-    match lines.read_line(&mut taken) {
+    let limit = if matches!(req.op.as_str(), "watch" | "wait") { WATCH_REPLY_MAX as u64 } else { u64::MAX };
+    match (&mut lines).take(limit).read_line(&mut taken) {
         Ok(0) => return Asked::NotTaken,
         Ok(_) => {}
         Err(e) if late(&e) => return Asked::Late(within.as_secs()),
@@ -987,7 +1089,7 @@ fn exchange_from(mut stream: UnixStream, req: &Request, within: Duration, releas
     let mut answer = String::new();
     // (A service from before the mark answers at once.)
     let said = if taken.trim().is_empty() {
-        match lines.read_line(&mut answer) {
+        match (&mut lines).take(limit).read_line(&mut answer) {
             Ok(_) => answer.as_str(),
             Err(e) if late(&e) => return Asked::Late(within.as_secs()),
             Err(_) => "",
@@ -995,6 +1097,9 @@ fn exchange_from(mut stream: UnixStream, req: &Request, within: Duration, releas
     } else {
         taken.as_str()
     };
+    if said.len() as u64 == limit && !said.ends_with('\n') {
+        return Asked::Lost;
+    }
     match serde_json::from_str::<Response>(said.trim()) {
         Ok(answer)
             if req.op == "adopt"
@@ -1493,6 +1598,63 @@ fn follow(server: &Path, paths: &Paths, escalations: bool, tabs: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_watch_with_an_older_desktop_or_service_keeps_its_original_reply() {
+        use std::net::Shutdown;
+
+        let request = r#"{"proto":1,"op":"watch","args":["worker"]}"#;
+        let payload = json!({"id":"sa-w","event":"approval","cursor":7});
+        let answer = || Response::ok(String::new(), payload.clone());
+        let mut plain = Vec::new();
+        let (held, mut witness) = UnixStream::pair().unwrap();
+        witness.shutdown(Shutdown::Write).unwrap();
+        witness.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let status = plain_request(request.as_bytes(), &mut plain, |_| (answer(), Some(Receipt { stream: held, token: 17 })));
+        assert_eq!(status, 0);
+        assert_eq!(serde_json::from_slice::<Response>(&plain).unwrap().data, payload);
+        let mut received = String::new();
+        witness.read_to_string(&mut received).unwrap();
+        assert_eq!(received, "ack 17\n");
+
+        let marked = format!("{WATCH_RELAY} {request}\n");
+        assert_eq!(plain_request(marked.as_bytes(), Vec::new(), |_| panic!("a plain helper submitted a framed watch")), 2);
+        let (mut older, stream) = UnixStream::pair().unwrap();
+        writeln!(older, "{}", serde_json::to_string(&answer()).unwrap()).unwrap();
+        let (mut desktop, helper) = UnixStream::pair().unwrap();
+        desktop.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        desktop.write_all(marked.as_bytes()).unwrap();
+        desktop.shutdown(Shutdown::Write).unwrap();
+        forward_watch_on(stream, helper);
+        let mut response = String::new();
+        desktop.read_to_string(&mut response).unwrap();
+        let delivery: WatchDelivery = serde_json::from_str(response.strip_prefix(&format!("{WATCH_RELAY}\n")).unwrap()).unwrap();
+        assert!(!delivery.held);
+        assert_eq!(delivery.answer.data, payload);
+    }
+
+    #[test]
+    fn the_watch_relay_rejects_other_actions_and_an_incomplete_receipt() {
+        use std::net::Shutdown;
+
+        for op in ["send", "wait"] {
+            let (mut desktop, pipe) = UnixStream::pair().unwrap();
+            let (held, mut witness) = UnixStream::pair().unwrap();
+            witness.shutdown(Shutdown::Write).unwrap();
+            witness.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            writeln!(desktop, "{WATCH_RELAY} {}", json!({"proto":1,"op":op})).unwrap();
+            let forwarded = watch_proxy(pipe.try_clone().unwrap(), pipe, |_| {
+                assert_eq!(op, "wait");
+                desktop.write_all(b"received").unwrap();
+                desktop.shutdown(Shutdown::Write).unwrap();
+                (Response::ok(String::new(), json!({"id":"sa-w","event":"done","cursor":8})), Some(Receipt { stream: held, token: 8 }))
+            });
+            assert!(forwarded.is_none());
+            let mut received = Vec::new();
+            witness.read_to_end(&mut received).unwrap();
+            assert!(received.is_empty());
+        }
+    }
 
     #[test]
     fn a_forwarded_request_carries_the_running_helpers_release() {
