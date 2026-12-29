@@ -44,6 +44,7 @@
 pub(crate) use crate::procs::{Proc, all_procs, codex_home, home, proc_of, unhex};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -2656,44 +2657,114 @@ fn codex_daemon() -> Option<i32> {
     (start == ticks && cmdline.split(|&b| b == 0).any(|w| w == b"app-server")).then_some(pid)
 }
 
-/// `move halt DIR`: the move's copy that runs from DIR ended (a move given
-/// up): by its pid file, once that process is seen to be that copy (its
-/// command line `move send` for DIR), signaling its whole process group
-/// (when detached via `setsid`) so child `rsync` and `ssh` processes stop
-/// with it.
+/// `move halt DIR` stops the copy named by DIR's pid file.
 fn halt(args: &[String]) -> i32 {
     let [dir] = args else {
         eprintln!("{USAGE}");
         return 2;
     };
     let dir = PathBuf::from(dir);
-    let Some(pid) = std::fs::read_to_string(dir.join("pid")).ok().and_then(|s| s.trim().parse::<i32>().ok()) else {
-        println!("{}", serde_json::json!({"halted": false}));
-        return 0;
+    let halted = match halt_copy(&dir) {
+        Ok(halted) => halted,
+        Err(e) => {
+            eprintln!("olo-rex-link move halt: {}: {e}", dir.display());
+            return 1;
+        }
     };
+    println!("{}", serde_json::json!({"halted": halted}));
+    0
+}
+
+fn halt_copy(dir: &Path) -> io::Result<bool> {
+    let Some(pid) = std::fs::read_to_string(dir.join("pid")).ok().and_then(|s| s.trim().parse::<i32>().ok()).filter(|&pid| pid > 0) else { return Ok(false) };
+    let Some(leader) = hold_copy_process(pid)? else { return Ok(false) };
     let ours = std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| {
         let words: Vec<&[u8]> = c.split(|&b| b == 0).collect();
         words.contains(&b"move".as_slice()) && words.contains(&b"send".as_slice()) && words.iter().any(|w| Path::new(std::ffi::OsStr::from_bytes_compat(w)) == dir)
     });
     if !ours {
-        println!("{}", serde_json::json!({"halted": false}));
-        return 0;
+        return Ok(false);
     }
-    // (When detached via `setsid`, `pid` is its own process group leader:
-    // `-pid` terminates the coordinator and every child `rsync`/`ssh`.)
-    // SAFETY: `getpgid` and `kill` on the verified move-send process.
-    let target = unsafe { if libc::getpgid(pid) == pid { -pid } else { pid } };
-    unsafe { libc::kill(target, libc::SIGTERM) };
+    // A detached copy has its own process group. Hold the workers
+    // before asking the coordinator to stop. A worker may outlive it.
+    let mut targets = vec![leader];
+    // SAFETY: getpgid only reads the process group.
+    let member = |id| unsafe { libc::getpgid(id) == pid };
+    if member(pid) {
+        for entry in std::fs::read_dir("/proc")? {
+            let Ok(id) = entry?.file_name().to_string_lossy().parse::<i32>() else { continue };
+            if id != pid
+                && member(id)
+                && let Some(worker) = hold_copy_process(id)?
+                && member(id)
+            {
+                targets.push(worker);
+            }
+        }
+    }
+    if copy_exited(&targets[0], Instant::now())? {
+        return Ok(false);
+    }
+    for target in &targets {
+        signal_copy(target, libc::SIGTERM)?;
+    }
     let until = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < until && proc_of(pid).is_some_and(|p| p.state != 'Z') {
-        std::thread::sleep(Duration::from_millis(100));
+    let mut forced = Vec::new();
+    for target in &targets {
+        if !copy_exited(target, until)? {
+            signal_copy(target, libc::SIGKILL)?;
+            forced.push(target);
+        }
     }
-    if proc_of(pid).is_some_and(|p| p.state != 'Z') {
-        // SAFETY: as above.
-        unsafe { libc::kill(target, libc::SIGKILL) };
+    // Sending KILL can succeed while a worker is still doing I/O.
+    let until = Instant::now() + Duration::from_secs(1);
+    for target in forced {
+        if !copy_exited(target, until)? {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "a copy process is still running"));
+        }
     }
-    println!("{}", serde_json::json!({"halted": true}));
-    0
+    Ok(true)
+}
+
+fn hold_copy_process(pid: i32) -> io::Result<Option<OwnedFd>> {
+    // SAFETY: pidfd_open returns a new descriptor on success.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) } as i32;
+    if fd < 0 {
+        let e = io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ESRCH) { Ok(None) } else { Err(e) };
+    }
+    // SAFETY: we own the successful call's descriptor.
+    Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+fn signal_copy(process: &OwnedFd, signal: i32) -> io::Result<()> {
+    // SAFETY: the pidfd stays open and a null pointer requests ordinary signal delivery.
+    if unsafe { libc::syscall(libc::SYS_pidfd_send_signal, process.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), 0u32) } < 0 {
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::ESRCH) {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+fn copy_exited(process: &OwnedFd, until: Instant) -> io::Result<bool> {
+    let mut poll = libc::pollfd { fd: process.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    loop {
+        let left = until.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000);
+        // SAFETY: the poll array has one live descriptor. The deadline is at most five seconds away.
+        match unsafe { libc::poll(&mut poll, 1, left as i32) } {
+            0 => return Ok(false),
+            1 if poll.revents & (libc::POLLIN | libc::POLLHUP) != 0 => return Ok(true),
+            1 => return Err(io::Error::other("couldn't check whether a copy process exited")),
+            _ => {
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::Interrupted || Instant::now() >= until {
+                    return Err(e);
+                }
+            }
+        }
+    }
 }
 
 /// `move codex-stop`: Codex's daemon asked to end, and ten seconds given

@@ -48489,8 +48489,12 @@ the world": quinn, rustls with aws-lc, rcgen).
     (`done-1-*` + `--partial`). Pass 1 records sent items from
     `--out-format`; Pass 2 syncs every part and calls `forget` for paths
     that vanished on the source without touching destination's pre-existing
-    files. `move halt` signals the detached process group (`-pid`) so child
-    `rsync`/`ssh` processes stop with it.
+    files. `move halt` checks the coordinator and opens a process
+    descriptor for it and each worker it finds in the detached group.
+    They get five seconds in total to stop. Halt ends any survivors
+    and waits up to one more second for them to exit. It reports an
+    error if it cannot open the descriptors or confirm the exits.
+    A foreground copy stops only its coordinator.
   - `move stop [--spare PID]…`, `move codex-stop` (Codex's daemon by
     its JSON pid file, ten seconds), `move keep ID` / `move put-back ID`
     (the destination's own files kept aside by hard links before the
