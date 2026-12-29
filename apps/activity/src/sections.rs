@@ -824,10 +824,11 @@ fn disks(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element>
     for d in &sys.disks {
         let keys = [format!("disk:{}:read", d.name), format!("disk:{}:write", d.name), format!("disk:{}:busy", d.name)];
         let k: Vec<&str> = keys.iter().map(String::as_str).collect();
-        let mut items = legend_items(app, &p, &k[..2], &[tr_keyed("Disk Read", "Read"), tr_keyed("Disk Written", "Written")]);
-        items.push(figure("Busy", value(app, &keys[2])));
-        items.push(figure("Requests", Unit::PerSecond.format(d.iops)));
-        items.push(figure("Each takes", format!("{} ms", style::fixed(d.latency_ms, 2))));
+        let items = legend_items(app, &p, &k[..2], &[tr_keyed("Disk Read", "Read"), tr_keyed("Disk Written", "Written")]);
+        // Keep the two plotted rates together. The other readings share
+        // a value column even when the legend wraps in a narrow tile.
+        let mut rows =
+            vec![(tr("Busy").into(), value(app, &keys[2])), (tr("Requests").into(), Unit::PerSecond.format(d.iops)), (tr("Each takes").into(), format!("{} ms", style::fixed(d.latency_ms, 2)))];
         // Its own account of its health (NVMe), with full access.
         let ctrl = crate::smart::controller_of(&d.name);
         let health = ctrl.as_ref().and_then(|c| sys.health.iter().find(|(n, _)| n == c)).map(|(_, h)| h.clone());
@@ -854,13 +855,13 @@ fn disks(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element>
         };
         let caption = format!("{} · {} {kind}", if d.model.is_empty() { tr("Disk") } else { &d.model }, format_size(d.size));
         let figure_text = Unit::Rate.format(app.latest(&keys[0]).unwrap_or(0.0) + app.latest(&keys[1]).unwrap_or(0.0));
-        let mut card = named_card(format!("disk-{}", d.name), d.name.clone(), "Disk", Some(figure_text), caption, inner)
+        rows.extend(hrows);
+        let card = named_card(format!("disk-{}", d.name), d.name.clone(), "Disk", Some(figure_text), caption, inner)
             .child(graph(app, Some(me), &k[..2], None, GRAPH, cx))
             .child(div().h(px(m::TIGHT)))
-            .child(legend_el(items, inner, cx));
-        if !hrows.is_empty() {
-            card = card.child(div().h(px(m::SPACING))).child(facts_two(hrows, inner));
-        }
+            .child(legend_el(items, inner, cx))
+            .child(div().h(px(m::SPACING)))
+            .child(facts_two(rows, inner));
         out.push(card.into_any_element());
     }
     // Volumes.
@@ -2764,6 +2765,29 @@ mod tests {
                     assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|text| text.contains(key))), "{width} pt, {key}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn overview_keeps_one_gutter_around_the_cards_with_or_without_the_sidebar() {
+        let mut lint = Lint::new();
+        let threshold = crate::SIDEBAR_WIDTH + crate::CONTENT_LEAST;
+        for (width, sidebar) in [(crate::MIN_WIDTH, false), (407., false), (threshold - 1., false), (threshold, true), (618., true), (1254., true)] {
+            let nodes = lint.tree_after(&WindowOptions::new("Activity", width, 560.), |cx| Page(cx.new_view(Activity::example)), |_, _| {});
+            let overview = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some(tr("Overview")));
+            let cpu = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr("CPU"))).unwrap();
+            if sidebar {
+                assert_eq!(overview.unwrap().x, 0.);
+                assert_eq!(cpu.x, crate::SIDEBAR_WIDTH + GAP);
+                assert_eq!(cpu.y, m::LABEL_ROW + GAP);
+            } else {
+                assert!(overview.is_none());
+                let menu = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Section"))).unwrap();
+                assert!(menu.x >= m::SPACING && menu.y + menu.height < cpu.y);
+                assert_eq!(cpu.x, GAP);
+            }
+            let right = nodes.iter().filter(|n| n.role == "Button" && n.y == cpu.y).map(|n| n.x + n.width).fold(0., f32::max);
+            assert_eq!(right + GAP + SCROLL_BAR, width);
         }
     }
 

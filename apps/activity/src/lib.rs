@@ -80,11 +80,10 @@ const MIN_WIDTH: f32 = 346.0;
 /// The least window height fits a horizontal third of the smallest screen.
 const MIN_HEIGHT: f32 = 220.0;
 
-/// Whether the sidebar fits, and the width left for the section inside the window's insets.
+/// The sidebar draws its own divider. The section fills the remaining width.
 fn section_layout(window_width: f32) -> (bool, f32) {
-    let width = window_width - 2.0 * m::WINDOW_INSET;
-    let beside = width - SIDEBAR_WIDTH - m::SPACING;
-    if beside >= CONTENT_LEAST { (true, beside) } else { (false, width) }
+    let beside = window_width - SIDEBAR_WIDTH;
+    if beside >= CONTENT_LEAST { (true, beside) } else { (false, window_width) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -1533,17 +1532,24 @@ impl View for Activity {
         }
         let bar = self.browser.is_none().then(|| MenuBar::of(self, cx, |v, _| v.menus()));
         let (shows_sidebar, width) = section_layout(f32::from(cx.viewport_size().width));
+        let mut pane = div().flex_1().min_h_0();
         let content = if self.sources.is_empty() {
             div().into_any_element()
         } else if !available && self.browser.is_some() {
             olo_kit::widgets::EmptyState::new("Page unavailable").into_element()
         } else if self.settings.section == Section::Processes {
-            processes::view(self, width, cx)
+            // Only the search field, list and actions need a window inset.
+            // In a narrow window the section menu supplies the space above.
+            pane = pane.px(px(m::WINDOW_INSET)).pb(px(m::WINDOW_INSET));
+            if shows_sidebar {
+                pane = pane.pt(px(m::SPACING));
+            }
+            processes::view(self, width - 2.0 * m::WINDOW_INSET, cx)
         } else {
             sections::view(self, self.settings.section, width, cx)
         };
-        let mut row = div().flex_1().min_h_0().flex().flex_row().gap(px(m::SPACING)).px(px(m::WINDOW_INSET)).pt(px(m::SPACING)).pb(px(m::WINDOW_INSET));
-        let mut column = div().flex_1().min_w_0().h_full().flex().flex_col().gap(px(m::SPACING));
+        let mut row = div().flex_1().min_h_0().flex().flex_row();
+        let mut column = div().flex_1().min_w_0().h_full().flex().flex_col();
         if shows_sidebar {
             row = row.child(div().w(px(SIDEBAR_WIDTH)).h_full().flex_shrink_0().child(self.sidebar(&sections, cx)));
         } else {
@@ -1554,7 +1560,7 @@ impl View for Activity {
                     a.set_section(*s, cx);
                 }
             }));
-            column = column.child(div().flex().flex_shrink_0().child(chooser));
+            column = column.child(div().flex().flex_shrink_0().px(px(m::WINDOW_INSET)).py(px(m::SPACING)).child(chooser));
         }
         div()
             .size_full()
@@ -1563,7 +1569,7 @@ impl View for Activity {
             .bg(olo_kit::style::c(olo_kit::theme::palette().panel_background))
             .children(bar)
             .children(self.example_label())
-            .child(row.child(column.child(div().flex_1().min_h_0().child(content))))
+            .child(row.child(column.child(pane.child(content))))
             .into_any_element()
     }
 }
@@ -2153,28 +2159,6 @@ mod command_tests {
         assert_eq!(asked("--inspect 12"), Some(Id { pid: 12, start: None }));
         for args in ["--inspect 12 --started x", "--inspect 12 --started -1", "--inspect 12 --started 0", "--inspect 12 --started", "--inspect x", "--section CPU"] {
             assert_eq!(asked(args), None, "{args}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod layout_tests {
-    use super::*;
-
-    #[test]
-    fn sidebar_gives_way_before_the_section_gets_too_narrow() {
-        let threshold = CONTENT_LEAST + SIDEBAR_WIDTH + m::SPACING + 2.0 * m::WINDOW_INSET;
-        assert_eq!(section_layout(threshold), (true, CONTENT_LEAST));
-        assert_eq!(section_layout(threshold - 1.0), (false, threshold - 1.0 - 2.0 * m::WINDOW_INSET));
-        assert_eq!(section_layout(417.0), (false, 385.0));
-        assert_eq!(section_layout(MIN_WIDTH), (false, MIN_WIDTH - 2.0 * m::WINDOW_INSET));
-    }
-
-    #[test]
-    fn sections_in_the_smallest_screens_tiles() {
-        // The two five-point borders of a decorated tile are outside the client.
-        for (frame, sidebar, section) in [(417.0, false, 375.0), (628.0, true, 398.0), (1264.0, true, 1034.0)] {
-            assert_eq!(section_layout(frame - 10.0), (sidebar, section));
         }
     }
 }

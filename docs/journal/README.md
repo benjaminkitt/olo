@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-28
 
+### Activity fits its panes to the window
+
+*17:44*
+
+The sidebar meets the window edge. Graphs keep a single gutter beside the divider and fill the available width when the section menu replaces the sidebar. Both Activity and its OTalk version use this layout.
+
+![Activity fits its panes to the window](2026-12-28/174438-activity-fits-its-panes-to-the-window.png)
+
 ### Use Remote Desktop in OTalk
 
 *16:38*
