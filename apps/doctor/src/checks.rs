@@ -294,18 +294,18 @@ impl Detail {
             Gigabytes(n) => {
                 let g = *n as f64 / 1e9;
                 let places = usize::from(g < 10.0);
-                let figure = if window { olo_kit::style::fixed(g, places) } else { format!("{g:.places$}") };
-                format!("{figure} GB")
+                if window { olo_kit::files::SizeUnit::Gigabyte.format(g, places) } else { format!("{g:.places$} GB") }
             }
             Swap(n) if window => {
+                use olo_kit::files::SizeUnit;
                 let b = *n as f64;
                 let (scale, places, unit) = match n {
                     0..1000 => return olo_kit::files::byte_count(*n).replace(' ', "\u{a0}"),
-                    1000..1_000_000 => (1e3, 0, "KB"),
-                    1_000_000..1_000_000_000 => (1e6, 1, "MB"),
-                    _ => (1e9, 2, "GB"),
+                    1000..1_000_000 => (1e3, 0, SizeUnit::Kilobyte),
+                    1_000_000..1_000_000_000 => (1e6, 1, SizeUnit::Megabyte),
+                    _ => (1e9, 2, SizeUnit::Gigabyte),
                 };
-                format!("{}\u{a0}{unit}", olo_kit::style::fixed(b / scale, places))
+                unit.format(b / scale, places).replace(' ', "\u{a0}")
             }
             Swap(n) => olo_system::dnf::size_words(*n).replace(' ', "\u{a0}"),
             Menu(path) if window => words::menu_path(path),
@@ -7931,6 +7931,11 @@ mod tests {
         let r = look(&roots);
         let f = r.find("swap-size").unwrap();
         assert!(crate::app::shown(&r, "de").contains("8,59 GB"));
+        for (language, capacity, cost) in [("fr", "8,59\u{a0}Go", "230,4\u{a0}Mo"), ("ru", "8,59\u{a0}ГБ", "230,4\u{a0}МБ")] {
+            let shown = crate::app::shown(&r, language);
+            assert!(shown.contains(capacity) && shown.contains(cost), "{shown}");
+        }
+        olo_kit::words::set("de");
         assert_eq!((f.severity, f.title.as_str()), (Severity::Suggestion, "More swap, for what should be swapped"));
         assert!(f.detail.starts_with("Swap is 8.59\u{a0}GB in compressed memory, and the computer has 66.83\u{a0}GB of memory."), "{}", f.detail);
         assert!(f.detail.contains("Empty, it takes about 230.4\u{a0}MB for the kernel's own tables"), "{}", f.detail);

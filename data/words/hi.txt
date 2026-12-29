@@ -24493,6 +24493,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 बस अभी
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/सेकंड
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} rpm
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+पिछले 24 घंटों में कैश किए जा सकने वाले {} संकलनों के नतीजे Kache को कैश से मिले
+
+Kache had no compilations to cache in the last 24 hours
+पिछले 24 घंटों में ऐसा कोई संकलन नहीं हुआ जिसे Kache कैश कर सके
+
+{} in its store
+कैश में {}
+
 kache is stopped
 kache बंद है
 

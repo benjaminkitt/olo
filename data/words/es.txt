@@ -24493,6 +24493,51 @@ es un enlace, y su nombre viene del lanzador al que lleva
 just now
 ahora mismo
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/s
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} rpm
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+En las últimas 24 horas, Kache reutilizó el resultado del {} de las compilaciones que se podían guardar en caché
+
+Kache had no compilations to cache in the last 24 hours
+En las últimas 24 horas no hubo compilaciones que Kache pudiera guardar en caché
+
+{} in its store
+{} en la caché
+
 kache is stopped
 kache está detenido
 

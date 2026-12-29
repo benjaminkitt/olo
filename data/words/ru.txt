@@ -24745,6 +24745,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 только что
 
+{} GB
+{} ГБ
+
+{} TB
+{} ТБ
+
+{}/s
+{}/с
+
+{} µs
+{} мкс
+
+{} Hz
+{} Гц
+
+{} MHz
+{} МГц
+
+{} GHz
+{} ГГц
+
+{} W
+{} Вт
+
+{} V
+{} В
+
+{} rpm
+{} об/мин
+
+{} fps
+{} кадр/с
+
+{}k
+{} к
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+За последние 24 часа Kache использовал готовый результат для {} компиляций, которые можно было кешировать
+
+Kache had no compilations to cache in the last 24 hours
+За последние 24 часа не было компиляций, которые Kache мог бы кешировать
+
+{} in its store
+{} в хранилище
+
 kache is stopped
 kache остановлен
 
@@ -27650,7 +27695,7 @@ Olo не удалось восстановить прежние настройк
 {}: создан проект «{}» в {}
 
 {} min
-{} min
+{} мин
 
 {} min ago
 {} мин назад
@@ -27884,7 +27929,7 @@ Olo не удалось восстановить прежние настройк
 Работает: {}
 
 {} s
-{} s
+{} с
 
 {} s ago
 {} с назад

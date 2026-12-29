@@ -24493,6 +24493,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 proprio ora
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/s
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} giri/min
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+Nelle ultime 24 ore Kache ha riutilizzato il risultato del {} delle compilazioni memorizzabili nella cache
+
+Kache had no compilations to cache in the last 24 hours
+Nelle ultime 24 ore Kache non ha avuto compilazioni da memorizzare nella cache
+
+{} in its store
+{} nella cache
+
 kache is stopped
 kache è fermo
 

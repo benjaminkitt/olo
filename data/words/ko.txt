@@ -24367,6 +24367,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 지금
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/초
+
+{} µs
+{}µs
+
+{} Hz
+{}Hz
+
+{} MHz
+{}MHz
+
+{} GHz
+{}GHz
+
+{} W
+{}W
+
+{} V
+{}V
+
+{} rpm
+{}rpm
+
+{} fps
+{}fps
+
+{}k
+{}천
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+지난 24시간 동안 Kache는 캐시 가능한 컴파일 중 {}에서 캐시된 결과를 사용했습니다
+
+Kache had no compilations to cache in the last 24 hours
+지난 24시간 동안 Kache에 캐시할 수 있는 컴파일이 없었습니다
+
+{} in its store
+캐시 사용량 {}
+
 kache is stopped
 kache 중지됨
 

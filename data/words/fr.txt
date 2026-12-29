@@ -2689,7 +2689,7 @@ Import Settings
 Importer les réglages
 
 {} KB
-{} Ko
+{} ko
 
 , on another computer
 , sur un autre ordinateur
@@ -24492,6 +24492,51 @@ c’est un lien, et son nom vient du lanceur vers lequel il mène
 
 just now
 à l’instant
+
+{} GB
+{} Go
+
+{} TB
+{} To
+
+{}/s
+{}/s
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} tr/min
+
+{} fps
+{} i/s
+
+{}k
+{} k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+En 24 heures, Kache a réutilisé le résultat de {} des compilations pouvant être mises en cache
+
+Kache had no compilations to cache in the last 24 hours
+Kache n’a eu aucune compilation à mettre en cache au cours des dernières 24 heures
+
+{} in its store
+{} en cache
 
 kache is stopped
 kache est arrêté

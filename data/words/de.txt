@@ -24493,6 +24493,51 @@ es ist ein Link, und sein Name kommt aus dem Starter, zu dem er führt
 just now
 gerade eben
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/s
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} U/min
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+Kache hat in den letzten 24 Stunden bei {} der speicherbaren Kompilierungen ein Ergebnis aus dem Cache verwendet
+
+Kache had no compilations to cache in the last 24 hours
+In den letzten 24 Stunden gab es keine Kompilierungen, die Kache speichern konnte
+
+{} in its store
+{} im Cache
+
 kache is stopped
 kache ist gestoppt
 

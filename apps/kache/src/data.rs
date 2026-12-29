@@ -966,23 +966,24 @@ fn size_reads(v: &str) -> bool {
 
 /// Bytes as people read them ("688 GB").
 pub fn bytes(n: u64) -> String {
+    use olo_kit::files::SizeUnit;
     let b = n as f64;
     let (v, unit) = match b {
-        b if b >= 1e12 => (b / 1e12, "TB"),
-        b if b >= 1e9 => (b / 1e9, "GB"),
-        b if b >= 1e6 => (b / 1e6, "MB"),
-        b if b >= 1e3 => (b / 1e3, "KB"),
+        b if b >= 1e12 => (b / 1e12, SizeUnit::Terabyte),
+        b if b >= 1e9 => (b / 1e9, SizeUnit::Gigabyte),
+        b if b >= 1e6 => (b / 1e6, SizeUnit::Megabyte),
+        b if b >= 1e3 => (b / 1e3, SizeUnit::Kilobyte),
         _ => return olo_kit::files::byte_count(n),
     };
-    format!("{} {unit}", olo_kit::style::fixed(v, usize::from(v < 100.0)))
+    unit.format(v, usize::from(v < 100.0))
 }
 
 /// A span as people say it: "3.2 s", "4 min", "2 h 10 min".
 pub fn span(ms: u64) -> String {
     match ms {
-        0..1000 => format!("{ms} ms"),
-        1000..60_000 => format!("{} s", olo_kit::style::decimal(ms as f64 / 1000.0)),
-        60_000..3_600_000 => format!("{} min", ms / 60_000),
+        0..1000 => olo_kit::tr!("{} ms", ms),
+        1000..60_000 => olo_kit::tr!("{} s", olo_kit::style::decimal(ms as f64 / 1000.0)),
+        60_000..3_600_000 => olo_kit::tr!("{} min", ms / 60_000),
         _ => olo_kit::tr!("{} h {} min", olo_kit::style::integer(ms / 3_600_000), ms % 3_600_000 / 60_000),
     }
 }
@@ -1373,6 +1374,10 @@ mod tests {
             assert_eq!(span(3200), "3,2 s");
             assert_eq!(bytes(1_500_000), "1,5 MB");
             assert_eq!(bytes(0), "0 Byte");
+            olo_kit::words::set("ru");
+            assert_eq!(span(450), "450 мс");
+            assert_eq!(span(3200), "3,2 с");
+            assert_eq!(bytes(1_500_000), "1,5 МБ");
         });
     }
 

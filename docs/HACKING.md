@@ -8505,7 +8505,12 @@ it.
   keeps one decimal place. `style::percent(v, places)` takes percentage
   points (7.5 for 7.5%). If a translation includes the percent sign,
   pass only the figure. Use `files::byte_count` for an exact size and
-  `files::format_size` for a scaled one. Allow `file_panel::size_width()`
+  `files::format_size` for a scaled one. `files::format_rate` takes
+  bytes per second and shows positive rates below 1 KB/s as `<1 KB/s`.
+  For a source with its own scale, use `files::SizeUnit::format` on
+  the scaled figure. Kache counts 1,000 bytes per KB and the file
+  panel counts 1,024. Both show units in the window's language.
+  Leave `file_panel::size_width()`
   for the Size column, including its insets. Keep stored values independent
   of the window language. A field can accept `style::decimal_mark()`
   alongside a plain dot. Use `style::english_integer` in English reports.

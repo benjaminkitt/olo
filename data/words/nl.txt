@@ -24493,6 +24493,51 @@ het is een koppeling, en de naam komt van de starter waarnaar die leidt
 just now
 zojuist
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/s
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} omw/min
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+Kache gebruikte in de afgelopen 24 uur bij {} van de compilaties die in de cache konden, een eerder resultaat
+
+Kache had no compilations to cache in the last 24 hours
+In de afgelopen 24 uur waren er geen compilaties die Kache kon opslaan
+
+{} in its store
+{} in de cache
+
 kache is stopped
 kache is gestopt
 

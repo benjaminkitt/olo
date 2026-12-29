@@ -1399,7 +1399,7 @@ fn paint_slots(g: &mut Painter, left: f32, right: f32, top: f32, slots: &[Slot],
                 let h = (full * level).max(2.0 / s);
                 let bar = style::snap(g, Bounds::from_corners(point(px(cx - bw / 2.0), px(bottom - h)), point(px(cx + bw / 2.0), px(bottom))));
                 g.paint_quad(fill(bar, colour).corner_radii(px(1.5)));
-                value = format!("{value}, {}%", (level * 100.0).round());
+                value = format!("{value}, {}", style::percent(f64::from((level * 100.0).round()), 0));
             }
         }
         agent::record(g, agent::Node { role: "ListItem", name: Some(slot.label.clone().into()), value: Some(value.into()), bounds: cell, enabled: true, ..Default::default() });
@@ -2003,6 +2003,27 @@ mod tests {
             assert!(small.iter().any(|s| s.contains('…') && s.ends_with("finished")), "{small:?}, {medium:?}");
             assert!(medium.iter().any(|s| s == "Agent finished"), "{medium:?}");
             assert!(medium.iter().any(|s| s == "1 von 2"), "{medium:?}");
+        });
+    }
+
+    #[test]
+    fn the_agent_reads_a_slots_level_in_the_widgets_language() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics};
+
+        struct Hours;
+        impl View for Hours {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let slot = Slot { label: "14".into(), value: "24".into(), level: Some(0.125), icon: None };
+                let gl = Glance { body: Some(Body::Slots { slots: vec![slot], hue: None }), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        crate::test_language::in_language("fr", || {
+            let nodes = lint::Lint::new().tree_after(&WindowOptions::new("Kache", metrics::DESKBAR_WIDTH, 108.), |_| Hours, |_, _| {});
+            let slot = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("14")).unwrap();
+            assert_eq!(slot.value.as_deref(), Some("24, 13\u{a0}%"));
         });
     }
 

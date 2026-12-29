@@ -24367,6 +24367,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 刚刚
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/秒
+
+{} µs
+{} 微秒
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} 转/分
+
+{} fps
+{} 帧/秒
+
+{}k
+{}千
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+过去 24 小时内，在可缓存的编译中，Kache 有 {} 直接使用了缓存结果
+
+Kache had no compilations to cache in the last 24 hours
+过去 24 小时内没有可供 Kache 缓存的编译
+
+{} in its store
+缓存占用 {}
+
 kache is stopped
 kache 已停止
 

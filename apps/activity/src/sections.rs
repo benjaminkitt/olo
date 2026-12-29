@@ -304,7 +304,7 @@ fn pressure(values: [f64; 3]) -> String {
 }
 
 fn ghz(mhz: f64) -> String {
-    if mhz >= 1000.0 { format!("{} GHz", style::fixed(mhz / 1000.0, 2)) } else { Unit::Megahertz.format(mhz) }
+    if mhz >= 1000.0 { olo_kit::tr!("{} GHz", style::fixed(mhz / 1000.0, 2)) } else { Unit::Megahertz.format(mhz) }
 }
 
 /// The sidebar's figure for a section.
@@ -827,7 +827,7 @@ fn disks(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element>
         let mut items = legend_items(app, &p, &k[..2], &[tr_keyed("Disk Read", "Read"), tr_keyed("Disk Written", "Written")]);
         items.push(figure("Busy", value(app, &keys[2])));
         items.push(figure("Requests", Unit::PerSecond.format(d.iops)));
-        items.push(figure("Each takes", format!("{} ms", style::fixed(d.latency_ms, 2))));
+        items.push(figure("Each takes", olo_kit::tr!("{} ms", style::fixed(d.latency_ms, 2))));
         // Its own account of its health (NVMe), with full access.
         let ctrl = crate::smart::controller_of(&d.name);
         let health = ctrl.as_ref().and_then(|c| sys.health.iter().find(|(n, _)| n == c)).map(|(_, h)| h.clone());
@@ -1170,7 +1170,7 @@ fn history_graph(app: &Activity, id: &str, lines: &[(&str, &'static str, olo_the
 }
 
 fn ms_value(v: f64) -> String {
-    if v < 1.0 { format!("{} µs", style::fixed(v * 1000.0, 0)) } else { format!("{} ms", style::decimal(v)) }
+    if v < 1.0 { olo_kit::tr!("{} µs", style::fixed(v * 1000.0, 0)) } else { olo_kit::tr!("{} ms", style::decimal(v)) }
 }
 
 fn whole(v: f64) -> String {
@@ -1180,7 +1180,7 @@ fn whole(v: f64) -> String {
 fn displays(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let p = theme::palette();
     let ink = style::card_ink(&p);
-    let ms = |us: u64| format!("{} ms", style::decimal(us as f64 / 1000.0));
+    let ms = |us: u64| olo_kit::tr!("{} ms", style::decimal(us as f64 / 1000.0));
     let mut out = Vec::new();
     if app.displays.is_empty() {
         out.push(
@@ -1202,7 +1202,7 @@ fn displays(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>) -> Vec<Eleme
             (tr("Pointer").into(), if d.cursor_plane { olo_kit::words::tr("On a plane of its own: moving it draws nothing").into() } else { olo_kit::words::tr("Drawn into each frame").into() }),
             (tr("Scan-out").into(), if d.scanout.is_empty() { "—".into() } else { d.scanout.clone() }),
         ];
-        let figure = if d.resting { tr("resting").to_owned() } else { format!("{} fps", style::fixed(d.fps, 0)) };
+        let figure = if d.resting { tr("resting").to_owned() } else { olo_kit::tr!("{} fps", style::fixed(d.fps, 0)) };
         let caption = match d.late_minute {
             0 => olo_kit::words::tr("Every frame on time this last minute").to_owned(),
             1 => olo_kit::words::tr("A frame dropped in the last minute").to_owned(),
@@ -1260,8 +1260,8 @@ fn percent(v: f64) -> String {
 fn us_text(us: u32) -> String {
     match us {
         0 => tr("under 1 µs").into(),
-        1..1000 => format!("{us} µs"),
-        _ => format!("{} ms", style::decimal(us as f64 / 1000.0)),
+        1..1000 => olo_kit::tr!("{} µs", us),
+        _ => olo_kit::tr!("{} ms", style::decimal(us as f64 / 1000.0)),
     }
 }
 
@@ -1394,8 +1394,8 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     // link, which no frame can make up for.
     {
         let h = &app.pointer_health;
-        let rate = if h.interval_us > 0 { format!("{} Hz", style::integer((1_000_000 / h.interval_us.max(1)).min(8000))) } else { "—".to_owned() };
-        let ms = |us: u64| format!("{} ms", style::fixed(us as f64 / 1000.0, 0));
+        let rate = if h.interval_us > 0 { olo_kit::tr!("{} Hz", style::integer((1_000_000 / h.interval_us.max(1)).min(8000))) } else { "—".to_owned() };
+        let ms = |us: u64| olo_kit::tr!("{} ms", style::fixed(us as f64 / 1000.0, 0));
         let rows: Vec<(String, String)> = vec![
             (tr("Reports").into(), olo_kit::tr!("{} in the last second, at {}", style::integer(h.reports_second), rate)),
             (
@@ -1425,7 +1425,7 @@ fn inputs(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     // so as quick as that thread is free (it draws frames too).
     let t = &app.touch_health;
     if t.filter || t.reports_minute > 0 {
-        let us = |us: u64| if us < 1000 { format!("{us} µs") } else { format!("{} ms", style::decimal(us as f64 / 1000.0)) };
+        let us = |us: u64| if us < 1000 { olo_kit::tr!("{} µs", us) } else { olo_kit::tr!("{} ms", style::decimal(us as f64 / 1000.0)) };
         let palms = if t.model && t.trained == 0 {
             olo_kit::tr!("Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)", style::integer(t.contacts))
         } else if t.model {
@@ -1569,7 +1569,7 @@ fn sensors(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
         rows.push((tr("Now").into(), format!("{} Wh", style::decimal(b.energy))));
         rows.push((tr("Cycles").into(), style::integer(b.cycles)));
         rows.push((tr_keyed("Electrical Power", "Power").into(), Unit::Watts.format(b.watts.abs())));
-        rows.push((tr("Voltage").into(), format!("{} V", style::fixed(b.volts, 2))));
+        rows.push((tr("Voltage").into(), olo_kit::tr!("{} V", style::fixed(b.volts, 2))));
         if b.watts.abs() > 0.5 {
             let hours = if b.status == "Charging" { (b.full - b.energy) / b.watts.abs() } else { b.energy / b.watts.abs() };
             let label = if b.status == "Charging" { "Full in" } else { "Lasts" };
@@ -2569,6 +2569,28 @@ mod tests {
         let asked = ["quit:42", "force-quit:42,40", "force-quit:40@7,42", "copy-pid:42", "copy-command:42", "show-program:42", "quit:42@9000", "section:cpu"];
         let reached = ["quit:42@8812", "force-quit:42@8812,40", "force-quit:40@7,42@8812", "copy-pid:42@8812", "copy-command:42@8812", "show-program:42@8812", "quit:42@9000", "section:cpu"];
         assert_eq!(asked.map(reaches), reached);
+    }
+
+    #[test]
+    fn display_timings_use_the_same_unit_as_the_refresh_interval() {
+        crate::test_language::in_language("ru", || {
+            let nodes = Lint::new().tree_after(
+                &WindowOptions::new("Activity Monitor", 1080., 720.),
+                |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Displays, cx);
+                        app.route = crate::Route::Example;
+                        app.displays = crate::demo_frames();
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            for (name, amount) in [("Refresh", "16,7 мс"), ("Drawing", "4,9 мс"), ("Pacing", "6,9 мс")] {
+                let line = nodes.iter().find(|n| n.name.as_deref() == Some(tr(name))).and_then(|n| n.value.as_deref()).unwrap();
+                assert!(line.contains(amount) && !line.contains(" ms"), "{line}");
+            }
+        });
     }
 
     #[test]

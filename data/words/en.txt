@@ -8120,6 +8120,21 @@ its updates are failing
 its working folder, {}, and all in it
 it’s a link, and its name comes from the launcher it leads to
 just now
+{} GB
+{} TB
+{}/s
+{} µs
+{} Hz
+{} MHz
+{} GHz
+{} W
+{} V
+{} rpm
+{} fps
+{}k
+Kache: {} of cacheable compilations were hits in the last 24 hours
+Kache had no compilations to cache in the last 24 hours
+{} in its store
 kache is stopped
 kache is stopped: builds go on uncached
 kache is stopped: it failed

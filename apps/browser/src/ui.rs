@@ -1099,7 +1099,8 @@ impl Browser {
                     if download.status == 0
                         && let Some(rate) = download.rate.filter(|n| *n > 0)
                     {
-                        text.push_str(&format!(" · {}/s", files::format_size(rate)));
+                        text.push_str(" · ");
+                        text.push_str(&olo_kit::tr!("{}/s", files::format_size(rate)));
                     }
                     let mut line = div().flex().gap(px(m::TIGHT)).items_center();
                     match download.status {
