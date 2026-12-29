@@ -7969,6 +7969,12 @@ High
 High dynamic range (HDR)
 高动态范围（HDR）
 
+{} now
+当前{}
+
+{} {} to {}
+{} {} 到 {}
+
 High {}, low {}
 最高 {}，最低 {}
 

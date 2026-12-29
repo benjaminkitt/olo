@@ -8018,6 +8018,12 @@ Hoog
 High dynamic range (HDR)
 Hoog dynamisch bereik (HDR)
 
+{} now
+nu {}
+
+{} {} to {}
+{} {} tot {}
+
 High {}, low {}
 Maximum {}, minimum {}
 

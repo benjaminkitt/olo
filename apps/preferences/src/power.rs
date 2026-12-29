@@ -377,7 +377,12 @@ pub fn duration_text(d: Duration) -> String {
     }
 }
 
-/// "87% — 2 h 10 min remaining" and friends.
+fn battery_level(percent: u32, detail: &str) -> String {
+    let level = olo_kit_base::numbers::percent(f64::from(percent), 0);
+    if detail.is_empty() { level } else { olo_kit::tr!("{} · {}", level, detail) }
+}
+
+/// The battery level and the available charge or runtime estimate.
 pub fn summary(b: &Battery) -> String {
     let detail = match b.state {
         Charge::Full => olo_kit::words::tr("fully charged").to_owned(),
@@ -396,7 +401,7 @@ pub fn summary(b: &Battery) -> String {
         },
         Charge::Unknown => String::new(),
     };
-    if detail.is_empty() { format!("{}%", b.percent) } else { format!("{}% — {detail}", b.percent) }
+    battery_level(b.percent, &detail)
 }
 
 /// What the charge limit's box says when a change to it didn't go
@@ -808,7 +813,7 @@ fn idle_ui(ui: &mut Ui, facts: Option<&Facts>, st: &State) {
             let limit = f.limit.as_ref().filter(|_| f.battery.is_some());
             if let Some(b) = &f.battery {
                 if b.state == Charge::NotCharging && limit.is_some_and(|l| l.enabled && l.end.is_some_and(|end| b.percent + 2 >= end)) {
-                    ui.label(format!("{}% · {}", b.percent, olo_kit::words::tr("Plugged in")));
+                    ui.label(battery_level(b.percent, olo_kit::words::tr("Plugged in")));
                 } else {
                     ui.label(summary(b));
                 }
@@ -1198,14 +1203,24 @@ mod tests {
     }
 
     #[test]
+    fn battery_percentages_follow_the_language_with_or_without_a_status() {
+        crate::test_language::in_locale("de", "UTC", &[("OLO_POWER_DEMO_LIMIT", "")], || {
+            assert_eq!(summary(&b(42, Charge::Unknown)), "42\u{a0}%");
+            assert_eq!(summary(&b(100, Charge::Full)), "100\u{a0}% · voll geladen");
+            let nodes = power_panel_with_health(None);
+            assert!(nodes.iter().any(|node| node.name.as_deref() == Some("79\u{a0}% · Im Netzbetrieb")));
+        });
+    }
+
+    #[test]
     fn summaries() {
-        assert_eq!(summary(&b(100, Charge::Full)), "100% — fully charged");
+        assert_eq!(summary(&b(100, Charge::Full)), "100% · fully charged");
         let mut d = b(57, Charge::Discharging);
         d.time_to_empty = Some(Duration::from_secs(2 * 3600 + 600));
-        assert_eq!(summary(&d), "57% — 2 h 10 min remaining");
+        assert_eq!(summary(&d), "57% · 2 h 10 min remaining");
         let mut l = b(80, Charge::NotCharging);
         l.charge_limit = Some(80);
-        assert_eq!(summary(&l), "80% — plugged in, charge limit 80%");
+        assert_eq!(summary(&l), "80% · plugged in, charge limit 80%");
         assert_eq!(minutes_text(120u32), "2 hours");
         assert_eq!(minutes_text(0u32), "Never");
     }

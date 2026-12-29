@@ -2654,6 +2654,8 @@ Hide the application
 Hide window
 High
 High dynamic range (HDR)
+{} now
+{} {} to {}
 High {}, low {}
 Highest clock
 History

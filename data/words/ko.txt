@@ -7969,6 +7969,12 @@ High
 High dynamic range (HDR)
 HDR (높은 동적 범위)
 
+{} now
+현재 {}
+
+{} {} to {}
+{} {}부터 {}까지
+
 High {}, low {}
 최고 {}, 최저 {}
 

@@ -8018,6 +8018,12 @@ Alto
 High dynamic range (HDR)
 Alto alcance dinâmico (HDR)
 
+{} now
+agora {}
+
+{} {} to {}
+{} de {} a {}
+
 High {}, low {}
 Máxima {}, mínima {}
 
