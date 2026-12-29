@@ -99,11 +99,18 @@ impl Installer {
     fn start(&mut self, cx: &mut Cx<Self>) {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.state = State::Working(Progress::Looking);
-        let (to, cancel) = (cx.messenger(), self.cancel.clone());
+        let (to, cancel, args) = (cx.messenger(), self.cancel.clone(), self.args.clone());
         std::thread::Builder::new()
             .name("install".into())
             .spawn(move || {
                 install::install(&cancel, &|p| {
+                    let p = match p {
+                        Progress::Done(chrome) if !cancel.load(Ordering::Relaxed) => match start_chrome(&chrome, &args, true, &cancel) {
+                            Ok(()) => Progress::Done(chrome),
+                            Err(e) => Progress::Failed(e.to_string()),
+                        },
+                        other => other,
+                    };
                     to.send(Msg::Progress(p));
                 })
             })
@@ -123,7 +130,8 @@ impl Installer {
             }
             (State::Offer | State::ChoiceFailed(ChoiceFailure::Save), 2) | (State::ChoiceFailed(ChoiceFailure::Launch), 1) => {
                 let Some(chrome) = &self.on_computer else { return };
-                let (chrome, args) = (chrome.clone(), self.args.clone());
+                self.cancel = Arc::new(AtomicBool::new(false));
+                let (chrome, args, cancel) = (chrome.clone(), self.args.clone(), self.cancel.clone());
                 self.state = State::SavingChoice;
                 cx.invalidate();
                 let to = cx.messenger();
@@ -131,7 +139,7 @@ impl Installer {
                     .name("keep-choice".into())
                     .spawn(move || {
                         let result = keep_choice().and_then(|()| {
-                            start_chrome(&chrome, &args, false).map_err(|e| {
+                            start_chrome(&chrome, &args, false, &cancel).map_err(|e| {
                                 tracing::warn!("could not start Chrome: {e}");
                                 ChoiceFailure::Launch
                             })
@@ -164,11 +172,8 @@ impl View for Installer {
         match message {
             // Cancel pressed before the install finished wins: Chrome
             // isn't started, and the window offers again.
-            Msg::Progress(Progress::Done(_)) if self.cancel.load(Ordering::Relaxed) => self.state = State::Offer,
-            Msg::Progress(Progress::Done(chrome)) => match start_chrome(&chrome, &self.args, true) {
-                Ok(()) => olo_kit::quit(),
-                Err(e) => self.state = State::Failed(e.to_string()),
-            },
+            Msg::Progress(Progress::Done(_) | Progress::Failed(_)) if self.cancel.load(Ordering::Relaxed) => self.state = State::Offer,
+            Msg::Progress(Progress::Done(_)) => olo_kit::quit(),
             Msg::ChoiceFinished(Ok(())) => olo_kit::quit(),
             Msg::ChoiceFinished(Err(why)) => self.state = State::ChoiceFailed(why),
             // Back where it started, to offer again.
@@ -354,12 +359,15 @@ fn keep_choice() -> Result<(), ChoiceFailure> {
 
 /// Start Chrome on its own (it outlives us), its profile set up first
 /// (the first start after it's installed or chosen).
-fn start_chrome(chrome: &Path, args: &[String], own: bool) -> std::io::Result<()> {
+fn start_chrome(chrome: &Path, args: &[String], own: bool, cancel: &AtomicBool) -> std::io::Result<()> {
     if let Some(dir) = prefs::user_data_dir(args) {
         set_up_profile(chrome, &dir, own);
     }
     let mut cmd = chrome_command(chrome, args, activation_token().as_deref());
     cmd.process_group(0);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(std::io::ErrorKind::Interrupted.into());
+    }
     cmd.spawn().map(|_| ())
 }
 
@@ -376,6 +384,10 @@ fn install_quietly() -> i32 {
         let _ = out.flush();
     };
     if install::installed().is_some() {
+        if let Err(why) = install::set_up(&install::root().join("current")) {
+            say(serde_json::json!({ "error": why }));
+            return 1;
+        }
         say(serde_json::json!({ "chrome": install::current_version(), "was": true }));
         return 0;
     }
@@ -544,6 +556,8 @@ mod tests {
             move |installer, cx| {
                 installer.stop();
                 installer.message(Msg::Progress(Progress::Done(launcher)), cx);
+                assert!(matches!(installer.state, State::Offer));
+                installer.message(Msg::Progress(Progress::Failed("cancelled".into())), cx);
             },
         );
         let buttons: Vec<_> = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_deref()).collect();

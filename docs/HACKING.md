@@ -37709,9 +37709,13 @@ update said "in a form Olo can't unpack" and Chrome stayed as it was;
 only `./opt/google/chrome/`, no setuid bits, no `..`) into
 `<version>/`, with `current` switched over by a rename and older versions
 removed. It installs Chrome's icons into the hicolor theme and a
-`google-chrome.desktop` that starts it through `olo-chrome` (NoDisplay,
-as Olo lists it itself; rewritten when it isn't ours). Nothing needs
-root. Once a day (`.checked`), a start also runs `olo-chrome
+`google-chrome.desktop` that starts it through `olo-chrome`. The
+entry has NoDisplay because Olo already lists Chrome. An install or
+repair leaves a customized launcher alone. It recognizes the complete
+entry from older Olo and Tabula builds, including paths written before
+the launcher quoted them. `olo-chrome --olo-install` repairs missing
+icons and the launcher even when the installed copy can already run.
+Nothing needs root. Once a day (`.checked`), a start also runs `olo-chrome
 --olo-update` in the background: a newer version is put in beside the
 running one and becomes `current` for the next start (the one it
 replaced is kept, as Chrome reads its files as it runs; older ones go).
@@ -37722,8 +37726,12 @@ installed or updated. The package is downloaded into an unnamed
 temporary file and unpacked in a private `.olo-chrome-unpack-*` folder,
 and the next holder of the lock removes any such folder a killed
 installer left. A version is digits and dots only, since it names its
-folder: the index's other records are passed over. The unpacked index
-is held to 64 MiB, and an archive entry's name or link target to 4 KiB.
+folder: the index's other records are passed over. The installer reads each XML element in turn,
+checks the full index and limits it to 64 MiB unpacked. Each archive
+entry's name or link target can take up to 4 KiB. The installer opens
+each folder from its parent without following links and creates each
+file under a new name. It keeps the previous version whether
+`current` pointed to it by an absolute or relative path.
 The names in an rpm 6 header are held to the same 4 KiB each and to
 16 MiB together, before any is built. The staged `google-chrome` must
 be a regular file, not a link, that this user can run
