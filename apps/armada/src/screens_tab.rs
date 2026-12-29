@@ -1984,8 +1984,7 @@ impl ArmadaApp {
                         self.handle(Msg::SelectTab(MainTab::Screens.index()), cx);
                     }
                     self.sheet = InlineSheet::None;
-                    self.pending_confirm = Some(ConfirmAction::DeleteScreens { targets: ScreenTargets { screens, ..targets } });
-                    cx.invalidate();
+                    self.ask_confirmation(ConfirmAction::DeleteScreens { targets: ScreenTargets { screens, ..targets } }, cx);
                 }
             }
         }
@@ -4461,6 +4460,10 @@ mod tests {
         olo_kit::lint::nodes(window).iter().any(|node| node.name.as_deref().is_some_and(|said| said.contains(name)))
     }
 
+    fn stopped_row(name: &str) -> String {
+        format!("{name} ({})", olo_kit::words::tr("stopped"))
+    }
+
     fn screen_tree_click(window: &WindowHandle<ArmadaApp>, needle: &str, button: olo_kit::MouseButton, inset: f32) {
         let nodes = olo_kit::lint::nodes(window);
         let row = nodes
@@ -4511,13 +4514,13 @@ mod tests {
         let _lint = olo_kit::lint::Lint::new();
         let (window, _, _dir) = screens_on_a_host(|_| (true, String::new()));
         screen_tree_ask(&window, |app, cx| app.screens_message(ScreensMsg::ShowStopped(true), cx));
-        screen_tree_click(&window, "scratch (stopped)", olo_kit::MouseButton::Left, 24.0);
+        screen_tree_click(&window, &stopped_row("scratch"), olo_kit::MouseButton::Left, 24.0);
         let shown = || screen_tree_ask(&window, |app, cx| app.screens_pane.pane.as_ref().unwrap().read(cx).shown_tab());
         assert_eq!(shown(), Tab::History);
         for want in [Tab::Stats, Tab::Passwords] {
             let label = olo_kit::words::tr(want.label());
             let nodes = olo_kit::lint::nodes(&window);
-            assert!(!nodes.iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some("Live")));
+            assert!(!nodes.iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some(olo_kit::words::tr("Live"))));
             let tab = nodes.iter().find(|n| n.role == "Tab" && n.name.as_deref() == Some(label)).expect("the stopped screen offers this tab");
             screen_tree_click(&window, label, olo_kit::MouseButton::Left, tab.width / 2.0);
             assert_eq!(shown(), want, "pressing {label} kept the pane on another tab");
@@ -4983,6 +4986,7 @@ mod tests {
     #[test]
     fn a_stopped_screen_in_a_quarter_shows_its_page_and_keeps_its_selection() {
         use crate::projects::test_host::drawn_sized;
+        use olo_kit::words::tr;
         let _lint = olo_kit::lint::Lint::new();
         let open = |saved| {
             let (window, _, dir) = screens_window(saved, |_| (true, String::new()));
@@ -5000,21 +5004,23 @@ mod tests {
         let (window, _dir) = open(None);
         let nodes = olo_kit::lint::nodes(&window);
         let right = |label: &str| nodes.iter().rev().find(|n| n.name.as_deref() == Some(label)).map(|n| n.x + n.width).unwrap();
-        assert!((right("Filter") - right("Fill Password…")).abs() < 1.0);
-        screen_tree_click(&window, "web (stopped)", olo_kit::MouseButton::Left, 24.0);
-        screen_tree_click(&window, "Vault Passwords", olo_kit::MouseButton::Left, 24.0);
+        assert!((right(tr("Filter")) - right(tr("Fill Password…"))).abs() < 1.0);
+        let row = stopped_row("web");
+        let heading = tr("Passwords Come from the Vault");
+        screen_tree_click(&window, &row, olo_kit::MouseButton::Left, 24.0);
+        screen_tree_click(&window, tr("Vault Passwords"), olo_kit::MouseButton::Left, 24.0);
         let (nodes, _) = drawn_sized(&window, 734.0, 374.0, |_| true);
-        let title = nodes.iter().find(|n| n.name.as_deref() == Some("Passwords Come from the Vault")).unwrap();
+        let title = nodes.iter().find(|n| n.name.as_deref() == Some(heading)).unwrap();
         assert!(!title.offscreen && title.height > 0.0, "the tab hid its text: {title:?}");
-        assert!(tree_says(&window, "Show Screens"));
+        assert!(tree_says(&window, tr("Show Screens")));
         drawn_sized(&window, 734.0, 800.0, |_| true);
-        assert!(tree_says(&window, "web (stopped)") && tree_says(&window, "Passwords Come from the Vault") && !tree_says(&window, "Show Screens"));
+        assert!(tree_says(&window, &row) && tree_says(&window, heading) && !tree_says(&window, tr("Show Screens")));
         drawn_sized(&window, 734.0, 374.0, |_| true);
         let saved = screen_tree_ask(&window, |app, cx| serde_json::from_str(&app.save_state(cx).unwrap()).unwrap());
         window.close();
 
         let (restored, _dir) = open(Some(saved));
-        assert!(tree_says(&restored, "Show Screens"));
+        assert!(tree_says(&restored, tr("Show Screens")));
         assert!(olo_kit::lint::nodes(&restored).iter().any(|n| n.role == "Heading" && n.name.as_deref() == Some("web") && !n.offscreen));
         restored.close();
     }
@@ -5184,13 +5190,16 @@ mod tests {
             })
         };
         tell(false);
-        assert!(tree_says(&window, "1 running · 1 stopped, hidden"));
+        let running = olo_kit::words::count(1, "1 running", "{n} running");
+        let hidden = olo_kit::words::count(1, "1 stopped, hidden", "{n} stopped, hidden");
+        assert!(tree_says(&window, &format!("{running} · {hidden}")));
         screen_tree_ask(&window, |app, cx| app.screens_message(ScreensMsg::ShowStopped(true), cx));
-        assert!(!tree_says(&window, "proofs (stopped)"));
-        assert!(tree_says(&window, "archive (stopped)"));
+        assert!(!tree_says(&window, &stopped_row("proofs")));
+        assert!(tree_says(&window, &stopped_row("archive")));
         tell(true);
-        assert!(tree_says(&window, "proofs (stopped)"), "the daemon lists a distinct same-named account screen");
-        assert!(tree_says(&window, "1 running · 3 screens"));
+        assert!(tree_says(&window, &stopped_row("proofs")), "the daemon lists a distinct same-named account screen");
+        let total = olo_kit::words::count(3, "1 screen", "{n} screens");
+        assert!(tree_says(&window, &format!("{running} · {total}")));
         window.close();
     }
 
@@ -5511,6 +5520,7 @@ mod tests {
         // (Delete: asked once, naming them; then each.)
         ask(&window, |app, cx| app.screens_message(ScreensMsg::Delete, cx));
         assert!(says(&window, "Delete 2 screens?") && says(&window, "The histories and pictures of api and scratch will be deleted."), "the confirmation doesn't say what goes");
+        assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.focused && n.role == "Button" && n.name.as_deref() == Some("Cancel")), "Delete left Cancel without keyboard focus");
         assert!(commands(&asked).is_empty(), "deleted before it was confirmed");
         ask(&window, |app, cx| app.message(Msg::ExecuteConfirm, cx));
         assert_eq!(said_once_done(&window), ("Deleted 2 screens.".to_owned(), false));

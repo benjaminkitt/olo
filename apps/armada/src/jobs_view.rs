@@ -1702,8 +1702,7 @@ impl ArmadaApp {
                 if jobs.is_empty() {
                     return;
                 }
-                self.pending_confirm = Some(ConfirmAction::CancelJobs { jobs });
-                cx.invalidate();
+                self.ask_confirmation(ConfirmAction::CancelJobs { jobs }, cx);
             }
             JobsMsg::Rerun => {
                 let jobs: Vec<JobRecord> = self.picked_jobs().into_iter().filter(|j| self.rerun_refused(j).is_none()).cloned().collect();
@@ -3519,12 +3518,11 @@ mod tests {
                 app.message(Msg::CancelConfirm, cx);
                 loaded(app, &[], "", cx);
             });
-            let asked = ask(&window, move |app, cx| {
-                select(app, about, cx);
-                app.message(Msg::Jobs(JobsMsg::Cancel), cx);
-                asked_about(app)
-            });
-            assert_eq!(asked, Some(ids(about)), "Cancel asked nothing of two jobs");
+            ask(&window, move |app, cx| select(app, about, cx));
+            crate::projects_shown::click_node(&window, "Button", olo_kit::words::tr("Cancel Jobs…"));
+            assert_eq!(ask(&window, |app, _| asked_about(app)), Some(ids(about)), "Cancel asked nothing of two jobs");
+            let focused = olo_kit::lint::nodes(&window).into_iter().find(|n| n.focused).map(|n| (n.role, n.name, n.enabled));
+            assert_eq!(focused, Some(("Button".to_owned(), Some(olo_kit::words::tr("Don’t Cancel").to_owned()), true)));
         };
         let ask_running = || ask_of(&["build", "lint"]);
         // (What the window holds once it has drawn again.)

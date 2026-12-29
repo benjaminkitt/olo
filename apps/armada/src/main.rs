@@ -1357,6 +1357,7 @@ struct ArmadaApp {
 
     sheet: InlineSheet,
     pending_confirm: Option<ConfirmAction>,
+    keep_button: olo_kit::FocusHandle,
     /// Manage Hosts while it is open, and the connection's state as it was last told:
     /// the host the app is on, the one connected, connecting or not, and the error.
     hosts_dialog: Option<olo_kit::WindowHandle<ManageHostsDialog>>,
@@ -1760,6 +1761,7 @@ impl ArmadaApp {
             status_read: None,
             sheet: InlineSheet::None,
             pending_confirm: None,
+            keep_button: olo_kit::FocusHandle::new(),
             hosts_dialog: None,
             hosts_dialog_told: Default::default(),
             new_host: Default::default(),
@@ -7932,16 +7934,16 @@ impl ArmadaApp {
                     return;
                 }
                 let Some(tree_id) = self.active_tree.clone() else { return };
-                match self.selected_vault_items.as_slice() {
+                let question = match self.selected_vault_items.as_slice() {
                     [] => return,
                     [item_id] => {
                         let Some(it) = self.vault.items.iter().find(|i| i.item_id == *item_id) else { return };
                         let said = crate::vault_tab::removal_said(it);
-                        self.pending_confirm = Some(ConfirmAction::RemoveVaultItem { item_id: it.item_id.clone(), title: self.vault_pane.display_title(it).to_owned(), said });
+                        ConfirmAction::RemoveVaultItem { item_id: it.item_id.clone(), title: self.vault_pane.display_title(it).to_owned(), said }
                     }
-                    many => self.pending_confirm = Some(ConfirmAction::RemoveVaultItems { tree_id, item_ids: many.to_vec() }),
-                }
-                cx.invalidate();
+                    many => ConfirmAction::RemoveVaultItems { tree_id, item_ids: many.to_vec() },
+                };
+                self.ask_confirmation(question, cx);
             }
             Msg::ScreenFillLabels(ticket, labels) => {
                 if ticket == self.fill_labels.ticket && self.sheet == InlineSheet::FillScreenVault {
@@ -9104,10 +9106,7 @@ impl ArmadaApp {
                 match self.selected_board_entries.as_slice() {
                     [] => {}
                     [one] => self.message(Msg::RemoveBoardEntry(one.clone()), cx),
-                    several => {
-                        self.pending_confirm = Some(ConfirmAction::DismissBoardEntries { ids: several.to_vec() });
-                        cx.invalidate();
-                    }
+                    several => self.ask_confirmation(ConfirmAction::DismissBoardEntries { ids: several.to_vec() }, cx),
                 }
             }
             Msg::RemoveBoardEntry(entry_id) => {
@@ -9536,9 +9535,28 @@ impl ArmadaApp {
         // screen, which nothing takes back, as Remove Agent's alert never makes Remove the
         // default.)
         let keep = if matches!(action, ConfirmAction::CancelJobs { .. }) { "Don’t Cancel" } else { "Cancel" };
-        let actions = keep_or_go(cx, Button::new(confirm_label).on_click(cx.msg(Msg::ExecuteConfirm)), keep, Msg::CancelConfirm);
+        let actions = self.confirmation_buttons(cx, Button::new(confirm_label).on_click(cx.msg(Msg::ExecuteConfirm)), keep, Msg::CancelConfirm);
 
         Some(beos_alert_card("inline-confirm-alert", "warning", WARNING_AMBER, title, vec![StringView::new(detail).small(true).dim(true).wrap(true).into_element()], actions))
+    }
+
+    fn ask_confirmation(&mut self, question: ConfirmAction, cx: &mut Cx<Self>) {
+        self.focus_confirmation(cx);
+        self.pending_confirm = Some(question);
+        cx.invalidate();
+    }
+
+    // Only the action that opens a question moves the keyboard. A redraw
+    // or a host update must leave it where the person put it.
+    fn focus_confirmation(&self, cx: &mut Cx<Self>) {
+        if !self.asking_in_page() && self.edit_field(cx).is_none() && !self.any_search_focused(cx) {
+            self.keep_button.focus(cx);
+        }
+    }
+
+    fn confirmation_buttons(&self, cx: &Cx<Self>, go: Button, keep: &'static str, keep_msg: Msg) -> Element {
+        let keep = Button::new(keep).default(true).on_click(cx.msg(keep_msg.clone())).into_element().with_focus_handle(&self.keep_button);
+        confirmation_row(cx, go, keep, keep_msg)
     }
 
     /// The host the app is connected to, or connecting to, by the name the person gave
@@ -11946,7 +11964,7 @@ mod tree_rows {
         rx.recv_timeout(hang_guard).expect("the window's looper answers")
     }
 
-    fn agent(handle: &str, state: AgentState) -> AgentView {
+    pub(super) fn agent(handle: &str, state: AgentState) -> AgentView {
         serde_json::from_value(serde_json::json!({ "agent_id": handle, "handle": handle, "tree_id": "t", "cli": CliKind::Claude, "cwd": "/var/tmp", "state": state, "updated_at": 0 })).unwrap()
     }
 
@@ -12691,7 +12709,7 @@ mod tree_rows {
 
     /// The app on a stand-in host whose project `t` is in front, and what the host is asked
     /// from then on: every request answered, none acted on.
-    fn app_on_a_host(width: f32, height: f32) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, crate::test_dir::TestDir) {
+    pub(super) fn app_on_a_host(width: f32, height: f32) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, crate::test_dir::TestDir) {
         app_on_a_host_with_jobs(width, height, Vec::new())
     }
 
@@ -13129,10 +13147,16 @@ mod tree_rows {
                     added_by_agent: false,
                     share: VaultShare::On,
                 };
-                let said = crate::vault_tab::removal_said(&item);
-                app.pending_confirm = Some(ConfirmAction::RemoveVaultItem { item_id: "v1".into(), title: "Deploy key".into(), said });
-                cx.invalidate();
+                app.message(Msg::CancelConfirm, cx);
+                app.vault.tree_id = "t".into();
+                app.vault.items = vec![item];
+                app.selected_vault_items = vec!["v1".into()];
+                app.message(Msg::RemoveSelectedVaultItem, cx);
             });
+            assert!(
+                olo_kit::lint::nodes(&window).iter().any(|n| n.focused && n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Cancel"))),
+                "the Vault question did not focus Cancel"
+            );
             let wanted = if imported { "Es bleibt im Passwortspeicher" } else { "Ändern Sie es dort, wo es verwendet wird." };
             // (The lines it paints and its nodes' names: the question's wrapped line is one.)
             let lines: Vec<String> = olo_kit::lint::drawn(&window, |cx| {
@@ -13502,7 +13526,7 @@ mod tree_rows {
         for words in ["2 Entscheidungen für Sie", "1 blockiert"] {
             assert!(said.iter().any(|s| s.trim_matches(|c| c == '·' || c == ' ') == words), "“{words}” isn't drawn: {said:?}");
         }
-        assert_eq!(picker(&window), "website auf Dieser Computer", "the host pop-up names this computer in German");
+        assert_eq!(picker(&window), "website auf diesem Computer", "the host pop-up names this computer in German");
         ask(&window, |app, cx| {
             app.waiting_said = true;
             cx.invalidate();
@@ -18395,7 +18419,7 @@ mod projects_shown {
     }
 
     /// The middle of the window's node with `role` and `name`, enabled, clicked.
-    fn click_node(window: &WindowHandle<ArmadaApp>, role: &str, name: &str) {
+    pub(super) fn click_node(window: &WindowHandle<ArmadaApp>, role: &str, name: &str) {
         ask(window, |_, _| ());
         let node = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == role && n.name.as_deref() == Some(name) && n.enabled).unwrap_or_else(|| panic!("no {role} {name} to press"));
         click_at(window, point(px(node.x + node.width / 2.0), px(node.y + node.height / 2.0)));
@@ -18441,13 +18465,7 @@ mod projects_shown {
                 "Cancel clicked" => click_node(&window, "Button", olo_kit::words::tr("Cancel")),
                 "Space on Cancel" => {
                     let cancel = Some(("Button".to_owned(), Some(olo_kit::words::tr("Cancel").to_owned())));
-                    for _ in 0..24 {
-                        if focused(&window) == cancel {
-                            break;
-                        }
-                        crate::projects::test_host::press_key(&window, "tab");
-                    }
-                    assert_eq!(focused(&window), cancel, "Tab never reached Cancel");
+                    assert_eq!(focused(&window), cancel, "opening Remove File left the keyboard on the control that asked");
                     crate::projects::test_host::press_key(&window, "space");
                 }
                 "Return" => crate::projects::test_host::press_key(&window, "enter"),
@@ -18458,6 +18476,34 @@ mod projects_shown {
             assert_eq!(after, (false, true, vec![1]), "{case}: the question, the list's keyboard and the file chosen");
             crate::projects::test_host::press_key(&window, "down");
             assert_eq!(ask(&window, |app, _| app.activity.selected.iter().copied().collect::<Vec<_>>()), vec![2], "{case}: Down in the list");
+        }
+        window.close();
+    }
+
+    #[test]
+    fn an_open_file_question_leaves_the_keyboard_in_the_search_field() {
+        use crate::activity_tab::ActivityMsg;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-question-field");
+        let (_asked, _b, window) = shop_and_another_host(&dir);
+        activity_lists_two_files(&window);
+        let writing = || ask(&window, |app, cx| app.edit_field(cx).is_some());
+        for before in [true, false] {
+            if before {
+                ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+                assert!(writing(), "Find did not focus a text field");
+            }
+            ask(&window, |app, cx| app.message(Msg::Activity(ActivityMsg::RemoveFiles), cx));
+            assert!(ask(&window, |app, _| app.activity.confirm.is_some()));
+            if !before {
+                ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
+            }
+            ask(&window, |_, cx| cx.invalidate());
+            assert!(writing(), "the question took the keyboard from Find, before={before}");
+            ask(&window, |app, cx| {
+                app.message(Msg::Activity(ActivityMsg::CancelRemove), cx);
+                app.activity.list.focus(cx);
+            });
         }
         window.close();
     }
@@ -24358,6 +24404,10 @@ mod terminal_typing_and_status_tests {
     /// "working"), while a working agent still draws the turning ring and says "working".
     #[test]
     fn live_terminal_draws_green_dot_and_running_label_while_working_agent_turns() {
+        let _lint = olo_kit::lint::Lint::new();
+        let running = olo_kit::words::tr("running");
+        let in_docs = olo_kit::tr!("running in {}", "docs");
+        let working = olo_kit::words::tr("working");
         let make_view = |handle: &str, role: Option<&str>, cli: CliKind, cwd: &str, state: AgentState| -> AgentView {
             serde_json::from_value(serde_json::json!({
                 "agent_id": handle,
@@ -24385,7 +24435,7 @@ mod terminal_typing_and_status_tests {
             let term = make_view("term-1", Some(TERMINAL_ROLE), CliKind::Command, "/home/dana/src/site", state.clone());
             assert_eq!(agent_state_mark(&term), StatusMark::Healthy, "live terminal in {state:?} must show green dot, never spinner");
             let (line, _) = agent_line_in(&term, root);
-            assert!(!line.contains("working"), "terminal in {state:?} must never say working: {line:?}");
+            assert!(!line.contains(working), "terminal in {state:?} must never say working: {line:?}");
         }
 
         // Ended / unknown terminal states: grey for 0/stopped/done/unknown, red for non-zero exit.
@@ -24398,26 +24448,25 @@ mod terminal_typing_and_status_tests {
 
         // Live terminal subtitle: "running" in project root, "running in FOLDER" in another folder.
         let term_root = make_view("term-1", Some(TERMINAL_ROLE), CliKind::Command, "/home/dana/src/site", AgentState::Working);
-        assert_eq!(agent_subline_in(&term_root, root), "running");
-        assert_eq!(agent_state_word(&term_root), "running");
+        assert_eq!(agent_subline_in(&term_root, root), running);
+        assert_eq!(agent_state_word(&term_root), running);
 
         let term_sub = make_view("term-2", Some(TERMINAL_ROLE), CliKind::Command, "/home/dana/src/site/docs", AgentState::Working);
-        assert_eq!(agent_subline_in(&term_sub, root), "running in docs");
-        assert_eq!(agent_state_word(&term_sub), "running");
+        assert_eq!(agent_subline_in(&term_sub, root), in_docs);
+        assert_eq!(agent_state_word(&term_sub), running);
 
         let term_slash = make_view("term-3", Some(TERMINAL_ROLE), CliKind::Command, "/home/dana/src/site/crates/kit/", AgentState::Working);
-        assert_eq!(agent_subline_in(&term_slash, root), "running in kit");
+        assert_eq!(agent_subline_in(&term_slash, root), olo_kit::tr!("running in {}", "kit"));
 
         // Non-terminal working agent still turns (`StatusMark::Busy`) and says "working".
         let working_agent = make_view("builder-1", None, CliKind::Claude, "/home/dana/src/site", AgentState::Working);
         assert_eq!(agent_state_mark(&working_agent), StatusMark::Busy);
-        assert_eq!(agent_subline_in(&working_agent, root), "working");
+        assert_eq!(agent_subline_in(&working_agent, root), working);
 
         let idle_agent = make_view("lead", Some("lead"), CliKind::Claude, "/home/dana/src/site", AgentState::Idle);
         assert_eq!(agent_state_mark(&idle_agent), StatusMark::Healthy);
 
         // Verify live window rendering: sidebar labels and Fleet turning overlay exclusion.
-        let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("term-mark-ui");
         let conn = crate::transport::test_rpc::local_conn(&dir, crate::transport::test_rpc::MockRpcController::new());
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
@@ -24451,9 +24500,9 @@ mod terminal_typing_and_status_tests {
 
         let nodes = olo_kit::lint::nodes(&window);
         let labels: Vec<String> = nodes.iter().filter_map(|n| n.name.clone()).collect();
-        assert!(labels.iter().any(|l| l.contains("term-1") && l.contains("running") && !l.contains("working")), "term-1 sidebar row wrong: {labels:?}");
-        assert!(labels.iter().any(|l| l.contains("term-2") && l.contains("running in docs") && !l.contains("working")), "term-2 sidebar row wrong: {labels:?}");
-        assert!(labels.iter().any(|l| l.contains("builder-1") && l.contains("working")), "builder-1 sidebar row wrong: {labels:?}");
+        assert!(labels.iter().any(|l| l.contains("term-1") && l.contains(running) && !l.contains(working)), "term-1 sidebar row wrong: {labels:?}");
+        assert!(labels.iter().any(|l| l.contains("term-2") && l.contains(&in_docs) && !l.contains(working)), "term-2 sidebar row wrong: {labels:?}");
+        assert!(labels.iter().any(|l| l.contains("builder-1") && l.contains(working)), "builder-1 sidebar row wrong: {labels:?}");
 
         // Fleet turning list must include working_agent and exclude both live terminals.
         let (turn_tx, turn_rx) = mpsc::channel();

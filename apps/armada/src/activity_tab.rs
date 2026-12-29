@@ -24,12 +24,13 @@ use olo_armada_proto::activity::{
     ACTIVITY_PAGE_MAX, ActivityCounts, ActivityFind, ActivityItem, ActivityKind, ActivityPage, ActivityReading, ActivitySort, ActivitySortBy, ActivityState, ActivityTarget, FIND_KEYS, FIND_MOST,
     NoSearch, PinCounted, act, activity_of,
 };
-use olo_armada_proto::files::{Delivery, DeliveryKind, size_said};
+use olo_armada_proto::files::{Delivery, DeliveryKind};
 use olo_armada_proto::{DaemonStatus, Request, ResponseData};
 use olo_kit::menu::Menu;
 use olo_kit::search::{Facet, FilterBar, SearchEvent, SearchField, search_field};
 use olo_kit::widgets::{Button, Cell, Column, ColumnListView, ListModel, StringView};
 use olo_kit::{Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, Painter, ParentElement as _, SharedString, Styled as _, View as _, div, metrics as m, px, style, theme};
+use olo_kit_base::files::format_size;
 
 use crate::activity_marks::{self, Marks};
 use crate::arrivals::Arrival;
@@ -1002,7 +1003,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             (n, false) => tr!("{} changed the pin “{}” {} times", last, title, n),
         },
         W::FileSent { name, size, note } => {
-            let amount = if *size < 1000 { format!("{size} B") } else { size_said(*size) };
+            let amount = if *size < 1000 { format!("{size} B") } else { format_size(*size) };
             with_text(tr!("{} sent {} ({})", who, name, amount), note.as_deref().unwrap_or_default())
         }
         W::PinAdded { title } => tr!("{} pinned “{}”", who, title),
@@ -2741,6 +2742,7 @@ impl ArmadaApp {
             ActivityMsg::RemoveFiles => {
                 let ids: Vec<String> = self.activity_chosen_files().into_iter().map(|f| f.item_id).collect();
                 if !ids.is_empty() {
+                    self.focus_confirmation(cx);
                     self.activity.confirm = Some(ids);
                     cx.invalidate();
                 }
@@ -3209,7 +3211,7 @@ impl ArmadaApp {
             let pr = &saving.progress;
             let label = if pr.count > 1 { olo_kit::tr!("Saving {} of {}: {}…", pr.index, pr.count, pr.name) } else { olo_kit::tr!("Saving {}…", pr.name) };
             let fraction = if pr.total > 0 { pr.done as f32 / pr.total as f32 } else { 0.0 };
-            let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit::tr!("{} of {}", size_said(pr.done), size_said(pr.total))).color(style::neutral_bar(&p)).bar_height(8.0);
+            let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(olo_kit_base::files::format_progress(pr.done, pr.total)).color(style::neutral_bar(&p)).bar_height(8.0);
             let stop = Button::new("Stop").small().tip("Stop saving: what was saved is kept, the file being saved isn’t.").on_click(cx.msg(Msg::Activity(ActivityMsg::Stop(saving.stop.clone()))));
             page = page.child(div().flex().flex_row().items_end().gap(px(m::SPACING)).w_full().flex_shrink_0().child(div().flex_1().min_w_0().child(bar)).child(div().flex_shrink_0().child(stop)));
         }
@@ -3224,7 +3226,7 @@ impl ArmadaApp {
             // (Cancel the default, Return's and Escape's, on the right: a stray Return removed
             // the file from the host for everyone, found-3.)
             let remove = Button::new(if n == 1 { "Remove File" } else { "Remove Files" }).enabled(!self.activity_save_busy()).on_click(cx.msg(Msg::Activity(ActivityMsg::ConfirmRemove)));
-            let actions = crate::keep_or_go(cx, remove, "Cancel", Msg::Activity(ActivityMsg::CancelRemove));
+            let actions = self.confirmation_buttons(cx, remove, "Cancel", Msg::Activity(ActivityMsg::CancelRemove));
             page = page.child(crate::beos_alert_card("activity-remove-alert", "warning", WARNING_AMBER, title, vec![StringView::new(detail).small(true).dim(true).wrap(true).into_element()], actions));
         }
 
@@ -3473,7 +3475,7 @@ fn files_alone(files: Vec<Delivery>, shown: &Shown) -> ActivityPage {
                 known_by: None,
                 answered_by: None,
                 wording: None,
-                line: format!("{}{note}", olo_kit::tr!("{} sent {} ({})", f.from_handle, f.name, size_said(f.size))),
+                line: format!("{}{note}", olo_kit::tr!("{} sent {} ({})", f.from_handle, f.name, format_size(f.size))),
                 target: ActivityTarget::File { item_id: f.item_id.clone() },
                 state: ActivityState::Open,
                 count: 1,
@@ -6269,7 +6271,7 @@ pub(crate) mod tests {
         let from = Arc::downgrade(&conn);
         let writer = Saved::default().writer();
         let app = file_control_window(vec![row], conn, &writer, &[("large", &path)]);
-        let large_card = olo_kit::tr!("This picture is {} (too large to preview here). Save it to open it.", size_said(file.size));
+        let large_card = olo_kit::tr!("This picture is {} (too large to preview here). Save it to open it.", format_size(file.size));
         let preview = move |nodes: &[olo_kit_base::commands::UiNode]| {
             preview_picture_state(nodes, "large.bmp")
                 .map(|ready| if ready { "picture" } else { "error" })
@@ -6539,7 +6541,7 @@ pub(crate) mod tests {
         // 3. Archive/other file -> name, size, kind, saved status, and full >240-char note.
         pick_seqs(&[7]);
         let nodes = wait_nodes(&|ns| has_label(ns, "bundle.zip") && has_label(ns, "TAIL_NOTE_MARKER"), "other file card preview");
-        assert!(has_label(&nodes, &size_said(4096)), "missing file size");
+        assert!(has_label(&nodes, &format_size(4096)), "missing file size");
         assert!(has_label(&nodes, olo_kit::files::kind_for_name("bundle.zip", false, 0).name()), "missing file kind");
 
         // 4. Live pin -> rendered via Agent Pins box ("Build Status", "18 of 18") + jump button.
@@ -7138,7 +7140,7 @@ pub(crate) mod tests {
         pick(1);
         let nodes = wait_nodes(&|ns| ns.iter().any(|n| n.name.as_deref() == Some("billing-export.zip")), "zip card preview");
         let preview_labels: Vec<&str> = nodes.iter().filter(|n| !matches!(n.role.as_str(), "Row" | "Button")).filter_map(|n| n.name.as_deref()).collect();
-        let size_str = size_said(2048);
+        let size_str = format_size(2048);
         for once in ["billing-export.zip", size_str.as_str(), "Not saved on this computer", "Archive"] {
             let count = preview_labels.iter().filter(|s| s.contains(once)).count();
             assert_eq!(count, 1, "expected {once:?} exactly once in preview labels, got {count}: {preview_labels:?}");

@@ -63,10 +63,13 @@ impl ArmadaApp {
                 main.send(Msg::Integrations(if vault { Action::Vault(ticket) } else { Action::Changed(ticket) }));
             }),
         };
-        let title = title(task, target.skills);
-        let options = WindowOptions::new(title, 606.0, 1.0).dialog().child().fits_content();
+        let options = editor_options(task, target.skills);
         self.integrations.dialog = Some(open_window(options, move |cx| Editor::new(target, task, cx)));
     }
+}
+
+fn editor_options(task: Task, skills: bool) -> WindowOptions {
+    WindowOptions { fixed: matches!(task, Task::Add | Task::Edit), ..WindowOptions::new(title(task, skills), 606.0, 1.0).dialog().child() }
 }
 
 fn title(task: Task, skills: bool) -> &'static str {
@@ -940,6 +943,46 @@ mod tests {
             entry: None,
             items: vec![],
             on_done: Box::new(|_| {}),
+        }
+    }
+
+    #[test]
+    fn the_integrations_editor_shrinks_again_when_the_project_rows_go() {
+        if !crate::projects::test_host::alone_in("de", "integrations_tab::dialog::tests::the_integrations_editor_shrinks_again_when_the_project_rows_go") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("editor-size");
+        for (task, skills) in [(Task::Add, true), (Task::Add, false), (Task::Edit, false)] {
+            let mut target = target(dir.join("none.sock"), skills);
+            target.scope = Scope::Host;
+            target.projects = [("t", "Orchard"), ("n", "North"), ("w", "West")].map(|(id, name)| (id.into(), name.into())).into();
+            if task == Task::Edit {
+                target.entry = Some(Entry::Managed(Server {
+                    id: "issues".into(),
+                    name: "Issues".into(),
+                    scope: Scope::Host,
+                    projects: vec![],
+                    revision: "1".into(),
+                    transport: Transport::Http { url: "https://issues.example/mcp".into(), auth: Auth::OAuth },
+                    harnesses: vec![CliKind::Codex],
+                    status: Status::NeedsSignIn,
+                    tested_at: None,
+                    tested_project: None,
+                }));
+            }
+            let window = open_window(editor_options(task, skills), move |cx| Editor::new(target, task, cx));
+            let height = || {
+                olo_kit::lint::settle(&window);
+                ask(&window, |_, cx| f32::from(cx.viewport_size().height))
+            };
+            let short = height();
+            ask(&window, |editor, cx| editor.message(Event::Scope(0), cx));
+            let tall = height();
+            assert!(tall > short, "{} did not grow for the project rows", title(task, skills));
+            ask(&window, |editor, cx| editor.message(Event::Scope(1), cx));
+            assert_eq!(height(), short, "{} kept the height of the project list", title(task, skills));
+            window.close();
         }
     }
 
