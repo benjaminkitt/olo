@@ -15,6 +15,27 @@ use std::{
     time::Duration,
 };
 
+#[path = "../../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+fn with_invocation<R>(run: impl FnOnce(test_invocation::Invocation<'_>) -> R) -> R {
+    let thread = std::thread::current();
+    let test = thread.name().unwrap();
+    run(test_invocation::Invocation { marker: "OLO_MAIL_TEST_PARENT", test, args: &["--exact", test, "--nocapture"] })
+}
+
+pub(super) fn child_case(key: &str) -> Option<String> {
+    with_invocation(|invocation| invocation.is_child().then(|| std::env::var(key).unwrap()))
+}
+
+pub(super) fn child_program() -> Command {
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    with_invocation(|invocation| {
+        invocation.prepare(cmd.env_clear());
+    });
+    cmd
+}
+
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
 /// Reaps a child and stops/joins its mock session server on drop, so an
@@ -237,15 +258,10 @@ fn counting_session(
 #[test]
 fn opening_mail_after_quit_restarts_the_service() {
     const CASE: &str = "OLO_MAIL_RESIDENT_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-resident-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::opening_mail_after_quit_restarts_the_service", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
@@ -314,15 +330,10 @@ fn the_quit_marker_is_private_regular_and_atomic() {
 #[test]
 fn a_failed_restart_keeps_the_marker_for_the_next_open() {
     const CASE: &str = "OLO_MAIL_RESTART_RETRY_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-retry-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_failed_restart_keeps_the_marker_for_the_next_open", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "a failed restart lost the quit marker: {}", String::from_utf8_lossy(&out.stderr));
         return;
@@ -361,15 +372,10 @@ fn a_failed_restart_keeps_the_marker_for_the_next_open() {
 #[test]
 fn a_held_startup_worker_cannot_undo_a_newer_quit() {
     const CASE: &str = "OLO_MAIL_STARTUP_HOLD_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-startup-hold-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_held_startup_worker_cannot_undo_a_newer_quit", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "a held startup worker undid a newer Quit: {}", String::from_utf8_lossy(&out.stderr));
         return;
@@ -448,15 +454,10 @@ fn a_held_startup_worker_cannot_undo_a_newer_quit() {
 #[test]
 fn a_second_quit_while_one_is_pending_starts_no_second_worker() {
     const CASE: &str = "OLO_MAIL_SECOND_QUIT_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-second-quit-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_second_quit_while_one_is_pending_starts_no_second_worker", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "a second Quit started a second writer: {}", String::from_utf8_lossy(&out.stderr));
         return;
@@ -497,15 +498,10 @@ fn a_second_quit_while_one_is_pending_starts_no_second_worker() {
 #[test]
 fn a_held_marker_write_never_blocks_the_looper_checks() {
     const CASE: &str = "OLO_MAIL_MARKER_HOLD_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-marker-hold-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_held_marker_write_never_blocks_the_looper_checks", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
@@ -552,15 +548,10 @@ fn a_held_marker_write_never_blocks_the_looper_checks() {
 #[test]
 fn an_open_worker_held_before_asking_session_yields_to_a_newer_quit() {
     const CASE: &str = "OLO_MAIL_OPEN_BEFORE_ASK_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-open-before-ask-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::an_open_worker_held_before_asking_session_yields_to_a_newer_quit", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
@@ -644,15 +635,10 @@ fn an_open_worker_held_before_asking_session_yields_to_a_newer_quit() {
 #[test]
 fn a_cancelled_quit_reconciles_an_open_held_before_its_worker() {
     const CASE: &str = "OLO_MAIL_CANCEL_OPEN_HELD_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-cancel-open-held-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_cancelled_quit_reconciles_an_open_held_before_its_worker", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "a cancelled Quit left the Open unreconciled: {}", String::from_utf8_lossy(&out.stderr));
         return;
@@ -697,15 +683,10 @@ fn a_cancelled_quit_reconciles_an_open_held_before_its_worker() {
 #[test]
 fn a_cancelled_quit_after_the_marker_was_removed_still_asks_session() {
     const CASE: &str = "OLO_MAIL_CANCEL_AFTER_REMOVE_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-cancel-after-remove-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_cancelled_quit_after_the_marker_was_removed_still_asks_session", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
@@ -752,15 +733,10 @@ fn a_cancelled_quit_after_the_marker_was_removed_still_asks_session() {
 #[test]
 fn a_failed_cancel_reconciliation_restores_the_marker_for_a_later_open() {
     const CASE: &str = "OLO_MAIL_CANCEL_FAIL_RESTORE_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-cancel-fail-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_failed_cancel_reconciliation_restores_the_marker_for_a_later_open", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
@@ -801,15 +777,10 @@ fn a_failed_cancel_reconciliation_restores_the_marker_for_a_later_open() {
 #[test]
 fn opening_mail_does_not_restart_a_service_stopped_in_preferences() {
     const CASE: &str = "OLO_MAIL_DISABLED_SERVICE_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-disabled-service-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::opening_mail_does_not_restart_a_service_stopped_in_preferences", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "opening Mail restarted a service stopped in Preferences: {}", String::from_utf8_lossy(&out.stderr));
         return;
@@ -834,15 +805,10 @@ fn opening_mail_does_not_restart_a_service_stopped_in_preferences() {
 #[test]
 fn an_older_session_is_not_asked_to_restart_the_service_automatically() {
     const CASE: &str = "OLO_MAIL_OLD_SESSION_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-old-session-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::an_older_session_is_not_asked_to_restart_the_service_automatically", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
@@ -873,16 +839,10 @@ fn an_older_session_is_not_asked_to_restart_the_service_automatically() {
 #[test]
 fn a_reply_whose_newline_would_exceed_the_cap_is_refused() {
     const CASE: &str = "OLO_MAIL_REPLY_CAP_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-reply-cap-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_reply_whose_newline_would_exceed_the_cap_is_refused", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env("WAYLAND_DISPLAY", "w")
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("WAYLAND_DISPLAY", "w").env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "an over-cap reply through its newline was accepted: {}", String::from_utf8_lossy(&out.stderr));
         return;
@@ -914,16 +874,10 @@ fn a_reply_whose_newline_would_exceed_the_cap_is_refused() {
 #[test]
 fn a_newer_quit_during_a_successful_open_keeps_its_restart_intent() {
     const CASE: &str = "OLO_MAIL_MARKER_RECHECK_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-marker-recheck-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_newer_quit_during_a_successful_open_keeps_its_restart_intent", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env("WAYLAND_DISPLAY", "w")
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("WAYLAND_DISPLAY", "w").env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
@@ -975,15 +929,10 @@ fn a_newer_quit_during_a_successful_open_keeps_its_restart_intent() {
 #[test]
 fn a_failed_quit_result_reconciles_the_open_and_clears_an_old_marker() {
     const CASE: &str = "OLO_MAIL_FAILED_QUIT_RECONCILE_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-failed-quit-reconcile-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_failed_quit_result_reconciles_the_open_and_clears_an_old_marker", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "a failed Quit result left the open unreconciled: {}", String::from_utf8_lossy(&out.stderr));
         return;
@@ -1019,15 +968,10 @@ fn a_failed_quit_result_reconciles_the_open_and_clears_an_old_marker() {
 #[test]
 fn a_failed_quit_spawn_reconciles_the_open_and_clears_an_old_marker() {
     const CASE: &str = "OLO_MAIL_FAILED_SPAWN_RECONCILE_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-failed-spawn-reconcile-", 70);
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::a_failed_quit_spawn_reconciles_the_open_and_clears_an_old_marker", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env(CASE, dir.path());
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env(CASE, dir.path());
         let out = run_bounded(&mut cmd);
         assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "a failed Quit spawn left the open unreconciled: {}", String::from_utf8_lossy(&out.stderr));
         return;
@@ -1060,7 +1004,7 @@ fn a_failed_quit_spawn_reconciles_the_open_and_clears_an_old_marker() {
 #[test]
 fn a_restart_owed_across_process_replacement_is_recovered_by_the_new_process() {
     const CASE: &str = "OLO_MAIL_REPLACE_TEST";
-    if let Ok(case) = std::env::var(CASE) {
+    if let Some(case) = child_case(CASE) {
         let store = std::path::PathBuf::from(std::env::var("OLO_REPLACE_STORE").unwrap());
         match case.as_str() {
             "hold" => {
@@ -1109,7 +1053,6 @@ fn a_restart_owed_across_process_replacement_is_recovered_by_the_new_process() {
         return;
     }
     use std::sync::atomic::Ordering;
-    let exe = std::env::current_exe().unwrap();
     for mode in ["normal", "windowless"] {
         let dir = crate::test_dir::with_limit("mail-replace-", 70);
         let runtime = dir.path().to_path_buf();
@@ -1121,10 +1064,8 @@ fn a_restart_owed_across_process_replacement_is_recovered_by_the_new_process() {
         let mut guard = ProcessGuard { child: None, stop, server: Some(server) };
         let held = runtime.join("held");
         let spawn = |case: &str| {
-            let mut cmd = Command::new(&exe);
-            cmd.args(["--exact", "tests::resident::a_restart_owed_across_process_replacement_is_recovered_by_the_new_process", "--nocapture"])
-                .env_clear()
-                .env("HOME", dir.path())
+            let mut cmd = child_program();
+            cmd.env("HOME", dir.path())
                 .env("TMPDIR", dir.path())
                 .env("XDG_RUNTIME_DIR", &runtime)
                 .env("WAYLAND_DISPLAY", display)
@@ -1163,9 +1104,9 @@ fn a_restart_owed_across_process_replacement_is_recovered_by_the_new_process() {
 #[test]
 fn run_bounded_captures_output_written_right_before_exit() {
     const CASE: &str = "OLO_MAIL_OUTPUT_CASE";
-    if std::env::var_os(CASE).is_none() {
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::resident::run_bounded_captures_output_written_right_before_exit", "--nocapture"]).env(CASE, "1");
+    if child_case(CASE).is_none() {
+        let mut cmd = child_program();
+        cmd.env(CASE, "1");
         let out = run_bounded(&mut cmd);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert!(String::from_utf8_lossy(&out.stdout).contains("final stdout line"), "stdout lost: {:?}", String::from_utf8_lossy(&out.stdout));
@@ -1189,7 +1130,7 @@ fn run_bounded_captures_output_written_right_before_exit() {
 #[test]
 fn a_delayed_restart_reply_does_not_clear_a_newer_quits_intent() {
     const CASE: &str = "OLO_MAIL_DELAYED_REPLY_TEST";
-    if let Ok(case) = std::env::var(CASE) {
+    if let Some(case) = child_case(CASE) {
         assert_eq!(case, "child");
         let runtime = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap());
         let store = runtime.join("store");
@@ -1237,14 +1178,8 @@ fn a_delayed_restart_reply_does_not_clear_a_newer_quits_intent() {
     let store = runtime.join("store");
     std::fs::create_dir_all(&store).unwrap();
     crate::resident::mail_off(&store).unwrap();
-    let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.args(["--exact", "tests::resident::a_delayed_restart_reply_does_not_clear_a_newer_quits_intent", "--nocapture"])
-        .env_clear()
-        .env("HOME", dir.path())
-        .env("TMPDIR", dir.path())
-        .env("XDG_RUNTIME_DIR", &runtime)
-        .env("WAYLAND_DISPLAY", "wayland-0")
-        .env(CASE, "child");
+    let mut cmd = child_program();
+    cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", &runtime).env("WAYLAND_DISPLAY", "wayland-0").env(CASE, "child");
     let out = run_bounded(&mut cmd);
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "a delayed restart reply was applied to a newer Quit: {}", String::from_utf8_lossy(&out.stderr));
 }
@@ -1258,8 +1193,8 @@ fn a_delayed_restart_reply_does_not_clear_a_newer_quits_intent() {
 #[test]
 fn a_second_launch_while_quit_is_held_is_taken_by_the_surviving_process() {
     const CASE: &str = "OLO_MAIL_HANDOFF_TEST";
-    match std::env::var(CASE).as_deref() {
-        Ok("owner") => {
+    match child_case(CASE).as_deref() {
+        Some("owner") => {
             use std::sync::mpsc;
             let outcome = std::env::var("OLO_HANDOFF_OUTCOME").unwrap();
             let store = std::path::PathBuf::from(std::env::var("OLO_HANDOFF_STORE").unwrap());
@@ -1353,19 +1288,16 @@ fn a_second_launch_while_quit_is_held_is_taken_by_the_surviving_process() {
                 window.close();
             }
         }
-        Ok("launcher") => {
+        Some("launcher") => {
             let result = std::path::PathBuf::from(std::env::var("OLO_LAUNCHER_RESULT").unwrap());
             let show = std::env::var("OLO_LAUNCHER_SHOW").unwrap_or_else(|_| "second".into());
             let took = olo_kit::instance::forward(crate::APP_ID, &["--show".into(), show]);
             std::fs::write(result, if took { "true" } else { "false" }).unwrap();
         }
         _ => {
-            let exe = std::env::current_exe().unwrap();
             let launch = |dir: &std::path::Path, runtime: &std::path::Path, store: &std::path::Path, markers: &std::path::Path, result: &std::path::Path| {
-                let mut cmd = Command::new(&exe);
-                cmd.args(["--exact", "tests::resident::a_second_launch_while_quit_is_held_is_taken_by_the_surviving_process", "--nocapture"])
-                    .env_clear()
-                    .env("HOME", dir.join("home"))
+                let mut cmd = child_program();
+                cmd.env("HOME", dir.join("home"))
                     .env("TMPDIR", dir)
                     .env("XDG_RUNTIME_DIR", runtime)
                     .env("WAYLAND_DISPLAY", "w")
@@ -1395,9 +1327,7 @@ fn a_second_launch_while_quit_is_held_is_taken_by_the_surviving_process() {
                 std::fs::create_dir_all(&markers).unwrap();
                 let (asks_rx, asks, stop, server) = session_server_at(&runtime, "w", "running", true);
                 let mut guard = ProcessGuard { child: None, stop, server: Some(server) };
-                let owner_child = Command::new(&exe)
-                    .args(["--exact", "tests::resident::a_second_launch_while_quit_is_held_is_taken_by_the_surviving_process", "--nocapture"])
-                    .env_clear()
+                let owner_child = child_program()
                     .env("HOME", dir.path().join("home"))
                     .env("TMPDIR", dir.path())
                     .env("XDG_RUNTIME_DIR", &runtime)
@@ -1486,8 +1416,8 @@ fn a_failed_quit_cannot_take_a_launch_accepted_during_the_next_quit() {
 
 fn held_quit(fail_first: bool) {
     const CASE: &str = "OLO_MAIL_DESKBAR_HELD_TEST";
-    match std::env::var(CASE).as_deref() {
-        Ok("owner") => {
+    match child_case(CASE).as_deref() {
+        Some("owner") => {
             use std::{cell::RefCell, rc::Rc, sync::mpsc};
             let store = std::path::PathBuf::from(std::env::var("OLO_HANDOFF_STORE").unwrap());
             let markers = std::path::PathBuf::from(std::env::var("OLO_HANDOFF_MARKERS").unwrap());
@@ -1626,19 +1556,13 @@ fn held_quit(fail_first: bool) {
                 w.close();
             }
         }
-        Ok("launcher") => {
+        Some("launcher") => {
             let result = std::path::PathBuf::from(std::env::var("OLO_LAUNCHER_RESULT").unwrap());
             let show = std::env::var("OLO_LAUNCHER_SHOW").unwrap();
             let took = olo_kit::instance::forward(crate::APP_ID, &["--show".into(), show]);
             std::fs::write(result, if took { "true" } else { "false" }).unwrap();
         }
         _ => {
-            let exe = std::env::current_exe().unwrap();
-            let test = if fail_first {
-                "tests::resident::a_failed_quit_cannot_take_a_launch_accepted_during_the_next_quit"
-            } else {
-                "tests::resident::deskbar_quit_held_before_the_window_sees_it_keeps_an_accepted_launch"
-            };
             let dir = crate::test_dir::with_limit("mail-deskbar-held-", 60);
             let root = dir.path();
             let runtime = root.join("run");
@@ -1655,9 +1579,7 @@ fn held_quit(fail_first: bool) {
             std::fs::create_dir_all(&secrets).unwrap();
             let (asks_rx, asks, stop, server) = session_server_at(&runtime, "w", "running", true);
             let mut guard = ProcessGuard { child: None, stop, server: Some(server) };
-            let owner_child = Command::new(&exe)
-                .args(["--exact", test, "--nocapture"])
-                .env_clear()
+            let owner_child = child_program()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &home)
                 .env("TMPDIR", root)
@@ -1692,10 +1614,8 @@ fn held_quit(fail_first: bool) {
                 child.stdin.as_mut().unwrap().flush().unwrap();
             };
             let launch = |result: &std::path::Path, show: &str| {
-                let mut cmd = Command::new(&exe);
-                cmd.args(["--exact", test, "--nocapture"])
-                    .env_clear()
-                    .env("PATH", "/usr/bin:/bin")
+                let mut cmd = child_program();
+                cmd.env("PATH", "/usr/bin:/bin")
                     .env("HOME", &home)
                     .env("TMPDIR", root)
                     .env("XDG_RUNTIME_DIR", &runtime)
@@ -1764,8 +1684,8 @@ fn held_quit(fail_first: bool) {
 #[test]
 fn deskbar_quit_for_a_removed_window_settles_windowlessly_and_keeps_its_launch() {
     const CASE: &str = "OLO_MAIL_DESKBAR_GONE_TEST";
-    match std::env::var(CASE).as_deref() {
-        Ok("owner") => {
+    match child_case(CASE).as_deref() {
+        Some("owner") => {
             use std::{cell::RefCell, rc::Rc, sync::mpsc};
             let markers = std::path::PathBuf::from(std::env::var("OLO_HANDOFF_MARKERS").unwrap());
             let _lint = olo_kit::lint::Lint::new();
@@ -1866,13 +1786,12 @@ fn deskbar_quit_for_a_removed_window_settles_windowlessly_and_keeps_its_launch()
                 w.close();
             }
         }
-        Ok("launcher") => {
+        Some("launcher") => {
             let result = std::path::PathBuf::from(std::env::var("OLO_LAUNCHER_RESULT").unwrap());
             let took = olo_kit::instance::forward(crate::APP_ID, &["--show".into(), "gone".into()]);
             std::fs::write(result, if took { "true" } else { "false" }).unwrap();
         }
         _ => {
-            let exe = std::env::current_exe().unwrap();
             let dir = crate::test_dir::with_limit("mail-deskbar-gone-", 60);
             let root = dir.path();
             let runtime = root.join("run");
@@ -1889,9 +1808,7 @@ fn deskbar_quit_for_a_removed_window_settles_windowlessly_and_keeps_its_launch()
             std::fs::create_dir_all(&secrets).unwrap();
             let (asks_rx, asks, stop, server) = session_server_at(&runtime, "w", "running", true);
             let mut guard = ProcessGuard { child: None, stop, server: Some(server) };
-            let owner_child = Command::new(&exe)
-                .args(["--exact", "tests::resident::deskbar_quit_for_a_removed_window_settles_windowlessly_and_keeps_its_launch", "--nocapture"])
-                .env_clear()
+            let owner_child = child_program()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &home)
                 .env("TMPDIR", root)
@@ -1925,10 +1842,8 @@ fn deskbar_quit_for_a_removed_window_settles_windowlessly_and_keeps_its_launch()
                 child.stdin.as_mut().unwrap().flush().unwrap();
             };
             let launch = |result: &std::path::Path| {
-                let mut cmd = Command::new(&exe);
-                cmd.args(["--exact", "tests::resident::deskbar_quit_for_a_removed_window_settles_windowlessly_and_keeps_its_launch", "--nocapture"])
-                    .env_clear()
-                    .env("PATH", "/usr/bin:/bin")
+                let mut cmd = child_program();
+                cmd.env("PATH", "/usr/bin:/bin")
                     .env("HOME", &home)
                     .env("TMPDIR", root)
                     .env("XDG_RUNTIME_DIR", &runtime)

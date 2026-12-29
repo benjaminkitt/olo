@@ -17,7 +17,7 @@ use std::{
 use olo_kit::{
     Cx, WindowId,
     save_all::{Act, Count, Do, OneWord, ToWindow, Turn},
-    widgets::{Goes, Kind, SaveAll, SaveAllEvent, UnsavedDoc, ask_to_save_all},
+    widgets::{Goes, Kind, SaveAll, SaveAllEvent, UnsavedDoc, WordedSaveAll},
 };
 
 use crate::{Mail, Msg};
@@ -60,7 +60,7 @@ pub enum Word {
     /// What a composer was sending or saving when it was counted has
     /// ended: gone through, or not.
     Finished(u64, bool),
-    Asked(Turn, olo_kit::WindowHandle<olo_kit::widgets::SaveAllQuestion>),
+    Worded(Turn, Box<WordedSaveAll>),
     Question(Turn, SaveAllEvent),
     /// Composer `.0` changed after Mail agreed to end the session.
     Withdrew(u64),
@@ -107,7 +107,17 @@ impl Mail {
             Word::One(turn, id, word) => act.one(turn, id, word),
             Word::Kept(turn, id, halt) => act.kept(turn, id, halt),
             Word::Finished(id, ok) => act.finished(id, ok),
-            Word::Asked(turn, question) => return act.asked(turn, question),
+            Word::Worded(turn, worded) => {
+                // Log Out can end while the worker prepares the question.
+                if act.asking(turn) {
+                    let app = cx.messenger().map(move |event| Msg::SaveAll(Carried::new(Word::Question(turn, event))));
+                    let question = worded.open(app);
+                    #[cfg(test)]
+                    tests_seam::asked(question.clone());
+                    act.asked(turn, question);
+                }
+                return;
+            }
             Word::Question(turn, event) => act.event(turn, event),
             Word::Withdrew(id) => act.changed(id),
             Word::Watching(turn, id, still) => act.watching(turn, id, still),
@@ -189,19 +199,20 @@ impl Mail {
                         todo.extend(self.save_all.act.closed(id));
                     }
                 }
-                // (Asked from a worker: wording the question reads the
-                // usual folders' names from the disk.)
                 Do::Ask { turn, leaving, rows } => {
                     let drafts: olo_kit::SharedString = olo_kit::words::tr("Drafts").into();
                     let docs = rows.iter().map(|(id, row)| UnsavedDoc { id: *id, name: row.name.clone().into(), goes: Goes::To(drafts.clone()), bytes: None }).collect();
                     self.save_all.act.planned(turn, rows.iter().map(|(id, _)| (*id, ())).collect::<BTreeMap<_, _>>());
                     let mail = cx.messenger();
                     std::thread::spawn(move || {
-                        let app = mail.map(move |event| Msg::SaveAll(Carried::new(Word::Question(turn, event))));
-                        let question = ask_to_save_all(SaveAll { app: "Mail", leaving, kind: Kind::Messages, docs, folder: None, note: None }, app);
                         #[cfg(test)]
-                        tests_seam::asked(question.clone());
-                        mail.send(Msg::SaveAll(Carried::new(Word::Asked(turn, question))));
+                        let posted = tests_seam::wording();
+                        let worded = WordedSaveAll::new(SaveAll { app: "Mail", leaving, kind: Kind::Messages, docs, folder: None, note: None });
+                        mail.send(Msg::SaveAll(Carried::new(Word::Worded(turn, Box::new(worded)))));
+                        #[cfg(test)]
+                        if let Some(posted) = posted {
+                            let _ = posted.send(());
+                        }
                     });
                 }
                 Do::Closed(others) => {
@@ -276,6 +287,14 @@ pub(crate) mod tests_seam {
     use olo_kit::{SessionEndAnswer, WindowHandle, widgets::SaveAllQuestion};
 
     pub static ASKED: Mutex<Option<mpsc::Sender<WindowHandle<SaveAllQuestion>>>> = Mutex::new(None);
+    pub static WORDING: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>, mpsc::Sender<()>)>> = Mutex::new(None);
+
+    pub fn wording() -> Option<mpsc::Sender<()>> {
+        let (ready, pause, posted) = WORDING.lock().unwrap().take()?;
+        ready.send(()).unwrap();
+        pause.recv_timeout(HANG_GUARD).unwrap();
+        Some(posted)
+    }
     /// What Mail answered the session's end, as app_server hears it.
     pub static ANSWERED: Mutex<Option<mpsc::Sender<SessionEndAnswer>>> = Mutex::new(None);
 

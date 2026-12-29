@@ -187,6 +187,29 @@ fn two_composers(window: &WindowHandle<Mail>) {
     });
 }
 
+#[test]
+fn cancelling_log_out_while_mail_words_the_question_opens_no_window() {
+    use crate::save_all::tests_seam;
+    use olo_kit::SessionEndEvent::{Cancelled, Ending};
+
+    let Some(_) = own_mail("cancelling_log_out_while_mail_words_the_question_opens_no_window", &["cancel"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let questions = tests_seam::hear();
+    let (ready, started) = mpsc::channel();
+    let (resume, pause) = mpsc::channel();
+    let (posted, finished) = mpsc::channel();
+    *tests_seam::WORDING.lock().unwrap() = Some((ready, pause, posted));
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    two_composers(&window);
+    ask(&window, |v, cx| v.session_event(Ending { serial: 8, why: olo_kit::SessionEnd::LogOut }, cx));
+    started.recv_timeout(HANG_GUARD).expect("Mail never started its question");
+    ask(&window, |v, cx| v.session_event(Cancelled { serial: 8 }, cx));
+    resume.send(()).unwrap();
+    finished.recv_timeout(HANG_GUARD).expect("Mail never received the worded question");
+    assert_eq!(composers(&window).len(), 2);
+    assert!(questions.try_recv().is_err(), "Mail showed a question after Log Out was cancelled");
+}
+
 /// Quit with two composers changed asks once, each row going to
 /// Drafts. Save All keeps both drafts (on this computer alone, with no
 /// account to upload to) and Mail goes on to quit. Before, each composer
@@ -198,8 +221,9 @@ fn two_composers(window: &WindowHandle<Mail>) {
 /// brought nothing forward.
 #[test]
 fn quit_saves_every_composer_as_a_draft_after_one_question() {
+    use super::resident::{child_case, child_program};
     const CASE: &str = "OLO_MAIL_SAVE_ALL_TEST";
-    let Ok(case) = std::env::var(CASE) else {
+    let Some(case) = child_case(CASE) else {
         let dir = crate::test_dir::new("mail-save-all-");
         let mut failed = Vec::new();
         for name in ["saved", "failed"] {
@@ -215,10 +239,8 @@ fn quit_saves_every_composer_as_a_draft_after_one_question() {
                     continue;
                 }
             }
-            let mut cmd = Command::new(std::env::current_exe().unwrap());
-            cmd.args(["--exact", "tests::save_all::quit_saves_every_composer_as_a_draft_after_one_question", "--nocapture"])
-                .env_clear()
-                .env("HOME", dir.path())
+            let mut cmd = child_program();
+            cmd.env("HOME", dir.path())
                 .env("TMPDIR", dir.path())
                 .env("XDG_RUNTIME_DIR", dir.path())
                 .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")

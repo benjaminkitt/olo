@@ -147,19 +147,6 @@ fn opened_rich(path: &Path) -> WindowHandle<DocView> {
     window
 }
 
-/// Holds the worker that opens the next question before it tells the
-/// app of it. Its release lets it go, and returns once the app has that
-/// word on its way: anything sent to the app after comes after it.
-fn hold_ask() -> impl FnOnce() {
-    let (go, held) = mpsc::channel();
-    *lock(&tests_seam::ASK_HELD) = Some(held);
-    let told = tests_seam::listen(&tests_seam::ASK_TOLD);
-    move || {
-        let _ = go.send(());
-        told.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the question to be told to the app");
-    }
-}
-
 /// The question's close box, which stops the saves while they run.
 fn stop(question: &WindowHandle<SaveAllQuestion>) {
     question.with(|cx| cx.request_close());
@@ -2043,25 +2030,39 @@ fn a_clean_window_with_save_as_open_closes_on_quit() {
     app.quit_done();
 }
 
-/// An answer that reaches the app before it heard the question was
-/// asked still ends the act, and the next Quit asks again. Before, the
-/// act waited for the question, and every later Quit was dropped. A Quit
-/// as the question goes asks again too, though the app is busy just then.
-/// Before, that one did nothing.
 #[test]
-fn an_answer_before_the_question_is_heard_ends_the_act() {
-    if !own_program("an_answer_before_the_question_is_heard_ends_the_act") {
+fn cancelling_log_out_while_styled_edit_words_the_question_opens_no_window() {
+    use olo_kit::SessionEndEvent::{Cancelled, Ending};
+    if !own_program("cancelling_log_out_while_styled_edit_words_the_question_opens_no_window") {
         return;
     }
     let app = App::start();
     new_document("Ideas");
     new_document("Plans");
-    let told = hold_ask();
-    to_hub(ToHub::Quit);
-    let question = app.question();
-    press(&question, "Cancel");
+    let started = tests_seam::listen(&tests_seam::WORDING);
+    let posted = tests_seam::listen(&tests_seam::WORDED);
+    let (resume, pause) = mpsc::channel();
+    *lock(&tests_seam::WORDING_HELD) = Some(pause);
+    to_hub(ToHub::Session(Ending { serial: 8, why: olo_kit::SessionEnd::LogOut }));
+    started.recv_timeout(HANG_GUARD).expect("StyledEdit never started its question");
+    to_hub(ToHub::Session(Cancelled { serial: 8 }));
     assert_eq!(app.act_ended(), "ended");
-    told();
+    resume.send(()).unwrap();
+    posted.recv_timeout(HANG_GUARD).expect("StyledEdit never received the worded question");
+    assert_eq!(documents().len(), 2);
+    assert!(app.questions.try_recv().is_err(), "StyledEdit showed a question after Log Out was cancelled");
+}
+
+/// A second Quit arrives as the question closes while the app is busy.
+/// StyledEdit used to drop that Quit.
+#[test]
+fn quitting_as_the_question_closes_asks_again() {
+    if !own_program("quitting_as_the_question_closes_asks_again") {
+        return;
+    }
+    let app = App::start();
+    new_document("Ideas");
+    new_document("Plans");
     to_hub(ToHub::Quit);
     let again = app.question();
     let ((there, busy), (go, held)) = (mpsc::channel(), mpsc::channel::<()>());
@@ -2158,13 +2159,10 @@ fn a_failure_report_holds_the_act_until_it_is_read() {
         let state: serde_json::Value = serde_json::from_str(&on(w, |d, cx| d.save_state(cx)).unwrap()).unwrap();
         state["page_not_kept_said"] == true
     };
-    let told = hold_ask();
-
     to_hub(ToHub::Quit);
     let question = app.question();
     press(&question, "Save All");
     app.reported();
-    told();
     to_hub(ToHub::Quit);
     hub(|_| ());
     let alert = crate::page_not_kept_said("Plan.md", false).split("\n\n").next().unwrap().to_owned();
@@ -3161,45 +3159,6 @@ fn a_new_document_saved_before_log_out_takes_over_from_a_quit_is_still_noticed()
     assert_eq!(app.act_ended(), "ended", "the Quit didn't give way to Log Out");
     // (The question has taken the Stop it was sent before the write goes
     // on, so the report's row is left as Stop leaves it.)
-    olo_kit::lint::settle(&question);
-    release.send(()).unwrap();
-    let (_, receipt) = app.notice();
-    let receipt = receipt.expect("the notice has no receipt to show");
-    assert_eq!(tests_seam::receipt(&receipt), [(app.dir.clone(), vec![app.dir.join("Untitled.md")])]);
-    let asked = app.own.recv_timeout(HANG_GUARD).expect("Log Out didn't ask about the report the stop left unsaved");
-    assert!(says(&olo_kit::tr!("Save changes to “{}” before logging out?", asked)), "{:?}", said());
-    press_in_own_question("Don’t Save");
-    assert_eq!(app.act_ended(), "agreed");
-}
-
-/// As above, with the question's handle reaching the hub only after Log
-/// Out has ended the Quit: the question is stopped as it arrives, and the
-/// new file is still said. Before, the act kept nothing of a run whose
-/// question it didn't have yet, and the late handle closed the question
-/// outright, so the run never said how it ended.
-#[test]
-fn a_new_document_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is_still_noticed() {
-    if !own_program("a_new_document_saved_before_log_out_takes_over_from_a_quit_whose_question_was_late_is_still_noticed") {
-        return;
-    }
-    let app = App::start();
-    let _ideas = new_document("Ideas");
-    let (_, report) = app.saved_rich("Report.rtf", "Report");
-    on(&report, |d, _| typed(d, " for May"));
-    let release = hold_next(&report);
-    let late = hold_ask();
-    to_hub(ToHub::Quit);
-    let question = app.question();
-    press(&question, "Save All");
-    // (The new document written, and the report's write held, all before
-    // the hub has the question's handle.)
-    olo_kit::lint::until_drawn(&report, "the second row's write under way", |d, _| d.held.is_none());
-    to_hub(ToHub::Session(olo_kit::SessionEndEvent::Ending { serial: 2, why: olo_kit::SessionEnd::LogOut }));
-    assert_eq!(app.act_ended(), "ended", "the Quit didn't give way to Log Out");
-    // (The handle reaches the hub, whose act has ended, and the question
-    // has taken what the hub did with it before the write goes on.)
-    late();
-    hub(|_| ());
     olo_kit::lint::settle(&question);
     release.send(()).unwrap();
     let (_, receipt) = app.notice();

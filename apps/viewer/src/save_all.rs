@@ -265,7 +265,7 @@ impl Hub {
                 return self.save_all.written.push((turn, path, identity));
             }
             ActWord::Note(event) => return self.note_event(event),
-            ActWord::Noted(id, receipt) => return self.save_all.noted.push((id, receipt)),
+            ActWord::Noted(id, receipt) => return receipt::remember(&mut self.save_all.noted, id, receipt),
         };
         self.carry_out(said);
     }
@@ -592,6 +592,8 @@ impl Doc {
     /// makes it be, and as a write, a copy or an export starts, drawn or
     /// not.)
     pub(crate) fn check_watch(&mut self, cx: &olo_kit::WindowCx) {
+        // Upgrades check even between the start of a write and the next draw.
+        self.busy_said.store(self.busy(cx), std::sync::atomic::Ordering::Relaxed);
         let Some(watched) = &self.act_watch else { return };
         if self.under_way() || (self.at(cx) != *watched && self.dirty(cx)) {
             self.act_watch = None;

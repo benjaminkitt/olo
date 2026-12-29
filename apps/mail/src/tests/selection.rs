@@ -2,9 +2,10 @@
 //! Each case starts a private copy of the test program so a window can claim
 //! its saved state at startup, as it would after an upgrade.
 
+use super::resident::{child_case, child_program};
 use super::*;
 use olo_kit::{Modifiers, MouseButton, commands::UiNode};
-use std::{process::Command, sync::mpsc, time::Instant};
+use std::{sync::mpsc, time::Instant};
 
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
@@ -43,18 +44,12 @@ fn selected(window: &WindowHandle<Mail>) -> Vec<usize> {
 #[test]
 fn conversation_selection() {
     const CASE: &str = "OLO_MAIL_SELECTION_TEST";
-    let Ok(case) = std::env::var(CASE) else {
+    let Some(case) = child_case(CASE) else {
         let dir = crate::test_dir::new("mail-rows-");
         let mut failed = Vec::new();
         for name in ["clicks", "move", "escape", "focus", "save", "restore", "joined", "close", "close-failed", "quit-failed", "quit-close", "quit-race"] {
-            let mut cmd = Command::new(std::env::current_exe().unwrap());
-            cmd.args(["--exact", "tests::selection::conversation_selection", "--nocapture"])
-                .env_clear()
-                .env("HOME", dir.path())
-                .env("TMPDIR", dir.path())
-                .env("XDG_RUNTIME_DIR", dir.path())
-                .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
-                .env(CASE, name);
+            let mut cmd = child_program();
+            cmd.env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null").env(CASE, name);
             if matches!(name, "quit-failed" | "quit-close" | "quit-race") {
                 let store = dir.path().join(format!("{name}-store"));
                 std::fs::create_dir_all(&store).unwrap();
@@ -524,14 +519,12 @@ fn conversation_selection() {
 #[test]
 fn a_launch_accepted_across_windowed_quit_result_is_not_lost() {
     const CASE: &str = "OLO_MAIL_WINDOWED_QUIT_RACE_TEST";
-    let Ok(runtime) = std::env::var(CASE) else {
+    let Some(runtime) = child_case(CASE) else {
         let dir = crate::test_dir::with_limit("mail-windowed-race-", 70);
         let store = dir.path().join("store");
         std::fs::create_dir_all(&store).unwrap();
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "tests::selection::a_launch_accepted_across_windowed_quit_result_is_not_lost", "--nocapture"])
-            .env_clear()
-            .env("HOME", dir.path())
+        let mut cmd = child_program();
+        cmd.env("HOME", dir.path())
             .env("TMPDIR", dir.path())
             .env("XDG_RUNTIME_DIR", dir.path())
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")

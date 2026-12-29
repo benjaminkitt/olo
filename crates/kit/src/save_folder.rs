@@ -329,12 +329,13 @@ pub fn note(new_files: &[PathBuf]) -> Note {
         _ => count(folders.len() as u64, "Saved in 1 folder", "Saved in {n} folders"),
     };
     // A name's own spaces don't break: a line never ends inside one.
-    let said = |path: &&PathBuf| notify::escape(&places::label(path).replace(' ', "\u{a0}"));
+    let said = |path: &&PathBuf| places::label(path).replace(' ', "\u{a0}");
     let mut names: Vec<String> = files.iter().take(NAMES_SAID).map(said).collect();
     if files.len() > NAMES_SAID {
         names.push(count((files.len() - NAMES_SAID) as u64, "and 1 more", "and {n} more"));
     }
-    Note::new(summary).body(names.join(", "))
+    // The notifier escapes the body. The service reads the summary as markup too.
+    Note::new(notify::escape(&summary)).body(names.join(", "))
 }
 
 /// The usual folders a document app's menu offers
@@ -552,6 +553,9 @@ mod tests {
     fn the_note_names_one_folder_or_counts_several() {
         let one = note(&["/work/Untitled.md".into(), "/work/Untitled 2.md".into(), "/work/Untitled.md".into()]);
         assert_eq!(one.summary, "Saved in work");
+        let marked = note(&["/Work & <b>notes/a&b.md".into()]);
+        assert_eq!(marked.summary, "Saved in Work &amp; &lt;b&gt;notes");
+        assert_eq!(marked.body, "a&b.md");
         assert_eq!(one.body, "Untitled.md, Untitled\u{a0}2.md");
         let files: Vec<PathBuf> = ["/work/a.md", "/notes/b.rtf", "/work/a.md", "/work/c.md", "/work/d.md", "/notes/e.rtf"].map(PathBuf::from).to_vec();
         let several = note(&files);

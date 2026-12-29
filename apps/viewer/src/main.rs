@@ -374,7 +374,7 @@ impl Drop for FileWatch {
 struct Doc {
     id: u64,
     shared: Arc<Shared>,
-    /// Unsaved, or being saved (as `body` last found; `Shared::busy`).
+    /// Unsaved or being saved. An upgrade checks this between draws.
     busy_said: Arc<AtomicBool>,
     copying: Option<u64>,
     close_after_copy: bool,
@@ -391,10 +391,9 @@ struct Doc {
     next_save_question: u64,
     /// The Save As panel the act's question opened, while it may be up.
     act_panel: Option<olo_kit::WindowHandle<file_panel::PanelView>>,
-    /// The panels a look asked with (Save As, Export), one of each kind: closed
-    /// when the look goes on to another file, whose they aren't, or is put
-    /// away.
-    look_panels: Vec<(Purpose, olo_kit::WindowHandle<file_panel::PanelView>)>,
+    /// Save As and Export belong to this document. Close them when
+    /// the window closes or moves on to a different document.
+    panels: Vec<(Purpose, olo_kit::WindowHandle<file_panel::PanelView>)>,
     /// The file as it was when it was last loaded, where what shows it
     /// doesn't say which it read ([`Doc::shown_file`]).
     loaded_as: Option<files::Identity>,
@@ -480,6 +479,15 @@ enum SaveTarget {
     /// A Save All row's: in place, or to the new file the window then
     /// shows.
     Row,
+}
+
+impl SaveTarget {
+    fn path<'a>(&'a self, current: &'a Path) -> &'a Path {
+        match self {
+            Self::InPlace | Self::Row => current,
+            Self::SaveAs(path) | Self::Flatten(path) | Self::Copy(path) => path,
+        }
+    }
 }
 
 enum SaveEdits {
@@ -857,7 +865,7 @@ impl Doc {
             save_question: None,
             next_save_question: 0,
             act_panel: None,
-            look_panels: Vec::new(),
+            panels: Vec::new(),
             loaded_as: None,
             looking: None,
             missed: false,
@@ -905,6 +913,7 @@ impl Doc {
         self.act_document_changed(cx);
         if path != self.path {
             self.pending_edit = false;
+            self.close_after_copy = false;
         }
         self.path = path.clone();
         self.sized = false;
@@ -914,10 +923,7 @@ impl Doc {
         self.writing = None;
         self.write_queue.clear();
         self.leave_after_writes = None;
-        self.save_question = None;
-        for (_, panel) in self.look_panels.drain(..) {
-            panel.close();
-        }
+        self.close_panels(cx);
         self.title = file_name(&path);
         cx.set_window_title(self.title.clone());
         agent::set_path(cx, Some(path.clone()));
@@ -1085,6 +1091,7 @@ impl Doc {
         let mut error = None;
         let mut saved = None;
         let mut failed = None;
+        let destination = self.writing.as_ref().map_or(self.path.as_path(), |save| save.target.path(&self.path));
         match &mut ev {
             Event::Found(meta) => return self.found(Some(meta), cx),
             Event::Failed(e) => {
@@ -1101,21 +1108,19 @@ impl Doc {
                 failed = Some(*id);
             }
             Event::SaveFailed { id, why: Some(SaveWhy::Changed), .. } => {
-                error = Some(olo_kit::tr!("“{}” changed outside this window.", file_name(&self.path)));
+                error = Some(olo_kit::tr!("“{}” changed outside this window.", file_name(destination)));
                 failed = Some(*id);
             }
-            // (Only a save in place that checks the file says this: the
-            // PDF's own folder.)
             Event::SaveFailed { id, why: Some(SaveWhy::NoSafeWay), .. } => {
-                error = Some(no_safe_new_file(&self.path));
+                error = Some(no_safe_new_file(destination));
                 failed = Some(*id);
             }
             Event::SaveFailed { id, why: Some(SaveWhy::Unfinished { displaced, back, elsewhere }), .. } => {
-                error = Some(unfinished(&file_name(&self.path), displaced, *back, elsewhere.as_deref()));
+                error = Some(unfinished(&file_name(destination), displaced, *back, elsewhere.as_deref()));
                 failed = Some(*id);
             }
             Event::SaveFailed { id, reason, .. } => {
-                error = Some(olo_kit::tr!("“{}” couldn't be saved. {}", file_name(&self.path), reason));
+                error = Some(olo_kit::tr!("“{}” couldn't be saved. {}", file_name(destination), reason));
                 failed = Some(*id);
             }
             Event::Saved { id, to, adopted, identity } => saved = Some((*id, to.clone(), adopted.is_some(), *identity)),
@@ -1282,7 +1287,15 @@ impl Doc {
                 self.error(olo_kit::words::tr("This PDF can't be edited, so it can't be saved.").into(), cx);
                 return None;
             }
-            Some(SaveEdits::Pdf(v.update(cx, |v, cx| v.edits_to_save(cx))))
+            // Export commits any typing to its PDF field or mark. If a
+            // question covers those edits, it still covers them after
+            // the text leaves the editor.
+            let asked = self.save_question.as_ref().is_some_and(|q| self.revision_is_current(&q.revision, cx));
+            let model = v.update(cx, |v, cx| v.edits_to_save(cx));
+            if asked && let Some(q) = &mut self.save_question {
+                q.revision.edits = QuestionEdits::Pdf(v.read(cx).question_edits());
+            }
+            Some(SaveEdits::Pdf(model))
         } else {
             None
         }
@@ -1340,10 +1353,7 @@ impl Doc {
             && let Some(QueuedWrite { target, edits }) = self.write_queue.pop_front()
         {
             let checked = matches!(target, SaveTarget::InPlace).then(|| self.read_as.map_or(edit::Put::OverRead, edit::Put::OverOnly));
-            let to = match &target {
-                SaveTarget::InPlace | SaveTarget::Row => self.path.clone(),
-                SaveTarget::SaveAs(path) | SaveTarget::Flatten(path) | SaveTarget::Copy(path) => path.clone(),
-            };
+            let to = target.path(&self.path).to_path_buf();
             let name = file_name(&to);
             let id = match (edits, &mut self.edit, &self.content) {
                 (SaveEdits::AsItIs, ..) => {
@@ -1483,10 +1493,21 @@ impl Doc {
         self.ask_panel_after(purpose, After::Nothing, cx);
     }
 
+    fn close_panels(&mut self, cx: &mut Cx<Self>) {
+        if let Some(question) = self.save_question.take() {
+            question.window.close(cx);
+        }
+        for (_, panel) in self.panels.drain(..) {
+            panel.close();
+        }
+    }
+
     fn ask_panel_after(&mut self, purpose: Purpose, after: After, cx: &mut Cx<Self>) {
         // (Asked for again in a look, the one that is up comes forward.)
-        self.look_panels.retain(|(_, panel)| panel.is_open());
-        if let Some((_, panel)) = self.look_panels.iter().find(|(of, _)| *of == purpose && after == After::Nothing) {
+        self.panels.retain(|(_, panel)| panel.is_open());
+        if self.shared.look
+            && let Some((_, panel)) = self.panels.iter().find(|(of, _)| *of == purpose && after == After::Nothing)
+        {
             panel.with(|cx| cx.activate_window());
             return;
         }
@@ -1526,8 +1547,8 @@ impl Doc {
         // (Kept for the act: a second Quit brings it forward.)
         if for_act {
             self.act_panel = Some(panel);
-        } else if self.shared.look {
-            self.look_panels.push((purpose, panel));
+        } else if self.shared.look || purpose != Purpose::Open {
+            self.panels.push((purpose, panel));
         }
     }
 
@@ -2916,9 +2937,14 @@ impl View for Doc {
                             edit::CopyError::Picture(why) => olo_kit::tr!("This picture can’t be copied: {}.", why),
                         };
                         let doc = cx.view_ref();
+                        let load = self.load_id;
                         let alert = open_alert(cx, "Viewer", "warning", &message, &["OK"], move |_, cx| {
                             if close {
-                                doc.update(cx, |d, cx| d.leave(After::Close, cx));
+                                doc.update(cx, move |d, cx| {
+                                    if d.load_id == load {
+                                        d.leave(After::Close, cx);
+                                    }
+                                });
                             }
                         });
                         if alert.is_some() {
@@ -3004,14 +3030,7 @@ impl View for Doc {
     fn window_closing(&mut self, cx: &mut Cx<Self>) {
         self.retire_trim();
         self.retire_video_editor(cx);
-        if let Some(question) = self.save_question.take() {
-            question.window.close(cx);
-        }
-        // (Left open by itself, it kept the Viewer running, and the copy a
-        // host's file is shown from.)
-        for (_, panel) in self.look_panels.drain(..) {
-            panel.close();
-        }
+        self.close_panels(cx);
         self.busy_said.store(false, Ordering::Relaxed);
         to_hub(ToHub::Closed(self.id));
     }
@@ -3053,7 +3072,6 @@ impl View for Doc {
         {
             v.update(cx, |v, cx| v.set_show(show, cx));
         }
-        self.busy_said.store(self.busy(cx), Ordering::Relaxed);
         // (An edit undone leaves nothing unsaved either.)
         self.settled(cx);
         // A playing video keeps the screen awake.
@@ -3435,6 +3453,31 @@ mod key_tests {
 
     /// Ends a test that would wait for ever.
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+
+    #[test]
+    fn an_upgrade_waits_for_a_clean_pictures_save_as_before_the_next_draw() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-upgrade-write-");
+        let original = dir.path().join("Original.png");
+        let copy = dir.path().join("Copy.png");
+        picture_fixture(&original);
+        let window = open(original, false);
+        loaded(&window, "Original.png");
+        let (events, deliver) = hold_picture_replies(&window);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let to = copy.clone();
+        window.update(move |d, cx| {
+            d.chosen(Purpose::SaveAs, to, After::Nothing, cx);
+            tx.send(d.shared.upgrade_waits()).unwrap();
+        });
+        let held = rx.recv_timeout(HANG_GUARD).unwrap();
+        let saved = picture_save_reply(&events);
+        expect_picture_write(&saved, &copy, Some(0));
+        deliver(saved);
+        assert_eq!(shown_document(&window), ("Copy.png".into(), false));
+        window.close();
+        assert!(held, "the upgrade could end Viewer with a save in progress");
+    }
 
     #[test]
     fn ordinary_save_keeps_a_replacement_picture_and_pdf() {
@@ -4256,7 +4299,7 @@ mod key_tests {
                 }
                 Case::FailedExport => {
                     assert!(still_on_pdf());
-                    assert_eq!(answer_alert("couldn't be saved.", "OK"), 1);
+                    assert_eq!(answer_alert("“flat-one.pdf” couldn't be saved.", "OK"), 1);
                 }
                 _ => assert_eq!(shown_document(&window), ("export-next.png".into(), false)),
             }
@@ -5090,7 +5133,7 @@ mod key_tests {
             let (tx, rx) = std::sync::mpsc::channel();
             window.update(move |d, cx| {
                 d.run("save-as", cx);
-                let _ = tx.send(d.look_panels.iter().map(|(_, panel)| panel.clone()).collect::<Vec<_>>());
+                let _ = tx.send(d.panels.iter().map(|(_, panel)| panel.clone()).collect::<Vec<_>>());
             });
             let [panel] = &rx.recv_timeout(HANG_GUARD).unwrap()[..] else { panic!("no Save As panel of the look’s") };
             olo_kit::lint::drawn(panel, |_| ());
@@ -5098,9 +5141,17 @@ mod key_tests {
             let (tx, rx) = std::sync::mpsc::channel();
             window.update(move |d, cx| {
                 d.run("save-as", cx);
-                let _ = tx.send(d.look_panels.iter().map(|(_, panel)| panel.id()).collect::<Vec<_>>());
+                let _ = tx.send(d.panels.iter().map(|(_, panel)| panel.id()).collect::<Vec<_>>());
             });
             assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), [panel.id()], "two Save As panels");
+            if !view_only {
+                window.update(|d, cx| d.run("rotate-right", cx));
+                window.messenger().send(DocMsg::LookOver);
+                assert_eq!(shown_document(&window), ("harbour.png".into(), true));
+                assert_eq!(answer_alert("Save changes to “harbour.png” before closing?", "Cancel"), 1);
+                assert_eq!(shown_document(&window), ("harbour.png".into(), true));
+                window.update(|d, cx| d.run("undo", cx));
+            }
             // (As the app it follows puts it away.)
             window.messenger().send(DocMsg::LookOver);
             let until = std::time::Instant::now() + HANG_GUARD;
@@ -5477,7 +5528,7 @@ mod key_tests {
 
     /// A Viewer window on `path` (`follow`: a look that follows a file
     /// panel).
-    fn open(path: PathBuf, follow: bool) -> olo_kit::WindowHandle<Doc> {
+    pub(super) fn open(path: PathBuf, follow: bool) -> olo_kit::WindowHandle<Doc> {
         open_as(path, follow, false)
     }
 

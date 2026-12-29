@@ -25,7 +25,7 @@
 
 use olo_sync::{Condvar, Mutex};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     num::NonZeroU32,
     sync::{
         Arc,
@@ -363,7 +363,12 @@ impl Notifier {
     /// Show `note`, or update the one `id` names; its id.
     pub fn show(&self, id: Option<NoteId>, note: Note) -> NoteId {
         let id = id.unwrap_or_else(|| self.new_id());
-        let _ = self.to.send(Ask::Show(id, Box::new(note)));
+        // A close can arrive while the sender is still busy with a
+        // different note. Count the update as soon as we queue it.
+        let mut updates = self.told.updates.lock().unwrap();
+        if self.to.send(Ask::Show(id, Box::new(note))).is_ok() {
+            *updates.entry(id).or_default() += 1;
+        }
         id
     }
 
@@ -554,6 +559,7 @@ struct Ids {
 /// for its callback, and those it has returned from.
 #[derive(Default)]
 struct Told {
+    updates: Mutex<HashMap<NoteId, usize>>,
     count: Mutex<Count>,
     changed: Condvar,
     #[cfg(test)]
@@ -609,19 +615,63 @@ impl Told {
 struct Delivery {
     events: Events,
     told: Arc<Told>,
-    to: Mutex<Option<mpsc::Sender<NoteEvent>>>,
+    callbacks: Mutex<Callbacks>,
+}
+
+#[derive(Default)]
+struct Callbacks {
+    to: Option<mpsc::Sender<NoteEvent>>,
+    /// A close waiting on an update and the events that came after it.
+    held: VecDeque<NoteEvent>,
 }
 
 impl Delivery {
     fn new(events: Events) -> Arc<Delivery> {
-        Arc::new(Delivery { events, told: Arc::default(), to: Mutex::new(None) })
+        Arc::new(Delivery { events, told: Arc::default(), callbacks: Mutex::default() })
+    }
+
+    fn waiting(&self, event: &NoteEvent) -> bool {
+        matches!(event, NoteEvent::Closed { id } if self.told.updates.lock().unwrap().contains_key(id))
+    }
+
+    /// An update succeeded or failed. A new card supersedes the close
+    /// of the old one. If every update failed, tell the app it closed.
+    fn shown(&self, id: NoteId, sent: bool) {
+        let mut callbacks = self.callbacks.lock().unwrap();
+        {
+            let mut updates = self.told.updates.lock().unwrap();
+            if let Some(count) = updates.get_mut(&id) {
+                *count -= 1;
+                if *count == 0 {
+                    updates.remove(&id);
+                }
+            }
+        }
+        if sent {
+            callbacks.held.retain(|e| !matches!(e, NoteEvent::Closed { id: closed } if *closed == id));
+        }
+        while let Some(event) = callbacks.held.pop_front() {
+            if self.waiting(&event) {
+                callbacks.held.push_front(event);
+                break;
+            }
+            self.enqueue(&mut callbacks.to, event);
+        }
     }
 
     /// Queues `event` for the app's callback. (Pushed under the ids'
     /// lock, by the listener and the sender alike: the queue's order is
     /// the order they were decided in.)
     fn push(&self, event: NoteEvent) {
-        let mut to = self.to.lock().unwrap();
+        let mut callbacks = self.callbacks.lock().unwrap();
+        if !callbacks.held.is_empty() || self.waiting(&event) {
+            callbacks.held.push_back(event);
+        } else {
+            self.enqueue(&mut callbacks.to, event);
+        }
+    }
+
+    fn enqueue(&self, to: &mut Option<mpsc::Sender<NoteEvent>>, event: NoteEvent) {
         if to.is_none() {
             let (tx, rx) = mpsc::channel::<NoteEvent>();
             let (events, told) = (self.events.clone(), self.told.clone());
@@ -889,6 +939,9 @@ fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry:
                 .and_then(|conn| Subscription::start(conn, delivery.clone()).inspect_err(|e| tracing::warn!("could not listen for notification actions: {e}")).ok());
         }
         let Some(s) = &subscription else {
+            if let Ask::Show(id, _) = ask {
+                delivery.shown(id, false);
+            }
             unsent = true;
             continue;
         };
@@ -936,6 +989,7 @@ fn serve(from: mpsc::Receiver<Ask>, delivery: Arc<Delivery>, app: String, entry:
                 // (Its number known, or nothing sent: what was kept
                 // meanwhile reaches the app before any read after.)
                 let mut ids = ids.lock().unwrap();
+                s.delivery.shown(id, sent.is_ok());
                 for event in ids.settled(id, sent.as_ref().ok()) {
                     s.delivery.push(event);
                 }

@@ -145,10 +145,8 @@ enum ToHub {
     One(u64, u64, u64, save_all::OneWord),
     /// Window `.2` stayed open when act `.0` asked it to close.
     Kept(u64, u64, u64),
-    /// The rows of act `.0`'s question, as their names were settled.
-    Plans(u64, u64, std::collections::BTreeMap<u64, save_all::RowPlan>),
-    /// Act `.0`'s question is open.
-    Asked(u64, u64, WindowHandle<olo_kit::widgets::SaveAllQuestion>),
+    /// The rows of act `.0` and its question, ready to open.
+    Plans(u64, u64, std::collections::BTreeMap<u64, save_all::RowPlan>, Box<olo_kit::widgets::WordedSaveAll>),
     /// What act `.0`'s question tells the app.
     SaveAll(u64, u64, olo_kit::widgets::SaveAllEvent),
     /// A new file a row of act `.0` wrote, and what it is.
@@ -3530,8 +3528,7 @@ impl Hub {
             ToHub::Counted(act, round, id, count) => self.counted(act, round, id, *count),
             ToHub::One(act, round, id, word) => self.one(act, round, id, word),
             ToHub::Kept(act, round, id) => self.kept(act, round, id),
-            ToHub::Plans(act, round, plans) => self.plans(act, round, plans),
-            ToHub::Asked(act, round, question) => self.asked(act, round, question),
+            ToHub::Plans(act, round, plans, worded) => self.plans(act, round, plans, *worded),
             ToHub::SaveAll(act, round, event) => self.save_all_event(act, round, event),
             ToHub::RowFile(act, round, path, identity) => self.row_file(act, round, path, identity),
             ToHub::FolderChosen(chosen) => self.folder_chosen(chosen),

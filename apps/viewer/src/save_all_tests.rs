@@ -1172,6 +1172,41 @@ fn a_reveal_tracker_never_answers_lets_viewer_end_in_time() {
 }
 
 #[test]
+fn next_file_closes_the_previous_pdfs_save_as_and_export_panels() {
+    if !own_program("next_file_closes_the_previous_pdfs_save_as_and_export_panels") {
+        return;
+    }
+    let ended = viewer();
+    let dir = crate::test_dir::new("viewer-step-panels-");
+    let path = dir.path().join("Form.pdf");
+    std::fs::write(&path, pdfdoc::tests::sample_form()).unwrap();
+    picture_fixture(&dir.path().join("Photo.png"));
+    to_hub(ToHub::Open(path));
+    let window = hub(|h| h.docs[0].window.clone());
+    olo_kit::lint::until_drawn(&window, "the PDF and its neighbour", |d, cx| d.siblings.len() == 2 && matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+    window.update(|d, cx| {
+        d.run("save-as", cx);
+        d.run("export", cx);
+    });
+    after(&window);
+    let panels = || {
+        olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
+            let title = cx.window_title().to_string();
+            if matches!(title.as_str(), "Save As" | "Export Flattened PDF") {
+                let _ = reply.send(title);
+            }
+        })
+    };
+    assert_eq!(panels().len(), 2);
+    window.update(|d, cx| d.run("next-file", cx));
+    loaded(&window, "Photo.png");
+    assert_eq!(shown_document(&window), ("Photo.png".into(), false));
+    assert!(panels().is_empty(), "a panel for Form.pdf remained open");
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer still has an open panel");
+}
+
+#[test]
 fn a_late_picture_copy_leaves_a_text_fields_newer_copy_alone() {
     if !own_program("a_late_picture_copy_leaves_a_text_fields_newer_copy_alone") {
         return;
@@ -1180,6 +1215,7 @@ fn a_late_picture_copy_leaves_a_text_fields_newer_copy_alone() {
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join("Harbour.png");
     picture_fixture(&path);
+    picture_fixture(&scratch.path().join("Pier.png"));
     let window = opened(&path);
     // Hold the previous reply so Copy Picture waits in the queue.
     let (release, wait) = mpsc::channel();
@@ -1194,10 +1230,16 @@ fn a_late_picture_copy_leaves_a_text_fields_newer_copy_alone() {
             f.select_all_text(cx);
             f.copy_to_clipboard();
         });
+        // Close waits for the copy. Stepping on cancels that request
+        // for Harbour, so the reply can't close Pier.
+        d.run("close", cx);
+        d.run("next-file", cx);
     });
+    loaded(&window, "Pier.png");
     olo_kit::lint::until_drawn(&window, "Copy Picture waiting", |d, _| d.copying.is_some());
     release.send(()).unwrap();
     olo_kit::lint::until_drawn(&window, "Copy Picture finished", |d, _| d.copying.is_none());
+    assert_eq!(shown_document(&window), ("Pier.png".into(), false));
     let (tx, rx) = mpsc::channel();
     olo_kit::clipboard::paste_item(move |item| tx.send(item.and_then(|i| i.text())).unwrap());
     assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap().as_deref(), Some("Harbour"));

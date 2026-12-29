@@ -33,7 +33,7 @@ use olo_kit::{
     notify::{NoteEvent, NoteId, Notifier},
     save_all::receipt,
     save_folder::{self, SaveFolder, UntitledWords},
-    widgets::{Goes, Kind, Leaving, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, Unsaved, UnsavedDoc, ask_to_save, ask_to_save_all},
+    widgets::{Goes, Kind, Leaving, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, Unsaved, UnsavedDoc, WordedSaveAll, ask_to_save},
 };
 use serde::{Deserialize, Serialize};
 
@@ -215,13 +215,13 @@ enum Stage {
     One {
         id: u64,
     },
-    /// A worker settles the names and opens the question.
+    /// A worker settles the names and prepares the question.
     Settling,
     /// The question is up, then its failure report, until its window
     /// has gone (`SaveAllEvent::Closed`).
     Asked {
         plans: BTreeMap<u64, RowPlan>,
-        question: Option<WindowHandle<SaveAllQuestion>>,
+        question: WindowHandle<SaveAllQuestion>,
     },
     Closing {
         waiting: BTreeSet<u64>,
@@ -333,8 +333,8 @@ impl Hub {
         // all it told the app: a run that finished is never dropped.)
         if let Some(act) = &self.save_all.act {
             match &act.stage {
-                Stage::Asked { question: Some(q), .. } => {
-                    olo_kit::raise(Some(q));
+                Stage::Asked { question, .. } => {
+                    olo_kit::raise(Some(question));
                 }
                 Stage::One { id } => {
                     if let Some(d) = self.docs.iter().find(|d| d.id == *id) {
@@ -556,15 +556,12 @@ impl Hub {
     /// Cancel or Stop ends it (a failure report stays to be read), a
     /// window's own question is put away, and the act ends. What the
     /// question's run has written and writes until it ends is kept for
-    /// its notice (`HaltedRun`), also while the hub hasn't its handle yet
-    /// (it may be saving rows already; `asked` halts it as it comes).
+    /// its notice (`HaltedRun`).
     fn cancel_act(&mut self) {
         let Some(a) = &mut self.save_all.act else { return };
         match &a.stage {
             Stage::Asked { question, .. } => {
-                if let Some(question) = question {
-                    olo_kit::widgets::halt_save_all(question);
-                }
+                olo_kit::widgets::halt_save_all(question);
                 let run = HaltedRun { serial: a.serial, round: a.round, written: std::mem::take(&mut a.written) };
                 self.save_all.halted.push(run);
             }
@@ -708,8 +705,7 @@ impl Hub {
         }
     }
 
-    /// The question about `several` unsaved windows: their names settled
-    /// on a worker, which opens it.
+    /// A worker prepares the question about `several` unsaved windows.
     fn settle(&mut self, several: Vec<u64>) {
         let Some(a) = &self.save_all.act else { return };
         let (serial, round, leaving) = (a.serial, a.round, a.leaving);
@@ -724,7 +720,7 @@ impl Hub {
         }
         let rows: Vec<RowIn> = several.iter().map(|id| RowIn { id: *id, count: a.shown[id].clone() }).collect();
         let open: BTreeMap<u64, usize> = self.docs.iter().filter_map(|d| Some((d.id, d.untitled?))).collect();
-        let settle = Settle { act: serial, round, leaving, rows, open, chosen: self.save_all.chosen.clone(), looper: self.save_all.looper.clone() };
+        let settle = Settle { act: serial, round, leaving, rows, open, chosen: self.save_all.chosen.clone() };
         std::thread::spawn(move || settle.run());
     }
 
@@ -877,21 +873,20 @@ impl Hub {
         }
     }
 
-    pub(crate) fn plans(&mut self, act: u64, round: u64, plans: BTreeMap<u64, RowPlan>) {
+    /// Log Out can end while the worker reads the folders. Open the
+    /// question only if the same round is still waiting for it.
+    pub(crate) fn plans(&mut self, act: u64, round: u64, plans: BTreeMap<u64, RowPlan>, worded: WordedSaveAll) {
+        let looper = self.save_all.looper.clone();
         let Some(a) = self.current(act, round) else { return };
-        if matches!(a.stage, Stage::Settling) {
-            a.stage = Stage::Asked { plans, question: None };
+        if !matches!(a.stage, Stage::Settling) {
+            return;
         }
-    }
-
-    pub(crate) fn asked(&mut self, act: u64, round: u64, handle: WindowHandle<SaveAllQuestion>) {
-        match self.current(act, round).map(|a| &mut a.stage) {
-            Some(Stage::Asked { question, .. }) => *question = Some(handle),
-            // (Its act is over: the question is halted as its Cancel or
-            // Stop ends it, so a run it began meanwhile still ends through
-            // its answer (`halted_event`), which changes nothing else.)
-            _ => olo_kit::widgets::halt_save_all(&handle),
-        }
+        let Some(looper) = looper else { return self.end_act() };
+        let app = olo_kit::app_messenger(looper, move |event| ToHub::SaveAll(act, round, event));
+        let question = worded.open(app);
+        #[cfg(test)]
+        tests_seam::send(&tests_seam::ASKED, question.clone());
+        a.stage = Stage::Asked { plans, question };
     }
 
     /// A new file a row of the run made, as it was written. A name the
@@ -1099,7 +1094,7 @@ impl Hub {
     }
 
     pub(crate) fn noted(&mut self, id: NoteId, receipt: String) {
-        self.save_all.noted.push((id, receipt));
+        receipt::remember(&mut self.save_all.noted, id, receipt);
     }
 
     /// The notices shown while the app runs, with their receipts.
@@ -1200,7 +1195,6 @@ struct Settle {
     /// Each open untitled window's number.
     open: BTreeMap<u64, usize>,
     chosen: Option<Option<PathBuf>>,
-    looper: Option<LooperHandle>,
 }
 
 /// A name by its real folder and its name in lower case: two names for
@@ -1214,7 +1208,7 @@ fn real(path: &Path) -> (PathBuf, String) {
 
 impl Settle {
     fn run(self) {
-        let Settle { act, round, leaving, rows, open, chosen, looper } = self;
+        let Settle { act, round, leaving, rows, open, chosen } = self;
         // The folder for new documents is looked at only for a new
         // document's row: a share that stopped answering keeps no question
         // about named files from opening.
@@ -1303,19 +1297,15 @@ impl Settle {
             )
             .into()
         });
-        // (The plans reach the hub before the question can ask for a row.)
-        to_hub(ToHub::Plans(act, round, plans));
-        let Some(looper) = looper else { return to_hub(ToHub::SaveAll(act, round, SaveAllEvent::Done(SaveAllAnswer::Cancelled))) };
-        let app = olo_kit::app_messenger(looper, move |event| ToHub::SaveAll(act, round, event));
-        let question = ask_to_save_all(SaveAll { app: "StyledEdit", leaving, kind: Kind::Documents, docs, folder, note }, app);
         #[cfg(test)]
         {
-            tests_seam::send(&tests_seam::ASKED, question.clone());
-            tests_seam::wait(&tests_seam::ASK_HELD);
+            tests_seam::send(&tests_seam::WORDING, ());
+            tests_seam::wait(&tests_seam::WORDING_HELD);
         }
-        to_hub(ToHub::Asked(act, round, question));
+        let worded = WordedSaveAll::new(SaveAll { app: "StyledEdit", leaving, kind: Kind::Documents, docs, folder, note });
+        to_hub(ToHub::Plans(act, round, plans, Box::new(worded)));
         #[cfg(test)]
-        tests_seam::send(&tests_seam::ASK_TOLD, ());
+        tests_seam::send(&tests_seam::WORDED, ());
     }
 }
 
@@ -1814,16 +1804,14 @@ pub(crate) mod tests_seam {
     /// Told as a Show in Tracker that is held is reached.
     pub static REVEALING: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
 
+    pub static WORDING: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+    pub static WORDING_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+    pub static WORDED: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+
     /// Each question as it opens.
     pub static ASKED: Mutex<Option<mpsc::Sender<WindowHandle<SaveAllQuestion>>>> = Mutex::new(None);
     /// Each document's own question as it opens: its name.
     pub static ASKED_ONE: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
-    /// A hold on the worker that opened the question, before it tells the
-    /// app: an answer can come first.
-    pub static ASK_HELD: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
-    /// Told once that worker has told the app: what a test sends the app
-    /// after this comes after the question.
-    pub static ASK_TOLD: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
     /// How each act ended, sent once its windows are told: "closed"
     /// (every document), "ended" (with documents open), "alerts" (saved,
     /// with alerts to read); and

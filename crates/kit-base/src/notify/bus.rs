@@ -456,6 +456,44 @@ fn a_close_before_an_answer_with_the_same_number_closes_the_note_it_was_of() {
     bus.disconnected();
 }
 
+#[test]
+fn a_close_while_an_update_is_queued_waits_for_its_result() {
+    const SERVICE: &str = ":1.5";
+    for accepted in [true, false] {
+        let (events, heard) = mpsc::channel();
+        let (notes, incoming) = notifier(Arc::new(move |e| events.send(e).unwrap()));
+        let id = notes.show(None, Note::new("Copying"));
+        let mut bus = Bus::accept(&incoming);
+        bus.subscribe();
+        bus.answer(SERVICE);
+        assert!(notes.sync(GUARD));
+        // The service hasn't answered another note yet, so the update
+        // is in the sender's queue when the original card goes away.
+        let other = notes.show(None, Note::new("Another copy"));
+        let in_flight = bus.notify(NAME, 0);
+        notes.show(Some(id), Note::new("Copied"));
+        bus.closed(SERVICE, 7);
+        bus.number(&in_flight, SERVICE, 8);
+        let update = bus.notify(NAME, 0);
+        bus.clicked(SERVICE, 8, "other");
+        if accepted {
+            bus.clicked(SERVICE, 9, "shown");
+            bus.number(&update, SERVICE, 9);
+        } else {
+            bus.refuse(&update, SERVICE);
+        }
+        assert_eq!(notes.delivered(GUARD), accepted);
+        let got = heard.try_iter().collect::<Vec<_>>();
+        if accepted {
+            assert_eq!(got, [clicked(other, "other"), clicked(id, "shown")]);
+        } else {
+            assert_eq!(got, [NoteEvent::Closed { id }, clicked(other, "other")]);
+        }
+        drop(notes);
+        bus.disconnected();
+    }
+}
+
 // A note's update given a new number, as its card before was closing: the
 // close of the number before closes nothing, whether it is read before the
 // update is sent, its number chosen, or with the answer here and the new
