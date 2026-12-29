@@ -9778,6 +9778,12 @@ Job {} passed
 Job {} started
 जॉब {} शुरू हुआ
 
+The selected jobs had already ended.
+चुने गए जॉब पहले ही समाप्त हो चुके थे।
+
+The job had already ended.
+जॉब पहले ही समाप्त हो चुका था।
+
 Job {} was cancelled
 जॉब {} रद्द हुआ
 

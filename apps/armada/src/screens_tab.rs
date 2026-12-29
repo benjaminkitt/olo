@@ -5919,6 +5919,7 @@ mod tests {
                     unavailable_runs: Some(vec!["oldrun".into()]),
                     unknown_runs: Some(vec!["oldrun".into()]),
                     account_unknown: Some(false),
+                    ..Default::default()
                 }))),
                 cx,
             );
@@ -5978,6 +5979,7 @@ mod tests {
                     unavailable_runs: Some(vec!["r2".into()]),
                     unknown_runs: Some(vec!["r2".into()]),
                     account_unknown: Some(false),
+                    ..Default::default()
                 }))),
                 cx,
             );
@@ -6004,6 +6006,7 @@ mod tests {
                     unavailable_runs: Some(vec!["r1".into(), "r2".into()]),
                     unknown_runs: Some(vec!["r2".into()]),
                     account_unknown: Some(false),
+                    ..Default::default()
                 }))),
                 cx,
             );
@@ -6021,6 +6024,7 @@ mod tests {
                         unavailable_runs: Some(unavailable_runs),
                         unknown_runs: Some(vec!["r2".into()]),
                         account_unknown: Some(false),
+                        ..Default::default()
                     }))),
                     cx,
                 );
@@ -6058,6 +6062,7 @@ mod tests {
                     unavailable_runs: Some(vec!["unrelated".into()]),
                     unknown_runs: Some(vec!["unrelated".into()]),
                     account_unknown: Some(false),
+                    ..Default::default()
                 }))),
                 cx,
             );
@@ -6074,6 +6079,7 @@ mod tests {
                         unavailable_runs: Some(vec!["unrelated".into()]),
                         unknown_runs: Some(vec!["unrelated".into()]),
                         account_unknown: Some(false),
+                        ..Default::default()
                     }))),
                     cx,
                 );
@@ -7476,6 +7482,7 @@ mod tests {
                         unavailable_runs: Some(vec!["other".into()]),
                         unknown_runs: Some(vec!["other".into()]),
                         account_unknown: Some(false),
+                        ..Default::default()
                     }
                 } else {
                     ScreenCompleteness::complete_list(true)
@@ -7646,6 +7653,7 @@ mod tests {
                         unavailable_runs: Some(Vec::new()),
                         unknown_runs: Some(Vec::new()),
                         account_unknown: Some(true),
+                        ..Default::default()
                     },
                     Vec::new(),
                 ),

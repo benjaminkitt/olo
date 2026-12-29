@@ -341,6 +341,8 @@ enum ActionSaid {
     CodexEffort,
     Ours(String),
     Daemons { otherwise: String },
+    /// The one job named in the question, or a selection of several.
+    CancelJobs(Option<String>),
     /// How many jobs the host's answer has, in `words::count`'s words (`one`, `many`): what
     /// an archive asked of the host for "every ended job" did, which only the host knows.
     Jobs { one: &'static str, many: &'static str },
@@ -600,7 +602,7 @@ enum Msg {
     /// An item the host has put in the Vault, from this app: imported (true) or added by hand.
     /// An item in the Vault from a dialog: imported (or added), and what of it the host
     /// didn't keep, in words ("attachments").
-    VaultItemLanded(u64, VaultItemSummary, bool, Option<&'static str>),
+    VaultItemLanded(u64, u64, VaultItemSummary, bool, Option<&'static str>),
     RemoveSelectedVaultItem,
     /// The Vault tab's notice of the update that shared it with every agent, closed.
     CloseVaultNotice,
@@ -807,6 +809,8 @@ struct ConnectedPayload {
 #[derive(Clone)]
 struct ScreenCompleteness {
     inventory_supported: bool,
+    /// The daemon's read number, separate from the local account helper's events.
+    daemon_revision: Option<u64>,
     complete: bool,
     account_complete: bool,
     unavailable_runs: Option<Vec<String>>,
@@ -818,6 +822,7 @@ impl From<&olo_armada_proto::ScreenInventory> for ScreenCompleteness {
     fn from(inventory: &olo_armada_proto::ScreenInventory) -> Self {
         Self {
             inventory_supported: true,
+            daemon_revision: inventory.revision,
             complete: inventory.complete,
             account_complete: inventory.account_complete,
             unavailable_runs: inventory.unavailable_runs.clone(),
@@ -829,7 +834,11 @@ impl From<&olo_armada_proto::ScreenInventory> for ScreenCompleteness {
 
 impl ScreenCompleteness {
     fn complete_list(inventory_supported: bool) -> Self {
-        Self { inventory_supported, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
+        Self { inventory_supported, daemon_revision: None, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
+    }
+
+    fn already_seen(&self, inventory: &olo_armada_proto::ScreenInventory) -> bool {
+        self.daemon_revision.zip(inventory.revision).is_some_and(|(listed, pushed)| pushed <= listed)
     }
 
     fn has_listing(&self) -> bool {
@@ -2330,11 +2339,12 @@ impl ArmadaApp {
         // (Its projects are taken like any answer's: where the host has pushed its projects
         // since the window asked, the window keeps that news, which the answer could undo.)
         let asked = self.pushed.count();
+        let wait = self.follow_up_wait;
         cx.work(
             move || {
                 // Keep potentially cold `DaemonStatus` probes off both shared `NavigationLine`
                 // pipes while letting fast `TreeList` reuse the warm `lists` pipe.
-                match (conn.call(Request::DaemonStatus), conn.call(Request::TreeList)) {
+                match (conn.call_within(Request::DaemonStatus, wait), conn.call_within(Request::TreeList, wait)) {
                     (Ok(ResponseData::DaemonStatus(status)), Ok(ResponseData::Trees(trees))) => Some(Box::new((status, trees))),
                     _ => None,
                 }
@@ -4192,6 +4202,7 @@ impl ArmadaApp {
         };
         let action = move || {
             let mut answer = ResponseData::Ok;
+            let mut cancelled = 0;
             for req in reqs {
                 // An action held behind Stop belongs to this session.
                 if conn.calls().retired() { return Ok(String::new()) }
@@ -4220,6 +4231,10 @@ impl ArmadaApp {
                     return Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into()));
                 }
                 answer = reply.data.unwrap_or(ResponseData::Ok);
+                // JobCancel returns the final record if the job finished before the request arrived.
+                if matches!(ok_msg, ActionSaid::CancelJobs(_)) && !matches!(&answer, ResponseData::Job(job) if !jobs_view::active(job)) {
+                    cancelled += 1;
+                }
             }
             // Live pushes keep Board, Agents, Vault, Pins, Providers, Screens, and Slots
             // current without running a 14-RPC full snapshot after every action. Fetch
@@ -4252,6 +4267,10 @@ impl ArmadaApp {
             }
             Ok(match (ok_msg, answer) {
                 (ActionSaid::Ours(text), _) => text,
+                (ActionSaid::CancelJobs(Some(_)), _) if cancelled == 0 => olo_kit::tr!("The job had already ended.").to_owned(),
+                (ActionSaid::CancelJobs(None), _) if cancelled == 0 => olo_kit::tr!("The selected jobs had already ended.").to_owned(),
+                (ActionSaid::CancelJobs(Some(name)), _) => olo_kit::tr!("Cancelled the job {}.", name),
+                (ActionSaid::CancelJobs(None), _) => olo_kit::words::count(cancelled, "Cancelled 1 job.", "Cancelled {n} jobs."),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) if v.supported && v.applied => olo_kit::words::tr("Effort changed for this session and the next start.").into(),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) if v.supported => olo_kit::words::tr("Effort saved for the next start.").into(),
                 (ActionSaid::CodexEffort, ResponseData::Verb(v)) => return Err(v.message),
@@ -6830,6 +6849,11 @@ impl ArmadaApp {
             cx.invalidate();
         }
         if let Msg::Push(push) = &msg {
+            if let ServerPush::ScreenInventoryUpdated(inventory) = &**push
+                && self.screen_completeness.already_seen(inventory)
+            {
+                return;
+            }
             self.pushed.heard(push, self.active_tree.as_deref());
         }
         match msg {
@@ -7658,14 +7682,15 @@ impl ArmadaApp {
                 let messenger = cx.messenger();
                 let imported = matches!(which, Msg::OpenVaultImportDialog);
                 let project = self.project_generation;
+                let asked = self.pushed.count();
                 if imported {
                     let landed = Arc::new(move |item, left_out| {
-                        messenger.send(Msg::VaultItemLanded(project, item, true, left_out));
+                        messenger.send(Msg::VaultItemLanded(project, asked, item, true, left_out));
                     });
                     self.open_vault_import(conn, tree_id, landed);
                 } else {
                     let landed = Arc::new(move |item| {
-                        messenger.send(Msg::VaultItemLanded(project, item, false, None));
+                        messenger.send(Msg::VaultItemLanded(project, asked, item, false, None));
                     });
                     crate::vault_add_dialog::VaultAddDialog::open(Arc::new(move |request| conn.call(request)), tree_id, crate::vault_tab::VaultReach::of(&self.vault), landed);
                 }
@@ -7677,7 +7702,7 @@ impl ArmadaApp {
                 }
                 cx.invalidate();
             }
-            Msg::VaultItemLanded(project, item, imported, left_out) => {
+            Msg::VaultItemLanded(project, asked, item, imported, left_out) => {
                 if project != self.project_generation {
                     return;
                 }
@@ -7686,6 +7711,14 @@ impl ArmadaApp {
                 if self.active_tree.as_deref() != Some(item.tree_id.as_str()) {
                     return;
                 }
+                // The host may have pushed the addition, a later edit or a removal
+                // before the dialog passed its answer back to the window.
+                let item = if self.pushed.vault_since(asked) {
+                    let Some(current) = self.vault.items.iter().find(|i| i.item_id == item.item_id) else { return };
+                    current.clone()
+                } else {
+                    item
+                };
                 let said = match left_out {
                     Some(left_out) => olo_kit::tr!("Imported “{}” into the Vault without its {}.", item.title, left_out),
                     None => crate::vault_tab::VaultReach::of(&self.vault).landed(&item, imported),
@@ -7703,7 +7736,10 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             Msg::RemoveSelectedVaultItem => {
-                if self.pending_confirm.is_some() || self.sheet != InlineSheet::None {
+                if self.pending_confirm.is_some()
+                    || self.sheet != InlineSheet::None
+                    || matches!(self.vault.storage, olo_armada_proto::VaultStorage::Moving | olo_armada_proto::VaultStorage::Unavailable)
+                {
                     return;
                 }
                 let Some(tree_id) = self.active_tree.clone() else { return };
@@ -7898,6 +7934,7 @@ impl ArmadaApp {
                     view.view_seq = self.agent_attach_seq;
                     self.terminal_visit.uncertain = false;
                 }
+                let interrupted = !matches!(answer, term_sync::Answer::Snapshot { .. }) && self.term_sync.attached_pty().is_none();
                 let dos = self.term_sync.answered(n, answer, ended);
                 let loaded = matches!(dos.first(), Some(term_sync::Do::Load { .. }));
                 if loaded {
@@ -7929,7 +7966,8 @@ impl ArmadaApp {
                 // (What was held for a run that is over is let go, with the clipboard's text
                 // still asked for it.)
                 let run = self.term_sync.input_pty().filter(|_| !self.shown_over()).map(str::to_owned);
-                let waiting = self.term_sync.waiting();
+                // Recover the screen without replaying input held before a failed attach.
+                let waiting = self.term_sync.waiting() && !interrupted;
                 let held = self.terminal.update(cx, |t, cx| t.finish_picture(&dos, run.as_deref(), waiting, cx));
                 self.apply_term(dos, cx);
                 self.flush_terminal_changes(cx);
@@ -8079,7 +8117,7 @@ impl ArmadaApp {
                     let capable = self.account_capable();
                     self.scrollback_as_pushed(&mut status, asked);
                     let before = self.status.as_ref().and_then(|status| status.host_pieces.clone());
-                    self.keep_newer_host_pieces(&mut status, asked);
+                    self.keep_newer_host_status(&mut status, asked);
                     self.status = Some(status);
                     // (The status line shows the new live count whether or not its list is taken.)
                     cx.invalidate();
@@ -8275,6 +8313,9 @@ impl ArmadaApp {
                     } else {
                         false
                     };
+                    if elevation_changed {
+                        self.pushed.elevation_changed();
+                    }
                     self.note_countdown(&view);
                     if !self.helm.active {
                         self.keep_counting(cx);
@@ -9002,10 +9043,7 @@ impl ArmadaApp {
                             cx.invalidate();
                             return;
                         }
-                        let said = match jobs.as_slice() {
-                            [(_, name)] => olo_kit::tr!("Cancelled the job {}.", name),
-                            many => olo_kit::words::count(many.len() as u64, "Cancelled 1 job.", "Cancelled {n} jobs."),
-                        };
+                        let said = ActionSaid::CancelJobs((jobs.len() == 1).then(|| jobs[0].1.clone()));
                         self.run_daemon_actions(jobs.into_iter().map(|(job_id, _)| Request::JobCancel { job_id }).collect(), said, cx);
                     }
                     ConfirmAction::DismissBoardEntries { ids } => {
@@ -10853,7 +10891,7 @@ fn fetch_snapshot(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked:
     let mut link = conn.ordered();
     let requests = host_requests();
     let replies = if let Some(line) = conn.navigation_line() {
-        line.batch_until(requests, deadline)?
+        line.refresh_until(requests, deadline)?
     } else {
         requests.into_iter().map(|req| link.ask(req, transport::remaining(deadline)?.min(transport::ANSWER_WAIT), None)).collect::<Result<Vec<_>, _>>()?
     };
@@ -10872,9 +10910,15 @@ fn decode_screen_inventory(link: &mut transport::OrderedLink, reply: olo_armada_
             return Err(old.error.unwrap_or_else(|| olo_kit::en!("daemon error").to_owned()));
         }
         let inventory = match old.data {
-            Some(ResponseData::Screens(screens)) => {
-                olo_armada_proto::ScreenInventory { screens, complete: true, account_complete: true, unavailable_runs: Some(Vec::new()), unknown_runs: Some(Vec::new()), account_unknown: Some(false) }
-            }
+            Some(ResponseData::Screens(screens)) => olo_armada_proto::ScreenInventory {
+                screens,
+                complete: true,
+                account_complete: true,
+                revision: None,
+                unavailable_runs: Some(Vec::new()),
+                unknown_runs: Some(Vec::new()),
+                account_unknown: Some(false),
+            },
             _ => olo_armada_proto::ScreenInventory::default(),
         };
         (inventory, false)
@@ -10924,6 +10968,7 @@ fn issue209_screen_inventory_falls_back_only_on_an_old_daemons_rejection() {
                     unavailable_runs: Some(vec!["r1".into()]),
                     unknown_runs: Some(vec!["r1".into()]),
                     account_unknown: Some(false),
+                    ..Default::default()
                 })),
                 Request::ScreenList => Ok(ResponseData::Screens(vec![row])),
                 _ => Ok(ResponseData::Ok),
@@ -21405,6 +21450,50 @@ mod heard_while_listed {
     }
 
     #[test]
+    fn screen_pushes_in_transit_at_dial_obey_the_current_daemons_order() {
+        fn inventory(name: &str, revision: u64) -> olo_armada_proto::ScreenInventory {
+            olo_armada_proto::ScreenInventory { revision: Some(revision), ..running_screen_inventory(name) }
+        }
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("screen-push-in-transit");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let (screens, _a) = inventory_host(&a, inventory("web", 15));
+        let (_back, _b) = inventory_host(&b, inventory("review", 24));
+        let window = window_of(vec![local("box", &a), local("back", &b)]);
+        await_host(&window, "box", true);
+        await_host(&window, "back", false);
+        ask(&window, move |app, cx| {
+            // A line the daemon sent before it answered the inventory RPC can reach
+            // the window after the connection has opened.
+            for (id, name, revision) in [("box", "web", 15), ("back", "review", 24)] {
+                let generation = app.connections.generation(id).unwrap();
+                for (pushed, number, expected) in [("old", revision - 1, name), ("new", revision + 1, "new"), ("late", revision, "new")] {
+                    let update = ServerPush::ScreenInventoryUpdated(inventory(pushed, number));
+                    app.message(Msg::HostPush(id.into(), generation, Box::new(update)), cx);
+                    if id == "box" {
+                        assert_eq!(app.running_screen_names_for_hold(), [expected]);
+                    } else {
+                        assert_eq!(app.connections.listing(id).unwrap().screens[0].screen_id, expected);
+                    }
+                }
+            }
+            screens.set_inventory(inventory("restarted", 1));
+            let lost = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::PushEnded(lost), cx);
+        });
+        await_host(&window, "box", true);
+        ask(&window, |app, cx| {
+            assert_eq!(app.running_screen_names_for_hold(), ["restarted"]);
+            let generation = app.connections.generation("box").unwrap();
+            let update = ServerPush::ScreenInventoryUpdated(inventory("editor", 2));
+            app.message(Msg::HostPush("box".into(), generation, Box::new(update)), cx);
+            assert_eq!(app.running_screen_names_for_hold(), ["editor"]);
+        });
+        window.close();
+    }
+
+    #[test]
     fn issue209_dial_buffered_screen_push_preserves_foreground_inventory() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("dial-screen-foreground");
@@ -24007,7 +24096,23 @@ mod terminal_typing_and_status_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let st = crate::projects::test_host::ask(&window, |app, _| app.status.clone().unwrap());
+        let holder = crate::projects::test_host::ask(&window, |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            let mut old = app.status.clone().unwrap();
+            old.live_agents = 7;
+            let late = Msg::StatusLoaded(from, app.pushed.count(), Some(Box::new((old, Vec::new()))));
+            let ended = serde_json::from_value(serde_json::json!({
+                "agent_id": "lead-1", "tree_id": "site", "handle": "lead", "cli": CliKind::Codex,
+                "cwd": "/work", "state": AgentState::Idle, "updated_at": 42
+            }))
+            .unwrap();
+            app.message(Msg::Push(Box::new(ServerPush::AgentUpdated(ended))), cx);
+            app.message(late, cx);
+            let status = app.status.as_ref().unwrap();
+            (status.elevation_holder.clone(), status.live_agents)
+        });
         window.close();
+        assert_eq!(holder, (None, 7), "an old status reply reinstated the elevation holder");
         assert!(st.path_limits_unkept.is_empty(), "path_limits_unkept must be cleared");
         assert_eq!(st.host_pieces.as_ref(), Some(&newer_hp), "ActionRefresh after PathLimitsRemove must not overwrite newer host_pieces");
         assert!(st.system_elevation && st.elevation_holder.as_ref().map(|h| h.handle.as_str()) == Some("lead"), "ActionRefresh after PathLimitsRemove must not overwrite newer elevation state");
@@ -24266,8 +24371,10 @@ mod terminal_typing_and_status_tests {
             app.run_daemon_action(Request::PathLimitsRemove, "Removed.", cx);
             app.run_daemon_action(Request::VaultActivate, "Activated.", cx);
             app.ask_status_and_agents("site".into(), cx);
+            // The next status read runs on its own after the combined one times out.
+            app.ask_status(cx);
         });
-        let deadline = std::time::Instant::now() + TEST_HANG_GUARD;
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
         while crate::projects::test_host::ask(&window, |app, _| app.actions_out > 0 || app.status_asking) {
             if std::time::Instant::now() >= deadline {
                 break;
@@ -24278,14 +24385,14 @@ mod terminal_typing_and_status_tests {
         let (actions_out, status_asking) = crate::projects::test_host::ask(&window, |app, _| (app.actions_out, app.status_asking));
         let got_status = status_arrivals.load(std::sync::atomic::Ordering::SeqCst);
         let got_vault = vault_arrivals.load(std::sync::atomic::Ordering::SeqCst);
-        // Prove the QUIC connection is still alive while all 3 stalled follow-up streams remain held.
+        // The connection should stay usable while all four streams are held.
         let alive_reply = qconn.call_within(Request::TreeList, TEST_HANG_GUARD);
         let _ = rel_tx.send(true);
         window.close();
         drop(qconn);
         assert_eq!(actions_out, 0, "stalled QUIC follow-up DaemonStatus/VaultList must time out instead of wedging actions_out");
-        assert!(!status_asking, "stalled QUIC follow-up DaemonStatus in ask_status_and_agents must time out instead of wedging status_asking");
-        assert_eq!((got_status, got_vault), (2, 1), "must observe 2 DaemonStatus and 1 VaultList arrivals before release");
+        assert!(!status_asking, "a stalled status read blocked later reads");
+        assert_eq!((got_status, got_vault), (3, 1), "the queued status read must also reach the host");
         assert!(elapsed < Duration::from_secs(5), "follow-up deadlines must complete well below ANSWER_WAIT, elapsed={elapsed:?}");
         assert!(matches!(alive_reply, Ok(ResponseData::Trees(_))), "QUIC connection must remain alive while stalled follow-up streams stay held: {alive_reply:?}");
     }

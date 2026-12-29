@@ -442,9 +442,9 @@ impl ArmadaApp {
             let still: Vec<String> = self.selected_vault_items.iter().filter(|id| ids.contains(id)).cloned().collect();
             if still != self.selected_vault_items {
                 self.select_vault_items(still);
-                self.keep_vault_question();
             }
         }
+        self.keep_vault_question();
     }
 
     /// Items `ids` selected. What was read of the one selected before is forgotten here and
@@ -459,6 +459,9 @@ impl ArmadaApp {
 
     /// Whether the items selected are exactly `ids`.
     pub(crate) fn vault_selection_is(&self, ids: &[String]) -> bool {
+        if matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable) {
+            return false;
+        }
         let selected: HashSet<_> = self.selected_vault_items.iter().collect();
         ids.len() == selected.len() && ids.iter().all(|id| selected.contains(id))
     }
@@ -1119,6 +1122,37 @@ mod tests {
         let ask_outer = || ask_of(&[0, 2], &["v1", "v3"]);
         let mut wrong: Vec<String> = Vec::new();
 
+        for storage in [VaultStorage::Moving, VaultStorage::Unavailable] {
+            ask_outer();
+            let stands = ask(&window, move |app, cx| {
+                let mut changed = vault("");
+                changed.storage = storage;
+                app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::VaultUpdated(changed))), cx);
+                let stands = asked_about(app).is_some();
+                answer_late(app, cx);
+                news(app, "", cx);
+                stands
+            });
+            if stands {
+                wrong.push(format!("Remove still offered while storage was {storage:?}"));
+            }
+        }
+
+        for removed in [false, true] {
+            let title = ask(&window, move |app, cx| {
+                let landed = serde_json::from_value(item("v1", "Original")).unwrap();
+                let delayed = Msg::VaultItemLanded(app.project_generation, app.pushed.count(), landed, removed, None);
+                news(app, if removed { "v1" } else { "" }, cx);
+                app.message(delayed, cx);
+                let title = app.vault.items.iter().find(|i| i.item_id == "v1").map(|i| i.title.clone());
+                news(app, "", cx);
+                title
+            });
+            if title.as_deref() != (!removed).then_some("Alpha") {
+                wrong.push(format!("the late Vault reply undid a change, leaving {title:?}"));
+            }
+        }
+
         // The same rows said again leave the question. Another row puts it away.
         ask_outer();
         select(&[0, 2]);
@@ -1171,7 +1205,7 @@ mod tests {
         ask_outer();
         let came = ask(&window, |app, cx| {
             let landed: olo_armada_proto::VaultItemSummary = serde_json::from_value(item("v4", "Delta")).unwrap();
-            app.message(Msg::VaultItemLanded(app.project_generation, landed, false, None), cx);
+            app.message(Msg::VaultItemLanded(app.project_generation, app.pushed.count(), landed, false, None), cx);
             let came = (app.pending_confirm.is_some(), app.selected_vault_items.clone());
             answer_late(app, cx);
             news(app, "", cx);

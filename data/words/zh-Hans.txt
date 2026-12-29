@@ -9706,6 +9706,12 @@ Job {} passed
 Job {} started
 作业 {} 已开始
 
+The selected jobs had already ended.
+所选作业均已结束。
+
+The job had already ended.
+作业已结束。
+
 Job {} was cancelled
 作业 {} 已取消
 

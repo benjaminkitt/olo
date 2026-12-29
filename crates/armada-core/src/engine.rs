@@ -583,7 +583,15 @@ impl ScreenPublication {
             .collect();
         let account_unknown = self.sources.get(&ScreenSource::Account).is_none_or(|source| !source.verified);
         self.latest = ScreenInventorySnapshot {
-            view: ScreenInventory { screens, complete, account_complete, unavailable_runs: Some(unavailable_runs), unknown_runs: Some(unknown_runs), account_unknown: Some(account_unknown) },
+            view: ScreenInventory {
+                screens,
+                complete,
+                account_complete,
+                revision: None,
+                unavailable_runs: Some(unavailable_runs),
+                unknown_runs: Some(unknown_runs),
+                account_unknown: Some(account_unknown),
+            },
             fresh_rows,
             fresh,
         };
@@ -12192,20 +12200,20 @@ impl ArmadaEngine {
         let (snapshot, notice, schedule, watch_missing, accepted) = {
             let mut order = self.screen_publication.order.lock().unwrap_or_else(|e| e.into_inner());
             order.accept(ticket, read, fresh);
-            let snapshot = order.latest.clone();
+            // The request can finish after a newer read. Number the copy that leaves
+            // the daemon and compare partial lists without their read numbers.
+            let mut snapshot = order.latest.clone();
+            snapshot.view.revision = Some(order.accepted);
             let notice = if publish && order.accepted > order.published {
                 order.published = order.accepted;
-                let push = if snapshot.view.complete {
-                    order.last_partial_published = None;
-                    Some(ServerPush::ScreensUpdated(snapshot.view.screens.clone()))
-                } else if order.last_partial_published.as_ref() != Some(&snapshot.view) {
-                    order.last_partial_published = Some(snapshot.view.clone());
-                    Some(ServerPush::ScreenInventoryUpdated(snapshot.view.clone()))
+                let evicted = if snapshot.view.complete || order.last_partial_published.as_ref() != Some(&order.latest.view) {
+                    order.last_partial_published = (!snapshot.view.complete).then(|| order.latest.view.clone());
+                    let push = Arc::new(presence::WirePush::new(ServerPush::ScreenInventoryUpdated(snapshot.view.clone())));
+                    send_push_subs_wire(&self.push_subs, &push, |_| true)
                 } else {
-                    None
+                    Vec::new()
                 };
-                // Only the subscriber enqueue takes place under the publication lock.
-                Some((order.published, push.map_or_else(Vec::new, |push| send_push_subs(&self.push_subs, &push, |_| true))))
+                Some((order.published, evicted))
             } else {
                 None
             };
@@ -18020,6 +18028,38 @@ esac
     }
 
     #[test]
+    fn screen_pushes_and_inventory_replies_share_the_daemons_read_order() {
+        use olo_armada_proto::{ORDERED_SCREENS_WIRE, WIRE_LEVEL};
+
+        let (engine, _dir) = test_engine();
+        let (tx, rx) = mpsc::sync_channel(4);
+        engine.push_subs.lock().unwrap().push(PushSub { id: push_sub_id(), tx: PushSink::Stream(presence::Sender::Wire(tx)), present: None, scoped_pty: false, on_full: None });
+        let read = |ticket, complete: bool| {
+            let source = ScreenSourceRead { rows: complete.then(Vec::new), shares_account_state: false };
+            engine.accept_screen_read(ticket, BTreeMap::from([(ScreenSource::Account, source)]), true, true, false).view
+        };
+        let delayed = engine.begin_screen_inventory();
+        for complete in [true, false] {
+            let ticket = engine.begin_screen_inventory();
+            let reply = read(ticket, complete);
+            let pushed = rx.try_recv().unwrap();
+            let line = |level| serde_json::from_str::<ServerPush>(&pushed.line(level, true).unwrap()).unwrap();
+            match line(ORDERED_SCREENS_WIRE - 1) {
+                ServerPush::ScreensUpdated(rows) => assert!(complete && rows.is_empty()),
+                ServerPush::ScreenInventoryUpdated(view) => assert!(!complete && !view.complete && view.revision.is_none()),
+                _ => panic!("expected a screen update"),
+            }
+            let old = RpcReply::ok(1, ResponseData::ScreenInventory(reply.clone())).for_wire(ORDERED_SCREENS_WIRE - 1);
+            assert!(matches!(old.data, Some(ResponseData::ScreenInventory(view)) if view.revision.is_none()));
+            let ServerPush::ScreenInventoryUpdated(current) = line(WIRE_LEVEL) else { panic!("the complete list lost its read number") };
+            assert_eq!(current, reply);
+            assert_eq!(reply.revision, Some(ticket));
+            assert_eq!(read(delayed, !complete), reply, "a late read must return the accepted inventory and its number");
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
     fn issue209_partial_publication_reports_changed_source_availability() {
         let (engine, _dir) = test_engine();
         let pushes = engine.subscribe_push();
@@ -18065,6 +18105,7 @@ esac
             unavailable_runs: Some(vec![own_name.clone(), other_name.clone()]),
             unknown_runs: Some(vec![own_name.clone(), other_name]),
             account_unknown: Some(false),
+            ..Default::default()
         });
         engine.narrow(&access::Who::Agent(Box::new(own)), &mut data);
         let ResponseData::ScreenInventory(inventory) = data else { unreachable!() };

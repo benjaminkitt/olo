@@ -9706,6 +9706,12 @@ Job {} passed
 Job {} started
 작업 {} 시작됨
 
+The selected jobs had already ended.
+선택한 작업은 이미 모두 끝났습니다.
+
+The job had already ended.
+작업이 이미 끝났습니다.
+
 Job {} was cancelled
 작업 {} 취소됨
 

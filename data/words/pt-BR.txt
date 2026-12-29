@@ -9778,6 +9778,12 @@ Job {} passou
 Job {} started
 Job {} iniciado
 
+The selected jobs had already ended.
+Os jobs selecionados já tinham terminado.
+
+The job had already ended.
+O job já tinha terminado.
+
 Job {} was cancelled
 Job {} cancelado
 

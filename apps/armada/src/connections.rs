@@ -410,6 +410,9 @@ impl Live {
                 self.apply_screen_inventory(ScreenListing { screens, completeness }, revision, cx);
             }
             ServerPush::ScreenInventoryUpdated(inventory) => {
+                if snap.screen_completeness.already_seen(&inventory) {
+                    return;
+                }
                 let revision = screens_tab::next_account_revision();
                 let completeness = ScreenCompleteness::from(&inventory);
                 self.apply_screen_inventory(ScreenListing { screens: inventory.screens, completeness }, revision, cx);
@@ -757,11 +760,14 @@ impl ArmadaApp {
                         end.send(Msg::HostLost(lost, generation, "the host's stream of news ended".into()));
                     },
                 );
-                // The request and presence lines have no shared inventory sequence.
-                // Recheck screen changes heard during the dial instead of treating
-                // a buffered push as newer than the inventory reply.
+                // Numbered updates can pass through the usual check against the dial
+                // inventory. Only an unnumbered overlap requires another read.
                 let before = heard.len();
-                heard.retain(|push| !matches!(push, ServerPush::ScreensUpdated(_) | ServerPush::ScreenInventoryUpdated(_)));
+                heard.retain(|push| match push {
+                    ServerPush::ScreensUpdated(_) => false,
+                    ServerPush::ScreenInventoryUpdated(view) => view.revision.is_some() && payload.snapshot.screen_completeness.daemon_revision.is_some(),
+                    _ => true,
+                });
                 let screen_recheck = (heard.len() != before).then(|| ScreenRecheck { since: payload.snapshot.screens_inventory_revision.unwrap_or(0), asked: None, timer: None, failures: 0 });
                 if let Some(line) = &payload.navigation_line {
                     let end = cx.messenger();

@@ -1746,7 +1746,7 @@ fn an_agent_started_again_after_a_gap_leaves_its_last_screen() {
 #[test]
 fn input_held_across_a_retry_reaches_the_same_run_and_none_crosses_a_failed_attach() {
     let _lint = olo_kit::lint::Lint::new();
-    for (gap, fail_again) in [(false, false), (true, false), (false, true)] {
+    for (gap, early, fail_again) in [(false, false, false), (true, false, false), (false, false, true), (false, true, false)] {
         let (window, mut host, _dir) = window("input-retry", &["a"]);
         hold_redraw(&window);
         let (tx, writer) = mpsc::channel();
@@ -1766,6 +1766,11 @@ fn input_held_across_a_retry_reaches_the_same_run_and_none_crosses_a_failed_atta
             push(&window, output("a", "p1", 3, b"gap"));
             host.snapshot(0, "p1", "stale", 1);
             assert_eq!(copy_comes_to(&window, "stale"), "stale");
+        } else if early {
+            // A prompt that arrives before the refusal wakes the retry.
+            // The paste held for the failed attempt must stay discarded.
+            push(&window, output("a", "p1", 3, b"prompt"));
+            host.answer(true, 0, Err("snapshot_err"));
         } else {
             host.answer(true, 0, Err("snapshot_err"));
             answered_all(&window);

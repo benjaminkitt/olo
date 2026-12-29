@@ -9778,6 +9778,12 @@ Job {} geslaagd
 Job {} started
 Job {} gestart
 
+The selected jobs had already ended.
+De geselecteerde jobs waren al beëindigd.
+
+The job had already ended.
+De job was al beëindigd.
+
 Job {} was cancelled
 Job {} geannuleerd
 

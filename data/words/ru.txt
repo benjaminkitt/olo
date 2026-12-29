@@ -9922,6 +9922,12 @@ Job {} passed
 Job {} started
 Задание {} запущено
 
+The selected jobs had already ended.
+Выбранные задания уже завершились.
+
+The job had already ended.
+Задание уже завершилось.
+
 Job {} was cancelled
 Задание {} отменено
 

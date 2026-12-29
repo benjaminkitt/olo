@@ -9778,6 +9778,12 @@ Tâche {} réussie
 Job {} started
 Tâche {} démarrée
 
+The selected jobs had already ended.
+Les tâches sélectionnées étaient déjà terminées.
+
+The job had already ended.
+La tâche était déjà terminée.
+
 Job {} was cancelled
 Tâche {} annulée
 

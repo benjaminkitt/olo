@@ -9706,6 +9706,12 @@ Job {} passed
 Job {} started
 ジョブ {} を開始しました
 
+The selected jobs had already ended.
+選択したジョブはすでに終了していました。
+
+The job had already ended.
+ジョブはすでに終了していました。
+
 Job {} was cancelled
 ジョブ {} はキャンセルされました
 

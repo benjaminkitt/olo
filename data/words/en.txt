@@ -3233,6 +3233,8 @@ Job {} failed (no exit code)
 Job {} may be waiting for an answer in its terminal
 Job {} passed
 Job {} started
+The selected jobs had already ended.
+The job had already ended.
 Job {} was cancelled
 Jobs
 Jobs List

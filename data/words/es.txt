@@ -9778,6 +9778,12 @@ El trabajo {} se superó
 Job {} started
 El trabajo {} empezó
 
+The selected jobs had already ended.
+Los trabajos seleccionados ya habían terminado.
+
+The job had already ended.
+El trabajo ya había terminado.
+
 Job {} was cancelled
 El trabajo {} se canceló
 
