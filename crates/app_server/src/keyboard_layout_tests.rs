@@ -200,6 +200,44 @@ fn the_persons_keymap_comes_back_whatever_became_of_either() {
     });
 }
 
+/// A keyboard using the seat's own layout can hold Shift by sending a
+/// modifier mask alone. Its Shift must go with it, even if it sent no key.
+#[test]
+fn a_virtual_keyboard_releases_its_own_shift() {
+    isolated("input_handler::keyboard_layout_tests::a_virtual_keyboard_releases_its_own_shift", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let window = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&window);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let keymap = keyboard.with_xkb_state(&mut rig.state, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            // SAFETY: the state keeps the keymap alive while we copy it.
+            unsafe { xkb.keymap() }.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1)
+        });
+        for no_keymap in [false, true] {
+            for local in [false, true] {
+                let screens = app.virtual_keyboard(&mut rig, &keymap);
+                if no_keymap {
+                    app.bring_keymap(&mut rig, &screens, None);
+                }
+                if local {
+                    rig.state.synthetic_input(olo_protocol::SyntheticEvent::Key { key: 42, pressed: true });
+                }
+                screens.modifiers(1, 0, 0, 0);
+                assert_eq!(app.take_modifiers(&mut rig).last(), Some(&1));
+                screens.destroy();
+                app.take_keys(&mut rig);
+                assert_eq!(keyboard.modifier_state().shift, local, "no keymap {no_keymap}, physical Shift held {local}");
+                if local {
+                    rig.state.synthetic_input(olo_protocol::SyntheticEvent::Key { key: 42, pressed: false });
+                    assert!(!keyboard.modifier_state().shift);
+                }
+            }
+        }
+    });
+}
+
 /// A keyboard on the screen says once which of its layouts it is on and that
 /// its Shift is held. A key of the person's own in between took both away.
 /// A group of shortcuts begun on it works too: the change of layout came
@@ -2317,7 +2355,6 @@ fn a_command_is_refused_only_for_what_it_changes() {
         let program = config_path().with_file_name("program");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut settings = rig.state.told_settings();
         settings.keyboard.record("lock", "Cmd+Slash".parse().ok());
         rig.state.set_settings(settings);
@@ -2325,6 +2362,12 @@ fn a_command_is_refused_only_for_what_it_changes() {
         let gone = |name: &str| row(name, program.to_str().unwrap(), "Cmd+F7");
         let seven = |name: &str| row(name, "/bin/true", "Shift+Cmd+7");
         let write = |keys: &str| row("Write", "/bin/true", keys);
+        if !rustix::process::geteuid().is_root() {
+            // Others may run the command, but its owner can't.
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o601)).unwrap();
+            assert!(matches!(rig.replace_commands(vec![gone("Gone")]), Reply::Error { .. }));
+        }
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(rig.replace_commands(vec![gone("Gone"), seven("Seven"), write("Cmd+F8")]), Reply::Ok);
         assert_eq!(rig.state.told_settings().keyboard.command_keys, ["Cmd+F7", "Shift+Cmd+7", "Cmd+F8"]);
 
@@ -2595,15 +2638,25 @@ fn the_login_screen_types_as_the_computer_does() {
 struct Controlling {
     context: ei::Context,
     keymaps: Vec<String>,
+    hold: Option<u32>,
+    mask: u64,
+    interfaces: std::collections::HashMap<ei::Device, smithay::reexports::reis::Object>,
 }
 
 impl Controlling {
     fn start(rig: &mut Rig) -> Controlling {
-        rig.state.remote_grant(std::process::id() as i32, "test".into(), olo_protocol::remote::KEYBOARD);
+        Self::connect(rig, "test", None)
+    }
+
+    /// With a key to press, hold it and the primary pointer button until
+    /// the connection closes.
+    fn connect(rig: &mut Rig, session: &str, hold: Option<u32>) -> Controlling {
+        use olo_protocol::remote::{KEYBOARD, POINTER};
+        rig.state.remote_grant(std::process::id() as i32, session.into(), if hold.is_some() { KEYBOARD | POINTER } else { KEYBOARD });
         let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
         let display = rig.state.socket_name.clone().unwrap_or_else(olo_xdg::display_name);
         let context = ei::Context::new(UnixStream::connect(olo_protocol::eis_socket(&runtime, &display)).unwrap()).unwrap();
-        Controlling { context, keymaps: Vec::new() }
+        Controlling { context, keymaps: Vec::new(), hold, mask: 0, interfaces: Default::default() }
     }
 
     /// Wait for `n` keymaps in all.
@@ -2627,18 +2680,76 @@ impl Controlling {
                 ei::Event::Handshake(handshake, ei::handshake::Event::HandshakeVersion { .. }) => {
                     handshake.handshake_version(1);
                     handshake.context_type(ei::handshake::ContextType::Sender);
-                    for interface in ["ei_callback", "ei_connection", "ei_seat", "ei_device", "ei_pingpong", "ei_keyboard"] {
+                    for interface in ["ei_callback", "ei_connection", "ei_seat", "ei_device", "ei_pingpong", "ei_keyboard", "ei_pointer", "ei_button"] {
                         handshake.interface_version(interface, 1);
                     }
                     handshake.finish();
                 }
                 ei::Event::Connection(_, ei::connection::Event::Ping { ping }) => ping.done(0),
-                ei::Event::Seat(seat, ei::seat::Event::Capability { mask, interface }) if interface == "ei_keyboard" => seat.bind(mask),
+                ei::Event::Seat(_, ei::seat::Event::Capability { mask, interface })
+                    if interface == "ei_keyboard" || self.hold.is_some() && matches!(interface.as_str(), "ei_pointer" | "ei_button") =>
+                {
+                    self.mask |= mask;
+                }
+                ei::Event::Seat(seat, ei::seat::Event::Done) => seat.bind(self.mask),
+                ei::Event::Device(device, ei::device::Event::Interface { object }) if self.hold.is_some() && matches!(object.interface(), "ei_keyboard" | "ei_button") => {
+                    self.interfaces.insert(device, object);
+                }
+                ei::Event::Device(device, ei::device::Event::Resumed { serial }) => {
+                    let Some(interface) = self.interfaces.remove(&device) else { continue };
+                    device.start_emulating(serial, serial);
+                    if let Some(keyboard) = interface.clone().downcast::<ei::Keyboard>() {
+                        keyboard.key(self.hold.unwrap(), ei::keyboard::KeyState::Press);
+                    } else {
+                        interface.downcast::<ei::Button>().unwrap().button(0x110, ei::button::ButtonState::Press);
+                    }
+                    device.frame(serial, 1);
+                }
                 ei::Event::Keyboard(_, ei::keyboard::Event::Keymap { size, keymap, .. }) => self.keymaps.push(text(keymap, size)),
                 _ => {}
             }
         }
     }
+}
+
+/// Ending one remote control session must end its drag and release its
+/// keys without lifting keys on the desk or in another session.
+#[test]
+fn a_remote_controllers_keys_and_buttons_go_with_its_connection() {
+    use olo_protocol::SyntheticEvent as S;
+    isolated("input_handler::keyboard_layout_tests::a_remote_controllers_keys_and_buttons_go_with_its_connection", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let window = rig.state.all_windows().pop().unwrap();
+        rig.state.focus_window(&window);
+        assert!(rig.state.synthetic_input(S::MoveOn { window: window.id(), x: 40.0, y: 40.0 }));
+        rig.state.synthetic_input(S::Key { key: F, pressed: true });
+        assert_eq!(app.take_strokes(&mut rig), [(F, true)]);
+        for stop in [true, false] {
+            let mut control = Controlling::connect(&mut rig, "drag", Some(Y));
+            rig.until("no remote drag or key", |rig| {
+                control.step(rig);
+                rig.state.pointer.is_grabbed() && rig.state.keymap.is_held(&[Y])
+            });
+            assert_eq!(app.take_strokes(&mut rig), [(Y, true)]);
+            assert_eq!(app.take_buttons(&mut rig).len(), 1);
+            if stop {
+                rig.state.remote_end("drag");
+            }
+            drop(control);
+            rig.until("no key release after the controller left", |rig| !rig.state.keymap.is_held(&[Y]));
+            assert_eq!((app.take_strokes(&mut rig), app.take_buttons(&mut rig).len(), rig.state.pointer.is_grabbed()), (vec![(Y, false)], 1, false));
+        }
+        let mut control = Controlling::connect(&mut rig, "same", Some(F));
+        rig.until("no second controller", |rig| {
+            control.step(rig);
+            rig.state.pointer.is_grabbed() && !control.keymaps.is_empty()
+        });
+        rig.state.remote_end("same");
+        assert!(app.take_strokes(&mut rig).is_empty(), "the person still holds F");
+        rig.state.synthetic_input(S::Key { key: F, pressed: false });
+        assert_eq!(app.take_strokes(&mut rig), [(F, false)]);
+    });
 }
 
 fn text(keymap: OwnedFd, size: u32) -> String {

@@ -72,7 +72,53 @@ pub struct Remote {
     /// Keysyms held down as keys (`keysym_input`): each with the key it
     /// was pressed as, and whether Shift was added for it, which goes up
     /// with it.
-    keysyms: Vec<(u32, u32, bool)>,
+    keysyms: Vec<(Option<u64>, u32, u32, bool)>,
+    /// Each connection's raw keys in press order, before shortcut translation.
+    keys: Vec<(u64, u32)>,
+    /// Keys held both at the desk and by at least one connection.
+    local: std::collections::HashSet<u32>,
+}
+
+pub(crate) fn pointer_id(id: u64) -> String {
+    format!("libei-{id}")
+}
+
+impl Remote {
+    /// The keymap sees one press and one release, even when several
+    /// controllers hold Shift, or the person holds it too.
+    pub(crate) fn key_transition(&mut self, remote: Option<u64>, key: u32, pressed: bool, already_down: impl FnOnce() -> bool) -> bool {
+        let held = self.keys.iter().any(|&(_, k)| k == key);
+        let Some(id) = remote else {
+            if held {
+                if pressed {
+                    self.local.insert(key);
+                } else {
+                    self.local.remove(&key);
+                }
+            }
+            return !held;
+        };
+        if pressed {
+            if self.keys.contains(&(id, key)) || self.keys.iter().filter(|(by, _)| *by == id).count() >= crate::ipc::OWNED_MOST {
+                return false;
+            }
+            self.keys.push((id, key));
+            if !held && already_down() {
+                self.local.insert(key);
+            }
+            !held && !self.local.contains(&key)
+        } else {
+            let Some(at) = self.keys.iter().position(|&k| k == (id, key)) else { return false };
+            self.keys.remove(at);
+            !self.keys.iter().any(|&(_, k)| k == key) && !self.local.remove(&key)
+        }
+    }
+
+    pub(crate) fn forget_keys(&mut self) {
+        self.keys.clear();
+        self.local.clear();
+        self.keysyms.clear();
+    }
 }
 
 impl std::fmt::Debug for Remote {
@@ -174,10 +220,8 @@ impl<B: Backend> AnvilState<B> {
                 }
             }
             self.handle.remove(l.token);
+            self.remote_release(l.id);
             info!(session, "remote control connection closed");
-        }
-        if self.remote.live.is_empty() {
-            self.remote_release_keys();
         }
     }
 
@@ -229,9 +273,7 @@ impl<B: Backend> AnvilState<B> {
             EiInputEvent::Disconnected => {
                 let l = self.remote.live.remove(i);
                 info!(session = l.session, "remote control disconnected");
-                if self.remote.live.is_empty() {
-                    self.remote_release_keys();
-                }
+                self.remote_release(id);
             }
             EiInputEvent::Event(e) => {
                 let devices = self.remote.live[i].devices;
@@ -244,13 +286,13 @@ impl<B: Backend> AnvilState<B> {
                         _ => remote::POINTER,
                     };
                     if devices & needs != 0 {
-                        self.synthetic_input(s);
+                        self.synthetic_input_from(s, crate::swipe::Hand::Anyone, Some(id));
                     }
                 }
             }
             EiInputEvent::TextKeysym { keysym, state } => {
                 if self.remote.live[i].devices & remote::KEYBOARD != 0 {
-                    self.synthetic_input(S::Keysym { keysym, pressed: state == smithay::backend::input::KeyState::Pressed });
+                    self.synthetic_input_from(S::Keysym { keysym, pressed: state == smithay::backend::input::KeyState::Pressed }, crate::swipe::Hand::Anyone, Some(id));
                 }
             }
             EiInputEvent::TextUtf8 { text } => {
@@ -325,11 +367,15 @@ impl<B: Backend> AnvilState<B> {
         }
     }
 
-    /// The last connection went: keys it left down go up (a program that
-    /// died mid-shortcut mustn't leave ⌘ held).
-    fn remote_release_keys(&mut self) {
-        self.remote.keysyms.clear();
-        self.release_every_key();
+    /// End this connection's drag and release its keys in reverse order,
+    /// including the Shift added for a keysym.
+    fn remote_release(&mut self, id: u64) {
+        self.buttons_gone(Some(&pointer_id(id)));
+        self.remote.keysyms.retain(|&(by, ..)| by != Some(id));
+        let keys: Vec<_> = self.remote.keys.iter().rev().filter_map(|&(by, key)| (by == id).then_some(key)).collect();
+        for key in keys {
+            self.synthetic_input_from(S::Key { key, pressed: false }, crate::swipe::Hand::Anyone, Some(id));
+        }
     }
 
     /// Text typed as keys, each character on a keymap of its own (libei's
@@ -385,14 +431,15 @@ impl<B: Backend> AnvilState<B> {
     /// release lets go of the key the press went down as: resolved again,
     /// after the layout changed between the two (US to German), it let go
     /// of another key and left the first down.
-    pub fn keysym_input(&mut self, keysym: u32, pressed: bool) {
+    pub(crate) fn keysym_input(&mut self, keysym: u32, pressed: bool, remote: Option<u64>) {
         const SHIFT: u32 = 42;
+        let send = |this: &mut Self, key, pressed| this.synthetic_input_from(S::Key { key, pressed }, crate::swipe::Hand::Anyone, remote);
         if !pressed {
-            if let Some(i) = self.remote.keysyms.iter().rposition(|&(k, ..)| k == keysym) {
-                let (_, code, shifted) = self.remote.keysyms.remove(i);
-                self.synthetic_input(S::Key { key: code, pressed: false });
+            if let Some(i) = self.remote.keysyms.iter().rposition(|&(by, k, ..)| by == remote && k == keysym) {
+                let (_, _, code, shifted) = self.remote.keysyms.remove(i);
+                send(self, code, false);
                 if shifted {
-                    self.synthetic_input(S::Key { key: SHIFT, pressed: false });
+                    send(self, SHIFT, false);
                 }
             }
             return;
@@ -400,7 +447,7 @@ impl<B: Backend> AnvilState<B> {
         // A held shifted character that repeats must not push a second entry
         // (with Shift already down, it would record shifted=false and leave
         // Shift stuck down on release).
-        if self.remote.keysyms.iter().any(|&(k, ..)| k == keysym) {
+        if self.remote.keysyms.iter().any(|&(by, k, ..)| by == remote && k == keysym) {
             return;
         }
         match self.key_for_keysym(keysym) {
@@ -408,10 +455,10 @@ impl<B: Backend> AnvilState<B> {
                 let held = self.seat.get_keyboard().is_some_and(|k| k.modifier_state().shift);
                 let shifted = shift && !held;
                 if shifted {
-                    self.synthetic_input(S::Key { key: SHIFT, pressed: true });
+                    send(self, SHIFT, true);
                 }
-                self.remote.keysyms.push((keysym, code, shifted));
-                self.synthetic_input(S::Key { key: code, pressed: true });
+                self.remote.keysyms.push((remote, keysym, code, shifted));
+                send(self, code, true);
             }
             // (On a keymap of its own, as text is typed: any keysym. It
             // goes up as it is typed.)

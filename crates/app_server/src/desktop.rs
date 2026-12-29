@@ -1405,8 +1405,8 @@ pub(crate) fn command_problem(command: &CommandShortcut) -> Option<String> {
     #[cfg(test)]
     drop(SLOW_PROGRAMS.1.wait_while(SLOW_PROGRAMS.0.lock().unwrap(), |slow| slow.contains(program)).unwrap());
     let runnable = |p: &std::path::Path| {
-        use std::os::unix::fs::PermissionsExt;
-        p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        use rustix::fs::{Access, AtFlags, CWD, accessat};
+        p.is_file() && accessat(CWD, p, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
     };
     let found =
         if program.contains('/') { runnable(std::path::Path::new(program)) } else { std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| runnable(&dir.join(program)))) };

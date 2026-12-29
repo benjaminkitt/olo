@@ -39,6 +39,8 @@ pub struct VirtualKeymaps {
     like_own: Option<Arc<str>>,
     /// What each program's keyboard with a keymap of its own holds.
     held: HashMap<VirtualKeyboardDevice, Held>,
+    /// Modifiers sent as a mask on the person's own layout.
+    shared: HashMap<VirtualKeyboardDevice, u32>,
     /// The key being handled is a program's.
     typing: bool,
 }
@@ -190,6 +192,38 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.virtual_keymaps.on_seat.as_ref().is_some_and(|on| on.device == *device)
     }
 
+    /// Smithay has released the keyboard's keys. It can't release a Shift
+    /// sent only as a mask, since another keyboard might still hold it.
+    fn forget_virtual_modifiers(&mut self, device: &VirtualKeyboardDevice) {
+        self.virtual_keymaps.held.remove(device);
+        let Some(gone) = self.virtual_keymaps.shared.remove(device) else { return };
+        if gone == 0 || !self.has_own_keymap() {
+            return;
+        }
+        let Some(keyboard) = self.seat.get_keyboard() else { return };
+        let now = keyboard.modifier_state().serialized;
+        let other = self.virtual_keymaps.shared.values().fold(0, |bits, mask| bits | mask);
+        let keys = keyboard.pressed_keys();
+        keyboard.with_xkb_state(self, |mut context| {
+            let mut keep = (now.depressed & !gone) | other;
+            if !keys.is_empty() {
+                // Ask the current layout which modifiers the remaining
+                // keys hold, including a physical Shift held in both places.
+                let xkb = context.xkb().lock().unwrap();
+                // SAFETY: the seat keeps the keymap alive under this lock.
+                let mut state = xkb::State::new(unsafe { xkb.keymap() });
+                state.update_mask(0, 0, now.locked, 0, 0, now.layout_effective);
+                for &key in &keys {
+                    state.update_key(key, xkb::KeyDirection::Down);
+                }
+                keep |= state.serialize_mods(xkb::STATE_MODS_DEPRESSED);
+            }
+            if keep != now.depressed {
+                context.set_modifier_mask(keep, now.latched, now.locked, now.layout_effective);
+            }
+        });
+    }
+
     /// The person's keymap is another one now, and on the seat.
     pub(crate) fn own_keymap_changed(&mut self) {
         let VirtualKeymaps { held, typing, .. } = std::mem::take(&mut self.virtual_keymaps);
@@ -218,16 +252,18 @@ impl<B: Backend + 'static> VirtualKeyboardHandler for AnvilState<B> {
                 }
                 if self.has_seat(&device) {
                     self.virtual_keymaps.held.entry(device).or_default().depressed = mods_depressed;
+                } else if self.has_own_keymap() {
+                    self.virtual_keymaps.shared.insert(device, mods_depressed);
                 }
             }
             InputEvent::Special(VirtualKeyboardSpecialEvent::KeymapChanged { device }) => {
-                self.virtual_keymaps.held.remove(&device);
+                self.forget_virtual_modifiers(&device);
             }
             InputEvent::DeviceRemoved { device } => {
                 if self.has_seat(&device) {
                     self.own_keymap();
                 }
-                self.virtual_keymaps.held.remove(&device);
+                self.forget_virtual_modifiers(&device);
             }
             _ => (),
         }
