@@ -5130,7 +5130,7 @@ fn name_of(p: &Path) -> String {
 
 /// The name an export is offered under.
 pub fn suggested_name() -> String {
-    format!("Olo Settings {}.{}", jiff::Zoned::now().strftime("%Y-%m-%d"), EXTENSION)
+    format!("{} {}.{}", olo_kit::words::tr("Olo Settings Backup"), jiff::Zoned::now().strftime("%Y-%m-%d"), EXTENSION)
 }
 
 /// A file panel for the backup (to export to, or to import), its answer
@@ -7853,6 +7853,8 @@ mod tests {
             assert!(label.contains(&manifest.created_text()), "{label}");
             manifest.created = "2026-11-14T15:21:00Z".into();
             assert_eq!(manifest.created_text(), "2026年11月14日 15:21");
+            let name = suggested_name();
+            assert!(name.starts_with("Olo設定バックアップ ") && name.ends_with(".olo-backup"), "{name}");
         });
     }
 
