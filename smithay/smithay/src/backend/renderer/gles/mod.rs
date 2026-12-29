@@ -1753,23 +1753,32 @@ impl ExportMem for GlesRenderer {
         region: Rectangle<i32, BufferCoord>,
         fourcc: Fourcc,
     ) -> Result<Self::TextureMapping, Self::Error> {
-        let mut pbo = 0;
+        // Olo: free the mappings dropped since the last read-back. A GPU
+        // whose windows are only shown by another GPU never finishes a
+        // frame of its own, which is when they are freed otherwise. Every
+        // read-back's buffer stayed mapped until memory ran out.
+        self.cleanup()?;
         let target = self.bind_texture(texture)?;
         target.0.make_current(&self.gl, &self.egl)?;
 
         let (_, format, layout) = fourcc_to_gl_formats(fourcc).ok_or(GlesError::UnknownPixelFormat)?;
         let bpp = gl_bpp(format, layout).expect("We check the format before") / 8;
 
+        let size = (region.size.w * region.size.h * bpp as i32) as isize;
+        // Olo: the last read-back's buffer, if it's this size (its storage
+        // as it is).
+        let reused = self.gles_cleanup().take_spare(size);
+        let mut pbo = reused.unwrap_or(0);
         let err = unsafe {
             self.gl.GetError(); // clear errors
-            self.gl.GenBuffers(1, &mut pbo);
+            if reused.is_none() {
+                self.gl.GenBuffers(1, &mut pbo);
+            }
             self.gl.BindBuffer(ffi::PIXEL_PACK_BUFFER, pbo);
-            self.gl.BufferData(
-                ffi::PIXEL_PACK_BUFFER,
-                (region.size.w * region.size.h * bpp as i32) as isize,
-                ptr::null(),
-                ffi::STREAM_DRAW,
-            );
+            if reused.is_none() {
+                self.gl
+                    .BufferData(ffi::PIXEL_PACK_BUFFER, size, ptr::null(), ffi::STREAM_DRAW);
+            }
             self.gl.ReadBuffer(ffi::COLOR_ATTACHMENT0);
             self.gl.ReadPixels(
                 region.loc.x,
@@ -1792,7 +1801,7 @@ impl ExportMem for GlesRenderer {
                 layout,
                 has_alpha: texture.0.has_alpha,
                 size: region.size,
-                bytes: (region.size.w * region.size.h * bpp as i32) as isize,
+                bytes: size,
                 mapping: AtomicPtr::new(ptr::null_mut()),
                 destruction_callback_sender: self.gles_cleanup().sender.clone(),
             }),
@@ -4065,5 +4074,31 @@ mod context_activation_tests {
 
         unsafe { renderer.egl_context().make_current().unwrap() };
         assert_eq!(unsafe { renderer.gl.IsTexture(texture_id) }, ffi::FALSE);
+    }
+
+    /// A window drawn by one GPU and shown by another is read back every
+    /// frame, and nothing else may ever be drawn on the GPU it's read from.
+    #[test]
+    fn copy_texture_does_not_gather_a_buffer_for_every_read_back() {
+        let mut renderer = test_renderer();
+        let size = Size::from((2, 2));
+        let whole = Rectangle::from_size(size);
+        let mut buffers = std::collections::HashSet::new();
+        for n in 0..12u8 {
+            let picture = [n; 16];
+            let texture = renderer
+                .import_memory(&picture, Fourcc::Abgr8888, size, false)
+                .unwrap();
+            let mapping = renderer.copy_texture(&texture, whole, Fourcc::Abgr8888).unwrap();
+            assert_eq!(renderer.map_texture(&mapping).unwrap(), &picture[..]);
+            buffers.insert(mapping.pbo);
+        }
+
+        unsafe { renderer.egl_context().make_current().unwrap() };
+        let kept = buffers
+            .iter()
+            .filter(|&&pbo| unsafe { renderer.gl.IsBuffer(pbo) } == ffi::TRUE)
+            .count();
+        assert!(kept <= 2, "{kept} read-back buffers kept after 12 read-backs");
     }
 }
