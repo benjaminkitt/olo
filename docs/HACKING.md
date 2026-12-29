@@ -7387,9 +7387,15 @@ it.
   after, and drawn again for a display of another scale the window goes
   to: the emoji picker's ~1,900 at open, so a search's first frame
   copies them (its slowest typing frame at 2×: 8.1 → 1.0–1.5 ms).
-- `WindowCx::activate_window_with_token(token)` raises a
-  window with an activation token another program gave (a notification
-  clicked: `NoteEvent::Action`'s), which lets it take the focus.
+- Use `WindowCx::activate_window_with_token(token)` to raise an
+  existing window when a notification action hands over a token.
+  When an app starts with `XDG_ACTIVATION_TOKEN`, the Kit sends it
+  with the first top-level window. If a notification started Calendar
+  and the window opens on its assigned workspace, app_server switches
+  to that workspace. Choosing another window or workspace while
+  Calendar starts takes precedence. An ordinary launch from Deskbar
+  leaves the current workspace in view. The token is spent on use,
+  even if a child process inherits the environment.
 - `WindowCx::asked_forward()` says when the window last asked to come
   forward (`activate_window`, `activate_window_with_token`): a count the
   program's windows share, taken as each asks (0: never). It is the
@@ -32436,8 +32442,11 @@ The text system still loads system fonts for its fallback chain.
 For an explicit choice, Terminal calls `monospaced_font_styles(family)`
 on its settings watcher thread. Preferences uses the same lookup on
 its worker. Both check printable ASCII advances at regular weight and at
-each style's actual coordinates. The text system opens files and
-prepares shapers outside the rendering lock. Ordinary font loads skip
+each style's actual coordinates. When a family is missing, the worker
+reads the system fonts again and adds new faces while keeping the IDs
+of the ones already in use. Terminal retries an empty style lookup
+when the user chooses the family again. The text system opens files
+and prepares shapers outside the rendering lock. Ordinary font loads skip
 the list of named instances. A change of face clears the row and ASCII
 glyph caches even when the cell size stays the same. Terminal refits
 visible windows to keep their rows and columns.
