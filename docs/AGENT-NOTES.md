@@ -10322,3 +10322,11 @@ For launchers that need built binaries to survive subsequent dev
 commands, use `jato dev build --export-executables DIR -p PKG` (without
 `--message-format`) or `tools/dev/dev-build`, or follow the
 [cache guidance](HACKING.md#keeping-dev-builds-warm).
+
+In a mixed build with `-p olo-airplay`, check the first line from
+`tools/dev/dev-build`. AirPlay requires `show`, which its default
+features already enable. Treating that binary as optional used to
+send the whole selection through `--message-format=json`. Jato
+reported “build paths changed” for unrelated dependencies. With
+the default feature list taken into account, the same 15 packages
+exported 18 programs in a single build.

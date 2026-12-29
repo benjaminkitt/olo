@@ -124,8 +124,12 @@ def export_names(args):
     found, required = set(), set()
     for data, _, names in workspace_binaries(selected):
         package = data["package"]["name"]
+        # The accepted flags keep Cargo's defaults. AirPlay requires
+        # "show", which is on by default. A conditional binary outside
+        # those defaults still needs Cargo's full artifact list.
+        defaults = set(data.get("features", {}).get("default", []))
         if (not names or data.get("lib", {}).get("crate-type")
-                or any(b.get("required-features") for b in data.get("bin", []))
+                or any(set(b.get("required-features", [])) - defaults for b in data.get("bin", []))
                 or package in found or required.intersection(names)):
             return None
         found.add(package)
