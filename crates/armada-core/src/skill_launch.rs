@@ -338,26 +338,27 @@ fn in_home(cwd: &Held, home: &Path) -> io::Result<InHome> {
 /// made for the links.
 fn codex(home: &Path, found: io::Result<InHome>, made: &mut u64, cwd: &Path, state: &Path, rows: &[Installed], selected: &[Installed]) -> Result<Vec<String>> {
     let dir = home.join(CODEX_SKILLS);
-    if rows.is_empty() && found.as_ref().map_err(|_| unreadable())?.skills.is_none() {
+    let found = found.map_err(|_| unreadable())?;
+    if rows.is_empty() && found.skills.is_none() {
         return Ok(vec![]);
     }
-    if home.starts_with(cwd) || !home.is_absolute() {
+    if home.starts_with(cwd) || !home.is_absolute() || found.repository.map_err(|_| unreadable())? {
         return Err(conflict());
     }
     // (With none to link, nothing is made, and old links are cleared from the home the start
     // found, by what it found there, whatever has its name by now.)
     let skills = if selected.is_empty() {
-        let found = found.map_err(|_| unreadable())?;
-        if found.repository.map_err(|_| unreadable())? {
-            return Err(conflict());
-        }
         if found.linked {
             return Err(unreadable());
         }
         found.skills
     } else {
-        if home.join(".git").exists() {
-            return Err(conflict());
+        // A new repository could have taken this name since the first
+        // lookup. A link counts even when its target is missing.
+        match fs::symlink_metadata(home.join(".git")) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(unreadable()),
+            Ok(_) => return Err(conflict()),
         }
         fs::create_dir_all(home).map_err(|_| unreadable())?;
         private_folder(&home.join("skills"))?;
@@ -415,7 +416,7 @@ fn hide(home: &Path, cwd: &Held, disabled: Vec<String>, argv: &mut Vec<String>) 
     let mut found = vec![];
     for parent in cwd.path().ancestors() {
         found.push(kept(By::Daemon, &parent.join(".codex"))?);
-        if matches!(cwd.find(By::Daemon, &parent.join(".git")), Ok(Some(_))) {
+        if cwd.find(By::Daemon, &parent.join(".git")).map_err(|_| unreadable())?.is_some() {
             break;
         }
     }

@@ -584,6 +584,69 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
         }
     }
 
+    #[test]
+    fn codex_skill_links_wait_for_a_readable_repository_check() {
+        use crate::folder_brings::{Held, tests::as_failing};
+        let (eng, dir) = two_projects();
+        let mut codex = another_projects_skill(&eng, &dir);
+        codex.manifest.tree_id = "shop".into();
+        let home = dir.join("account");
+        fs::create_dir(&home).unwrap();
+        let held = Held::open(&dir.join("shop")).unwrap();
+        let start = || eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), &mut vec!["codex".into()]);
+        as_failing(Some(".git"));
+        let refused = start();
+        as_failing(None);
+        assert!(refused.is_err() && !home.join("skills").exists());
+        symlink("missing", home.join(".git")).unwrap();
+        assert!(start().is_err() && !home.join("skills").exists());
+        fs::remove_file(home.join(".git")).unwrap();
+        start().unwrap();
+        assert!(home.join("skills/olo-armada-managed").is_dir());
+    }
+
+    #[test]
+    fn codex_skill_rules_stop_at_an_unreadable_project_boundary() {
+        use crate::folder_brings::{Held, tests::as_failing};
+        let (eng, dir) = two_projects();
+        let codex = another_projects_skill(&eng, &dir);
+        let home = dir.join("account");
+        let work = dir.join("studio");
+        fs::create_dir_all(work.join(".git")).unwrap();
+        fs::create_dir(dir.join(".codex")).unwrap();
+        fs::write(dir.join(".codex/config.toml"), "[[skills.config]]\nname = 'outside'\nenabled = true\n").unwrap();
+        let held = Held::open(&work).unwrap();
+        let start = |argv: &mut Vec<String>| eng.managed_skills(&codex, &held, [&home, &home], None, Path::new(""), argv);
+        let mut argv = vec!["codex".into()];
+        as_failing(Some(".git"));
+        let refused = start(&mut argv);
+        as_failing(None);
+        assert!(refused.is_err() && argv.len() == 1, "loaded {argv:?}");
+        start(&mut argv).unwrap();
+        assert!(argv.len() > 1 && !argv.iter().any(|arg| arg.contains("outside")));
+    }
+
+    #[test]
+    fn codex_skill_links_stay_in_a_repository_known_by_another_name() {
+        use crate::folder_brings::Held;
+        let (eng, dir) = two_projects();
+        let codex = eng.db.get_agent("website", "qa").unwrap();
+        let [home, alias] = ["account", "other"].map(|name| dir.join(name));
+        let old = home.join("skills/olo-armada-managed/notes");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        symlink(eng.state_dir.join("skills/objects/notes"), &old).unwrap();
+        fs::create_dir(home.join(".git")).unwrap();
+        let held = Held::open(&home.join(".git")).unwrap();
+        // A rename gives the same folder a second path, as a bind mount can.
+        fs::rename(&home, &alias).unwrap();
+        fs::rename(alias.join(".git"), alias.join("aside")).unwrap();
+        let started = eng.managed_skills(&codex, &held, [&alias, &alias], None, Path::new(""), &mut vec!["codex".into()]);
+        fs::rename(alias.join("aside"), alias.join(".git")).unwrap();
+        fs::rename(&alias, &home).unwrap();
+        held.in_place().unwrap();
+        assert!(started.is_err() && old.is_symlink());
+    }
+
     /// Where it can't be told whether an account is a repository, its old links stay and the
     /// start is refused. With none to clear, it goes on. (It was taken for none.)
     #[test]
