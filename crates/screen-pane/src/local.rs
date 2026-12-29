@@ -3087,33 +3087,19 @@ mod tests {
 
     #[test]
     fn final_pass_b2_f5_f24_local_set_controlled_refuses_replaced_session() {
-        use std::os::unix::process::CommandExt as _;
-        let folder = crate::test_dir::with_limit("olo-local-b2-f5-f24-", 107 - "/rt/olo-test.sock".len());
-        let dir = folder.path();
-        let rt = dir.join("rt");
-        std::fs::create_dir_all(&rt).unwrap();
+        if fixture_in_private_cwd(concat!(module_path!(), "::final_pass_b2_f5_f24_local_set_controlled_refuses_replaced_session")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("qa", "olo-test");
+        fixture.screen.started = 2000;
+        fixture.screen.launch_token = Some([2; 16]);
+        let _listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let scr = &fixture.screen;
+        let rt = screens::dir();
 
-        let mut fake_session = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", dir).spawn().expect("spawn dummy session");
-        let sock = rt.join("olo-test.sock");
-        let _listener = UnixListener::bind(&sock).unwrap();
-        let scr = Screen {
-            name: "qa".into(),
-            wayland_display: "wayland-b2".into(),
-            olo_socket: sock,
-            pid: fake_session.id() as i32,
-            width: 800,
-            height: 600,
-            scale: 1.0,
-            sound: false,
-            started: 2000,
-            launch_token: Some([2; 16]),
-            bus: None,
-            a11y: None,
-        };
-        std::fs::write(rt.join("qa.json"), serde_json::to_vec(&scr).unwrap()).unwrap();
-
-        // Source was bound for older generation 1000; replacement 2000 is now running.
-        let mut info = screen_info_for("qa", Some(&scr), None, false, None);
+        // The source still expects the previous launch.
+        let mut info = screen_info_for("qa", Some(scr), None, false, None);
         info.started_ms = Some(1000 * 1000);
         let src = LocalScreenSource::new(info);
         src.set_session_started(Some(1000));
@@ -3128,13 +3114,17 @@ mod tests {
         assert!(!rt.join("qa.control").exists(), "refused control must not create .control lock");
 
         src.set_launch_identity(Some(scr.launch_identity()));
-        src.set_controlled_in(&rt, true).expect("matching session must take control");
+        // A child between fork and exec holds a copy of the descriptor.
+        let lifecycle = screens::try_lock_lifecycle_in(&rt, "qa").unwrap();
+        let inherited = lifecycle.try_clone().unwrap();
+        assert!(src.set_controlled_in(&rt, true).is_err(), "Take Control bypassed the lifecycle lock");
+        assert!(!rt.join("qa.control").exists());
+        drop(lifecycle);
+        src.set_controlled_in(&rt, true).expect("an inherited descriptor must not prolong the lifecycle lock");
+        drop(inherited);
         assert!(rt.join("qa.control").exists());
         src.release_control_and_wait(Vec::new()).expect("release control");
         assert!(!rt.join("qa.control").exists());
-
-        let _ = fake_session.kill();
-        let _ = fake_session.wait();
     }
 
     #[test]

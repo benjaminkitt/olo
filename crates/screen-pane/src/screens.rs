@@ -315,15 +315,32 @@ fn open_stable_lock(path: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-fn lock_lifecycle_in(dir: &Path, name: &str) -> Result<std::fs::File, String> {
+pub(crate) struct LifecycleLock(std::fs::File);
+
+impl Drop for LifecycleLock {
+    fn drop(&mut self) {
+        // A child between fork and exec can still hold this file open.
+        // Release the lock now so the next Take Control can check the launch.
+        let _ = self.0.unlock();
+    }
+}
+
+#[cfg(test)]
+impl LifecycleLock {
+    pub(crate) fn try_clone(&self) -> std::io::Result<std::fs::File> {
+        self.0.try_clone()
+    }
+}
+
+fn lock_lifecycle_in(dir: &Path, name: &str) -> Result<LifecycleLock, String> {
     lifecycle_lock_in(dir, name, libc::LOCK_EX)
 }
 
-pub(crate) fn try_lock_lifecycle_in(dir: &Path, name: &str) -> Result<std::fs::File, String> {
+pub(crate) fn try_lock_lifecycle_in(dir: &Path, name: &str) -> Result<LifecycleLock, String> {
     lifecycle_lock_in(dir, name, libc::LOCK_EX | libc::LOCK_NB)
 }
 
-fn lifecycle_lock_in(dir: &Path, name: &str, mode: libc::c_int) -> Result<std::fs::File, String> {
+fn lifecycle_lock_in(dir: &Path, name: &str, mode: libc::c_int) -> Result<LifecycleLock, String> {
     use std::os::fd::AsRawFd as _;
     require_valid_name(name)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create runtime folder: {e}"))?;
@@ -332,7 +349,7 @@ fn lifecycle_lock_in(dir: &Path, name: &str, mode: libc::c_int) -> Result<std::f
     if unsafe { libc::flock(file.as_raw_fd(), mode) } != 0 {
         return Err(format!("couldn't lock lifecycle for {name}: {}", std::io::Error::last_os_error()));
     }
-    Ok(file)
+    Ok(LifecycleLock(file))
 }
 
 /// Read `/proc/{pid}/stat`'s 22nd field (process start time in clock ticks) to
@@ -962,6 +979,25 @@ struct PinnedStray {
     fd: std::os::fd::OwnedFd,
 }
 
+/// Session discovery and the check for a legacy settings owner must see
+/// the same processes. The settings check needs directory errors too.
+#[cfg(not(test))]
+fn session_pids() -> std::io::Result<impl Iterator<Item = std::io::Result<i32>>> {
+    Ok(std::fs::read_dir("/proc")?.filter_map(|entry| match entry {
+        Ok(entry) => entry.file_name().to_string_lossy().parse().ok().map(Ok),
+        Err(error) => Some(Err(error)),
+    }))
+}
+
+/// The fixture starts its own sessions. An unrelated session whose
+/// environment is unreadable can otherwise block every test launch.
+#[cfg(test)]
+fn session_pids() -> std::io::Result<impl Iterator<Item = std::io::Result<i32>>> {
+    let children = std::fs::read_to_string("/proc/thread-self/children")?;
+    let pids: Vec<i32> = children.split_ascii_whitespace().map(|pid| pid.parse().expect("child PID")).collect();
+    Ok(pids.into_iter().map(Ok))
+}
+
 /// Look for sessions left behind before publishing a descriptor. Check
 /// the requested name at any age and give other launches two minutes
 /// to start. Skip nested screens and sessions listed in another runtime.
@@ -975,6 +1011,8 @@ fn strays(rt_dir: &Path, name: &str) -> Vec<StrayCandidate> {
         let mut p = parent(pid);
         for _ in 0..64 {
             match p {
+                #[cfg(test)]
+                Some(q) if q == std::process::id() as i32 => return false,
                 Some(q) if q > 1 => {
                     if screen_of(q).is_some() {
                         return true;
@@ -987,8 +1025,7 @@ fn strays(rt_dir: &Path, name: &str) -> Vec<StrayCandidate> {
         false
     };
     let mut out = Vec::new();
-    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else { continue };
+    for pid in session_pids().into_iter().flatten().flatten() {
         if std::fs::read_to_string(format!("/proc/{pid}/comm")).map_or(true, |c| !c.trim().ends_with("-session")) {
             continue;
         }
@@ -1816,7 +1853,7 @@ fn clear_legacy_settings(dir: &Path, owner: &str) {
     }
 }
 
-fn lock_settings_descriptor(dir: &Path, owner: &str) -> Result<Option<std::fs::File>, String> {
+fn lock_settings_descriptor(dir: &Path, owner: &str) -> Result<Option<LifecycleLock>, String> {
     let adjacent = format!("{owner}-settings");
     valid_name(&adjacent).then(|| try_lock_lifecycle_in(dir, &adjacent)).transpose()
 }
@@ -1838,9 +1875,8 @@ fn check_legacy_settings_owner(dir: &Path, owner: &str) -> Result<(), String> {
 
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    for entry in std::fs::read_dir("/proc").map_err(|_| unverifiable())? {
-        let entry = entry.map_err(|_| unverifiable())?;
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else { continue };
+    for pid in session_pids().map_err(|_| unverifiable())? {
+        let pid = pid.map_err(|_| unverifiable())?;
         let have_comm = match read_process_field(pid, "comm") {
             Ok(comm) if matches!(comm.strip_suffix(b"\n").unwrap_or(&comm), b"olo-session" | b"tabula-session") => true,
             Ok(_) => continue,
@@ -3154,6 +3190,7 @@ mod tests {
         let child = Command::new("./tabula-session")
             .arg0("tabula-session")
             .arg("30")
+            .env_clear()
             .env("TABULA_SCREEN", "qa")
             .env("TABULA_APP_SERVER_SETTINGS", &settings)
             .env("OLO_SCREEN", "other")
@@ -3162,6 +3199,7 @@ mod tests {
             .spawn()
             .unwrap();
         let session = SafetySession(child);
+        session.wait_running(&dir(), "qa");
         session.publish("qa");
         let is_listed = list().iter().any(|screen| screen.name == "qa");
         let _life = lock_lifecycle_in(&dir(), "qa").unwrap();
@@ -3750,7 +3788,7 @@ mod tests {
         let commands = dir().join("qa-settings.commands.json");
         std::fs::write(&legacy, br#"{"appearance":{"look":"light"}}"#).unwrap();
         std::fs::write(&commands, b"[]").unwrap();
-        let begin = || with_own_sessions(|_, _| None, || start("qa-settings", &Options::default())).unwrap_err();
+        let begin = || start("qa-settings", &Options::default()).unwrap_err();
         let error = begin();
         assert!(error.contains("still uses settings"), "{error}");
         assert!(legacy.is_file(), "start removed a live legacy settings file");
@@ -3865,19 +3903,6 @@ mod tests {
         format!("Name:\tolo-session\nCapInh:\t{:016x}\nCapPrm:\t{permitted:016x}\nCapEff:\t{effective:016x}\n", 0).into_bytes()
     }
 
-    /// Answers this test's reads of its own sessions with `read`, and shows it
-    /// other tests' sessions as other programs: one of those that is starting
-    /// or ending can't be verified, and would refuse a start here.
-    fn with_own_sessions<T>(mut read: impl FnMut(i32, &str) -> Option<(Vec<u8>, bool)> + 'static, run: impl FnOnce() -> T) -> T {
-        with_process_read_override(
-            move |pid, field| match field {
-                "cmdline" if parent(pid) != Some(std::process::id() as i32) => Some((b"another-program\0".to_vec(), false)),
-                _ => read(pid, field),
-            },
-            run,
-        )
-    }
-
     #[test]
     fn desktop_first_screens_start_stop_and_start_again() {
         use std::{
@@ -3914,14 +3939,13 @@ mod tests {
         });
 
         std::fs::copy("/usr/bin/tail", "olo-session").unwrap();
-        // Other tests' starts read its environment, so it needs one.
         let desktop = SafetySession(SafetySession::while_testing(Command::new("./olo-session").arg0("olo-session")).env("XDG_RUNTIME_DIR", runtime_dir()).spawn().unwrap());
         let pid = desktop.pid();
         UNREADABLE_PROCESS_FIELDS.with(|slot| slot.replace(Some((pid, &["environ"]))));
         let legacy = dir().join("qa-settings.json");
         let mut outcomes = Vec::new();
         for cmdline in [b"/home/sam/.local/bin/olo-session\0".as_slice(), b"olo-session\0--tty-udev\0"] {
-            outcomes.push(with_own_sessions(
+            outcomes.push(with_process_read_override(
                 move |candidate, field| match field {
                     "cmdline" if candidate == pid => Some((cmdline.to_vec(), false)),
                     "status" if candidate == pid => Some((session_status(SYS_NICE), false)),
@@ -3987,7 +4011,7 @@ mod tests {
         for Case { label, cmdline, cut, held, reused, refused, expected } in cases {
             UNREADABLE_PROCESS_FIELDS.with(|slot| slot.replace(Some((pid, refused))));
             let mut looks = 0;
-            let result = with_own_sessions(
+            let result = with_process_read_override(
                 move |candidate, field| {
                     if candidate != pid {
                         return None;
@@ -4630,8 +4654,8 @@ mod tests {
             })));
         });
         START_FIXTURE.with(|slot| slot.replace(Some(PathBuf::from("./missing-session-fixture"))));
-        assert!(start("valid-capture-fixture", &Options::default()).is_err());
-        assert!(checked.get());
+        let error = start("valid-capture-fixture", &Options::default()).unwrap_err();
+        assert!(checked.get(), "Start failed before session cleanup with {error}");
     }
 
     #[test]
@@ -4766,7 +4790,7 @@ mod tests {
                 })
             });
             let name = if publish { "unpublished" } else { "no-announcement" };
-            let result = with_own_sessions(|_, _| None, || start(name, &Options::default()));
+            let result = start(name, &Options::default());
             let Some(PidfdOpen::Opened(child)) = START_CHILD.with(|child| child.take()) else { panic!("no fixture child for {name}: {result:?}") };
             let ended = wait_pidfd_exit(&child, HANG_GUARD / 2);
             if !ended {
