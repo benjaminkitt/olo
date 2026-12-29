@@ -6,6 +6,246 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Rex explains what will happen to open sessions
+
+*09:35*
+
+In this Japanese review, the warning identifies which sessions would close. Back returns to the host details without starting setup.
+
+![Rex explains what will happen to open sessions](2026-12-29/093548-rex-explains-what-will-happen-to-open-sessions.png)
+
+### Rex keeps the setup confirmation on screen
+
+*09:35*
+
+This Korean setup plan moved from 1× to 2× while open. Both buttons stayed in reach, with Back as the default. Rex translates the plan and leaves the commands intact.
+
+![Rex keeps the setup confirmation on screen](2026-12-29/093548-rex-keeps-the-setup-confirmation-on-screen.png)
+
+### DeskCalc explains an error in French
+
+*09:35*
+
+The display keeps 7/0 ready to edit. The French error message stays below the expression.
+
+![DeskCalc explains an error in French](2026-12-29/093548-deskcalc-explains-an-error-in-french.png)
+
+### Open Change App from DeskCalc’s keypad
+
+*09:35*
+
+Right-click the keypad or press Shift+F10. Ask for a Change opens a request for the calculator you are using.
+
+![Open Change App from DeskCalc’s keypad](2026-12-29/093548-open-change-app-from-deskcalc-s-keypad.png)
+
+### A second error comes into view
+
+*09:35*
+
+After scrolling down and trying again, the form keeps the edited name and shows the message with Dismiss and Retry.
+
+![A second error comes into view](2026-12-29/093548-a-second-error-comes-into-view.png)
+
+### A failed field check stops Save
+
+*09:35*
+
+The field rejects the entry. Releasing Enter keeps the error in view and the save count at zero.
+
+![A failed field check stops Save](2026-12-29/093548-a-failed-field-check-stops-save.png)
+
+### Enter could save after an error
+
+*09:35*
+
+The field rejected the input. The same press still reached the window’s Save button.
+
+![Enter could save after an error](2026-12-29/093548-enter-could-save-after-an-error.png)
+
+### Enter keeps the Hours entry
+
+*09:35*
+
+Pressing Enter on Keep Editing returns to the draft with its project, start time, end time and note.
+
+![Enter keeps the Hours entry](2026-12-29/093548-enter-keeps-the-hours-entry.png)
+
+### Always Allow answers both Screenshot windows
+
+*09:35*
+
+The second window closed its matching request. Only the window that asked to take a picture captured the screen.
+
+![Always Allow answers both Screenshot windows](2026-12-29/093547-always-allow-answers-both-screenshot-windows.png)
+
+### Leave safe mode without losing access
+
+*09:35*
+
+The personal layer and the two approved sets of fields are available when the app opens normally again.
+
+![Leave safe mode without losing access](2026-12-29/093547-leave-safe-mode-without-losing-access.png)
+
+### Hours keeps Check for Reply in reach
+
+*09:35*
+
+The button for choosing an agent moves beside the heading in a narrow window. Defer and Check for Reply fit at the bottom in German.
+
+![Hours keeps Check for Reply in reach](2026-12-29/093547-hours-keeps-check-for-reply-in-reach.png)
+
+### Hours shows the step that changed
+
+*09:35*
+
+Both examples open the same entry and try to discard it. The current app returns to the week. The proposed app asks whether to keep editing.
+
+![Hours shows the step that changed](2026-12-29/093547-hours-shows-the-step-that-changed.png)
+
+### Databases brings both SQL drafts back
+
+*09:35*
+
+Harbor and the neighboring query were open when the desktop reloaded. Each tab kept its own text. Closing the editor still asks about unsaved changes.
+
+![Databases brings both SQL drafts back](2026-12-29/093547-databases-brings-both-sql-drafts-back.png)
+
+### Keep the agent’s answer with the proposal
+
+*09:35*
+
+Hours shows where to try the change and whether you need to review access again. Defer keeps the explanation with this version of the draft.
+
+![Keep the agent’s answer with the proposal](2026-12-29/093547-keep-the-agent-s-answer-with-the-proposal.png)
+
+### The editor names the disabled layer
+
+*09:35*
+
+The results name Square Result and count the ten active checks. Enabling the layer tests its edited command.
+
+![The editor names the disabled layer](2026-12-29/093547-the-editor-names-the-disabled-layer.png)
+
+### The source editor omitted a skipped check
+
+*09:35*
+
+Square Result was disabled. The editor reported that all checks passed after an edit to its check, even though it only tested the active calculator.
+
+![The source editor omitted a skipped check](2026-12-29/093547-the-source-editor-omitted-a-skipped-check.png)
+
+### DeskCalc describes a disabled command
+
+*09:35*
+
+Square Result still lists its purpose and its dependency on Half. Enable lets you check the command again before applying the change.
+
+![DeskCalc describes a disabled command](2026-12-29/093547-deskcalc-describes-a-disabled-command.png)
+
+### Manage Layers keeps the selected name in view
+
+*09:35*
+
+The name fits at the same width. The Layer menu offers Details and Show Source when the buttons would crowd the picker.
+
+![Manage Layers keeps the selected name in view](2026-12-29/093547-manage-layers-keeps-the-selected-name-in-view.png)
+
+### The layer controls crowded out the name
+
+*09:35*
+
+In this Russian window, the buttons left space for one letter of Square Result.
+
+![The layer controls crowded out the name](2026-12-29/093547-the-layer-controls-crowded-out-the-name.png)
+
+### OTalk restores unsaved work in both sheets
+
+*09:35*
+
+After access returns, each editor has its own tabs and unsaved cells. Undo follows the sheet you were using.
+
+![OTalk restores unsaved work in both sheets](2026-12-29/093547-otalk-restores-unsaved-work-in-both-sheets.png)
+
+### Renew Billing’s access in Hours
+
+*09:35*
+
+Both Allow for 15 Minutes and Always Allow keep the two fields shown here. Revoking this request leaves Hours’ own access in place.
+
+![Renew Billing’s access in Hours](2026-12-29/093547-renew-billing-s-access-in-hours.png)
+
+### Paint keeps the blend over visible layers
+
+*09:35*
+
+Merge Down preserves the masked colors over the red background. Undo restores the separate layers and their mask.
+
+![Paint keeps the blend over visible layers](2026-12-29/093546-paint-keeps-the-blend-over-visible-layers.png)
+
+### Font Book flags a replacement font
+
+*09:35*
+
+The preview keeps the specimen when another program replaces the file. Open the file again to inspect the replacement.
+
+![Font Book flags a replacement font](2026-12-29/093546-font-book-flags-a-replacement-font.png)
+
+### Databases protects a pending column change
+
+*09:35*
+
+A queued rename could send a row edit to the wrong column. Databases asks you to review the pending operations before saving the row.
+
+![Databases protects a pending column change](2026-12-29/093546-databases-protects-a-pending-column-change.png)
+
+### Compare keeps the warning above the draft
+
+*09:35*
+
+The same warning fits in three lines. The selected text remains available to copy or save.
+
+![Compare keeps the warning above the draft](2026-12-29/093546-compare-keeps-the-warning-above-the-draft.png)
+
+### Compare cut off the changed file warning
+
+*09:35*
+
+A narrow German window hid part of the warning while a draft was open.
+
+![Compare cut off the changed file warning](2026-12-29/093546-compare-cut-off-the-changed-file-warning.png)
+
+### Tables leaves hidden orders alone during Fill
+
+*09:35*
+
+The visible rows continued the series with 30 and 40. Clearing the filter shows that 99 and 88 stayed in their original cells.
+
+![Tables leaves hidden orders alone during Fill](2026-12-29/093546-tables-leaves-hidden-orders-alone-during-fill.png)
+
+### Sound Recorder restores a joined clip
+
+*09:35*
+
+The history shows the track level, gain, split and join after a desktop reload. Lowering the track level still brings back the peaks in the joined audio.
+
+![Sound Recorder restores a joined clip](2026-12-29/093546-sound-recorder-restores-a-joined-clip.png)
+
+### Draw keeps solid centers and cutouts
+
+*09:35*
+
+The same SVG opens with two solid stars and two cutouts. Draw keeps the winding rule in saved drawings, SVG exports and PDF pages.
+
+![Draw keeps solid centers and cutouts](2026-12-29/093546-draw-keeps-solid-centers-and-cutouts.png)
+
+### Draw opened some solid SVG paths as rings
+
+*09:35*
+
+These stars test the SVG fill rule. The imported drawing lost the solid centers of the first and last stars.
+
+![Draw opened some solid SVG paths as rings](2026-12-29/093546-draw-opened-some-solid-svg-paths-as-rings.png)
+
 ### A shared workspace keeps its unsaved sheet
 
 *02:59*
