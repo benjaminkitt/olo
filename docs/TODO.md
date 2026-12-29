@@ -32,9 +32,6 @@ release candidate's layouts before publication.
   names. `key 8` followed by `type 8` showed 88. Compare with the
   affected build. Reading and invoking a foreign app’s whole menu
   bar is a separate request.
-- **A missing Wayland proxy leaves clients waiting.** When a private
-  session cannot start or replace the proxy, a program can connect
-  to the public socket without anyone accepting the connection.
 
 - **Activity Monitor's last minute of touches.** A quiet touchpad
   leaves old counts on screen. The totals also survive a trip to
@@ -19953,15 +19950,6 @@ spaces when another filter changes. Four tests, each failing on main
   produces ungrammatical nominative case (currently pinned by
   `apps/armada/src/main.rs:11188`); use a dedicated local-host string
   (`'{} auf diesem Computer'`) in German and update the test.
-- **Armada and Token Manager: `"{} running"` lacks plural `{n}` forms
-  (German `"1 laufen"`), and empty Agent Screens row cuts project name
-  mid-word (P3, pre-existing, live QA on `bd15f4cb4`).**
-  `apps/armada/src/projects.rs:87` and
-  `apps/pool/src/ui.rs:5357,5367,5474` format `"{} running"` with plain
-  `{}` instead of count-aware pluralization (`"1 läuft"` vs `"2 laufen"`
-  in German across all 13 catalogs); and in German 2×, the empty Agent
-  Screens row reads `"Keine Bildschirme in Cedar…rket"` instead of
-  wrapping cleanly.
 - **Armada: opening an inline page question leaves focus on the disabled
   trigger button instead of the question's default button (P3,
   pre-existing, proposed design).** `confirmation_row`
@@ -35298,6 +35286,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**A missing Wayland proxy left programs waiting (`190beb077`).**~~
+  If the proxy cannot start, app_server accepts new connections on
+  the public socket. An upgrade keeps the existing proxy until its
+  replacement starts. Five private socket tests cover startup,
+  restart, a failed replacement and upgrades from older sessions.
+  GTK Demo opened with the proxy present and absent.
+- ~~**Running agents and clients in German (`18e9b14d8`).**~~
+  The project picker and the Service tab say “1 läuft” and
+  “2 laufen”. The picker uses the Russian singular in “21 ждёт вас”.
+  A separate check on an empty Agent Screens list confirmed that
+  narrow windows keep both ends of a long project name. Hover over
+  the name to read it in full.
 
 - ~~**DeskCalc and Terminal on Agent Screens
   ([#319](https://github.com/benmyles/olo/issues/319)).**~~ Each
