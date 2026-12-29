@@ -5332,7 +5332,7 @@ Deskbar가 중지되었습니다. Olo가 다섯 번 다시 시작을 시도했�
 Deskbar:
 Deskbar:
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar: {} 위젯의 ‘{}’ 측정값이 이 컴퓨터에 없어 대신 {} 값을 표시합니다.
 
 Desktop
@@ -7453,7 +7453,7 @@ GPU
 GPU:
 GPU:
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 GPU 조정은 사용자 본인의 세션에서만 가능합니다. 거기서 polkit이 인증을 요청합니다.
 
 Game controller
@@ -9673,7 +9673,7 @@ oa에서 쓰는 ID: {}
 Its key is damaged.
 키가 손상되었습니다.
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 이 로그인 키 모음에 키가 없습니다. 만든 컴퓨터에서만 열 수 있습니다.
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -12778,7 +12778,7 @@ Not applied yet.
 Not applied.
 적용하지 않았습니다.
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 적용하지 않았습니다. 관리자 암호가 필요합니다.
 
 Not asked yet
@@ -14941,13 +14941,13 @@ Power limit
 Power-saving profile
 절전 프로필
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 전원: GPU 조정은 이 컴퓨터의 기존 설정을 유지합니다. {} 환경설정 ▸ 전원에서 변경하세요.
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 전원: 백업에서 GPU 설정을 읽지 못해 기존 설정을 유지합니다.
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 전원: 모드별 CPU 및 GPU 설정을 가져왔습니다. GPU별 클럭은 이 컴퓨터의 설정을 따릅니다.
 
 PowerShell
@@ -19030,7 +19030,7 @@ That isn't a value.
 That isn't one of the repository's worktrees.
 이 저장소의 작업 트리가 아닙니다.
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 백업 암호가 일치하지 않습니다.
 
 That isn’t a Copr project’s name.
@@ -19249,7 +19249,7 @@ The backup is damaged.
 The backup {} didn’t finish: {}
 백업 {} 미완료: {}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 백업을 열려면 백업 암호가 필요합니다.
 
 The backups can’t be listed: {}.
@@ -20407,7 +20407,7 @@ This is the recommended profile for this touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 이것은 내 계정입니다. systemd가 그 안에 링크 하나를 씁니다: {}/.config/systemd/user/sockets.target.wants/podman.socket
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 Olo 백업이 아닙니다.
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -22633,16 +22633,16 @@ Wi-Fi를 켜거나 끌 수 없습니다.
 Wi-Fi networks
 Wi-Fi 네트워크
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi: 네트워크를 저장할 NetworkManager가 없습니다.
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi: {0} 네트워크를 가져오지 못했습니다({1}, 다른 컴퓨터의 인증서로 설정됨). 여기서 {2}에 다시 연결하세요.
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi: 여기에 {} 저장됨, {}.
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi: ‘{}’ 네트워크를 저장할 수 없습니다({}).
 
 Wide
@@ -27265,7 +27265,7 @@ other: 이 창에서 ‘{}’ 외 프로그램 {n}개가 아직 실행 중입니
 “{}” can't be found.
 ‘{}’ 항목을 찾을 수 없습니다.
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 ‘{}’ 항목을 가져올 수 없습니다. {}
 
 “{}” can't go inside itself.
@@ -27541,7 +27541,7 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 ‘{}’은(는) 삭제하지 않았습니다. 이제 같은 폴더에서 이름이 ‘{}’입니다.
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 ‘{}’, 생성: {}{}. 선택한 항목을 복원합니다:
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -37434,6 +37434,9 @@ Another import is already running. Wait for it to finish, then try again.
 
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: 로컬 파일이 하나도 없으면 이 컴퓨터의 키 교체를 백업으로 되돌릴 수 없습니다. 아무것도 변경하지 않았습니다. 먼저 로컬 파일을 복원하거나 Token Manager 선택을 해제하세요.
+
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+백업에서 로그인 키 모음에 있는 Passwords 키가 그대로인지 확인할 수 없었습니다.
 
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords: 여기에 “passwords.vault”가 없으면 이 컴퓨터의 키 교체를 백업으로 되돌릴 수 없습니다. 아무것도 변경하지 않았습니다. 파일을 되돌려 놓거나 Passwords를 열어 새 보관함을 만든 뒤 다시 가져오세요. 또는 Passwords 선택을 해제하세요.

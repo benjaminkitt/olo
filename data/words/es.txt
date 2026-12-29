@@ -5366,7 +5366,7 @@ La Deskbar se detuvo. Olo intentó reiniciarla cinco veces. En Servicios, selecc
 Deskbar:
 Deskbar:
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar: un widget {} medía «{}», que este ordenador no tiene; mide {} en su lugar.
 
 Desktop
@@ -7502,7 +7502,7 @@ GPU
 GPU:
 GPU:
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 Las GPU solo se ajustan en la sesión propia de la persona (polkit pregunta ahí).
 
 Game controller
@@ -9746,7 +9746,7 @@ Su id para oa: {}
 Its key is damaged.
 Su clave está dañada.
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 Su clave no está en este llavero de inicio de sesión: solo se abre en el ordenador que la hizo.
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -12858,7 +12858,7 @@ Aún sin aplicar.
 Not applied.
 No se aplicó.
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 No se aplicó: se necesita la contraseña de un administrador.
 
 Not asked yet
@@ -15023,13 +15023,13 @@ Límite de potencia
 Power-saving profile
 Perfil de ahorro de energía
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 Energía: el ajuste de las GPU está como estaba aquí. {} Preferencias ▸ Energía lo fija.
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 Energía: no se pudo leer el ajuste de GPU de la copia, así que está como estaba aquí.
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 Energía: se trajo en qué pone cada modo de energía los procesadores y las GPU; las frecuencias propias de cada GPU son las de este ordenador.
 
 PowerShell
@@ -19123,7 +19123,7 @@ Eso no es un valor.
 That isn't one of the repository's worktrees.
 Ese no es uno de los worktrees del repositorio.
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 Esa no es la contraseña de la copia.
 
 That isn’t a Copr project’s name.
@@ -19346,7 +19346,7 @@ La copia está dañada.
 The backup {} didn’t finish: {}
 La copia {} no terminó: {}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 Se necesita la contraseña de la copia para abrirla.
 
 The backups can’t be listed: {}.
@@ -20516,7 +20516,7 @@ Este es el perfil recomendado para este touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 Esta es tu propia cuenta: systemd escribe un enlace en ella, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 No es una copia de Olo.
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -22743,16 +22743,16 @@ No se pudo activar o desactivar el Wi-Fi.
 Wi-Fi networks
 Redes Wi-Fi
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi: aquí no hay NetworkManager para guardar las redes.
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi: {} no se trajo ({}, configurada con los certificados del otro ordenador): vuelve a conectarte a {} aquí.
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi: {} guardado aquí, {}.
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi: no se pudo guardar «{}» aquí ({}).
 
 Wide
@@ -27548,7 +27548,7 @@ other: «{}» y {n} programas más siguen en marcha en esta ventana. ¿Cerrarla 
 “{}” can't be found.
 No se encuentra «{}».
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 No se puede importar «{}». {}
 
 “{}” can't go inside itself.
@@ -27824,7 +27824,7 @@ No se importó «{}»: {}
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 «{}» no se eliminó; ahora se llama «{}» en la misma carpeta.
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 «{}», hecha {}{}. Lo marcado vuelve:
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -37779,6 +37779,9 @@ Ya hay otra importación en curso. Espera a que termine y vuelve a intentarlo.
 
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Copia de seguridad no puede deshacer el reemplazo de la clave de este equipo sin al menos uno de sus archivos aquí. No se cambió nada. Restaura primero los archivos locales o deja sin marcar Token Manager.
+
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+Copia de seguridad no pudo confirmar que la clave de Passwords en el llavero de inicio de sesión siguiera siendo la misma.
 
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords: Copia de seguridad no puede deshacer el reemplazo de la clave de este equipo sin «passwords.vault» aquí. No se cambió nada. Vuelve a colocar el archivo o abre Passwords para crear un nuevo depósito y luego vuelve a importar. O deja sin marcar Passwords.

@@ -1067,7 +1067,7 @@ fn unreadable(path: &Path, error: io::Error) -> io::Error {
     let why = match error.kind() {
         io::ErrorKind::PermissionDenied => olo_kit::tr!("{} can’t be read: permission denied.", olo_kit::tr!("“{}”", path.display())),
         io::ErrorKind::IsADirectory => olo_kit::tr!("{} is a folder.", olo_kit::tr!("“{}”", path.display())),
-        _ => olo_kit::tr!("“{}” couldn't be read: {}", path.display(), error),
+        _ => olo_kit::tr!("{} couldn’t be read: {}", olo_kit::tr!("“{}”", path.display()), error),
     };
     io::Error::new(error.kind(), why)
 }
@@ -1372,7 +1372,7 @@ fn unseal(key: &[u8; 32], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         let (nonce, aad) = piece_nonce(&prefix, i as u64, i + 1 == n);
         let plain = cipher
             .decrypt(&XNonce::from(nonce), Payload { msg: piece, aad: &aad })
-            .map_err(|_| if i == 0 { olo_kit::words::tr("That isn't the backup's password.").to_string() } else { damaged() })?;
+            .map_err(|_| if i == 0 { olo_kit::words::tr("That isn’t the backup’s password.").to_string() } else { damaged() })?;
         out.extend_from_slice(&plain);
     }
     Ok(out)
@@ -1845,7 +1845,7 @@ fn damaged() -> String {
 }
 
 fn not_backup() -> String {
-    olo_kit::words::tr("This isn't an Olo backup.").into()
+    olo_kit::words::tr("This isn’t an Olo backup.").into()
 }
 
 /// What the backup at `path` holds (its manifest, checked).
@@ -2045,8 +2045,8 @@ fn widgets_here(json: &[u8], here: &meters::Sources) -> Option<(Vec<u8>, Vec<Str
             Some("gpu") => ("pci", &here.gpus, None, "GPU", "the GPU it started on"),
             Some("disk") => ("device", &here.disks, None, "disk", "every disk"),
             Some("network") => ("interface", &here.interfaces, None, "network", "every interface"),
-            Some("temperature") => ("sensor", &here.sensors, None, "temperature", "the processor's"),
-            Some("space") => ("mount", &here.volumes, Some("/"), "disk space", "the startup volume's"),
+            Some("temperature") => ("sensor", &here.sensors, None, "temperature", "the processor’s"),
+            Some("space") => ("mount", &here.volumes, Some("/"), "disk space", "the startup volume’s"),
             _ => continue,
         };
         let Some(name) = field::<String>(&measure, key) else { continue };
@@ -2056,7 +2056,7 @@ fn widgets_here(json: &[u8], here: &meters::Sources) -> Option<(Vec<u8>, Vec<Str
         measure.insert(key.into(), to_raw_value(&default).ok()?);
         widget.insert("measure".into(), to_raw_value(&measure).ok()?);
         *row = to_raw_value(&widget).ok()?;
-        said.push(olo_kit::tr!("Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.", kind, name, instead));
+        said.push(olo_kit::tr!("Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.", kind, name, instead));
     }
     if said.is_empty() {
         return None;
@@ -2504,13 +2504,13 @@ fn contents(input: &Selected, passphrase: Option<&str>, keyring: &dyn Keyring, m
     let sealed = sealed.ok_or_else(|| olo_kit::words::tr("The backup is damaged.").to_string())?;
     let key = match how.with.as_str() {
         "passphrase" => {
-            let words = passphrase.ok_or_else(|| olo_kit::words::tr("The backup's password is needed to open it.").to_string())?;
+            let words = passphrase.ok_or_else(|| olo_kit::words::tr("The backup’s password is needed to open it.").to_string())?;
             let salt = b64().decode(&how.salt).map_err(|_| olo_kit::words::tr("The backup is damaged.").to_string())?;
             passphrase_key(words, &salt, how.m_kib, how.passes)?
         }
         _ => {
             let bytes =
-                keyring.find(&backup_key_attrs(&how.salt))?.ok_or_else(|| olo_kit::words::tr("Its key isn't in this login keyring: it opens only on the computer that made it.").to_string())?;
+                keyring.find(&backup_key_attrs(&how.salt))?.ok_or_else(|| olo_kit::words::tr("Its key isn’t in this login keyring: it opens only on the computer that made it.").to_string())?;
             Zeroizing::new(bytes.as_slice().try_into().map_err(|_| olo_kit::words::tr("Its key is damaged.").to_string())?)
         }
     };
@@ -2554,7 +2554,7 @@ pub(crate) fn restore_tuning(tuning: &olo_system::gpu_tuning::Tuning) -> Result<
         c.arg("--disable-internal-agent").arg(&tune);
         c
     } else {
-        return Err(olo_kit::words::tr("GPUs are tuned only in the person's own session (polkit asks there).").into());
+        return Err(olo_kit::words::tr("GPUs are tuned only in the person’s own session (polkit asks there).").into());
     };
     let mut child = cmd.arg("set").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("{}: {e}", tune.display()))?;
     if let Some(mut input) = child.stdin.take() {
@@ -2565,7 +2565,7 @@ pub(crate) fn restore_tuning(tuning: &olo_system::gpu_tuning::Tuning) -> Result<
     match status.code() {
         Some(0) => Ok(olo_kit::words::tr("Applied: kept for this computer, and set again at every start.").into()),
         // pkexec: the password dialog dismissed, or not allowed.
-        Some(126) | Some(127) => Err(olo_kit::words::tr("Not applied: an administrator's password is needed.").into()),
+        Some(126) | Some(127) => Err(olo_kit::words::tr("Not applied: an administrator’s password is needed.").into()),
         _ if !errors.is_empty() => Err(olo_kit::tr!("Not all of it applied: {}.", errors.join("; "))),
         _ => Err(olo_kit::words::tr("Not applied.").into()),
     }
@@ -3391,10 +3391,10 @@ pub fn import_selected(
                 Ok(true) => {}
                 Ok(false) => match here.networks.add(n) {
                     Ok(()) => added.push(n.name()),
-                    Err(e) => notes.push(olo_kit::tr!("Wi-Fi: “{}” couldn't be saved here ({}).", n.name(), e)),
+                    Err(e) => notes.push(olo_kit::tr!("Wi-Fi: “{}” couldn’t be saved here ({}).", n.name(), e)),
                 },
                 Err(_) => {
-                    notes.push(olo_kit::words::tr("Wi-Fi: there's no NetworkManager here to save the networks in.").into());
+                    notes.push(olo_kit::words::tr("Wi-Fi: there’s no NetworkManager here to save the networks in.").into());
                     break;
                 }
             }
@@ -3404,7 +3404,7 @@ pub fn import_selected(
         }
         if !w.left.is_empty() {
             let (what, them) = if w.left.len() == 1 { ("an enterprise network", "it") } else { ("enterprise networks", "them") };
-            notes.push(olo_kit::tr!("Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.", list(&w.left), what, them));
+            notes.push(olo_kit::tr!("Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.", list(&w.left), what, them));
         }
     }
     // The GPUs' tuning, kept as Preferences ▸ Power keeps it: as root,
@@ -3419,14 +3419,14 @@ pub fn import_selected(
                 if wanted != now {
                     match here.system.set_tuning(&wanted) {
                         Ok(()) if elsewhere => {
-                            notes.push(olo_kit::words::tr("Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.").into())
+                            notes.push(olo_kit::words::tr("Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.").into())
                         }
                         Ok(()) => {}
-                        Err(e) => notes.push(olo_kit::tr!("Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.", e)),
+                        Err(e) => notes.push(olo_kit::tr!("Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.", e)),
                     }
                 }
             }
-            Err(_) => notes.push(olo_kit::words::tr("Power: the backup's GPU tuning couldn't be read, so it's as it was here.").into()),
+            Err(_) => notes.push(olo_kit::words::tr("Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.").into()),
         }
     }
     if elsewhere {
@@ -3664,7 +3664,7 @@ fn put_passwords(here: &Here, root: &Path, path: PathBuf, undo: Option<&Undo>, b
         return Err(file_failure(&path, io::ErrorKind::ResourceBusy.into(), Piece::AsItWas));
     }
     let what = secrets::PASSWORDS_KEY.what;
-    let key_not_current = || FailureMessage::Text(olo_kit::tr!("Couldn’t save {}: {}.", what, olo_kit::words::tr("this computer's key couldn't be saved first")));
+    let key_not_current = || FailureMessage::Text(olo_kit::words::tr("Backup couldn’t confirm that the Passwords key in the login keyring was still the same.").into());
     let same_key = |change: &Change<'_>| here.keyring.find(&change.item.attrs()).map(|now| now.map(Zeroizing::new) == change.before);
     if let Some(change) = key {
         let current = same_key(change);
@@ -5334,7 +5334,7 @@ impl State {
                             last.card = None;
                         }
                     }
-                    Err(e) => self.imported = Some((false, olo_kit::tr!("“{}” can't be imported. {}", name_of(&src), e))),
+                    Err(e) => self.imported = Some((false, olo_kit::tr!("“{}” can’t be imported. {}", name_of(&src), e))),
                 }
             }
             Report::Restored(saved) => {
@@ -5709,7 +5709,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             if let Some(selected) = &st.chosen {
                 let (src, manifest) = (&selected.path, &selected.manifest);
                 let from = if manifest.from_elsewhere(&Origin::here()) { olo_kit::words::tr(", on another computer") } else { "" };
-                ui.add(StringView::new(olo_kit::tr!("“{}”, made {}{}. What's checked comes back:", name_of(src), manifest.created_text(), from)).wrap(true));
+                ui.add(StringView::new(olo_kit::tr!("“{}”, made {}{}. What’s checked comes back:", name_of(src), manifest.created_text(), from)).wrap(true));
                 let parts: Vec<String> = manifest.parts().into_iter().map(|p| p.0).collect();
                 // (Greyed with nothing in it to choose, as Export's is.)
                 let some = !parts.is_empty();
@@ -8173,7 +8173,8 @@ mod tests {
         let result = import(&roots, &archive, Some("pw"), &me, &|_, _| {}, &AtomicBool::new(false));
         assert_eq!(std::fs::read(&vault).unwrap(), b"local vault");
         assert_eq!(keys.get(secrets::PASSWORDS_KEY).unwrap(), b"another key");
-        refused(result, "Passwords key changed without a write from Backup");
+        let why = refused(result, "Passwords key changed without a write from Backup");
+        assert!(why.contains(olo_kit::words::tr("Backup couldn’t confirm that the Passwords key in the login keyring was still the same.")), "{why}");
         assert_eq!(std::fs::read_dir(backups_dir(&roots).unwrap()).unwrap().count(), 0);
     }
 
@@ -10890,7 +10891,7 @@ mod tests {
         assert_eq!(now[0].psk.as_deref(), Some("new"), "its own kept");
         assert_eq!(now[1].psk.as_deref(), Some("hunter22"));
         assert!(i.notes.iter().any(|n| n == "Wi-Fi: 2 networks saved here, “Home” and “Cafe”."), "{:?}", i.notes);
-        assert!(i.notes.iter().any(|n| n.contains("“eduroam” didn't come along (an enterprise network")), "{:?}", i.notes);
+        assert!(i.notes.iter().any(|n| n.contains("“eduroam” didn’t come along (an enterprise network")), "{:?}", i.notes);
         assert!(i.notes.iter().any(|n| n.starts_with("Bluetooth devices and Touch ID")), "{:?}", i.notes);
         // (The backup made first asked for no network's password.)
         assert!(inspect(i.before.as_ref().unwrap()).unwrap().secrets.iter().all(|s| s != "Wi-Fi networks"));
@@ -11229,7 +11230,7 @@ mod tests {
         let (base, roots) = dirs("bad");
         let junk = base.path().join("junk.olo-backup");
         std::fs::write(&junk, b"not a backup").unwrap();
-        assert_eq!(inspect(&junk).unwrap_err(), olo_kit::words::tr("This isn't an Olo backup."));
+        assert_eq!(inspect(&junk).unwrap_err(), olo_kit::words::tr("This isn’t an Olo backup."));
         // Names that would land outside the roots are not ours.
         assert_eq!(target(&roots, Path::new("config/../../etc/passwd")), None);
         assert_eq!(target(&roots, Path::new("/etc/passwd")), None);
@@ -11315,7 +11316,7 @@ mod tests {
         assert!(i.notes.iter().any(|n| n.starts_with("Power: what each power mode")), "{:?}", i.notes);
         // Not allowed (the password dialog dismissed): said, nothing else lost.
         let i = import(&roots, &file, None, &Here { system: &NoSystem, keyring: &k, files: &Disk, networks: &NoNets, origin: origin.clone() }, &|_, _| {}, &no).unwrap();
-        assert!(i.notes.iter().any(|n| n.starts_with("Power: the GPUs' tuning is as it was here.")), "{:?}", i.notes);
+        assert!(i.notes.iter().any(|n| n.starts_with("Power: the GPUs’ tuning is as it was here.")), "{:?}", i.notes);
         assert!(i.files > 0);
     }
 

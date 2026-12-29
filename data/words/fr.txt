@@ -5366,7 +5366,7 @@ La Deskbar s’est arrêtée. Olo a tenté cinq fois de la relancer. Dans Servic
 Deskbar:
 Deskbar :
 
-Deskbar: a {} widget measured “{}”, which this computer hasn't; it measures {} instead.
+Deskbar: a {} widget measured “{}”, which this computer hasn’t; it measures {} instead.
 Deskbar : un widget {} mesurait « {} », que cet ordinateur n’a pas ; il mesure {} à la place.
 
 Desktop
@@ -7502,7 +7502,7 @@ GPU
 GPU:
 GPU :
 
-GPUs are tuned only in the person's own session (polkit asks there).
+GPUs are tuned only in the person’s own session (polkit asks there).
 Les GPU ne se règlent que dans la session propre de la personne (polkit y demande).
 
 Game controller
@@ -9746,7 +9746,7 @@ Son identifiant pour oa : {}
 Its key is damaged.
 Sa clé est endommagée.
 
-Its key isn't in this login keyring: it opens only on the computer that made it.
+Its key isn’t in this login keyring: it opens only on the computer that made it.
 Sa clé n’est pas dans ce trousseau de session : elle ne s’ouvre que sur l’ordinateur qui l’a faite.
 
 Its lead was told too: it may do this itself where it judges that right, or ask you.
@@ -12858,7 +12858,7 @@ Pas encore appliqué.
 Not applied.
 Non appliqué.
 
-Not applied: an administrator's password is needed.
+Not applied: an administrator’s password is needed.
 Non appliqué : le mot de passe d’un administrateur est nécessaire.
 
 Not asked yet
@@ -15023,13 +15023,13 @@ Limite de puissance
 Power-saving profile
 Profil d’économie d’énergie
 
-Power: the GPUs' tuning is as it was here. {} Preferences ▸ Power sets it.
+Power: the GPUs’ tuning is as it was here. {} Preferences ▸ Power sets it.
 Énergie : le réglage des GPU est resté tel qu’ici. {} Préférences ▸ Énergie le règle.
 
-Power: the backup's GPU tuning couldn't be read, so it's as it was here.
+Power: the backup’s GPU tuning couldn’t be read, so it’s as it was here.
 Énergie : le réglage GPU de la sauvegarde n’a pas pu être lu, il est donc tel qu’ici.
 
-Power: what each power mode puts the processors and GPUs on came along; each GPU's own clocks are this computer's.
+Power: what each power mode puts the processors and GPUs on came along; each GPU’s own clocks are this computer’s.
 Énergie : ce sur quoi chaque mode met les processeurs et les GPU a suivi ; les fréquences propres de chaque GPU sont celles de cet ordinateur.
 
 PowerShell
@@ -19123,7 +19123,7 @@ Ce n’est pas une valeur.
 That isn't one of the repository's worktrees.
 Ce n’est pas l’un des worktrees du dépôt.
 
-That isn't the backup's password.
+That isn’t the backup’s password.
 Ce n’est pas le mot de passe de la sauvegarde.
 
 That isn’t a Copr project’s name.
@@ -19346,7 +19346,7 @@ La sauvegarde est endommagée.
 The backup {} didn’t finish: {}
 La sauvegarde {} n’est pas allée au bout : {}
 
-The backup's password is needed to open it.
+The backup’s password is needed to open it.
 Le mot de passe de la sauvegarde est nécessaire pour l’ouvrir.
 
 The backups can’t be listed: {}.
@@ -20516,7 +20516,7 @@ C’est le profil recommandé pour ce pavé tactile.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 C’est votre propre compte : systemd y écrit un lien, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 
-This isn't an Olo backup.
+This isn’t an Olo backup.
 Ce n’est pas une sauvegarde d’Olo.
 
 This isn't the session at the computer, so the computer isn't restarted.
@@ -22743,16 +22743,16 @@ Le Wi-Fi n’a pas pu être activé ou désactivé.
 Wi-Fi networks
 Réseaux Wi-Fi
 
-Wi-Fi: there's no NetworkManager here to save the networks in.
+Wi-Fi: there’s no NetworkManager here to save the networks in.
 Wi-Fi : pas de NetworkManager ici pour enregistrer les réseaux.
 
-Wi-Fi: {} didn't come along ({}, set up with the other computer's certificates): join {} again here.
+Wi-Fi: {} didn’t come along ({}, set up with the other computer’s certificates): join {} again here.
 Wi-Fi : {} n’a pas suivi ({}, configuré avec les certificats de l’autre ordinateur) : rejoignez {} de nouveau ici.
 
 Wi-Fi: {} saved here, {}.
 Wi-Fi : {} enregistré ici, {}.
 
-Wi-Fi: “{}” couldn't be saved here ({}).
+Wi-Fi: “{}” couldn’t be saved here ({}).
 Wi-Fi : « {} » n’a pas pu être enregistré ici ({}).
 
 Wide
@@ -27548,7 +27548,7 @@ other: « {} » et {n} autres programmes tournent encore dans cette fenêtre. 
 “{}” can't be found.
 « {} » est introuvable.
 
-“{}” can't be imported. {}
+“{}” can’t be imported. {}
 « {} » ne peut pas être importé. {}
 
 “{}” can't go inside itself.
@@ -27824,7 +27824,7 @@ Heure « {} » non reconnue. Essayez 14:30 ou 2:30 PM.
 “{}” wasn’t deleted; it is now named “{}” in the same folder.
 « {} » n’a pas été supprimé ; il s’appelle maintenant « {} » dans le même dossier.
 
-“{}”, made {}{}. What's checked comes back:
+“{}”, made {}{}. What’s checked comes back:
 « {} », faite {}{}. Ce qui est coché revient :
 
 “{}”’s folder is now {}. Agents already running stay where they are.
@@ -37778,6 +37778,9 @@ Un autre import est déjà en cours. Attendez qu’il se termine, puis réessaye
 
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager : Sauvegarde ne peut pas annuler le remplacement de la clé de cet ordinateur sans au moins un de ses fichiers ici. Rien n’a été modifié. Restaurez d’abord les fichiers locaux ou laissez Token Manager décoché.
+
+Backup couldn’t confirm that the Passwords key in the login keyring was still the same.
+Sauvegarde n’a pas pu confirmer que la clé de Passwords dans le trousseau de session était toujours la même.
 
 Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
 Passwords : Sauvegarde ne peut pas annuler le remplacement de la clé de cet ordinateur sans « passwords.vault » ici. Rien n’a été modifié. Remettez le fichier en place ou ouvrez Passwords pour créer un nouveau coffre, puis importez de nouveau. Ou laissez Passwords décoché.
