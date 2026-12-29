@@ -183,6 +183,8 @@ pub struct ActivityPane {
     pub who_names: BTreeSet<(String, bool)>,
     /// Items unseen when the tab was last shown in front: drawn new until it is left.
     pub fresh: Looked,
+    /// The page needs a first look when it comes out from behind the sidebar.
+    look_on_reveal: bool,
     /// Marks the person put on items by a command, on their way to their hosts; and what is
     /// said as each is answered, by the host and project it is of, in the order they were
     /// made.
@@ -271,6 +273,7 @@ impl ActivityPane {
             list: ListModel::new(true),
             selected: BTreeSet::new(),
             fresh: Looked::default(),
+            look_on_reveal: false,
             marking: Marks::default(),
             marks: BTreeMap::new(),
             marked: 0,
@@ -1898,6 +1901,10 @@ impl ArmadaApp {
         if self.helm.active || self.tab != MainTab::Activity || !cx.is_window_active() || self.activity.older {
             return;
         }
+        self.activity.look_on_reveal = self.activity_covered();
+        if self.activity.look_on_reveal {
+            return;
+        }
         // (Not what the person keeps unread: that stays new till they read it.)
         let looked = |i: &ActivityItem| !i.seen && !i.archived && !i.kept_unread;
         // (Those drawn new still are looked at again, whatever else is listed.)
@@ -1938,6 +1945,7 @@ impl ArmadaApp {
     /// The tab left: its items are no longer drawn new.
     pub(crate) fn activity_left(&mut self) {
         self.activity.fresh.clear();
+        self.activity.look_on_reveal = false;
     }
 
     /// Events `seqs` marked seen on a worker, as the person looks at them: at once, whatever
@@ -2125,10 +2133,14 @@ impl ArmadaApp {
         self.check_saved_paths(keys, all, cx);
     }
 
+    fn activity_covered(&self) -> bool {
+        self.side_pane.alone() && self.side_pane.showing()
+    }
+
     /// The files Activity's rows are of, as its record keys them; none where Activity is
     /// not in front.
     fn activity_file_keys(&self) -> BTreeSet<SavedKey> {
-        if self.tab != MainTab::Activity || self.helm.active {
+        if self.tab != MainTab::Activity || self.helm.active || self.activity_covered() {
             return BTreeSet::new();
         }
         let Some(tree) = self.activity.tree_id.as_deref() else { return BTreeSet::new() };
@@ -2386,7 +2398,8 @@ impl ArmadaApp {
             ActivityTarget::Approval { handle, .. } | ActivityTarget::Question { handle, .. } | ActivityTarget::Agent { handle } => show_agent(self, handle, cx),
             ActivityTarget::Decision { entry_id } => {
                 self.board_pane.view = crate::board::BoardView::List;
-                self.selected_board_entries = vec![entry_id];
+                let current = self.board.iter().any(|entry| entry.id == entry_id);
+                self.select_board_entries(if current { vec![entry_id] } else { Vec::new() });
                 self.message(Msg::SelectTab(MainTab::Board.index()), cx);
             }
             ActivityTarget::Job { job_id } => {
@@ -2827,6 +2840,10 @@ impl ArmadaApp {
     }
 
     pub(crate) fn build_activity_tab(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
+        if self.activity.look_on_reveal && !self.activity_covered() && cx.is_window_active() {
+            self.activity.look_on_reveal = false;
+            self.activity_looked(cx);
+        }
         let p = theme::palette();
         let rows = self.activity.items.len();
         let shown = self.activity_shown();
@@ -4640,6 +4657,38 @@ pub(crate) mod tests {
         window.close();
     }
 
+    #[test]
+    fn an_answered_activity_decision_can_only_dismiss_a_current_board_item() {
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let decision = ActivityItem { kind: ActivityKind::WantsYou, target: ActivityTarget::Decision { entry_id: "choice".into() }, state: ActivityState::Answered, seen: true, ..item(1) };
+        let (window, _asked, _dir) = marking_window("activity-decision", vec![decision.clone()]);
+        for present in [true, false] {
+            let row = decision.clone();
+            let dismiss = ask(&window, move |app, cx| {
+                app.tab = MainTab::Activity;
+                app.board.clear();
+                if present {
+                    app.board.push(olo_armada_proto::BoardEntry {
+                        id: "choice".into(),
+                        tree_id: "t".into(),
+                        section: olo_armada_proto::BoardSection::Next,
+                        text: "Ship on Tuesday".into(),
+                        owner: None,
+                        updated_by: "sam".into(),
+                        updated_at: 1,
+                        updated_by_person: Some(true),
+                        updated_by_known: None,
+                    });
+                }
+                app.activity_show_item(row, cx);
+                app.menus(cx).iter().find_map(|menu| menu.find_action("board.dismiss")).map(|item| item.enabled)
+            });
+            assert_eq!(dismiss, Some(present), "Dismiss Item after opening the answered decision");
+        }
+        window.close();
+    }
+
     /// The tab's count changes by the items that are in it: looking at an old one a search
     /// found, past those the count is of, or archiving it, leaves the count as it is; kept
     /// unread, it is counted, till it is read. (Fault: looking at an old hit took one off the
@@ -5538,6 +5587,112 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn activity_retries_unanswered_file_previews_after_reconnecting() {
+        use crate::projects::test_host::{WAIT, ask, drawn_until};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-reconnect");
+        let (old, new) = (dir.join("old.sock"), dir.join("new.sock"));
+        let (release, waiting) = std::sync::mpsc::channel();
+        let waiting = Mutex::new(waiting);
+        let first = serve_activity_host_checking_gets(
+            &old,
+            |_| Ok(ResponseData::Ok),
+            Default::default(),
+            Default::default(),
+            move |_| {
+                let _ = waiting.lock().unwrap().recv_timeout(WAIT);
+                false
+            },
+        );
+        let png = make_test_png(4, 4);
+        let text = b"the file after reconnecting";
+        let rows = vec![file_control_row(1, "image", "picture.png", &png), file_control_row(2, "text", "work.txt", text)];
+        let second = serve_activity_host(&new, |_| Ok(ResponseData::Ok), [("image".into(), png), ("text".into(), text.to_vec())].into_iter().collect(), Default::default());
+        let app = file_control_window(rows, file_control_conn(old), &Saved::default().writer(), &[]);
+        for (seq, id) in [(1, "image"), (2, "text")] {
+            ask(&app, move |app, cx| {
+                app.tab = MainTab::Activity;
+                app.activity_select(seq, cx);
+            });
+            assert_eq!(first.recv_timeout(WAIT).unwrap(), id);
+        }
+        ask(&app, move |app, cx| {
+            app.conn = Some(file_control_conn(new));
+            app.activity.preview.retry_link_failures();
+            cx.invalidate();
+        });
+        release.send(()).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(second.recv_timeout(WAIT).expect("the text stayed at Reading file"), "text");
+        drawn_until(&app, |nodes| nodes.iter().any(|n| n.value.as_deref().is_some_and(|s| s.contains("the file after reconnecting"))).then_some(())).unwrap();
+        ask(&app, |app, cx| app.activity_select(1, cx));
+        assert_eq!(second.recv_timeout(WAIT).expect("the picture stayed at Loading"), "image");
+        assert_eq!(drawn_until(&app, |nodes| preview_picture_state(nodes, "picture.png")), Some(true));
+        app.close();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn activity_checks_the_saved_picture_size_before_reading_a_replacement() {
+        use crate::projects::test_host::{WAIT, ask, drawn_until};
+        use std::io::Read as _;
+        use std::os::fd::FromRawFd as _;
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-replaced");
+        let sock = dir.join("files.sock");
+        let path = dir.join("saved.png");
+        let png = make_test_png(4, 4);
+        let row = file_control_row(1, "picture", "picture.png", &png);
+        let gets = serve_activity_host(&sock, |_| Ok(ResponseData::Ok), [("picture".into(), png)].into_iter().collect(), Default::default());
+        // Check for a read with a small replacement instead of exhausting memory.
+        std::fs::File::create(&path).unwrap().set_len(64 * 1024).unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: inotify_init1 accepts these flags and returns a new descriptor.
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(fd >= 0);
+        // SAFETY: watch owns the descriptor and keeps it open for the NUL-terminated path.
+        let mut watch = unsafe { std::fs::File::from_raw_fd(fd) };
+        assert!(unsafe { libc::inotify_add_watch(fd, name.as_ptr(), libc::IN_ACCESS) } >= 0);
+        let app = file_control_window(vec![row], file_control_conn(sock), &Saved::default().writer(), &[("picture", &path)]);
+        ask(&app, |app, cx| {
+            app.tab = MainTab::Activity;
+            app.activity_select(1, cx);
+        });
+        assert_eq!(gets.recv_timeout(WAIT).unwrap(), "picture");
+        assert_eq!(drawn_until(&app, |nodes| preview_picture_state(nodes, "picture.png")), Some(true));
+        app.close();
+        assert!(matches!(watch.read(&mut [0; 512]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock), "read a replacement larger than the sent picture");
+    }
+
+    #[test]
+    fn activity_shows_the_new_save_in_place_of_locally_edited_text() {
+        use crate::projects::test_host::{ask, drawn_until};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-new-text");
+        let path = dir.join("work.txt");
+        let original = b"first version from the host";
+        std::fs::write(&path, b"local draft").unwrap();
+        let writer = Saved::default().writer();
+        let row = file_control_row(1, "text", "work.txt", original);
+        let app = file_control_window(vec![row], file_control_conn(dir.join("unused.sock")), &writer, &[("text", &path)]);
+        ask(&app, |app, cx| {
+            app.tab = MainTab::Activity;
+            app.activity_select(1, cx);
+        });
+        let shown = |nodes: &[olo_kit_base::commands::UiNode], words: &str| nodes.iter().any(|n| n.role == "Document" && n.value.as_deref().is_some_and(|s| s.contains(words)));
+        drawn_until(&app, move |nodes| shown(nodes, "local draft").then_some(())).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, original).unwrap();
+        let receipt = writer.record(SavedKey { host: String::new(), tree: "t".into(), item: "text".into() }, path);
+        ask(&app, move |app, cx| app.activity_message(ActivityMsg::Saved(receipt), cx));
+        assert!(!shown(&olo_kit::lint::nodes(&app), "local draft"), "the removed file's text stayed in the preview");
+        drawn_until(&app, move |nodes| shown(nodes, "first version from the host").then_some(())).unwrap();
+        app.close();
+    }
+
+    #[test]
     fn an_offline_picture_failure_does_not_replace_a_reconnected_preview() {
         use crate::{
             picture_window::saved_io_test,
@@ -5625,6 +5780,42 @@ pub(crate) mod tests {
         let saved = ask(&app, |app, _| app.activity_saved_path("a").unwrap());
         assert_eq!(std::fs::read(saved).unwrap(), b"first");
         app.close();
+    }
+
+    #[test]
+    fn activating_a_narrow_sidebar_leaves_covered_activity_files_alone() {
+        use crate::{picture_window::saved_io_test, projects::test_host::ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-hidden");
+        let path = dir.join("file.txt");
+        std::fs::write(&path, b"saved").unwrap();
+        let socket = dir.join("host.sock");
+        let _gets = serve_activity_host(&socket, |_| Ok(ResponseData::Ok), Default::default(), Default::default());
+        let app = file_control_window(vec![file_control_row(1, "file", "file.txt", b"saved")], file_control_conn(socket), &Saved::default().writer(), &[("file", &path)]);
+        ask(&app, |app, cx| {
+            app.tab = MainTab::Activity;
+            cx.resize_window(olo_kit::size(olo_kit::px(407.), olo_kit::px(680.)));
+        });
+        olo_kit::lint::until_drawn(&app, "the narrow Activity page", |app, _| app.side_pane.alone());
+        ask(&app, |app, cx| app.message(Msg::ShowSidebar, cx));
+        olo_kit::lint::until_drawn(&app, "the sidebar covering Activity", |app, _| app.side_pane.showing() && app.activity.presence_pending.is_empty());
+        let checks = saved_io_test::watch(path.clone());
+        ask(&app, |app, cx| {
+            app.activity.items[0].seen = false;
+            app.activity.unseen = 1;
+            cx.headless_active(true);
+        });
+        olo_kit::lint::until_drawn(&app, "activation checks to end", |app, cx| cx.is_window_active() && app.activity.presence_pending.is_empty());
+        let unseen = ask(&app, |app, _| app.activity_unseen());
+        let hidden = checks.try_iter().count();
+        ask(&app, |app, cx| {
+            app.command("sidebar", cx);
+        });
+        olo_kit::lint::until_drawn(&app, "a visible file is marked seen", |app, _| app.activity_unseen() == 0);
+        checks.recv_timeout(crate::projects::test_host::WAIT).expect("the revealed file was never checked");
+        saved_io_test::unwatch(&path);
+        app.close();
+        assert_eq!((hidden, unseen), (0, 1), "activation checked or marked a file hidden behind the sidebar");
     }
 
     #[test]
