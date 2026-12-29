@@ -6304,7 +6304,7 @@ impl View for ArmadaApp {
             "pins.fold-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(true))), cx),
             "pins.open-all" => self.message(Msg::Pins(crate::pins::PinsMsg::Fold(Vec::new(), Some(false))), cx),
             "integrations.servers" | "integrations.skills" => self.message(Msg::Integrations(integrations_tab::Action::View(command == "integrations.skills")), cx),
-            "screens.stop" | "screens.delete" | "screens.take-control" | "screens.release" => self.screens_menu_command(command, cx),
+            "screens.stop" | "screens.delete" | "screens.take-control" | "screens.release" if !self.helm.active && self.tab == MainTab::Screens => self.screens_menu_command(command, cx),
             "term.bigger" => self.message(Msg::TerminalLook(TerminalLook::Bigger), cx),
             "term.smaller" => self.message(Msg::TerminalLook(TerminalLook::Smaller), cx),
             "term.default-size" => self.message(Msg::TerminalLook(TerminalLook::DefaultSize), cx),

@@ -4783,6 +4783,32 @@ mod tests {
     }
 
     #[test]
+    fn hidden_screen_commands_leave_the_selection_alone() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = screens_on_a_host(|_| (true, String::new()));
+        push_tree_screens(&window);
+        screen_tree_ask(&window, |app, cx| {
+            app.tab = MainTab::Screens;
+            app.screens_message(ScreensMsg::ShowStopped(true), cx);
+            app.screens_select("kept-2@a", cx);
+            assert!(app.screens_menu(Menu::new("Screen")).find_action("screens.delete").unwrap().enabled);
+            for (page, helm) in [(MainTab::Agent, false), (MainTab::Screens, true)] {
+                app.tab = page;
+                app.helm.active = helm;
+                for command in ["screens.delete", "screens.stop", "screens.take-control", "screens.release"] {
+                    assert!(!app.command(command, cx), "{command} accepted with the Screen menu hidden");
+                    assert_eq!(app.tab, page);
+                    assert!(app.pending_confirm.is_none());
+                }
+            }
+            app.helm.active = false;
+            assert!(app.command("screens.delete", cx));
+            assert!(matches!(app.pending_confirm, Some(ConfirmAction::DeleteScreens { .. })));
+        });
+        window.close();
+    }
+
+    #[test]
     fn choosing_a_tree_screen_reveals_its_exact_run_on_live_and_menu_actions_keep_their_target() {
         use olo_kit::MouseButton::{Left, Right};
         let _lint = olo_kit::lint::Lint::new();
