@@ -14147,8 +14147,19 @@ and gives each an Inbox card of its own, a click on either going there
 (Ben, 2026-11-19: "when i click on the waiting app, e.g. terminal, it
 doesn't take me to the specific terminal window + tab that has the
 activity"); each is put off on its own as it's gone to, and comes back
-when what it says changes. Olo's that have
-something unread say it: Telegram (unread chats), Phone (unread
+when what it says changes.
+
+For a program with no window to raise, Notifications calls
+`org.kde.StatusNotifierItem.Activate` at the centre of the tray icon.
+Deskbar matches the badge sender to the connection that exported the
+icon. The private `Attention` file records the bus ID, unique sender,
+object path and icon position. Notifications checks the bus and sender
+again before acting. A failed call leaves the row in the Inbox. A late
+reply can put off only the same row from the same sender. A program
+can publish a count alone or supply a JSON array of `Waits` as
+`olo-waits`. Only Olo's own apps can use the command line in `shows`.
+
+Apps with unread items include Telegram (unread chats), Phone (unread
 messages), Slack (olo-slack's count, from its page), **Terminal**
 (tabs waiting for the person: an agent that needs an answer or has
 finished in a tab not looked at since, `Tab::attention`,

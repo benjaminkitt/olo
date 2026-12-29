@@ -4884,6 +4884,11 @@ impl Deskbar {
             })
             .collect();
         let replacements = tray_replacements(&apps, &slots[tray_widgets.len()..], well, cx.viewport_size());
+        if output.is_none() || display == self.main_output() {
+            let bounds = cx.display_bounds();
+            self.tray_host
+                .positions(apps.iter().zip(&slots[tray_widgets.len()..]).map(|(item, &slot)| (item.key.as_str(), bounds.map(|d| tray_point(d, spot, cx.viewport_size(), slot)).unwrap_or_default())));
+        }
         let mut slot = slots.into_iter();
         let plate = if row { ROW_PLATE } else { PLATE };
         // A tray item: its glyph drawn (lit while hot or its menu is

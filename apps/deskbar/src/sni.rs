@@ -224,6 +224,7 @@ enum Event {
         entries: Vec<Entry>,
     },
     Do(String, Do),
+    Positions(Vec<(String, At)>),
     /// A launcher badge's update: who sent it, its app's URI, what changed.
     Badge {
         at: Sequence,
@@ -236,17 +237,27 @@ enum Event {
 /// Deskbar's side: tell the worker what was done to an item.
 pub struct Host {
     tx: mpsc::Sender<Event>,
+    positions: Vec<(String, At)>,
 }
 
 impl Host {
     /// No tray behind it, for a Deskbar with no D-Bus.
     #[cfg(test)]
     pub fn none() -> Host {
-        Host { tx: mpsc::channel().0 }
+        Host { tx: mpsc::channel().0, positions: Vec::new() }
     }
 
     pub fn send(&self, key: &str, what: Do) {
         let _ = self.tx.send(Event::Do(key.to_owned(), what));
+    }
+
+    /// A click in Notifications can come from any display. Use the
+    /// main bar's icon and tell the worker only when the layout changes.
+    pub fn positions<'a>(&mut self, positions: impl ExactSizeIterator<Item = (&'a str, At)> + Clone) {
+        if positions.len() != self.positions.len() || positions.clone().zip(&self.positions).any(|((key, at), (old, point))| key != old.as_str() || at != *point) {
+            self.positions = positions.map(|(key, at)| (key.to_owned(), at)).collect();
+            let _ = self.tx.send(Event::Positions(self.positions.clone()));
+        }
     }
 }
 
@@ -396,7 +407,7 @@ impl Interface for OrderedWatcher {
 /// is reached on the worker, so a slow one holds up nothing.
 pub fn start(address: Option<String>, changed: impl Fn(Tray) + Send + 'static) -> Host {
     let (tx, rx) = mpsc::channel();
-    let host = Host { tx: tx.clone() };
+    let host = Host { tx: tx.clone(), positions: Vec::new() };
     let _ = std::thread::Builder::new().name("tray-host".into()).spawn(move || {
         let items = Arc::new(olo_sync::Mutex::new(Vec::new()));
         let builder = match &address {
@@ -645,13 +656,24 @@ fn run(
     // (`Attention::path`, written as it changes; at the start, what a
     // Deskbar before this one knew of the programs still running).
     let mut waiting = None;
-    let mut tell_waiting = |badges: &[Badge]| {
-        use olo_protocol::notifications::Attention;
+    let mut positions = Vec::new();
+    let mut tell_waiting = |badges: &[Badge], known: &[Known], positions: &[(String, At)]| {
+        use olo_protocol::notifications::{Attention, BadgeOwner, WaitingTray};
         let now: Vec<Attention> = badges
             .iter()
             .filter_map(|b| {
                 let count = b.count.unwrap_or(0).max(0) as u64;
-                (count > 0 || b.urgent).then(|| Attention { app: b.app.clone(), count, urgent: b.urgent, waits: b.waits.clone() })
+                if count == 0 && !b.urgent {
+                    return None;
+                }
+                // Only GetAll's actual sender can activate this item. Its
+                // registered service name may already have changed hands.
+                let owner = Some(BadgeOwner { bus: bus.to_owned(), sender: b.sender.clone() });
+                let tray = known
+                    .iter()
+                    .find(|k| k.owner == b.sender && current(&k.registration))
+                    .map(|k| WaitingTray { path: k.registration.path.clone(), at: positions.iter().find(|(key, _)| *key == k.item.key).map_or((0, 0), |(_, at)| *at) });
+                Some(Attention { app: b.app.clone(), count, urgent: b.urgent, waits: b.waits.clone(), owner, tray })
             })
             .collect();
         if waiting.as_ref() != Some(&now) {
@@ -681,7 +703,7 @@ fn run(
                 if first {
                     since = Some(at);
                     badges = kept_badges(bus, &live);
-                    tell_waiting(&badges);
+                    tell_waiting(&badges, &known, &positions);
                 } else {
                     // ListNames has no counts. Keep the first cutoff and
                     // any direct changes received since that reply.
@@ -689,7 +711,7 @@ fn run(
                     badges.retain(|b| live.contains(&b.sender));
                     if badges.len() != count {
                         save_badges(bus, &badges);
-                        tell_waiting(&badges);
+                        tell_waiting(&badges, &known, &positions);
                     }
                 }
                 // Show what the live senders already reported even if
@@ -709,7 +731,7 @@ fn run(
                 if since.is_none() {
                     // No sender has been confirmed yet. Clear stale rows
                     // in Notifications but keep the cache for the retry.
-                    tell_waiting(&badges);
+                    tell_waiting(&badges, &known, &positions);
                 }
                 tracing::warn!("tray: cannot follow launcher badges and exits, retrying in {delay:?}: {e}");
                 let retry = Instant::now() + delay;
@@ -733,10 +755,11 @@ fn run(
                 if current(&registration) {
                     // A replacement may be a different process, even if
                     // the previous exporter is still connected.
-                    if let Some(k) = known.iter_mut().find(|k| k.registration.same_item(&registration))
-                        && k.item.presentation.take().is_some()
-                    {
-                        publish(&known, &badges, true);
+                    if let Some(k) = known.iter_mut().find(|k| k.registration.same_item(&registration)) {
+                        if k.item.presentation.take().is_some() {
+                            publish(&known, &badges, true);
+                        }
+                        tell_waiting(&badges, &known, &positions);
                     }
                     read(&conn, &tx, registration, false);
                 }
@@ -773,7 +796,9 @@ fn run(
                     read_menu(&conn, &tx, owner.clone(), menu.clone(), registration.clone());
                 }
                 let mut new = Known { item: *item, registration, owner, menu_path, recheck_presentation };
+                let new_registration;
                 if let Some(k) = known.iter_mut().find(|k| k.item.key == new.item.key) {
+                    new_registration = !Arc::ptr_eq(&k.registration, &new.registration);
                     if k.owner == new.owner && k.menu_path == new.menu_path {
                         new.item.menu = k.item.menu.take();
                     }
@@ -782,7 +807,11 @@ fn run(
                     }
                     *k = new;
                 } else {
+                    new_registration = true;
                     known.push(new);
+                }
+                if new_registration {
+                    tell_waiting(&badges, &known, &positions);
                 }
                 publish(&known, &badges, true);
             }
@@ -797,7 +826,7 @@ fn run(
             Event::Badge { at, sender, app, props } => {
                 if since.is_some_and(|first| at > first) && receive_badge(&mut badges, sender, &app, &props) {
                     save_badges(bus, &badges);
-                    tell_waiting(&badges);
+                    tell_waiting(&badges, &known, &positions);
                     publish(&known, &badges, false);
                 }
             }
@@ -831,11 +860,15 @@ fn run(
                 let badges_changed = remove_badges(&mut badges, &name);
                 if badges_changed {
                     save_badges(bus, &badges);
-                    tell_waiting(&badges);
                 }
                 if icons_changed || badges_changed {
+                    tell_waiting(&badges, &known, &positions);
                     publish(&known, &badges, icons_changed);
                 }
+            }
+            Event::Positions(points) => {
+                positions = points;
+                tell_waiting(&badges, &known, &positions);
             }
             Event::Do(key, what) => {
                 if let Some(k) = known.iter().find(|k| k.item.key == key) {
@@ -1600,16 +1633,30 @@ mod tests {
 
     #[test]
     fn a_name_handoff_removes_the_previous_icon_while_its_owner_is_still_running() {
+        use olo_protocol::notifications::{Attention, WaitingTray};
         private_tray(|| {
             let peer = Peer::start();
             peer.ready();
             let name = "org.example.Notes";
+            peer.badge(3);
+            peer.worker.send(peer.events.recv_timeout(GUARD).unwrap()).unwrap();
+            assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().badges.len(), 1);
+            peer.worker.send(Event::Positions(vec![(format!("{name}{ITEM_PATH}"), (415, 72))])).unwrap();
             peer.worker.send(peer.read(name)).unwrap();
             assert_eq!(peer.trays.recv_timeout(GUARD).unwrap().items[0].title, "Notes");
+            olo_kit::store::flush();
+            let rows: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
+            assert_eq!(rows[0].owner.as_ref().unwrap().sender, ":1.5");
+            assert_eq!(rows[0].tray, Some(WaitingTray { path: ITEM_PATH.into(), at: (415, 72) }));
             peer.owner(name, ":1.5", ":1.6");
             peer.owner(":1.7", ":1.7", "");
             peer.forward_through_exit(":1.7");
-            assert!(peer.finish().last().is_some_and(|t| t.items.is_empty()));
+            assert!(peer.trays.recv_timeout(GUARD).unwrap().items.is_empty());
+            peer.worker.send(peer.read_as(name, ":1.6", "Notes")).unwrap();
+            assert_eq!(peer.finish().last().unwrap().items.len(), 1);
+            let rows: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
+            assert_eq!(rows[0].owner.as_ref().unwrap().sender, ":1.5");
+            assert!(rows[0].tray.is_none(), "the replacement icon took another connection's waiting row");
         });
     }
 
@@ -1770,7 +1817,7 @@ mod tests {
             let live = Badge { app: "mail".into(), count: Some(4), sender: ":1.5".into(), ..Default::default() };
             let saved = vec![old, live.clone()];
             save_badges(peer.conn.server_guid(), &saved);
-            let stale = Attention { app: "notes".into(), count: 7, urgent: false, waits: vec![] };
+            let stale = Attention { app: "notes".into(), count: 7, ..Default::default() };
             olo_kit::store::save_bytes(Attention::path(), serde_json::to_vec(&[stale]).unwrap());
             olo_kit::store::flush();
             peer.subscribe("NameOwnerChanged");
@@ -1787,7 +1834,8 @@ mod tests {
             let restored: Vec<Attention> = olo_kit::store::load(&Attention::path()).unwrap();
             assert_eq!(waiting, []);
             assert_eq!(cached, saved);
-            assert_eq!(restored, [Attention { app: "mail".into(), count: 4, urgent: false, waits: vec![] }]);
+            let owner = olo_protocol::notifications::BadgeOwner { bus, sender: live.sender.clone() };
+            assert_eq!(restored, [Attention { app: "mail".into(), count: 4, owner: Some(owner), ..Default::default() }]);
             assert_eq!(trays.len(), 1);
             assert_eq!(trays[0].badges, [live]);
         });
@@ -1800,7 +1848,7 @@ mod tests {
             let peer = Peer::start();
             let badge = Badge { app: "notes".into(), count: Some(7), sender: ":1.5".into(), ..Default::default() };
             save_badges(peer.conn.server_guid(), &[badge]);
-            let old = Attention { app: "notes".into(), count: 7, urgent: false, waits: vec![] };
+            let old = Attention { app: "notes".into(), count: 7, ..Default::default() };
             olo_kit::store::save_bytes(Attention::path(), serde_json::to_vec(&[old]).unwrap());
             olo_kit::store::flush();
             peer.subscribe("NameOwnerChanged");

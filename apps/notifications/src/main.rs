@@ -82,6 +82,11 @@ enum Msg {
     /// Deskbar moved (`follow_deskbar`): the banners leave its corner.
     Deskbar(olo_protocol::deskbar::Spot),
     Attention(Vec<olo_protocol::notifications::Attention>),
+    WaitingResult {
+        id: u32,
+        clicked: Box<waiting::Waiting>,
+        opened: bool,
+    },
     /// The person has been at a window of this app for a moment
     /// (`follow_visits`).
     Visited(String),
@@ -832,38 +837,42 @@ impl Notifications {
         self.changed();
     }
 
-    /// What waits in an app (`id`: its `Waiting`) gone to: the thing
-    /// that waits, where the app said what it is in a notification of
-    /// its own (that window, that tab: `waiting::about`), as a click on
-    /// that notification; else its app comes forward. Either puts it
-    /// off, as going there by any way does.
+    /// Open the named item, the app's window or its own tray icon.
+    /// Leave the card in the Inbox if none of those worked.
     pub fn open_waiting(&mut self, id: u32) {
         let Some(w) = self.waiting.get(id).cloned() else { return };
-        // Where the app said what waits where: that one (an app's own id,
-        // the first it names), shown as the app shows it (Terminal's
-        // window and tab, `--show-shell ID`).
+        let conn = self.bus.lock().unwrap().as_ref().map(Bus::connection);
         let wait = w.waits.iter().find(|x| x.id == id).or(w.waits.first());
-        match wait {
-            Some(x) => {
-                if !show_what(Some(&w.app), &x.waits.shows) {
-                    raise_app(Some(&w.app), &w.name);
-                }
-            }
+        let id = wait.map_or(w.id, |x| x.id);
+        let show = match wait {
+            Some(x) => Some((Some(w.app.clone()), x.waits.shows.clone())),
             None => match waiting::about(&self.history.entries, &w.app).cloned() {
-                Some(e) if e.live => self.invoke(None, e.id, "default".into()),
-                Some(e) => {
-                    self.set_read(e.id, true);
-                    if !show_what(e.desktop_entry.as_deref(), &e.show) {
-                        raise_app(Some(&w.app), &w.name);
-                    }
+                Some(e) if e.live && w.owner.as_ref().is_none_or(|o| self.senders.get(&e.id) == Some(&o.sender) && conn.as_ref().is_some_and(|c| c.server_guid() == o.bus)) => {
+                    // A notification action has no reply. Visiting the app
+                    // will put the card off when the window comes forward.
+                    self.invoke(None, e.id, "default".into());
+                    return;
                 }
-                None => raise_app(Some(&w.app), &w.name),
+                Some(e) if !e.live => {
+                    self.set_read(e.id, true);
+                    Some((e.desktop_entry, e.show))
+                }
+                _ => None,
             },
-        }
-        if self.waiting.later(wait.map_or(w.id, |x| x.id)) {
-            self.publish(false);
-            self.changed();
-        }
+        };
+        let tray = self.waiting.trays.get(&w.app).cloned();
+        let proxy = self.proxy.clone();
+        let _ = std::thread::Builder::new().name("notes-open-waiting".into()).spawn(move || {
+            let opened = show.as_ref().is_some_and(|(entry, args)| show_what(entry.as_deref(), args))
+                || raise_window(&store::app_ids(Some(&w.app), &w.name))
+                || match (conn, &w.owner, tray) {
+                    (Some(c), Some(owner), Some(tray)) if c.server_guid() == owner.bus && owner.sender.starts_with(':') => c
+                        .call_method(Some(owner.sender.as_str()), tray.path.as_str(), Some("org.kde.StatusNotifierItem"), "Activate", &tray.at)
+                        .is_ok_and(|reply| reply.header().sender().is_some_and(|s| s.as_str() == owner.sender)),
+                    _ => false,
+                };
+            proxy.send(Msg::WaitingResult { id, clicked: Box::new(w), opened });
+        });
     }
 
     /// History may still have the previous note with this id.
@@ -1688,6 +1697,19 @@ impl Notifications {
 
     fn message(&mut self, msg: Msg) {
         match msg {
+            Msg::WaitingResult { id, clicked, opened } => {
+                // A slow app can answer after its count or sender changed.
+                if opened
+                    && self.waiting.get(id).is_some_and(|now| match clicked.waits.iter().find(|x| x.id == id) {
+                        Some(item) => now.waits.contains(item),
+                        None => now == clicked.as_ref(),
+                    })
+                    && self.waiting.later(id)
+                {
+                    self.publish(false);
+                    self.changed();
+                }
+            }
             Msg::Attention(badges) => {
                 // (An app's name: Olo's own by its program, another's by its desktop entry.)
                 let name = |id: &str| olo_xdg::apps::OUR_APPS.iter().find(|(bin, ..)| *bin == id).map_or_else(|| gtk::app_name(id), |(_, name, _)| (*name).to_owned());
@@ -2293,13 +2315,15 @@ fn follow_deskbar(proxy: olo_kit::Proxy) {
 pub fn raise_app(desktop_entry: Option<&str>, app_name: &str) {
     let ids = store::app_ids(desktop_entry, app_name);
     std::thread::spawn(move || {
-        use olo_protocol::{Client, Reply, Request};
-        let Ok(mut client) = Client::connect() else { return };
-        let Ok(Reply::Windows { windows }) = client.request(&Request::ListWindows) else { return };
-        if let Some(w) = windows.iter().find(|w| store::is_app(&ids, &w.app_id)) {
-            let _ = client.request(&Request::Activate { id: w.id });
-        }
+        raise_window(&ids);
     });
+}
+
+fn raise_window(ids: &[String]) -> bool {
+    use olo_protocol::{Client, Reply, Request};
+    let Ok(mut client) = Client::connect_until(Instant::now() + Duration::from_secs(5)) else { return false };
+    let Ok(Reply::Windows { windows }) = client.request(&Request::ListWindows) else { return false };
+    windows.iter().find(|w| store::is_app(ids, &w.app_id)).is_some_and(|w| matches!(client.request(&Request::Activate { id: w.id }), Ok(Reply::Ok)))
 }
 
 /// Icons to try for what a note names, best first: its icon, ours for
@@ -2757,7 +2781,7 @@ mod tests {
     }
 
     // The service reads settings and writes Deskbar's state in the session's folders.
-    fn with_banners(test: impl FnOnce(&mut Notifications)) {
+    pub(super) fn with_banners(test: impl FnOnce(&mut Notifications)) {
         const CHILD: &str = "OLO_TEST_BANNERS";
         if std::env::var_os(CHILD).is_none() {
             let dir = test_dir::new("banners-");
@@ -3597,7 +3621,7 @@ mod tests {
     fn service_door_clear_many_undo_cli_and_ingress_bound() {
         let (server_sock, client_sock) = std::os::unix::net::UnixStream::pair().unwrap();
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-        let (mut history, mut archive) = History::load_pair(None, None);
+        let (mut history, archive) = History::load_pair(None, None);
         history.put(unread(17, 100));
         history.put(unread(18, 101));
         history.put(unread(19, 102));

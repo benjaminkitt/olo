@@ -1171,6 +1171,10 @@ fn told_to(owners: &SharedOwners, sig: &BusSignal) -> Option<String> {
 }
 
 impl Bus {
+    pub fn connection(&self) -> zbus::blocking::Connection {
+        self.conn.clone()
+    }
+
     /// Serve notifications on the session bus (or `address`, for tests).
     /// Fails if another notification service has the name.
     /// Ids start at `first` (after the history's, so they stay unique
@@ -1205,7 +1209,7 @@ impl Bus {
         let gtk_service = crate::gtk::Service { next, registry: gtk.clone(), to_ui: Box::new(move |m| ui(m)) };
         let to_ui_gone = to_ui.clone();
         let controls = Controls::new(snapshot, archived, to_ui);
-        let conn = builder.serve_at(PATH, service)?.serve_at(crate::gtk::PATH, gtk_service)?.serve_at(CONTROL_PATH, controls)?.build()?;
+        let conn = builder.method_timeout(CALL_TIMEOUT).serve_at(PATH, service)?.serve_at(crate::gtk::PATH, gtk_service)?.serve_at(CONTROL_PATH, controls)?.build()?;
         // Senders followed before the name is ours: one that sends and
         // leaves at once is heard leaving. Not followed, the service isn't
         // served (its start tries again): a note with no close box would
@@ -1320,7 +1324,7 @@ fn follow_senders(conn: &zbus::blocking::Connection, senders: Senders, deskbars:
     Ok(())
 }
 
-/// Bounded timeout for CLI calls so a stalled service never hangs indefinitely.
+/// Bound calls to the notification service and to tray apps.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The command line's side: a call to the running service on a connection.
@@ -1341,6 +1345,103 @@ pub fn call(address: Option<&str>, method: &str, body: &(impl serde::Serialize +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_rows_open_the_senders_tray_and_only_a_success_puts_the_clicked_card_off() {
+        use crate::{Msg, Notifications};
+        use olo_protocol::notifications::{Attention, BadgeOwner, WaitingTray, Waits};
+        use std::{os::unix::net::UnixStream, sync::mpsc};
+        use zbus::blocking::{Connection, connection::Builder};
+
+        crate::tests::with_banners(|n| {
+            let (a, b) = UnixStream::pair().unwrap();
+            let client = std::thread::spawn(move || Builder::async_io_unix_stream(a).p2p().method_timeout(CALL_TIMEOUT).build().unwrap());
+            let messages = Builder::async_io_unix_stream(b).server(zbus::Guid::generate()).unwrap().p2p().build_message_iterator().unwrap();
+            let peer = Connection::from(&messages);
+            let (post, calls) = mpsc::channel();
+            std::thread::spawn(move || {
+                for m in messages.flatten() {
+                    if post.send(m).is_err() {
+                        break;
+                    }
+                }
+            });
+            let conn = client.join().unwrap();
+            let owner = BadgeOwner { bus: conn.server_guid().to_owned(), sender: ":1.5".into() };
+            *n.bus.lock().unwrap() = Some(Bus { conn, gtk: Default::default(), signals: mpsc::channel().0 });
+            let (send, results) = mpsc::channel();
+            n.proxy = olo_kit::Proxy::new(move |msg| {
+                if let Ok(msg) = msg.downcast::<Msg>()
+                    && matches!(*msg, Msg::WaitingResult { .. })
+                {
+                    let _ = send.send(*msg);
+                }
+            });
+            let receive = |n: &mut Notifications| n.message(results.recv_timeout(CALL_TIMEOUT).expect("waiting for a click result"));
+            let click = |n: &mut Notifications, id| {
+                n.control(Control::Invoke(id, "default".into()));
+                let call = calls.recv_timeout(CALL_TIMEOUT).expect("tray activation");
+                let h = call.header();
+                assert_eq!(h.destination().unwrap().as_str(), ":1.5");
+                assert_eq!(h.path().unwrap().as_str(), "/notes/tray");
+                assert_eq!(h.interface().unwrap().as_str(), "org.kde.StatusNotifierItem");
+                assert_eq!(h.member().unwrap().as_str(), "Activate");
+                assert_eq!(call.body().deserialize::<(i32, i32)>().unwrap(), (415, 72));
+                assert!(n.waiting.cards(|_| vec![]).iter().any(|c| c.id == id), "put off before the app answered");
+                call
+            };
+            let accept = |call: zbus::Message| {
+                peer.send(&zbus::Message::method_return(&call.header()).unwrap().sender(":1.5").unwrap().build(&()).unwrap()).unwrap();
+            };
+            let mut badge = Attention {
+                app: "org.example.Notes".into(),
+                count: 4,
+                waits: ["One", "Two", "Three", "Three"].map(|s| Waits { what: s.into(), ..Default::default() }).to_vec(),
+                owner: Some(owner),
+                tray: Some(WaitingTray { path: "/notes/tray".into(), at: (415, 72) }),
+                ..Default::default()
+            };
+            n.message(Msg::Attention(vec![badge.clone()]));
+            let cards = n.waiting.cards(|_| vec![]);
+            let id = cards[1].id;
+            let refused = click(n, id);
+            peer.reply_error(&refused.header(), "org.freedesktop.DBus.Error.Failed", &"Busy").unwrap();
+            receive(n);
+            assert_eq!(n.waiting.cards(|_| vec![]), cards);
+
+            let call = click(n, id);
+            // An update can arrive before the app answers. The clicked
+            // row is still there, alongside two identical siblings.
+            badge.waits[0].what = "New".into();
+            n.message(Msg::Attention(vec![badge.clone()]));
+            accept(call);
+            receive(n);
+            let left = n.waiting.cards(|_| vec![]);
+            assert_eq!(left.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["New", "Three", "Three"]);
+            assert_ne!(left[1].id, left[2].id);
+
+            badge.waits.clear();
+            n.message(Msg::Attention(vec![badge.clone()]));
+            let count = n.waiting.apps[0].id;
+            let call = click(n, count);
+            badge.count += 1;
+            n.message(Msg::Attention(vec![badge.clone()]));
+            accept(call);
+            receive(n);
+            assert!(!n.waiting.apps[0].put_off(), "a late reply hid a new count");
+            accept(click(n, count));
+            receive(n);
+            assert!(n.waiting.apps[0].put_off());
+
+            badge.owner.as_mut().unwrap().bus = zbus::Guid::generate().to_string();
+            n.message(Msg::Attention(vec![badge]));
+            assert!(!n.waiting.apps[0].put_off(), "a new sender inherited Later");
+            n.open_waiting(n.waiting.apps[0].id);
+            receive(n);
+            assert!(calls.try_recv().is_err(), "sent to a name from another bus");
+            assert!(!n.waiting.apps[0].put_off());
+        });
+    }
 
     fn s(v: &str) -> OwnedValue {
         OwnedValue::try_from(zbus::zvariant::Value::from(v)).unwrap()

@@ -661,7 +661,7 @@ impl InboxCard {
 /// Deskbar row), apart from its notifications: Deskbar writes them
 /// ([`Attention::path`]), the notification service keeps one red item
 /// for each.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attention {
     pub app: String,
     pub count: u64,
@@ -670,6 +670,26 @@ pub struct Attention {
     /// app's own: `Waits`); none from one that only counts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<Waits>,
+    /// Deskbar gets the connection from the badge signal's header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<BadgeOwner>,
+    /// A tray item exported by that same connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tray: Option<WaitingTray>,
+}
+
+/// A new session bus can assign the same unique name to a different app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BadgeOwner {
+    pub bus: String,
+    pub sender: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingTray {
+    pub path: String,
+    /// Centre of the tray icon on the main display, in desktop points.
+    pub at: (i32, i32),
 }
 
 /// One thing an app says is waiting in it, and where (Ben, 2026-11-19:
@@ -687,9 +707,9 @@ pub struct Waits {
     pub shows: Vec<String>,
 }
 
-/// The launcher badge's property (`com.canonical.Unity.LauncherEntry`'s
-/// Update) saying what waits in an Olo app: its [`Waits`], as JSON; sent
-/// whole each time (`[]`: nothing named), absent from other apps'.
+/// Deskbar reads this property of `com.canonical.Unity.LauncherEntry`'s
+/// Update as a JSON array of [`Waits`]. Each array replaces the previous
+/// one. Notifications runs only the commands Olo permits for its own apps.
 pub const WAITS_PROPERTY: &str = "olo-waits";
 
 impl Attention {
