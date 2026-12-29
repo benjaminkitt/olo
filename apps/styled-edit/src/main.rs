@@ -3976,7 +3976,7 @@ fn reason(e: &std::io::Error) -> String {
 fn system_reason(error: &std::io::Error) -> String {
     let text = error.to_string();
     match error.raw_os_error() {
-        Some(code) => text.trim_end_matches(&format!(" (os error {code})")[..]).to_owned(),
+        Some(_) => olo_kit::tr!("{}.", olo_kit::files::system_reason(&text)),
         None => text,
     }
 }
@@ -4049,8 +4049,7 @@ impl DocView {
                     }
                     _ => {
                         let reason = e.to_string();
-                        let reason = reason.split_once(" (os error ").map_or(reason.as_str(), |(why, _)| why);
-                        olo_kit::tr!("StyledEdit couldn’t store the picture. {}.", reason.trim_end_matches('.'))
+                        olo_kit::tr!("StyledEdit couldn’t store the picture. {}.", olo_kit::files::system_reason(&reason).trim_end_matches('.'))
                     }
                 };
                 self.error(format!("{}\n\n{why}", olo_kit::words::tr("The picture couldn’t be pasted.")), cx);

@@ -4513,7 +4513,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 無法檢查是否有新版本。
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 無法建立資料夾：{}
 
 Couldn't create a link: {}
@@ -14981,7 +14981,7 @@ Presence
 人員感應
 
 Presentation
-示範
+簡報
 
 Press Control twice for keyboard hints
 連按兩下 Control 顯示鍵盤提示
@@ -16693,7 +16693,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 已儲存「{}」。
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 已儲存，但無法重新開啟：{}
 
 Saved: given to {} again at its next compaction.
@@ -20146,13 +20146,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 此 Olo 建置時未包含主機用 Token Manager，因此無法安裝。
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 此 PDF 無法編輯，因此無法儲存。
 
-This PDF can't be edited.
+This PDF can’t be edited.
 此 PDF 無法編輯。
 
-This PDF can't be read.
+This PDF can’t be read.
 無法讀取此 PDF。
 
 This PDF has no pages.
@@ -27262,7 +27262,7 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” can use the requested item.
 「{}」可以使用要求的項目。
 
-“{}” can't be found.
+“{}” can’t be found.
 找不到「{}」。
 
 “{}” can’t be imported. {}
@@ -27424,13 +27424,13 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” isn't an IP address.
 「{}」不是 IP 位址。
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 「{}」已不在垃圾桶中
 
 “{}” isn't known
 無法辨識「{}」
 
-“{}” isn't there any more
+“{}” isn’t there any more
 「{}」已不在原處
 
 “{}” isn't understood

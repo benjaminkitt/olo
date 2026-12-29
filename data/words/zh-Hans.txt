@@ -4513,7 +4513,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 无法检查是否有新版本。
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 无法创建文件夹：{}
 
 Couldn't create a link: {}
@@ -16693,7 +16693,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 已保存“{}”。
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 已保存，但无法重新打开：{}
 
 Saved: given to {} again at its next compaction.
@@ -20146,13 +20146,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 此 Olo 构建时未包含主机版 Token Manager，因此无法安装。
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 此 PDF 无法编辑，因此无法保存。
 
-This PDF can't be edited.
+This PDF can’t be edited.
 此 PDF 无法编辑。
 
-This PDF can't be read.
+This PDF can’t be read.
 无法读取此 PDF。
 
 This PDF has no pages.
@@ -27262,7 +27262,7 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” can use the requested item.
 “{}”可以使用请求的项目。
 
-“{}” can't be found.
+“{}” can’t be found.
 找不到“{}”。
 
 “{}” can’t be imported. {}
@@ -27424,13 +27424,13 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” isn't an IP address.
 “{}”不是 IP 地址。
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 “{}”已不在废纸篓中
 
 “{}” isn't known
 无法识别“{}”
 
-“{}” isn't there any more
+“{}” isn’t there any more
 “{}”已不在原处
 
 “{}” isn't understood

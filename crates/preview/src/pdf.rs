@@ -32,7 +32,7 @@ pub fn load(path: &Path, cancel: &Arc<AtomicBool>, send: Send) {
         Err(hayro::hayro_syntax::LoadPdfError::Decryption(_)) => {
             return send(Update::Failed("This PDF is protected by a password.".into()));
         }
-        Err(_) => return send(Update::Failed("This PDF can't be read.".into())),
+        Err(_) => return send(Update::Failed(olo_kit_base::words::tr("This PDF can’t be read.").into())),
     };
     let pages = pdf.pages();
     let n = pages.len();

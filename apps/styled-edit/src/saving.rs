@@ -227,11 +227,7 @@ pub fn failure(path: &Path, error: &io::Error, sealed: Option<(PathBuf, Identity
     if error.raw_os_error() == Some(libc::EIO) {
         return olo_kit::words::tr("The computer couldn’t read or write the file.").to_owned();
     }
-    let text = olo_kit::widgets::FailureWords::file_error(path, path, error);
-    match error.raw_os_error() {
-        Some(code) => text.replace(&format!(" (os error {code})"), ""),
-        None => text,
-    }
+    olo_kit::widgets::FailureWords::file_error(path, path, error)
 }
 
 /// Save the window's text at its own name. If another file appeared,

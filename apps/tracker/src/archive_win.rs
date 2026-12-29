@@ -22,9 +22,7 @@ use std::{
 
 use olo_archive::{Entry, EntryKind};
 use olo_kit::{
-    Child, ClickEvent, Cx, Element, IntoElement as _, Menu, MenuBar, ParentElement as _, Styled as _, View, WindowOptions, div,
-    file_panel::{self, FilePanel, PanelResult},
-    px,
+    Child, ClickEvent, Cx, Element, IntoElement as _, Menu, MenuBar, ParentElement as _, Styled as _, View, WindowOptions, div, file_panel, px,
     widgets::{Button, Column, ColumnListView, ListModel, StatusBar, StringView, TextControl, TextField, TextFieldEvent, text_field},
 };
 use olo_kit_base::metrics as m;
@@ -418,10 +416,8 @@ impl View for ArchiveWin {
             "extract-selected" => {
                 let to = cx.messenger();
                 let dir = self.path.parent().map(Path::to_owned).unwrap_or_default();
-                file_panel::show("Extract To", FilePanel::folder(dir), move |a| {
-                    if let PanelResult::Chosen(into) = a.result {
-                        to.send(Msg::ExtractTo(into));
-                    }
+                crate::archives::extract_folder(dir, move |into| {
+                    to.send(Msg::ExtractTo(into));
                 });
             }
             "close" => {

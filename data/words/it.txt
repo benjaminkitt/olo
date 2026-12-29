@@ -4543,7 +4543,7 @@ Non memorizzabili in cache
 Couldn't check for a newer release.
 Impossibile cercare nuove versioni.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Impossibile creare la cartella: {}
 
 Couldn't create a link: {}
@@ -16781,7 +16781,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 “{}” salvato.
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Salvato, ma è impossibile riaprirlo: {}
 
 Saved: given to {} again at its next compaction.
@@ -20244,13 +20244,13 @@ Questa versione di Olo è compilata da sorgenti: si aggiorna dalla propria build
 This Olo was built without Token Manager for hosts, so none can be installed.
 Questa versione di Olo è compilata senza Token Manager per gli host, quindi non può essere installato.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Il PDF non consente modifiche e non può essere salvato.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Il PDF non consente modifiche.
 
-This PDF can't be read.
+This PDF can’t be read.
 Impossibile leggere questo PDF.
 
 This PDF has no pages.
@@ -27545,7 +27545,7 @@ other: “{}” e altri {n} programmi sono ancora attivi in questa finestra. Chi
 “{}” can use the requested item.
 “{}” può usare l’elemento richiesto.
 
-“{}” can't be found.
+“{}” can’t be found.
 Impossibile trovare “{}”.
 
 “{}” can’t be imported. {}
@@ -27707,13 +27707,13 @@ StyledEdit non può leggere l’immagine “{}”.
 “{}” isn't an IP address.
 “{}” non è un indirizzo IP.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 “{}” non è più nel cestino
 
 “{}” isn't known
 “{}” è sconosciuto
 
-“{}” isn't there any more
+“{}” isn’t there any more
 “{}” non si trova più in questa posizione
 
 “{}” isn't understood

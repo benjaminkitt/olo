@@ -1295,7 +1295,7 @@ impl Desktop {
                         self.reload();
                         self.edit_name(&p, cx);
                     }
-                    Err(e) => self.error(olo_kit::tr!("Couldn't create a folder: {}", e), cx),
+                    Err(e) => self.error(olo_kit::tr!("Couldn’t create a folder: {}", e), cx),
                 }
             }
             "empty-trash" => crate::confirm_empty_trash(cx, self.id),

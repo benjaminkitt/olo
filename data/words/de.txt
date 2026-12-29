@@ -4543,7 +4543,7 @@ Nicht zwischenspeicherbar
 Couldn't check for a newer release.
 Suche nach neuerer Version fehlgeschlagen.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Ordner konnte nicht erstellt werden: {}
 
 Couldn't create a link: {}
@@ -16781,7 +16781,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 „{}“ gesichert.
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Gesichert, kann aber nicht erneut geöffnet werden: {}
 
 Saved: given to {} again at its next compaction.
@@ -20244,13 +20244,13 @@ Dieses Olo wurde aus dem Quellcode gebaut: Es aktualisiert sich aus seinem Build
 This Olo was built without Token Manager for hosts, so none can be installed.
 Dieses Olo wurde ohne den Token Manager für Hosts gebaut, daher kann keiner installiert werden.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Dieses PDF kann nicht bearbeitet und daher nicht gesichert werden.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Dieses PDF kann nicht bearbeitet werden.
 
-This PDF can't be read.
+This PDF can’t be read.
 Dieses PDF kann nicht gelesen werden.
 
 This PDF has no pages.
@@ -21889,7 +21889,7 @@ Uploads the olo-armadad this app carries for the host’s machine into a new fol
 Lädt das olo-armadad, das diese App für die Maschine des Hosts mitbringt, in einen neuen Ordner hoch, der nur Ihnen gehört; dann kopiert root es in einen neuen eigenen Ordner, prüft die Kopie gegen ihre SHA-256-Prüfsumme, installiert daraus /usr/local/bin/olo-armadad und verlinkt /usr/local/bin/oa.
 
 Upload…
-Hochladen…
+Hochladen …
 
 Uptime:
 Laufzeit:
@@ -27545,7 +27545,7 @@ other: „{}“ und {n} weitere Programme laufen noch in diesem Fenster. Trotzde
 “{}” can use the requested item.
 „{}“ darf den angeforderten Eintrag verwenden.
 
-“{}” can't be found.
+“{}” can’t be found.
 „{}“ wurde nicht gefunden.
 
 “{}” can’t be imported. {}
@@ -27707,13 +27707,13 @@ other: „{}“ und {n} weitere Programme laufen noch in diesem Fenster. Trotzde
 “{}” isn't an IP address.
 „{}“ ist keine IP-Adresse.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 „{}“ ist nicht mehr im Papierkorb
 
 “{}” isn't known
 „{}“ ist nicht bekannt
 
-“{}” isn't there any more
+“{}” isn’t there any more
 „{}“ ist nicht mehr da
 
 “{}” isn't understood

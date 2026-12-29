@@ -4543,7 +4543,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 नए संस्करण की जाँच नहीं हो सकी।
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 फ़ोल्डर नहीं बना सके: {}
 
 Couldn't create a link: {}
@@ -16781,7 +16781,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 “{}” सहेजा गया।
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 सहेज लिया, लेकिन फिर नहीं खोल सके: {}
 
 Saved: given to {} again at its next compaction.
@@ -20244,13 +20244,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 यह Olo होस्ट के लिए Token Manager के बिना बना है, इसलिए इसे इंस्टॉल नहीं किया जा सकता।
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 यह PDF संपादित नहीं हो सकता, इसलिए इसे सहेजा नहीं जा सकता।
 
-This PDF can't be edited.
+This PDF can’t be edited.
 यह PDF संपादित नहीं हो सकता।
 
-This PDF can't be read.
+This PDF can’t be read.
 यह PDF नहीं पढ़ा जा सकता।
 
 This PDF has no pages.
@@ -27541,7 +27541,7 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” can use the requested item.
 “{}” माँगे गए आइटम का इस्तेमाल कर सकता है।
 
-“{}” can't be found.
+“{}” can’t be found.
 “{}” नहीं मिला।
 
 “{}” can’t be imported. {}
@@ -27703,13 +27703,13 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” isn't an IP address.
 “{}” IP पता नहीं है।
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 “{}” अब रद्दी में नहीं है
 
 “{}” isn't known
 “{}” की पहचान नहीं हुई
 
-“{}” isn't there any more
+“{}” isn’t there any more
 “{}” अब वहाँ नहीं है
 
 “{}” isn't understood

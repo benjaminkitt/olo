@@ -4543,7 +4543,7 @@ N’a pas pu être mis en cache
 Couldn't check for a newer release.
 Impossible de rechercher une version plus récente.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Impossible de créer un dossier : {}
 
 Couldn't create a link: {}
@@ -16781,7 +16781,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 « {} » enregistré.
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Enregistré, mais impossible de le rouvrir : {}
 
 Saved: given to {} again at its next compaction.
@@ -20244,13 +20244,13 @@ Cet Olo a été compilé depuis les sources : il se met à jour depuis sa comp
 This Olo was built without Token Manager for hosts, so none can be installed.
 Cet Olo a été compilé sans le Token Manager pour hôtes ; aucun ne peut donc être installé.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Ce PDF ne peut pas être modifié, il ne peut donc pas être enregistré.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Ce PDF ne peut pas être modifié.
 
-This PDF can't be read.
+This PDF can’t be read.
 Ce PDF ne peut pas être lu.
 
 This PDF has no pages.
@@ -27545,7 +27545,7 @@ other: « {} » et {n} autres programmes tournent encore dans cette fenêtre. 
 “{}” can use the requested item.
 « {} » peut utiliser l’élément demandé.
 
-“{}” can't be found.
+“{}” can’t be found.
 « {} » est introuvable.
 
 “{}” can’t be imported. {}
@@ -27707,13 +27707,13 @@ Le nom « {} » est déjà pris.
 “{}” isn't an IP address.
 « {} » n’est pas une adresse IP.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 « {} » n’est plus dans la corbeille
 
 “{}” isn't known
 « {} » n’est pas connu
 
-“{}” isn't there any more
+“{}” isn’t there any more
 « {} » n’est plus là
 
 “{}” isn't understood
@@ -37300,7 +37300,7 @@ Document Word
 {} libres
 
 About Olo Agent Armada
-À propos de Olo Agent Armada
+À propos d’Olo Agent Armada
 
 Active Projects Only
 Projets actifs uniquement

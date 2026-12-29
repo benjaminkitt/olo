@@ -4543,7 +4543,7 @@ No se pudo guardar en caché
 Couldn't check for a newer release.
 No se pudo buscar una versión más reciente.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 No se pudo crear una carpeta: {}
 
 Couldn't create a link: {}
@@ -16781,7 +16781,7 @@ Se guardó {} de la bóveda de este ordenador.
 Saved “{}”.
 Se guardó «{}».
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Guardado, pero no se puede volver a abrir: {}
 
 Saved: given to {} again at its next compaction.
@@ -20244,13 +20244,13 @@ Este Olo se compiló desde el código fuente: se actualiza desde su compilación
 This Olo was built without Token Manager for hosts, so none can be installed.
 Este Olo se compiló sin el Token Manager para hosts, así que no se puede instalar ninguno.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Este PDF no se puede editar, así que no se puede guardar.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Este PDF no se puede editar.
 
-This PDF can't be read.
+This PDF can’t be read.
 Este PDF no se puede leer.
 
 This PDF has no pages.
@@ -27545,7 +27545,7 @@ other: «{}» y {n} programas más siguen en marcha en esta ventana. ¿Cerrarla 
 “{}” can use the requested item.
 «{}» puede usar el elemento solicitado.
 
-“{}” can't be found.
+“{}” can’t be found.
 No se encuentra «{}».
 
 “{}” can’t be imported. {}
@@ -27707,13 +27707,13 @@ No se pudo poner «{}» en su sitio: {} Su copia está en «{}» y no se pudo qu
 “{}” isn't an IP address.
 «{}» no es una dirección IP.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 «{}» ya no está en la papelera
 
 “{}” isn't known
 «{}» no se conoce
 
-“{}” isn't there any more
+“{}” isn’t there any more
 «{}» ya no está ahí
 
 “{}” isn't understood

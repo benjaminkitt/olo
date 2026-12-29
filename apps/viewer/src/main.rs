@@ -1102,7 +1102,7 @@ impl Doc {
                 }
                 self.content = Content::Other(preview);
             }
-            None => self.content = Content::Failed(olo_kit::tr!("“{}” can't be found.", file_name(&self.path))),
+            None => self.content = Content::Failed(olo_kit::tr!("“{}” can’t be found.", file_name(&self.path))),
         }
         cx.invalidate();
     }
@@ -1371,7 +1371,7 @@ impl Doc {
             Some(SaveEdits::Picture(e.editor.ops().to_vec()))
         } else if let Content::Pdf(v) = &self.content {
             if !v.read(cx).editable {
-                self.error(olo_kit::words::tr("This PDF can't be edited, so it can't be saved.").into(), cx);
+                self.error(olo_kit::words::tr("This PDF can’t be edited, so it can’t be saved.").into(), cx);
                 return None;
             }
             // Export commits any typing to its PDF field or mark. If a

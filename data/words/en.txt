@@ -1502,7 +1502,7 @@ Could not read local olo-armadad binary.
 Could not start background SSH runtime.
 Couldn't be cached
 Couldn't check for a newer release.
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Couldn't create a link: {}
 Couldn't look for a newer release: {}
 Couldn't paste: {}
@@ -5562,7 +5562,7 @@ Saved to /etc/hosts.
 Saved {} from the Vault on {}.
 Saved {} from this computer’s Vault.
 Saved “{}”.
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Saved: given to {} again at its next compaction.
 Saved: {} is nudged with the default words.
 Saved: {} is nudged with these words.
@@ -6713,9 +6713,9 @@ This Host’s Vault Is Its Lead’s
 This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
-This PDF can't be edited, so it can't be saved.
-This PDF can't be edited.
-This PDF can't be read.
+This PDF can’t be edited, so it can’t be saved.
+This PDF can’t be edited.
+This PDF can’t be read.
 This PDF has no pages.
 This PDF is protected by a password.
 This SSH key can’t be authorized on olo-agent-armada
@@ -9085,7 +9085,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” and {n} other programs are still running in this window. Close it anyway?
 “{}” can sign in with your SSH keys.
 “{}” can use the requested item.
-“{}” can't be found.
+“{}” can’t be found.
 “{}” can’t be imported. {}
 “{}” can't go inside itself.
 “{}” can’t be deleted: 1Password keeps it for every account.
@@ -9139,9 +9139,9 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” isn't a number
 “{}” isn't a picture StyledEdit can read.
 “{}” isn't an IP address.
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 “{}” isn't known
-“{}” isn't there any more
+“{}” isn’t there any more
 “{}” isn't understood
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
 “{}” isn’t a day I can read for when it starts: try Nov 20, 2026-11-20 or Friday.

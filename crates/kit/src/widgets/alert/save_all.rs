@@ -400,7 +400,7 @@ impl FailureWords {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => crate::tr!("There isn’t enough room on the disk for “{}”.", self.name),
             io::ErrorKind::PermissionDenied => crate::tr!("You don’t have permission to change “{}”.", self.name),
             io::ErrorKind::ReadOnlyFilesystem => crate::tr!("“{}” is on a read-only disk.", self.name),
-            _ => crate::tr!("It couldn’t be written ({}).", error),
+            _ => crate::tr!("It couldn’t be written ({}).", crate::files::system_reason(&error.to_string())),
         }
     }
 }
@@ -464,7 +464,7 @@ impl Fault {
             Fault::ReadOnly => crate::tr!("“{}” is on a read-only disk.", name(at)),
             Fault::NoFolder => crate::tr!("The folder “{}” can’t be found.", folder(at)),
             Fault::NotConnected(disk) => crate::tr!("“{0}” is on “{1}”, which isn’t connected.", folder(at), disk),
-            Fault::Other(words) => crate::tr!("It couldn’t be written ({}).", words),
+            Fault::Other(words) => crate::tr!("It couldn’t be written ({}).", crate::files::system_reason(words)),
         }
     }
 }
@@ -1271,6 +1271,18 @@ mod tests {
     /// A wait before the window says it is saving that no test reaches:
     /// for what it shows while a save is held and hasn't said so yet.
     const NEVER_SHOWN: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn a_save_error_keeps_the_file_name_but_omits_the_system_number() {
+        let file = Path::new("/home/ada/Documents/Notes (os error 13)");
+        let denied = FailureWords::file_error(file, file, &io::Error::from_raw_os_error(libc::EACCES));
+        assert!(denied.contains("Notes (os error 13)"), "{denied}");
+        let error = io::Error::from_raw_os_error(libc::EMFILE);
+        let why = FailureWords::file_error(file, file, &error);
+        let reason = error.to_string();
+        let words = reason.strip_suffix(&format!(" (os error {})", libc::EMFILE)).unwrap();
+        assert_eq!(why, crate::tr!("It couldn’t be written ({}).", words));
+    }
 
     /// Whether `test` goes on in this program, its words English: the
     /// words it reads are. Under another `$OLO_LANGUAGE` it runs again as a

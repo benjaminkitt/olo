@@ -121,7 +121,7 @@ fn open(bytes: DocumentBytes) -> Result<Doc, String> {
     let render = render.map_or_else(|| bytes.clone(), |v| Arc::new(DocumentBytes::Memory(v)));
     let pdf = Pdf::new(render).map_err(|e| match e {
         LoadPdfError::Decryption(_) => olo_kit::words::tr("This PDF is protected by a password.").to_string(),
-        _ => olo_kit::words::tr("This PDF can't be read.").to_string(),
+        _ => olo_kit::words::tr("This PDF can’t be read.").to_string(),
     })?;
     if pdf.pages().is_empty() {
         return Err(olo_kit::words::tr("This PDF has no pages.").into());
@@ -220,7 +220,7 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                     }
                     Request::Save { id, model, to, flatten, adopt, put, stop } => {
                         let Some(doc) = &d.doc else {
-                            let reason: String = olo_kit::words::tr("This PDF can't be edited.").into();
+                            let reason: String = olo_kit::words::tr("This PDF can’t be edited.").into();
                             send(Event::SaveFailed { id, why: Some(SaveWhy::Unmade(reason.clone())), reason });
                             continue;
                         };
@@ -262,7 +262,7 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                                     Some(model)
                                 }
                                 Err(e) => {
-                                    send(Event::SaveFailed { id, reason: olo_kit::tr!("Saved, but it can't be reopened: {}", e), why: None });
+                                    send(Event::SaveFailed { id, reason: olo_kit::tr!("Saved, but it can’t be reopened: {}", e), why: None });
                                     continue;
                                 }
                             }

@@ -4603,7 +4603,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 Не удалось проверить наличие нового выпуска.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Не удалось создать папку: {}
 
 Couldn't create a link: {}
@@ -16957,7 +16957,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 «{}» сохранён.
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Сохранено, но не удаётся открыть снова: {}
 
 Saved: given to {} again at its next compaction.
@@ -20440,13 +20440,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 Эта версия Olo собрана без Token Manager для узлов, поэтому его нельзя установить.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Этот PDF недоступен для редактирования, поэтому его нельзя сохранить.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Этот PDF недоступен для редактирования.
 
-This PDF can't be read.
+This PDF can’t be read.
 Не удалось прочитать PDF.
 
 This PDF has no pages.
@@ -28114,7 +28114,7 @@ other: В этом окне работают «{}» и ещё {n} програм
 “{}” can use the requested item.
 «{}» может использовать запрошенную запись.
 
-“{}” can't be found.
+“{}” can’t be found.
 Не удалось найти «{}».
 
 “{}” can’t be imported. {}
@@ -28276,13 +28276,13 @@ StyledEdit не может прочитать изображение «{}».
 “{}” isn't an IP address.
 «{}» — недопустимый IP-адрес.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 «{}» больше нет в Корзине
 
 “{}” isn't known
 Неизвестное имя «{}»
 
-“{}” isn't there any more
+“{}” isn’t there any more
 «{}» больше нет
 
 “{}” isn't understood

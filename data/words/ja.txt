@@ -4513,7 +4513,7 @@ Couldn't be cached
 Couldn't check for a newer release.
 新しいリリースを確認できませんでした。
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 フォルダーを作成できません：{}
 
 Couldn't create a link: {}
@@ -16693,7 +16693,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 「{}」を保存しました。
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 保存しましたが、開き直せません：{}
 
 Saved: given to {} again at its next compaction.
@@ -20146,13 +20146,13 @@ This Olo was built from source: it upgrades from its build, not from releases.
 This Olo was built without Token Manager for hosts, so none can be installed.
 このOloにはホスト用Token Managerが含まれていないため、インストールできません。
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 このPDFは編集できないため保存できません。
 
-This PDF can't be edited.
+This PDF can’t be edited.
 このPDFは編集できません。
 
-This PDF can't be read.
+This PDF can’t be read.
 このPDFを読み込めません。
 
 This PDF has no pages.
@@ -27262,7 +27262,7 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” can use the requested item.
 「{}」は要求した項目を使用できます。
 
-“{}” can't be found.
+“{}” can’t be found.
 「{}」が見つかりません。
 
 “{}” can’t be imported. {}
@@ -27424,13 +27424,13 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” isn't an IP address.
 「{}」はIPアドレスではありません。
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 「{}」はもうゴミ箱にありません
 
 “{}” isn't known
 「{}」は不明です
 
-“{}” isn't there any more
+“{}” isn’t there any more
 「{}」はもうこの場所にありません
 
 “{}” isn't understood

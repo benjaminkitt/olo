@@ -4543,7 +4543,7 @@ Niet in cache op te slaan
 Couldn't check for a newer release.
 Controleren op een nieuwere versie is mislukt.
 
-Couldn't create a folder: {}
+Couldn’t create a folder: {}
 Map maken mislukt: {}
 
 Couldn't create a link: {}
@@ -16781,7 +16781,7 @@ Saved {} from this computer’s Vault.
 Saved “{}”.
 ‘{}’ opgeslagen.
 
-Saved, but it can't be reopened: {}
+Saved, but it can’t be reopened: {}
 Opgeslagen, maar opnieuw openen mislukt: {}
 
 Saved: given to {} again at its next compaction.
@@ -20244,13 +20244,13 @@ Deze Olo is vanuit broncode gebouwd en werkt bij vanuit die build, niet via rele
 This Olo was built without Token Manager for hosts, so none can be installed.
 Deze Olo is gebouwd zonder de Token Manager voor hosts en kan er daarom geen installeren.
 
-This PDF can't be edited, so it can't be saved.
+This PDF can’t be edited, so it can’t be saved.
 Deze PDF kan niet worden bewerkt en daarom niet worden opgeslagen.
 
-This PDF can't be edited.
+This PDF can’t be edited.
 Deze PDF kan niet worden bewerkt.
 
-This PDF can't be read.
+This PDF can’t be read.
 Deze PDF kan niet worden gelezen.
 
 This PDF has no pages.
@@ -27545,7 +27545,7 @@ other: ‘{}’ en nog {n} programma’s zijn actief in dit venster. Toch sluite
 “{}” can use the requested item.
 ‘{}’ mag het gevraagde item gebruiken.
 
-“{}” can't be found.
+“{}” can’t be found.
 ‘{}’ is niet gevonden.
 
 “{}” can’t be imported. {}
@@ -27707,13 +27707,13 @@ StyledEdit kan de afbeelding ‘{}’ niet lezen.
 “{}” isn't an IP address.
 ‘{}’ is geen IP-adres.
 
-“{}” isn't in the Trash any more
+“{}” isn’t in the Trash any more
 ‘{}’ staat niet meer in de prullenbak
 
 “{}” isn't known
 ‘{}’ is onbekend
 
-“{}” isn't there any more
+“{}” isn’t there any more
 ‘{}’ staat niet meer op deze plek
 
 “{}” isn't understood

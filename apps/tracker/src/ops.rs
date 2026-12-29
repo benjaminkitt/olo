@@ -34,6 +34,7 @@ use std::{
 use crate::fs;
 use olo_files::kept::Locked;
 use olo_files::trash::{Folders, GivesModes, MODES, OpenedUp, Receipt, Restored, Unshut, hold_folders};
+use olo_kit::files::system_reason;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -379,7 +380,7 @@ impl Worker<'_> {
                     self.p.set_current(fs::leaf_name(s));
                     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     if sfs::symlink_metadata(s).is_err() {
-                        return Err(io::Error::other(olo_kit::tr!("“{}” isn't there any more", name(s))));
+                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", name(s))));
                     }
                     if sfs::symlink_metadata(target).is_ok() {
                         return Err(io::Error::other(olo_kit::tr!("something else is called “{}” there now", name(target))));
@@ -435,12 +436,12 @@ impl Worker<'_> {
                     let claim = if let Some(items) = receipts {
                         let Some(claim) = items[i].claim()? else {
                             out.stale_trash = true;
-                            return Err(io::Error::other(olo_kit::tr!("“{}” isn't in the Trash any more", fs::leaf_name(&items[i].origin))));
+                            return Err(io::Error::other(olo_kit::tr!("“{}” isn’t in the Trash any more", fs::leaf_name(&items[i].origin))));
                         };
                         claim
                     } else {
                         if sfs::symlink_metadata(s).is_err() {
-                            return Err(io::Error::other(olo_kit::tr!("“{}” isn't in the Trash any more", s.file_name().unwrap_or_default().to_string_lossy())));
+                            return Err(io::Error::other(olo_kit::tr!("“{}” isn’t in the Trash any more", s.file_name().unwrap_or_default().to_string_lossy())));
                         }
                         fs::claim(s)?
                     };
@@ -922,7 +923,7 @@ impl Worker<'_> {
                     };
                     let st = crate::rex::stat(&sr).map_err(|e| context(io::Error::other(e), s))?;
                     if !st.exists {
-                        return Err(io::Error::other(olo_kit::tr!("“{}” isn't there any more", fs::leaf_name(s))));
+                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(s))));
                     }
                     let dst_st = crate::rex::stat(&tr).map_err(|e| context(io::Error::other(e), target))?;
                     if dst_st.exists {
@@ -2029,7 +2030,7 @@ impl Why {
             Some(libc::EROFS) => Why::ReadOnlyDisk,
             _ => {
                 let said = e.to_string();
-                Why::Other(system_reason(&said).to_owned())
+                Why::Other(system_reason(&said).trim_end_matches('.').to_owned())
             }
         }
     }
@@ -2044,10 +2045,6 @@ impl Why {
             Why::Other(said) => olo_kit::tr!("The system’s reason: {}.", said).to_string(),
         }
     }
-}
-
-fn system_reason(said: &str) -> &str {
-    said.split(" (os error ").next().unwrap_or(said).trim_end_matches('.')
 }
 
 /// How many names an alert gives before "and N more".
@@ -2106,7 +2103,7 @@ fn leftovers(stayed: &[Stayed], unrecovered: &Unrecovered) -> Option<Leftovers> 
     for (dir, error) in &unrecovered.unreadable {
         let place = fs::display_path(dir);
         let folder = olo_kit::tr!("Some items may still be in “{}”, but Tracker couldn’t read that folder.", place);
-        let reason = olo_kit::tr!("The system’s reason: {}.", system_reason(error));
+        let reason = olo_kit::tr!("The system’s reason: {}.", system_reason(error).trim_end_matches('.'));
         paragraphs.push(format!("{folder} {reason}"));
     }
     Some(Leftovers { title: "Empty Trash", message: format!("{title}\n\n{}", paragraphs.join("\n\n")), show })
@@ -5082,13 +5079,17 @@ mod tests {
             w.empty_trash_at_with(
                 trash,
                 &mut |q, gone| {
-                    if q.file_name().is_some_and(|n| n == "Reports") { Err(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied (os error 13)")) } else { w.remove(q, gone) }
+                    if q.file_name().is_some_and(|n| n == "Reports") {
+                        Err(io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied for Notes (os error 7).txt (os error 13)"))
+                    } else {
+                        w.remove(q, gone)
+                    }
                 },
                 warning,
             )
         })
         .expect("the emptying goes on");
-        let said = Leftovers { title: "Empty Trash", message: "“Reports” stayed in the Trash.\n\nThe system’s reason: Permission denied.".into(), show: None };
+        let said = Leftovers { title: "Empty Trash", message: "“Reports” stayed in the Trash.\n\nThe system’s reason: Permission denied for Notes (os error 7).txt.".into(), show: None };
         assert_eq!(stayed, Some(said), "what stayed, and why in plain words");
         assert_eq!(sfs::read_to_string(files.join("Reports/top.txt")).unwrap(), "t", "it is back in the Trash, whole");
         assert!(info.join("Reports.trashinfo").exists(), "with its record");

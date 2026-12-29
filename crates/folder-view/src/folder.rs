@@ -3362,7 +3362,7 @@ impl FolderWin {
                             self.add_entry(&p);
                             self.edit_name(&p, cx);
                         }
-                        Err(e) => self.error(olo_kit::tr!("Couldn't create a folder: {}", e), cx),
+                        Err(e) => self.error(olo_kit::tr!("Couldn’t create a folder: {}", e), cx),
                     }
                 }
             }
@@ -3839,7 +3839,7 @@ impl View for FolderWin {
                     }
                     ask(FolderAsk::ReloadAll);
                 }
-                Err(e) => self.error(olo_kit::tr!("Couldn't create a folder: {}", e), cx),
+                Err(e) => self.error(olo_kit::tr!("Couldn’t create a folder: {}", e), cx),
             },
             FolderMsg::AddressResolved { edit_gen, hidden, outcome } => {
                 if edit_gen != self.path_edit_gen || self.path_edit.is_none() {
