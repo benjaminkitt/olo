@@ -1795,8 +1795,42 @@ Diff
 Differs from this computer
 Dim the built-in display when idle
 Dim the display while you look away
+Signed in to {} on {}.
+The previous sign-in file is still on the host. Check its permissions before removing it.
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+Check the new account in Providers.
+No agents are scheduled to restart.
+{n} agents are scheduled to restart.
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+Starting {} sign-in…
+Selecting Google OAuth and waiting for sign-in URL…
+Open the URL in your browser, sign in, and paste the authorization code below.
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Exchanging authorization code with {}…
+Existing {} account was left untouched.
+Sign-in cancelled. Existing {} account unchanged.
+{} sign-in timed out after 10 minutes.
+{} sign-in exited before completing (exit {}).
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+The host couldn’t start sign-in. Try again in a moment.
+This sign-in is no longer available. Start a new sign-in.
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+The host couldn’t start {}. Check that the program is installed and can run.
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+The authorization code is too long. Copy only the code from the browser.
+Authorization code cannot be empty.
+Authorization code must be a single line without control characters.
+{} sign-in has ended. Start a new sign-in.
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+Direct sign-in
 Direct host sign-in ({})
-Direct · auto-resumes agents
 Disable Copy-on-Write on index.db
 Disable copy-on-write
 Disagree
@@ -8573,7 +8607,6 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} hasn’t answered for over a minute
 {} hasn’t answered for over {} minutes
 {} hasn’t answered for {} seconds
-{} host account updated ({}) — live agents restarting with verified resume.
 {} hosts are not supported yet
 {} hosts cannot be deprovisioned automatically
 {} hours ago

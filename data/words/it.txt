@@ -5426,11 +5426,114 @@ Attenua lo schermo integrato a riposo
 Dim the display while you look away
 Riduci la luminosità quando distogli lo sguardo
 
+Signed in to {} on {}.
+Accesso a {} eseguito su {}.
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+Il file dell’accesso precedente è ancora sull’host. Controllane i permessi prima di rimuoverlo.
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+L’host non ha completato il salvataggio del nuovo accesso. Se manca la corrente, potrebbe essere necessario accedere di nuovo.
+
+Check the new account in Providers.
+Controlla il nuovo account in Fornitori.
+
+No agents are scheduled to restart.
+Nessun agente ha un riavvio programmato.
+
+{n} agents are scheduled to restart.
+one: È previsto il riavvio di {n} agente.
+other: È previsto il riavvio di {n} agenti.
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+L’host non ha potuto confermare l’esito dell’accesso. Controlla la connessione e riprova.
+
+Starting {} sign-in…
+Avvio dell’accesso a {}…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Selezione di Google OAuth e attesa dell’URL di accesso…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+Apri l’URL nel browser, accedi e incolla il codice di autorizzazione qui sotto.
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Apri l’URL nel browser e inserisci il codice monouso mostrato sopra. L’accesso si completerà automaticamente.
+
+Exchanging authorization code with {}…
+Scambio del codice di autorizzazione con {}…
+
+Existing {} account was left untouched.
+L’account {} attuale è rimasto invariato.
+
+Sign-in cancelled. Existing {} account unchanged.
+Accesso annullato. L’account {} attuale è rimasto invariato.
+
+{} sign-in timed out after 10 minutes.
+Sono scaduti i 10 minuti per accedere a {}.
+
+{} sign-in exited before completing (exit {}).
+L’accesso a {} si è interrotto prima di concludersi (codice {}).
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+Il fornitore ha rifiutato il codice. Accedi di nuovo o incolla un nuovo codice.
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google ha rifiutato il codice. Potrebbe essere scaduto o già usato. Accedi di nuovo.
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity non ha potuto contattare Google. Controlla la connessione di rete dell’host e accedi di nuovo.
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity non ha potuto completare l’accesso. Accedi di nuovo o esegui “agy login” in un terminale su questo host per vedere l’errore di Antigravity.
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity chiede quale piano usare per questo account Google. Qui non puoi ancora sceglierlo. Esegui “agy login” in un terminale su questo host per accedere e scegliere il piano.
+
+The host couldn’t start sign-in. Try again in a moment.
+L’host non ha potuto avviare l’accesso. Riprova tra poco.
+
+This sign-in is no longer available. Start a new sign-in.
+Questo accesso non è più disponibile. Accedi di nuovo.
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+L’host non ha potuto inviare il codice al programma di accesso. Accedi di nuovo.
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+L’host non ha potuto creare una cartella privata per l’accesso. Controlla i permessi e lo spazio libero.
+
+The host couldn’t start {}. Check that the program is installed and can run.
+L’host non ha potuto avviare {}. Verifica che il programma sia installato ed eseguibile.
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+L’host non ha potuto salvare su disco la cartella di accesso a {}. Controlla il disco e riprova.
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+L’host non ha potuto rimuovere ~/{}. Controlla i permessi della cartella e riprova.
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+L’host non ha potuto salvare ~/{}. Controlla i permessi della cartella e lo spazio libero.
+
+The authorization code is too long. Copy only the code from the browser.
+Il codice di autorizzazione è troppo lungo. Copia solo il codice dal browser.
+
+Authorization code cannot be empty.
+Inserisci un codice di autorizzazione.
+
+Authorization code must be a single line without control characters.
+Il codice di autorizzazione deve stare su una sola riga senza caratteri di controllo.
+
+{} sign-in has ended. Start a new sign-in.
+L’accesso a {} è terminato. Accedi di nuovo.
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+L’host non ha potuto verificare il file di accesso di {}. Accedi di nuovo.
+
+Direct sign-in
+Accesso diretto
+
 Direct host sign-in ({})
 Accesso diretto all’host ({})
-
-Direct · auto-resumes agents
-Diretto · riprende gli agenti da sé
 
 Disable Copy-on-Write on index.db
 Disattiva copy-on-write su index.db
@@ -25998,9 +26101,6 @@ Grafica {}:
 
 {} hasn’t answered for {} seconds
 {} non risponde da {} secondi
-
-{} host account updated ({}) — live agents restarting with verified resume.
-Account {} dell’host aggiornato ({}) — gli agenti in esecuzione si riavviano e riprendono in modo verificato.
 
 {} hosts are not supported yet
 Gli host {} non sono ancora supportati

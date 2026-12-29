@@ -5392,11 +5392,113 @@ Dim the built-in display when idle
 Dim the display while you look away
 目を離したら画面を暗くする
 
+Signed in to {} on {}.
+{1} で {0} にサインインしました。
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+以前のサインインファイルがホストに残っています。削除する前にアクセス権を確認してください。
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+ホストで新しいサインイン情報の保存が完了しませんでした。電源が切れると、もう一度サインインする必要があるかもしれません。
+
+Check the new account in Providers.
+「プロバイダー」で新しいアカウントを確認してください。
+
+No agents are scheduled to restart.
+再起動を予定しているエージェントはありません。
+
+{n} agents are scheduled to restart.
+other: {n} 個のエージェントが再起動する予定です。
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+ホストでサインインの結果を確認できませんでした。接続を確認してもう一度お試しください。
+
+Starting {} sign-in…
+{} へのサインインを開始しています…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Google OAuth を選択し、サインイン URL を待っています…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+ブラウザーで URL を開いてサインインし、下に認証コードを貼り付けてください。
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+ブラウザーで URL を開き、上記のワンタイムコードを入力してください。サインインは自動的に完了します。
+
+Exchanging authorization code with {}…
+{} と認証コードを交換しています…
+
+Existing {} account was left untouched.
+現在の {} アカウントに変更はありません。
+
+Sign-in cancelled. Existing {} account unchanged.
+サインインをキャンセルしました。現在の {} アカウントに変更はありません。
+
+{} sign-in timed out after 10 minutes.
+{} へのサインインは 10 分でタイムアウトしました。
+
+{} sign-in exited before completing (exit {}).
+{} へのサインインが途中で終了しました（終了コード {}）。
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+プロバイダーが認証コードを拒否しました。もう一度サインインするか、新しいコードを貼り付けてください。
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google が認証コードを拒否しました。期限切れまたは使用済みの可能性があります。もう一度サインインしてください。
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity から Google に接続できませんでした。このホストのネットワーク接続を確認し、もう一度サインインしてください。
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity でサインインを完了できませんでした。もう一度サインインするか、このホストのターミナルで「agy login」を実行して Antigravity のエラーを確認してください。
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity がこの Google アカウントのプランを尋ねています。ここではまだ選択できません。このホストのターミナルで「agy login」を実行し、サインインしてプランを選択してください。
+
+The host couldn’t start sign-in. Try again in a moment.
+ホストでサインインを開始できませんでした。少し待ってもう一度お試しください。
+
+This sign-in is no longer available. Start a new sign-in.
+このサインインはもう利用できません。もう一度サインインしてください。
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+ホストからサインインプログラムにコードを送信できませんでした。もう一度サインインしてください。
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+ホストでサインイン用の非公開フォルダーを作成できませんでした。アクセス権と空き容量を確認してください。
+
+The host couldn’t start {}. Check that the program is installed and can run.
+ホストで {} を起動できませんでした。プログラムがインストールされ、実行できることを確認してください。
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+ホストで {} のサインインフォルダーをディスクに保存できませんでした。ディスクを確認してもう一度お試しください。
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+ホストで ~/{} を削除できませんでした。フォルダーのアクセス権を確認してもう一度お試しください。
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+ホストで ~/{} を保存できませんでした。フォルダーのアクセス権と空き容量を確認してください。
+
+The authorization code is too long. Copy only the code from the browser.
+認証コードが長すぎます。ブラウザーからコードだけをコピーしてください。
+
+Authorization code cannot be empty.
+認証コードを入力してください。
+
+Authorization code must be a single line without control characters.
+認証コードは制御文字を含まない 1 行で入力してください。
+
+{} sign-in has ended. Start a new sign-in.
+{} へのサインインが終了しました。もう一度サインインしてください。
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+ホストで {} のサインインファイルを検証できませんでした。もう一度サインインしてください。
+
+Direct sign-in
+直接サインイン
+
 Direct host sign-in ({})
 ホストへの直接サインイン（{}）
-
-Direct · auto-resumes agents
-直接 · エージェントを自動で再開
 
 Disable Copy-on-Write on index.db
 index.db のコピーオンライトを無効にする
@@ -25725,9 +25827,6 @@ Armadaが読み込んだ後に{}が変更されました。読み込むにはArm
 
 {} hasn’t answered for {} seconds
 {}が{}秒間応答していません
-
-{} host account updated ({}) — live agents restarting with verified resume.
-ホストの {} アカウントを更新しました（{}）— 実行中のエージェントは再起動し、確認したうえで再開します。
 
 {} hosts are not supported yet
 {} のホストにはまだ対応していません

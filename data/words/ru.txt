@@ -5494,11 +5494,116 @@ Dim the built-in display when idle
 Dim the display while you look away
 Затемнять экран, когда вы отворачиваетесь
 
+Signed in to {} on {}.
+Вход в {} на хосте {} выполнен.
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+Файл предыдущего входа остался на хосте. Перед удалением проверьте права доступа к нему.
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+Хост не смог полностью сохранить данные нового входа. Если отключится питание, возможно, придётся войти снова.
+
+Check the new account in Providers.
+Проверьте новую учётную запись в разделе «Провайдери».
+
+No agents are scheduled to restart.
+Перезапуск агентов не запланирован.
+
+{n} agents are scheduled to restart.
+one: Запланирован перезапуск {n} агента.
+few: Запланирован перезапуск {n} агентов.
+many: Запланирован перезапуск {n} агентов.
+other: Запланирован перезапуск {n} агента.
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+Хост не смог подтвердить результат входа. Проверьте соединение и повторите попытку.
+
+Starting {} sign-in…
+Выполняется вход в {}…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Выбор Google OAuth и ожидание ссылки для входа…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+Откройте ссылку в браузере, войдите и вставьте код авторизации ниже.
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Откройте ссылку в браузере и введите одноразовый код, показанный выше. Вход завершится автоматически.
+
+Exchanging authorization code with {}…
+Обмен кодом авторизации с {}…
+
+Existing {} account was left untouched.
+Текущая учётная запись {} не изменилась.
+
+Sign-in cancelled. Existing {} account unchanged.
+Вход отменён. Текущая учётная запись {} не изменилась.
+
+{} sign-in timed out after 10 minutes.
+Истекли 10 минут, отведённые на вход в {}.
+
+{} sign-in exited before completing (exit {}).
+Вход в {} прерван (код завершения {}).
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+Провайдер отклонил код. Войдите снова или вставьте новый код.
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google отклонил код. Возможно, срок его действия истёк или код уже использован. Войдите снова.
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity не удалось связаться с Google. Проверьте подключение хоста к сети и войдите снова.
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity не удалось завершить вход. Войдите снова или выполните «agy login» в терминале на этом хосте, чтобы увидеть ошибку Antigravity.
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity предлагает выбрать тариф для этой учётной записи Google. Здесь это пока невозможно. Выполните «agy login» в терминале на этом хосте, чтобы войти и выбрать тариф.
+
+The host couldn’t start sign-in. Try again in a moment.
+Хост не смог начать вход. Повторите попытку чуть позже.
+
+This sign-in is no longer available. Start a new sign-in.
+Этот сеанс входа больше недоступен. Войдите снова.
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+Хост не смог отправить код программе входа. Войдите снова.
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+Хост не смог создать закрытую папку для входа. Проверьте права доступа и свободное место.
+
+The host couldn’t start {}. Check that the program is installed and can run.
+Хост не смог запустить {}. Проверьте, установлена ли программа и разрешён ли её запуск.
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+Хост не смог записать папку входа в {} на диск. Проверьте диск и повторите попытку.
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+Хост не смог удалить ~/{}. Проверьте права доступа к папке и повторите попытку.
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+Хост не смог сохранить ~/{}. Проверьте права доступа к папке и свободное место.
+
+The authorization code is too long. Copy only the code from the browser.
+Код авторизации слишком длинный. Скопируйте из браузера только код.
+
+Authorization code cannot be empty.
+Введите код авторизации.
+
+Authorization code must be a single line without control characters.
+Код авторизации должен занимать одну строку и не содержать управляющих символов.
+
+{} sign-in has ended. Start a new sign-in.
+Сеанс входа в {} завершён. Войдите снова.
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+Хост не смог проверить файл входа в {}. Войдите снова.
+
+Direct sign-in
+Прямой вход
+
 Direct host sign-in ({})
 Прямой вход на хосте ({})
-
-Direct · auto-resumes agents
-Напрямую · сам возобновляет агентов
 
 Disable Copy-on-Write on index.db
 Отключить copy-on-write для index.db
@@ -26547,9 +26652,6 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} hasn’t answered for {} seconds
 {} не отвечает {} с
-
-{} host account updated ({}) — live agents restarting with verified resume.
-Учётная запись {} на хосте изменена ({}) — работающие агенты перезапускаются и проверенно возобновляют работу.
 
 {} hosts are not supported yet
 Хосты {} пока не поддерживаются

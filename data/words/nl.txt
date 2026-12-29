@@ -5426,11 +5426,114 @@ Ingebouwd scherm dimmen bij inactiviteit
 Dim the display while you look away
 Scherm dimmen als u wegkijkt
 
+Signed in to {} on {}.
+Aangemeld bij {} op {}.
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+Het vorige aanmeldbestand staat nog op de host. Controleer de rechten voordat u het verwijdert.
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+De host kon de nieuwe aanmelding niet volledig opslaan. Bij stroomuitval moet u zich mogelijk opnieuw aanmelden.
+
+Check the new account in Providers.
+Controleer het nieuwe account onder Aanbieders.
+
+No agents are scheduled to restart.
+Voor geen enkele agent is een herstart gepland.
+
+{n} agents are scheduled to restart.
+one: Voor {n} agent is een herstart gepland.
+other: Voor {n} agenten is een herstart gepland.
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+De host kon de uitkomst van de aanmelding niet bevestigen. Controleer de verbinding en probeer het opnieuw.
+
+Starting {} sign-in…
+Aanmelding bij {} starten…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Google OAuth selecteren en wachten op de aanmeld-URL…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+Open de URL in uw browser, meld u aan en plak de autorisatiecode hieronder.
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Open de URL in uw browser en voer de eenmalige code hierboven in. De aanmelding wordt automatisch voltooid.
+
+Exchanging authorization code with {}…
+Autorisatiecode uitwisselen met {}…
+
+Existing {} account was left untouched.
+Het huidige account voor {} is ongewijzigd.
+
+Sign-in cancelled. Existing {} account unchanged.
+Aanmelding geannuleerd. Het huidige account voor {} is ongewijzigd.
+
+{} sign-in timed out after 10 minutes.
+De 10 minuten voor het aanmelden bij {} zijn verstreken.
+
+{} sign-in exited before completing (exit {}).
+De aanmelding bij {} is voortijdig beëindigd (code {}).
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+De aanbieder heeft de code geweigerd. Meld u opnieuw aan of plak een nieuwe code.
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google heeft de code geweigerd. De code is mogelijk verlopen of al gebruikt. Meld u opnieuw aan.
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity kon Google niet bereiken. Controleer de netwerkverbinding van deze host en meld u opnieuw aan.
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity kon de aanmelding niet voltooien. Meld u opnieuw aan of voer “agy login” uit in een terminal op deze host om de foutmelding van Antigravity te zien.
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity vraagt welk abonnement u voor dit Google-account wilt gebruiken. U kunt dat hier nog niet kiezen. Voer “agy login” uit in een terminal op deze host om u aan te melden en een abonnement te kiezen.
+
+The host couldn’t start sign-in. Try again in a moment.
+De host kon de aanmelding niet starten. Probeer het over een ogenblik opnieuw.
+
+This sign-in is no longer available. Start a new sign-in.
+Deze aanmelding is niet meer beschikbaar. Meld u opnieuw aan.
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+De host kon de code niet naar het aanmeldprogramma sturen. Meld u opnieuw aan.
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+De host kon geen privémap voor de aanmelding maken. Controleer de rechten en de vrije ruimte.
+
+The host couldn’t start {}. Check that the program is installed and can run.
+De host kon {} niet starten. Controleer of het programma is geïnstalleerd en uitgevoerd mag worden.
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+De host kon de aanmeldmap voor {} niet op schijf opslaan. Controleer de schijf en probeer het opnieuw.
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+De host kon ~/{} niet verwijderen. Controleer de rechten van de map en probeer het opnieuw.
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+De host kon ~/{} niet opslaan. Controleer de rechten van de map en de vrije ruimte.
+
+The authorization code is too long. Copy only the code from the browser.
+De autorisatiecode is te lang. Kopieer alleen de code uit de browser.
+
+Authorization code cannot be empty.
+Voer een autorisatiecode in.
+
+Authorization code must be a single line without control characters.
+De autorisatiecode moet op één regel staan, zonder stuurtekens.
+
+{} sign-in has ended. Start a new sign-in.
+De aanmelding bij {} is beëindigd. Meld u opnieuw aan.
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+De host kon het aanmeldbestand van {} niet controleren. Meld u opnieuw aan.
+
+Direct sign-in
+Directe aanmelding
+
 Direct host sign-in ({})
 Directe aanmelding op de host ({})
-
-Direct · auto-resumes agents
-Direct · hervat agents zelf
 
 Disable Copy-on-Write on index.db
 Copy-on-write voor index.db uitschakelen
@@ -25998,9 +26101,6 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 
 {} hasn’t answered for {} seconds
 {} antwoordt al {} seconden niet
-
-{} host account updated ({}) — live agents restarting with verified resume.
-{}-hostaccount bijgewerkt ({}) — lopende agents starten opnieuw en hervatten geverifieerd.
 
 {} hosts are not supported yet
 {}-hosts worden nog niet ondersteund

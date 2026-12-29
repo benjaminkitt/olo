@@ -577,6 +577,18 @@ fn a_sign_in_the_daemon_refuses_keeps_what_the_program_printed_and_tries_again()
     assert_eq!(Kind::read(&mut again).unwrap().0, Kind::Start);
     let buttons = crate::projects::test_host::dialog_buttons(&win, csd);
     assert_eq!(buttons, [tr("Cancel")]);
+    // Try Again uses a new terminal on the host even if the window never resized.
+    let (tx, rx) = mpsc::channel();
+    win.update(move |dlg, cx| {
+        let grid = dlg.terminal.read(cx).grid();
+        dlg.message(Msg::Incoming(dlg.epoch, Kind::Key, Zeroizing::new(vec![8; 32])), cx);
+        dlg.message(Msg::Send(Kind::Input, Zeroizing::new(b"x".to_vec())), cx);
+        tx.send(grid).unwrap();
+    });
+    let (cols, rows) = rx.recv_timeout(HANG_GUARD).unwrap().expect("measured sign-in terminal");
+    let (kind, size) = Kind::read(&mut again).unwrap();
+    assert_eq!(kind, Kind::Size);
+    assert_eq!(size, terminal_size(cols, rows));
     win.update(|_, cx| cx.close_window());
 }
 

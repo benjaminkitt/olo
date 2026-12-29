@@ -1512,13 +1512,12 @@ impl ArmadaEngine {
         let transcript = match &chosen {
             None => None,
             Some(id) => {
-                let record = self.read_only_conversation(&stored, &store, id)?;
-                // (One a managed start would refuse is refused here, the record left as it is.
-                // Codex's has been checked so already.)
+                // Until the managed folder is verified, there is no transcript
+                // path to suggest. The Codex lookup checks its record itself.
                 if cli != CliKind::Codex && self.managed_launch(cli) && !managed_record(cli, &store, &stored.manifest.cwd, id) {
                     return Err(("not_its_conversation".into(), MANAGED_UNVERIFIED.into()));
                 }
-                Some(record)
+                Some(self.read_only_conversation(&stored, &store, id)?)
             }
         };
         // (A person's alone, as `access` says: who, and how the host knew them.)

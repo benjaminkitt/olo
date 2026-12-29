@@ -35,6 +35,11 @@ fn fixture() -> Snapshot {
 }
 
 fn run(args: &[&str], terminal: Option<File>, mut answer: impl FnMut(&str, UnixStream) + Send) -> Output {
+    run_with_child(args, terminal, move |_, line, stream| answer(line, stream))
+}
+
+fn run_with_child(args: &[&str], terminal: Option<File>, mut answer: impl FnMut(u32, &str, UnixStream) + Send) -> Output {
+    use std::process::Stdio;
     let dir = test_dir::TestDir::new("providers");
     use std::os::unix::ffi::OsStrExt as _;
     // oa must use the socket the agent inherited, even outside UTF-8.
@@ -48,12 +53,17 @@ fn run(args: &[&str], terminal: Option<File>, mut answer: impl FnMut(&str, UnixS
         .env("OLO_ARMADA_STATE_DIR", &*dir)
         .env("XDG_RUNTIME_DIR", &*dir)
         .env("USER", "sue")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .arg("provider")
         .args(args);
     if let Some(tty) = terminal {
         cmd.stdin(tty.try_clone().unwrap()).stderr(tty);
     }
     std::thread::scope(|s| {
+        let child = cmd.spawn().unwrap();
+        let pid = child.id();
         let peer = s.spawn(move || {
             for stream in listener.incoming() {
                 let stream = stream.unwrap();
@@ -64,10 +74,10 @@ fn run(args: &[&str], terminal: Option<File>, mut answer: impl FnMut(&str, UnixS
                 if line.is_empty() {
                     break;
                 }
-                answer(line.trim_end(), stream);
+                answer(pid, line.trim_end(), stream);
             }
         });
-        let out = cmd.output().unwrap();
+        let out = child.wait_with_output().unwrap();
         let _ = UnixStream::connect(sock);
         peer.join().unwrap();
         out
@@ -370,7 +380,7 @@ fn a_sign_in_with_a_warning_says_it_on_stderr_and_succeeds() {
     });
     let (said, warned) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
     assert!(out.status.success(), "{said}{warned}");
-    assert!(said.starts_with("Signed in as new@example.com "), "{said}");
+    assert_eq!(said, "Signed in as new@example.com.\n");
     assert_eq!(warned, format!("warning: {warning}\n"));
 }
 
@@ -386,7 +396,7 @@ fn an_empty_code_line_reports_how_the_sign_in_ended() {
         serde_json::from_value(json!({"login_id": "l1", "cli": "claude", "state": state, "auth_url": "https://claude.invalid/sign-in", "email": "new@example.com", "warning": (state == "completed").then_some(warning)})).unwrap()
     };
     for (answer, code, out, err) in [
-        ("completed", 0, "Signed in as new@example.com ", format!("warning: {warning}\n")),
+        ("completed", 0, "Signed in as new@example.com.", format!("warning: {warning}\n")),
         ("cancelled", 1, "Cancelled. Existing account unchanged.", String::new()),
         ("refused", 1, "", "error: unknown provider login session ID\n".to_owned()),
     ] {
@@ -404,4 +414,66 @@ fn an_empty_code_line_reports_how_the_sign_in_ended() {
         assert!(said.starts_with(out) && (answer == "cancelled" || !said.contains("unchanged")), "{answer}: {said}");
         assert_eq!(warned, err, "{answer}");
     }
+}
+
+#[test]
+fn provider_login_reports_only_restarts_the_daemon_scheduled() {
+    for count in [0, 2] {
+        let out = run(&["login", "claude"], None, |line, socket| {
+            rpc(line, socket, |req| {
+                assert!(matches!(req, Request::ProviderLoginStart { cli: CliKind::Claude }));
+                let session = json!({"login_id":"l1", "cli":"claude", "state":"completed", "email":"new@example.com", "restarting_agents":count});
+                RpcReply::ok(1, ResponseData::AgyLoginSession(serde_json::from_value(session).unwrap()))
+            });
+        });
+        let said = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.success() && said.contains("Signed in as new@example.com."), "{said}");
+        assert!(said.contains(if count == 0 { "No agents" } else { "2 agents" }), "{said}");
+    }
+}
+
+#[test]
+fn provider_login_cancels_abandoned_codes_and_notices_browser_completion() {
+    use std::os::fd::OwnedFd;
+    let mut results = Vec::new();
+    for case in ["interrupt", "control", "refused", "browser"] {
+        let (input, mut writer) = UnixStream::pair().unwrap();
+        // A reader waiting for a code after the browser finished must still let the test end.
+        input.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+        match case {
+            "control" => writer.write_all(b"fake\x01code\n").unwrap(),
+            "refused" => writer.write_all(b"old-code\n").unwrap(),
+            _ => {}
+        }
+        let (mut submits, mut cancels) = (0, 0);
+        let out = run_with_child(&["login", "claude"], Some(File::from(OwnedFd::from(input))), |pid, line, socket| {
+            let mut started = false;
+            rpc(line, socket, |req| {
+                let (state, error) = match req {
+                    Request::ProviderLoginStart { cli: CliKind::Claude } => {
+                        started = true;
+                        ("awaiting_code", None)
+                    }
+                    Request::AgyLoginSubmitCode { login_id, .. } if login_id == "l1" => {
+                        submits += 1;
+                        ("awaiting_code", Some("Try a fresh code."))
+                    }
+                    Request::AgyLoginPoll { login_id } if login_id == "l1" && case == "browser" => ("completed", None),
+                    Request::AgyLoginCancel { login_id } if login_id == "l1" => {
+                        cancels += 1;
+                        ("cancelled", None)
+                    }
+                    _ => panic!("unexpected request for {case}"),
+                };
+                let session = json!({"login_id":"l1", "cli":"claude", "state":state, "auth_url":"https://claude.invalid/sign-in", "error":error});
+                RpcReply::ok(1, ResponseData::AgyLoginSession(serde_json::from_value(session).unwrap()))
+            });
+            if case == "interrupt" && started {
+                // SAFETY: this is the test's own child, waiting for a code on our open stream.
+                assert_eq!(unsafe { libc::kill(pid.try_into().unwrap(), libc::SIGINT) }, 0);
+            }
+        });
+        results.push((case, out.status.code(), submits, cancels));
+    }
+    assert_eq!(results, [("interrupt", Some(1), 0, 1), ("control", Some(1), 0, 1), ("refused", Some(1), 1, 1), ("browser", Some(0), 0, 0)]);
 }

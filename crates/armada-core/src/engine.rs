@@ -11829,22 +11829,18 @@ impl ArmadaEngine {
         }
     }
 
-    /// Restarts `cli`'s live agents after a direct sign-in installed its account, for
-    /// `caller`, who started that sign-in. The sign-in's install calls it, once, and nothing
-    /// else does.
-    pub(crate) fn restart_after_sign_in(&self, cli: CliKind, caller: CallerContext) {
-        if self.admit_program(cli).is_err() {
-            return;
-        }
-        self.broadcast(ServerPush::ProvidersUpdated(self.provider_configs()));
-        if !self.provider_pool_enabled(cli) {
-            self.rolling_restart_for_cli(cli, "direct provider account switched", caller);
-        }
+    /// Account Pool ownership and Token Manager's client switches can change
+    /// while the host waits for the manager to reply.
+    pub(crate) fn sign_in_revision(&self) -> impl Eq {
+        use std::os::unix::fs::MetadataExt as _;
+        let settings = self.account_folder().and_then(|dir| dir.join("pool-clients.json").symlink_metadata().ok())
+            .map(|file| (file.dev(), file.ino(), file.ctime(), file.ctime_nsec()));
+        (self.ownership_record(), self.ownership.mode_saves.load(Ordering::SeqCst), settings)
     }
 
-    fn rolling_restart_for_cli(&self, cli: CliKind, reason: &'static str, caller: CallerContext) {
-        let targets: Vec<(String, String)> = self
-            .ptys
+    /// Count the live agents at installation, after the provider check.
+    pub(crate) fn sign_in_restarts(&self, cli: CliKind) -> Vec<(String, String)> {
+        self.ptys
             .all()
             .into_iter()
             .filter(|s| s.is_alive())
@@ -11852,8 +11848,12 @@ impl ArmadaEngine {
                 let ag = self.db.get_agent(&s.tree_id, &s.handle).ok()?;
                 (ag.manifest.cli == cli).then_some((s.tree_id.clone(), s.handle.clone()))
             })
-            .collect();
-        self.schedule_safe_rolling_restart(targets, reason, caller);
+            .collect()
+    }
+
+    pub(crate) fn restart_after_sign_in(&self, targets: Vec<(String, String)>, caller: CallerContext) {
+        self.schedule_safe_rolling_restart(targets, "direct provider account switched", caller);
+        self.broadcast(ServerPush::ProvidersUpdated(self.provider_configs()));
     }
 
     /// True when a rolling restart must defer instead of interrupting this agent mid-turn
@@ -11927,7 +11927,10 @@ impl ArmadaEngine {
                 }
                 let held = eng.hold_run(&tree_id, &handle, RunWork::Restart);
                 let Ok(mut ag) = eng.db.get_agent(&tree_id, &handle) else { continue };
-                if reason == "direct provider account switched" && eng.managed_launch(ag.manifest.cli) {
+                // A busy agent can finish its turn long after the account changed.
+                if reason == "direct provider account switched"
+                    && (eng.managed_launch(ag.manifest.cli) || held.outside_run(|| eng.provider_pool_enabled(ag.manifest.cli)))
+                {
                     continue;
                 }
                 let allowed = if eng.managed_launch(ag.manifest.cli) {

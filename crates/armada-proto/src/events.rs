@@ -1770,6 +1770,10 @@ pub struct AgyLoginSession {
     /// sends none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Live agents scheduled to restart, including those waiting for a
+    /// turn to finish. Older hosts don't report a count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restarting_agents: Option<usize>,
 }
 
 /// Only a reason and numeric version may leave the quota worker.

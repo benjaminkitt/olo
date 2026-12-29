@@ -5256,6 +5256,10 @@ fn handover_unsure_a_managed_choice_its_start_would_refuse_changes_nothing() {
     // Until the account worker verifies its generation, no folder
     // can supply additional sessions.
     assert_eq!(listed(), [RECORDED]);
+    let before = lineage();
+    let deferred = choose(Some(REPORTED));
+    assert_eq!((deferred.error_code.as_deref(), deferred.error.as_deref()), (Some("not_its_conversation"), Some(crate::conversations::MANAGED_UNVERIFIED)));
+    assert_eq!(lineage(), before);
     let asked = start();
     assert_eq!(asked.error_code.as_deref(), Some("conversation_to_choose"), "{asked:?}");
     let sibling = records.join("another-managed.jsonl");

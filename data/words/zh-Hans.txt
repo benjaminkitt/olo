@@ -5392,11 +5392,113 @@ Dim the built-in display when idle
 Dim the display while you look away
 移开视线时调暗显示器
 
+Signed in to {} on {}.
+已在 {1} 上登录 {0}。
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+原来的登录文件仍留在主机上。删除前请检查文件权限。
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+主机未能保存完整的新登录信息。如果断电，可能需要重新登录。
+
+Check the new account in Providers.
+请在“提供商”中检查新账号。
+
+No agents are scheduled to restart.
+没有安排重启任何智能体。
+
+{n} agents are scheduled to restart.
+other: 已安排重启 {n} 个智能体。
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+主机无法确认登录结果。请检查连接后重试。
+
+Starting {} sign-in…
+正在开始登录 {}…
+
+Selecting Google OAuth and waiting for sign-in URL…
+正在选择 Google OAuth 并等待登录网址…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+请在浏览器中打开网址并登录，然后在下方粘贴授权码。
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+请在浏览器中打开网址并输入上方的一次性验证码。登录将自动完成。
+
+Exchanging authorization code with {}…
+正在与 {} 交换授权码…
+
+Existing {} account was left untouched.
+原有的 {} 账号未更改。
+
+Sign-in cancelled. Existing {} account unchanged.
+已取消登录。原有的 {} 账号未更改。
+
+{} sign-in timed out after 10 minutes.
+登录 {} 已超过 10 分钟的时限。
+
+{} sign-in exited before completing (exit {}).
+登录 {} 时程序提前退出（退出码 {}）。
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+提供商拒绝了该授权码。请重新登录或粘贴新的授权码。
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google 拒绝了该授权码。授权码可能已过期或已使用。请重新登录。
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity 无法连接到 Google。请检查此主机的网络连接，然后重新登录。
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity 未能完成登录。请重新登录，或在此主机的终端中运行“agy login”查看 Antigravity 的错误信息。
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity 要求为这个 Google 账号选择套餐。目前还无法在这里选择。请在此主机的终端中运行“agy login”来登录并选择套餐。
+
+The host couldn’t start sign-in. Try again in a moment.
+主机无法开始登录。请稍后重试。
+
+This sign-in is no longer available. Start a new sign-in.
+此登录已失效。请重新登录。
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+主机无法将授权码发送给登录程序。请重新登录。
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+主机无法为登录创建私有文件夹。请检查文件夹权限和可用空间。
+
+The host couldn’t start {}. Check that the program is installed and can run.
+主机无法启动 {}。请检查程序是否已安装并可运行。
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+主机无法将 {} 的登录文件夹保存到磁盘。请检查磁盘后重试。
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+主机无法删除 ~/{}。请检查文件夹权限后重试。
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+主机无法保存 ~/{}。请检查文件夹权限和可用空间。
+
+The authorization code is too long. Copy only the code from the browser.
+授权码过长。请从浏览器中仅复制授权码。
+
+Authorization code cannot be empty.
+请输入授权码。
+
+Authorization code must be a single line without control characters.
+授权码必须为单行，不能包含控制字符。
+
+{} sign-in has ended. Start a new sign-in.
+{} 登录已结束。请重新登录。
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+主机无法验证 {} 的登录文件。请重新登录。
+
+Direct sign-in
+直接登录
+
 Direct host sign-in ({})
 直接登录主机（{}）
-
-Direct · auto-resumes agents
-直接 · 自动恢复代理
 
 Disable Copy-on-Write on index.db
 关闭 index.db 的写时复制
@@ -25725,9 +25827,6 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} hasn’t answered for {} seconds
 {} 已 {} 秒未响应
-
-{} host account updated ({}) — live agents restarting with verified resume.
-主机的 {} 账户已更新（{}）— 正在运行的代理将重启，并经验证后恢复。
 
 {} hosts are not supported yet
 尚不支持 {} 主机

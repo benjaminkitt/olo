@@ -4243,7 +4243,6 @@ fn parse_on_off(raw: &str) -> Option<bool> {
 }
 
 fn run_interactive_provider_login(cli: CliKind) -> i32 {
-    use std::io::{self, Write};
     let sock = match crate::server::client_socket_path() {
         Ok(sock) => sock,
         Err(why) => {
@@ -4258,147 +4257,201 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
         pid: Some(std::process::id()),
         ..Default::default()
     };
-    let rpc = |id: u64, request: Request| unix_rpc(&sock, &RpcEnvelope { id, caller: caller.clone(), request });
-
-    let sess = match rpc(1, Request::ProviderLoginStart { cli }) {
-        Ok(r) if r.ok => match r.data {
-            Some(ResponseData::AgyLoginSession(s)) => s,
-            _ => {
-                eprintln!("error: unexpected response from olo-armadad");
-                return 1;
-            }
-        },
-        Ok(r) => {
-            eprintln!("error: {}", r.error.unwrap_or_else(|| "failed to start sign-in".into()));
-            return 1;
-        }
+    let _interrupt = match LoginInterrupt::install() {
+        Ok(guard) => guard,
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("error: cannot handle Ctrl-C during sign-in: {e}");
             return 1;
         }
     };
-
-    let mut seq = 1u64;
-    // (On until the daemon has the link, and for Codex its device code too, or the sign-in
-    // has ended.)
-    let starting = |s: &AgyLoginSession| s.error.is_none() && (s.state == AgyLoginState::Starting || (cli == CliKind::Codex && s.state == AgyLoginState::AwaitingCode && s.device_code.is_none()));
-    let sess = match follow_login(&rpc, &mut seq, sess, starting, LOGIN_ASK_EVERY) {
-        Ok(sess) => sess,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 1;
-        }
-    };
-    // (A sign-in that has already ended, or has an error, asks nothing more of the person.)
-    if matches!(sess.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) || sess.error.is_some() {
-        return signed_in(cli, sess);
-    }
-
-    let Some(ref url) = sess.auth_url else {
-        eprintln!("error: {}", sess.error.unwrap_or_else(|| "did not receive OAuth URL".into()));
-        return 1;
-    };
-
-    println!("\nOpen this URL in your browser to sign in to {}:\n\n  {url}\n", cli.as_str());
-    if let Some(ref dc) = sess.device_code {
-        println!("Enter this one-time code in your browser:  {dc}\nWaiting for approval…");
-        let approving = |s: &AgyLoginSession| !matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) && s.error.is_none();
-        return match follow_login(&rpc, &mut seq, sess, approving, Duration::from_secs(1)) {
-            Ok(s) => signed_in(cli, s),
-            Err(e) => {
-                eprintln!("error: {e}");
-                1
-            }
-        };
-    }
-
-    print!("Paste the authorization code and press Enter (empty to cancel): ");
-    let _ = io::stdout().flush();
-    let mut code = String::new();
-    seq += 1;
-    if io::stdin().read_line(&mut code).is_err() || code.trim().is_empty() {
-        // (The provider can finish while the prompt waits, so the cancel's answer says how the
-        // sign-in ended. Only a cancelled one left the account as it was.)
-        return match rpc(seq, Request::AgyLoginCancel { login_id: sess.login_id }) {
-            Ok(r) if r.ok => match r.data {
-                Some(ResponseData::AgyLoginSession(s)) if s.state == AgyLoginState::Cancelled => {
-                    println!("Cancelled. Existing account unchanged.");
-                    1
-                }
-                Some(ResponseData::AgyLoginSession(s)) => signed_in(cli, s),
-                _ => {
-                    eprintln!("error: unexpected response from olo-armadad");
-                    1
-                }
-            },
-            Ok(r) => {
-                eprintln!("error: {}", r.error.unwrap_or_else(|| "unexpected response from olo-armadad".into()));
-                1
-            }
-            Err(e) => {
-                eprintln!("error: {e}");
-                1
-            }
-        };
-    }
-
-    match rpc(seq, Request::AgyLoginSubmitCode { login_id: sess.login_id.clone(), code: code.trim().to_owned() }) {
-        Ok(r) if r.ok => {
-            if let Some(ResponseData::AgyLoginSession(s)) = r.data {
-                // (Exchanging: on until the daemon has installed the sign-in or it has ended.)
-                return match follow_login(&rpc, &mut seq, s, |s| s.state == AgyLoginState::Exchanging && s.error.is_none(), LOGIN_ASK_EVERY) {
-                    Ok(s) => signed_in(cli, s),
-                    Err(e) => {
-                        eprintln!("error: {e}");
-                        1
-                    }
-                };
-            }
-            1
-        }
-        Ok(r) => {
-            eprintln!("error: {}", r.error.unwrap_or_else(|| "code submission failed".into()));
-            1
-        }
-        Err(e) => {
-            eprintln!("error: {e}");
-            1
-        }
-    }
-}
-
-/// How often `oa agy login` and `oa provider login` ask the daemon how a sign-in stands
-/// while they wait.
-const LOGIN_ASK_EVERY: Duration = Duration::from_millis(500);
-
-/// Asks the daemon how sign-in `sess` stands every `every` while `keep_on` holds, and gives
-/// its last answer. It keeps no count of its own: the daemon ends a sign-in it has waited on
-/// for ten minutes.
-fn follow_login(
-    rpc: &impl Fn(u64, Request) -> Result<RpcReply, String>,
-    seq: &mut u64,
-    mut sess: AgyLoginSession,
-    keep_on: impl Fn(&AgyLoginSession) -> bool,
-    every: Duration,
-) -> Result<AgyLoginSession, String> {
-    while keep_on(&sess) {
-        std::thread::sleep(every);
-        *seq += 1;
-        let reply = rpc(*seq, Request::AgyLoginPoll { login_id: sess.login_id.clone() })?;
+    let mut id = 0;
+    let mut ask = |request| {
+        id += 1;
+        let reply = unix_rpc(&sock, &RpcEnvelope { id, caller: caller.clone(), request })?;
         match reply.data {
-            Some(ResponseData::AgyLoginSession(next)) if reply.ok => sess = next,
-            _ => return Err(reply.error.unwrap_or_else(|| "unexpected response from olo-armadad".into())),
+            Some(ResponseData::AgyLoginSession(s)) if reply.ok => Ok(s),
+            _ => Err(reply.error.unwrap_or_else(|| "unexpected response from olo-armadad".into())),
         }
+    };
+    let session = match ask(Request::ProviderLoginStart { cli }) {
+        Ok(session) => session,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+
+    let login_id = session.login_id.clone();
+    let reason = match follow_login(cli, session, &mut ask) {
+        Ok(Some(done)) => return signed_in(done),
+        Ok(None) => None,
+        Err(why) => Some(why),
+    };
+    // A local refusal or Ctrl-C must not leave a sign-in running on the host.
+    // The browser might already have finished, so ask how it ended.
+    match ask(Request::AgyLoginCancel { login_id: login_id.clone() }) {
+        Ok(s) if s.login_id == login_id && matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed) => return signed_in(s),
+        Ok(s) if s.login_id == login_id && s.state == AgyLoginState::Cancelled => {
+            println!("Cancelled. Existing account unchanged.");
+        }
+        Ok(_) => eprintln!("error: the host didn’t confirm cancellation. Check the account in Providers."),
+        Err(e) => eprintln!("error: {e}"),
     }
-    Ok(sess)
+    if let Some(why) = reason {
+        eprintln!("error: {why}");
+    }
+    1
 }
 
-/// What `oa agy login` and `oa provider login` say of a sign-in that has ended, and their
-/// exit code.
-fn signed_in(cli: CliKind, s: AgyLoginSession) -> i32 {
+// Only the interactive login command installs this handler. The signal sets a
+// flag, leaving the RPC and all output to the ordinary command thread.
+static LOGIN_INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct LoginInterrupt(libc::sigaction);
+
+impl LoginInterrupt {
+    fn install() -> std::io::Result<Self> {
+        extern "C" fn interrupt(_: libc::c_int) {
+            LOGIN_INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        LOGIN_INTERRUPTED.store(false, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: both structures live through sigaction, and the handler only
+        // stores one lock-free flag. Restart I/O so an in-flight Start returns its ID.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = interrupt as *const () as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            let mut previous = std::mem::zeroed();
+            if libc::sigaction(libc::SIGINT, &action, &mut previous) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(Self(previous))
+        }
+    }
+
+    fn requested() -> bool {
+        LOGIN_INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Drop for LoginInterrupt {
+    fn drop(&mut self) {
+        // SAFETY: restore the disposition sigaction supplied to install.
+        unsafe {
+            libc::sigaction(libc::SIGINT, &self.0, std::ptr::null_mut());
+        }
+    }
+}
+
+/// Follow one sign-in until the host ends it. None means the person wants
+/// to cancel. Both cancellation and errors go through the host before exit.
+fn follow_login(cli: CliKind, mut session: AgyLoginSession, ask: &mut impl FnMut(Request) -> Result<AgyLoginSession, String>) -> Result<Option<AgyLoginSession>, String> {
+    use std::io::{self, Write};
+    let mut shown = false;
+    let mut submitted = false;
+    let mut input = zeroize::Zeroizing::new(Vec::new());
+    loop {
+        if matches!(session.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) {
+            return Ok(Some(session));
+        }
+        if LoginInterrupt::requested() {
+            return Ok(None);
+        }
+        if let Some(why) = session.error.take() {
+            return Err(why);
+        }
+
+        let login_id = session.login_id.clone();
+        let awaiting = session.state == AgyLoginState::AwaitingCode && (cli != CliKind::Codex || session.device_code.is_some());
+        let mut request = Request::AgyLoginPoll { login_id: login_id.clone() };
+        if awaiting {
+            if submitted {
+                return Err("The provider didn’t accept that code. Start a new sign-in.".into());
+            }
+            if !shown {
+                let url = session.auth_url.as_deref().ok_or("the host didn’t send a sign-in link")?;
+                println!("\nOpen this URL in your browser to sign in to {}:\n\n  {url}\n", cli.as_str());
+                if let Some(dc) = &session.device_code {
+                    println!("Enter this one-time code in your browser:  {dc}\nWaiting for approval…");
+                } else {
+                    print!("Paste the authorization code and press Enter (empty to cancel): ");
+                    io::stdout().flush().map_err(|e| e.to_string())?;
+                }
+                shown = true;
+            }
+        }
+        if awaiting && session.device_code.is_none() {
+            if let Some(code) = read_login_code(&mut input)? {
+                if code.is_empty() {
+                    return Ok(None);
+                }
+                request = Request::AgyLoginSubmitCode { login_id, code };
+                submitted = true;
+            }
+        } else {
+            std::thread::sleep(if awaiting { Duration::from_secs(1) } else { Duration::from_millis(500) });
+        }
+        if LoginInterrupt::requested() {
+            return Ok(None);
+        }
+        let next = ask(request)?;
+        if next.login_id != session.login_id {
+            return Err("the host answered for a different sign-in".into());
+        }
+        session = next;
+    }
+}
+
+/// A partial code can wait for the next poll. Even while the prompt is
+/// open the browser can complete sign-in without a code.
+fn read_login_code(input: &mut Vec<u8>) -> Result<Option<String>, String> {
+    use std::io;
+    let mut stdin = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
+    // SAFETY: poll receives a single writable descriptor entry.
+    let ready = unsafe { libc::poll(&mut stdin, 1, 1000) };
+    if ready == 0 || LoginInterrupt::requested() {
+        return Ok(None);
+    }
+    if ready < 0 {
+        return Err(io::Error::last_os_error().to_string());
+    }
+    // The provider terminal accepts 4,095 code bytes plus Enter. Allow a
+    // CRLF from the caller, but never submit a prefix of a longer line.
+    let mut bytes = zeroize::Zeroizing::new([0u8; 4097]);
+    // SAFETY: read receives the full writable buffer and oa owns stdin.
+    let n = unsafe { libc::read(stdin.fd, bytes.as_mut_ptr().cast(), bytes.len()) };
+    if n < 0 {
+        return Err(io::Error::last_os_error().to_string());
+    }
+    let part = &bytes[..n as usize];
+    let end = part.iter().position(|&b| b == b'\n');
+    input.extend_from_slice(&part[..end.unwrap_or(part.len())]);
+    let invalid = "Paste only the authorization code on one line, up to 4,095 bytes.";
+    if input.len() > 4096 {
+        return Err(invalid.into());
+    }
+    if n != 0 && end.is_none() {
+        return Ok(None);
+    }
+    let code = std::str::from_utf8(input).map_err(|_| invalid)?.trim();
+    if code.len() > 4095 || code.chars().any(char::is_control) {
+        return Err(invalid.into());
+    }
+    Ok(Some(code.to_owned()))
+}
+
+fn signed_in(s: AgyLoginSession) -> i32 {
     if s.state == AgyLoginState::Completed {
-        println!("Signed in as {} (live {} agents restarting with verified resume).", s.email.as_deref().unwrap_or("authenticated"), cli.as_str());
-        // (Signed in all the same: a later step failed, and the person has something to do.)
+        match s.email {
+            Some(email) => println!("Signed in as {email}."),
+            None => println!("Signed in."),
+        }
+        match s.restarting_agents {
+            Some(0) => println!("No agents are scheduled to restart."),
+            Some(1) => println!("1 agent is scheduled to restart."),
+            Some(n) => println!("{n} agents are scheduled to restart."),
+            None => {}
+        }
         if let Some(warning) = s.warning {
             eprintln!("warning: {warning}");
         }

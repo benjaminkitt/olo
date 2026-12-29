@@ -515,7 +515,7 @@ enum Msg {
     OpenProviderLoginDialog(CliKind),
     /// A direct sign-in has finished on the host, with what the host said if a later step
     /// failed.
-    ProviderAuthUpdated(u64, CliKind, AgyAuthStatus, Option<provider_login_dialog::Warned>),
+    ProviderAuthUpdated(u64, String, CliKind, AgyAuthStatus, Option<provider_login_dialog::Warned>, Option<usize>),
     SetProviderPool(CliKind, bool),
     /// The Launch Lead Agent dialog, its harness chosen where one is given.
     OpenLaunchLeadDialog(Option<CliKind>),
@@ -7416,29 +7416,26 @@ impl ArmadaApp {
                 let visit = self.connect_generation;
                 ProviderLoginDialog::open_for_provider(
                     cli,
-                    host_label,
+                    host_label.clone(),
                     is_local,
                     conn,
                     current,
-                    Arc::new(move |c, status, warned| {
-                        messenger.send(Msg::ProviderAuthUpdated(visit, c, status, warned));
+                    Arc::new(move |c, status, warned, restarts| {
+                        messenger.send(Msg::ProviderAuthUpdated(visit, host_label.clone(), c, status, warned, restarts));
                     }),
                 );
             }
-            Msg::ProviderAuthUpdated(visit, cli, status, warned) => {
+            Msg::ProviderAuthUpdated(visit, host, cli, status, warned, restarts) => {
+                // Switching hosts leaves the warning on its original host.
+                // Only update the account shown on the visit that requested it.
+                let mut said = olo_kit::tr!("Signed in to {} on {}.", cli.display_name(), host);
+                if let Some(warned) = warned {
+                    let message = format!("{said}\n\n{}", warned.message());
+                    let _ = olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &message, &["OK"], |_, _| {});
+                }
                 if visit != self.connect_generation {
                     return;
                 }
-                // (Signed in, though a later step failed: the account is in use, and what is
-                // left for the person to do is said over the window, in the host's words.)
-                if let Some(warned) = warned {
-                    let said = match warned.outcome {
-                        Some(outcome) => format!("{outcome}\n\n{}", warned.warning),
-                        None => warned.warning,
-                    };
-                    let _ = olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &said, &["OK"], |_, _| {});
-                }
-                let email = status.email.clone().unwrap_or_else(|| "authenticated".into());
                 if cli == CliKind::Antigravity {
                     self.agy_auth = status.clone();
                 }
@@ -7447,7 +7444,15 @@ impl ArmadaApp {
                     p.direct_email = status.email;
                     p.direct_detail = status.detail;
                 }
-                self.say(olo_kit::tr!("{} host account updated ({}) — live agents restarting with verified resume.", cli_short(cli), email), false, cx);
+                if let Some(n) = restarts {
+                    said.push(' ');
+                    if n == 0 {
+                        said.push_str(olo_kit::words::tr("No agents are scheduled to restart."));
+                    } else {
+                        said.push_str(&olo_kit::words::count(n as u64, "1 agent is scheduled to restart.", "{n} agents are scheduled to restart."));
+                    }
+                }
+                self.say(said, false, cx);
             }
             Msg::SetProviderPool(cli, enabled) => {
                 if self.uses_account_page(cli) { return }
@@ -12829,27 +12834,27 @@ mod tree_rows {
         window.close();
     }
 
-    /// A sign-in that finished with a warning says so over the main window, in an alert with
-    /// only OK: the account it signed in to, then what is left to do. (Fault: the warning
-    /// reached nobody, so a sign-in file left behind went unknown, 2026-12-18 review.)
+    /// A warning belongs to its original host. It must survive a change of
+    /// host without copying that account into the new view or the alert.
     #[test]
     fn a_sign_in_with_a_warning_says_so_in_an_alert() {
+        let Some(language) = crate::projects::test_host::alone_in_each(&["en", "de"], "tree_rows::a_sign_in_with_a_warning_says_so_in_an_alert") else { return };
         let _lint = olo_kit::lint::Lint::new();
         let (window, _asked, _dir) = app_on_a_host(1060.0, 680.0);
         let warning = "The new account is in use, though the older sign-in file at ~/.gemini/antigravity-cli/antigravity-oauth-token could not be removed: Is a directory (os error 21). You can remove that file by hand.";
-        let outcome = "Signed in to Antigravity as new@example.com.".to_owned();
         let status = AgyAuthStatus { signed_in: true, email: Some("new@example.com".into()), ..Default::default() };
-        let warned = provider_login_dialog::Warned { outcome: Some(outcome.clone()), warning: warning.into() };
+        let warned = provider_login_dialog::Warned::from_host(warning);
         ask(&window, move |app, cx| {
-            let visit = app.connect_generation;
-            app.message(Msg::ProviderAuthUpdated(visit, CliKind::Antigravity, status, Some(warned)), cx);
+            let visit = app.connect_generation.wrapping_add(1);
+            let current = app.agy_auth.clone();
+            app.message(Msg::ProviderAuthUpdated(visit, "old-build-box".into(), CliKind::Antigravity, status, Some(warned), Some(1)), cx);
+            assert_eq!(app.agy_auth, current);
         });
         let guard = std::time::Instant::now() + WAIT;
         let said = loop {
-            let looked_for = outcome.clone();
             let alerts = olo_kit::ask_windows(WAIT, move |cx| {
                 let names: Vec<String> = olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect();
-                names.contains(&looked_for).then_some(names)
+                names.iter().any(|n| n.contains("old-build-box")).then_some(names)
             });
             if let Some(names) = alerts.into_iter().next() {
                 break names;
@@ -12857,8 +12862,20 @@ mod tree_rows {
             assert!(std::time::Instant::now() < guard, "no alert said the sign-in");
             std::thread::sleep(Duration::from_millis(20));
         };
-        assert!(said.iter().any(|n| n == warning), "the warning: {said:?}");
+        let left = if language == "de" { "Die vorherige Anmeldedatei" } else { "The previous sign-in file" };
+        assert!(said.iter().any(|n| n.contains(left)), "{said:?}");
+        assert!(said.iter().all(|n| !n.contains("new@example.com") && !n.contains("os error") && !n.contains("oauth-token")), "{said:?}");
         assert!(said.iter().any(|n| n == olo_kit::words::tr("OK")), "its OK: {said:?}");
+        for count in [None, Some(0), Some(2)] {
+            let line = ask(&window, move |app, cx| {
+                let status = AgyAuthStatus { signed_in: true, ..Default::default() };
+                app.message(Msg::ProviderAuthUpdated(app.connect_generation, "here".into(), CliKind::Claude, status, None, count), cx);
+                app.toast.clone().unwrap().0
+            });
+            let restart = if language == "de" { "Neustart" } else { "restart" };
+            assert_eq!(line.contains(restart), count.is_some(), "{line}");
+            assert_eq!(line.contains('2'), count == Some(2), "{line}");
+        }
         window.close();
     }
 

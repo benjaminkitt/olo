@@ -5426,11 +5426,114 @@ Eingebautes Display im Leerlauf abdunkeln
 Dim the display while you look away
 Bildschirm abdunkeln, während Sie wegsehen
 
+Signed in to {} on {}.
+Bei {} auf {} angemeldet.
+
+The previous sign-in file is still on the host. Check its permissions before removing it.
+Die vorherige Anmeldedatei liegt noch auf dem Host. Prüfen Sie vor dem Löschen ihre Zugriffsrechte.
+
+The host couldn’t finish saving the new sign-in. If it loses power, you may need to sign in again.
+Der Host konnte die neue Anmeldung nicht vollständig speichern. Nach einem Stromausfall müssen Sie sich eventuell erneut anmelden.
+
+Check the new account in Providers.
+Überprüfen Sie das neue Konto unter „Anbieter“.
+
+No agents are scheduled to restart.
+Für keinen Agenten ist ein Neustart geplant.
+
+{n} agents are scheduled to restart.
+one: Für {n} Agenten ist ein Neustart geplant.
+other: Für {n} Agenten ist ein Neustart geplant.
+
+The host couldn’t confirm how sign-in ended. Check the connection and try again.
+Der Host konnte das Ergebnis der Anmeldung nicht bestätigen. Prüfen Sie die Verbindung und versuchen Sie es erneut.
+
+Starting {} sign-in…
+Anmeldung bei {} wird gestartet…
+
+Selecting Google OAuth and waiting for sign-in URL…
+Google OAuth wird ausgewählt. Warten auf die Anmelde-URL…
+
+Open the URL in your browser, sign in, and paste the authorization code below.
+Öffnen Sie die URL im Browser, melden Sie sich an und fügen Sie unten den Autorisierungscode ein.
+
+Open the URL in your browser and enter the one-time code shown above. Sign-in finishes automatically.
+Öffnen Sie die URL im Browser und geben Sie den oben angezeigten Einmalcode ein. Die Anmeldung wird automatisch abgeschlossen.
+
+Exchanging authorization code with {}…
+Autorisierungscode wird bei {} eingelöst…
+
+Existing {} account was left untouched.
+Das bisherige {}-Konto bleibt unverändert.
+
+Sign-in cancelled. Existing {} account unchanged.
+Anmeldung abgebrochen. Das bisherige {}-Konto bleibt unverändert.
+
+{} sign-in timed out after 10 minutes.
+Die Zeit für die Anmeldung bei {} ist nach 10 Minuten abgelaufen.
+
+{} sign-in exited before completing (exit {}).
+Die Anmeldung bei {} wurde vorzeitig beendet (Status {}).
+
+Provider rejected that authorization code. Try signing in again or paste a fresh code.
+Der Anbieter hat den Code abgelehnt. Melden Sie sich erneut an oder fügen Sie einen neuen Code ein.
+
+Google did not accept that authorization code. It may have expired or been used already. Start a new sign-in and try again.
+Google hat den Code abgelehnt. Er ist vielleicht abgelaufen oder wurde bereits verwendet. Melden Sie sich erneut an.
+
+Antigravity could not reach Google to finish signing in. Check this host’s network connection, then start a new sign-in.
+Antigravity konnte Google nicht erreichen. Prüfen Sie die Netzwerkverbindung dieses Hosts und melden Sie sich erneut an.
+
+Antigravity could not finish signing in. Start a new sign-in, or run “agy login” in a terminal on this host to see Antigravity’s own error.
+Antigravity konnte die Anmeldung nicht abschließen. Melden Sie sich erneut an oder führen Sie „agy login“ in einem Terminal auf diesem Host aus, um die Fehlermeldung von Antigravity zu sehen.
+
+Antigravity asks which plan to use for this Google account, and this sign-in cannot ask you yet. Run “agy login” in a terminal on this host to sign in and choose a plan.
+Antigravity fragt nach dem Tarif für dieses Google-Konto. Hier können Sie ihn noch nicht auswählen. Führen Sie „agy login“ in einem Terminal auf diesem Host aus, um sich anzumelden und den Tarif auszuwählen.
+
+The host couldn’t start sign-in. Try again in a moment.
+Der Host konnte die Anmeldung nicht starten. Versuchen Sie es gleich noch einmal.
+
+This sign-in is no longer available. Start a new sign-in.
+Diese Anmeldung ist nicht mehr verfügbar. Melden Sie sich erneut an.
+
+The host couldn’t send the code to the sign-in program. Start a new sign-in.
+Der Host konnte den Code nicht an das Anmeldeprogramm senden. Melden Sie sich erneut an.
+
+The host couldn’t create a private sign-in folder. Check the folder’s permissions and free space.
+Der Host konnte keinen privaten Anmeldeordner erstellen. Prüfen Sie die Zugriffsrechte und den freien Speicherplatz.
+
+The host couldn’t start {}. Check that the program is installed and can run.
+Der Host konnte {} nicht starten. Prüfen Sie, ob das Programm installiert und ausführbar ist.
+
+The host couldn’t save the {} sign-in folder to disk. Check the disk and try again.
+Der Host konnte den Anmeldeordner für {} nicht speichern. Prüfen Sie den Datenträger und versuchen Sie es erneut.
+
+The host couldn’t remove ~/{}. Check the folder’s permissions and try again.
+Der Host konnte ~/{} nicht entfernen. Prüfen Sie die Zugriffsrechte des Ordners und versuchen Sie es erneut.
+
+The host couldn’t save ~/{}. Check the folder’s permissions and free space.
+Der Host konnte ~/{} nicht speichern. Prüfen Sie die Zugriffsrechte des Ordners und den freien Speicherplatz.
+
+The authorization code is too long. Copy only the code from the browser.
+Der Autorisierungscode ist zu lang. Kopieren Sie nur den Code aus dem Browser.
+
+Authorization code cannot be empty.
+Geben Sie einen Autorisierungscode ein.
+
+Authorization code must be a single line without control characters.
+Der Autorisierungscode muss in einer Zeile stehen und darf keine Steuerzeichen enthalten.
+
+{} sign-in has ended. Start a new sign-in.
+Die Anmeldung bei {} ist beendet. Melden Sie sich erneut an.
+
+The host couldn’t verify the sign-in file from {}. Start a new sign-in.
+Der Host konnte die Anmeldedatei von {} nicht überprüfen. Melden Sie sich erneut an.
+
+Direct sign-in
+Direkte Anmeldung
+
 Direct host sign-in ({})
 Direkte Anmeldung am Host ({})
-
-Direct · auto-resumes agents
-Direkt · setzt Agenten selbst fort
 
 Disable Copy-on-Write on index.db
 Copy-on-Write für index.db deaktivieren
@@ -25998,9 +26101,6 @@ Bei {} seit {}.
 
 {} hasn’t answered for {} seconds
 {} hat seit {} Sekunden nicht geantwortet
-
-{} host account updated ({}) — live agents restarting with verified resume.
-{}-Host-Konto geändert ({}) – laufende Agenten starten neu und setzen geprüft fort.
 
 {} hosts are not supported yet
 {}-Hosts werden noch nicht unterstützt
