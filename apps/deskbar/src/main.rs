@@ -4313,16 +4313,26 @@ fn expand(r: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
     Bounds { origin: point(r.left() - px(by), r.top() - px(by)), size: size(r.size.width + px(2.0 * by), r.size.height + px(2.0 * by)) }
 }
 
-/// Where the middle of tray item `r` is on the screen (`sni::At`): a
-/// Deskbar of size `bar`, at `spot` on `display`, is in that corner or
-/// along that edge of it. The display is as it is shown now: a tablet's
-/// is turned by its sensor, which its settings (`OutputInfo`) don't say.
-fn tray_point(display: Bounds<Pixels>, spot: Spot, bar: olo_kit::Size<Pixels>, r: Bounds<Pixels>) -> sni::At {
+/// app_server places a corner Deskbar inside the space left by panels.
+/// A row reserves its own edge. Use the live display bounds so the tray
+/// follows a tablet when its sensor turns the screen.
+fn bar_origin(display: Bounds<Pixels>, spot: Spot, bar: olo_kit::Size<Pixels>) -> Point<Pixels> {
+    let area = if !spot.is_row()
+        && let Some(free) = theme::free_area_in(display)
+    {
+        Bounds::new(display.origin + free.origin, free.size)
+    } else {
+        display
+    };
     let (top, bottom, left, right) = spot.anchor();
-    let x = if right && !left { display.right() - bar.width } else { display.left() };
-    let y = if bottom && !top { display.bottom() - bar.height } else { display.top() };
-    let middle = r.center();
-    (f32::from(x + middle.x).round() as i32, f32::from(y + middle.y).round() as i32)
+    let x = if right && !left { area.right() - bar.width } else { area.left() };
+    let y = if bottom && !top { area.bottom() - bar.height } else { area.top() };
+    point(x, y)
+}
+
+fn tray_point(origin: Point<Pixels>, r: Bounds<Pixels>) -> sni::At {
+    let middle = origin + r.center();
+    (f32::from(middle.x).round() as i32, f32::from(middle.y).round() as i32)
 }
 
 /// The mouse button used on an area of the bar.
@@ -5043,9 +5053,8 @@ impl Deskbar {
             .collect();
         let replacements = tray_replacements(&apps, &slots[tray_widgets.len()..], well, cx.viewport_size());
         if output.is_none() || display == self.main_output() {
-            let bounds = cx.display_bounds();
-            self.tray_host
-                .positions(apps.iter().zip(&slots[tray_widgets.len()..]).map(|(item, &slot)| (item.key.as_str(), bounds.map(|d| tray_point(d, spot, cx.viewport_size(), slot)).unwrap_or_default())));
+            let origin = cx.display_bounds().filter(|_| !apps.is_empty()).map(|d| bar_origin(d, spot, cx.viewport_size()));
+            self.tray_host.positions(apps.iter().zip(&slots[tray_widgets.len()..]).map(|(item, &slot)| (item.key.as_str(), origin.map(|at| tray_point(at, slot)).unwrap_or_default())));
         }
         let mut slot = slots.into_iter();
         let tray_button = move |r| expand(r, if row { ROW_PLATE } else { PLATE });
@@ -5128,7 +5137,7 @@ impl Deskbar {
                     let b = button(e);
                     // Where it is now, as the app is told with what was
                     // done: (0, 0) while the display isn't known.
-                    let at = cx.display_bounds().map(|d| tray_point(d, m.read().spot, cx.viewport_size(), r)).unwrap_or_default();
+                    let at = cx.display_bounds().map(|d| tray_point(bar_origin(d, m.read().spot, cx.viewport_size()), r)).unwrap_or_default();
                     // Either button: its menu, if it has one (ending with
                     // what a click did, opening the program), else what a
                     // click does.
@@ -7277,6 +7286,15 @@ fn main() {
         // in its stead (the Dell's bar hid under the Studio Display's,
         // 2026-11-01).
         olo_kit::on_displays_changed(|| tell(Msg::Displays));
+        // A panel can move the bar without resizing it. Refresh the tray
+        // positions that Notifications uses to open waiting items.
+        let tray = model.clone();
+        theme::on_free_areas_changed(move || {
+            let bar = tray.read();
+            if !bar.spot.is_row() && !bar.tray_apps.is_empty() {
+                tell(Msg::Changed);
+            }
+        });
         olo_kit::message_handler(app, move |message, app| hub.message(message, app));
         // Deskbar stays with no bar open (between a display going and
         // another coming).
