@@ -208,6 +208,18 @@ pub struct DetailText {
     pub status: Option<(SharedString, DetailTone)>,
 }
 
+impl DetailText {
+    /// The drawn columns have a gap, even when the prefix ends in a letter.
+    fn words(&self) -> SharedString {
+        let Some((status, _)) = &self.status else { return self.prefix.clone() };
+        match (self.prefix.trim_end(), status.trim_start()) {
+            ("", _) => status.clone(),
+            (_, "") => self.prefix.clone(),
+            (prefix, status) => format!("{prefix} {status}").into(),
+        }
+    }
+}
+
 /// Tree branch geometry for a hierarchical [`Menu`] item ([`Menu::tree`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeBranch {
@@ -2095,8 +2107,9 @@ impl MenuPopup {
                         // a grey between the items' and a dimmed one's.)
                         let size = if a.informational { style::DETAIL_SIZE } else { style::PLAIN_SIZE };
                         style::label(g, row.left() + px(text_left), cy, style::Align::Left, a.label.clone(), size, font.clone(), ink);
-                        if let Some(keys) = shown_keys(a, selectable) {
+                        let detail = if let Some(keys) = shown_keys(a, selectable) {
                             style::key_combo_column(g, point(row.right() - px(key_right), cy), keys, ink);
+                            None
                         } else if let Some(detail) = &a.detail {
                             let base = style::baseline_at(g, cy, style::PLAIN_SIZE);
                             let right_edge = row.right() - px(ITEM_RIGHT);
@@ -2131,7 +2144,10 @@ impl MenuPopup {
                                 let weight = if matches!(tone, DetailTone::Warning | DetailTone::Error) { FontWeight::BOLD } else { FontWeight::NORMAL };
                                 style::label_on_baseline(g, status_x, base, style::Align::Left, status_txt.clone(), style::SMALL_SIZE, style::ui_font(weight), status_ink);
                             }
-                        }
+                            Some(detail.words())
+                        } else {
+                            None
+                        };
                         g.agent(agent::Node {
                             role: if a.heading {
                                 "Heading"
@@ -2141,13 +2157,8 @@ impl MenuPopup {
                                 "MenuItem"
                             },
                             name: Some(a.label.clone()),
-                            // (Its detail, wherever that is what its row shows, is read where it has no other value.)
-                            value: a.swatch_name.clone().or_else(|| a.window_emoji.as_ref().and_then(|e| emojis::get(e)).map(|e| e.name().into())).or_else(|| {
-                                a.detail
-                                    .as_ref()
-                                    .filter(|_| shown_keys(a, selectable).is_none())
-                                    .map(|d| d.status.as_ref().map_or_else(|| d.prefix.clone(), |(status, _)| format!("{}{status}", d.prefix).into()))
-                            }),
+                            value: a.swatch_name.clone().or_else(|| a.window_emoji.as_ref().and_then(|e| emojis::get(e)).map(|e| e.name().into())).or_else(|| detail.clone()),
+                            detail,
                             bounds: row,
                             enabled: selectable,
                             clickable: selectable,
@@ -2166,14 +2177,18 @@ impl MenuPopup {
                             item_icon(g, row, caps, left, icon, selectable);
                         }
                         style::label(g, row.left() + px(label_left), cy, style::Align::Left, m.title.clone(), style::PLAIN_SIZE, font.clone(), ink);
-                        if let Some(keys) = shown_opener_keys(m, !menu.disabled) {
+                        let detail = if let Some(keys) = shown_opener_keys(m, !menu.disabled) {
                             style::key_combo_column(g, point(row.right() - px(key_right), cy), keys, ink);
+                            None
                         } else if let Some(detail) = &m.detail {
                             // (Where keys go, as an item's detail is said: quiet, on the label's baseline.)
                             let base = style::baseline_at(g, cy, style::PLAIN_SIZE);
                             let detail_ink = if lit { ink } else { style::secondary_text(&p) };
                             style::label_on_baseline(g, row.right() - px(key_right), base, style::Align::Right, detail.clone(), style::SMALL_SIZE, font.clone(), detail_ink);
-                        }
+                            Some(detail.clone())
+                        } else {
+                            None
+                        };
                         // A triangle pointing right, on the label's line.
                         let tx = row.right() - px(ITEM_RIGHT);
                         let mut path = PathBuilder::fill();
@@ -2187,7 +2202,8 @@ impl MenuPopup {
                         g.agent(agent::Node {
                             role: "MenuItem",
                             name: Some(SharedString::from(m.title.clone())),
-                            value: m.detail.clone().filter(|_| shown_opener_keys(m, !menu.disabled).is_none()),
+                            value: detail.clone(),
+                            detail,
                             bounds: row,
                             enabled: selectable,
                             clickable: selectable,
@@ -4118,6 +4134,7 @@ mod tests {
                 .detail(why)
                 .item("Cedar Market", "cedar")
                 .swatch_named(teal, "Teal")
+                .detail("5 of 10 running · 6 need you")
                 .item("Studio Headphones", "headphones")
                 .detail("80%");
             popup(cx, menu, Bounds::default(), Corner::BottomLeft, |_, _| ()).expect("the menu opens");
@@ -4125,16 +4142,33 @@ mod tests {
         let nodes = menu_nodes(&window).expect("the menu is open");
         let row = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no row {name}")).clone();
         // (Its rows' words in the menu's language; a detail and a swatch's name as the app gave them.)
-        for (name, value, enabled) in [
-            ("Project Folder…", Some(why), false),
-            ("Rename Project…", None, true),
-            ("Accent Colour", Some(why), false),
-            ("Cedar Market", Some("Teal"), true),
-            ("Studio Headphones", Some("80%"), true),
+        for (name, value, detail, enabled) in [
+            ("Project Folder…", Some(why), Some(why), false),
+            ("Rename Project…", None, None, true),
+            ("Accent Colour", Some(why), Some(why), false),
+            ("Cedar Market", Some("Teal"), Some("5 of 10 running · 6 need you"), true),
+            ("Studio Headphones", Some("80%"), Some("80%"), true),
         ] {
             let row = row(tr(name));
             assert_eq!((row.value.as_deref(), row.enabled), (value, enabled), "{name}");
+            let wire = serde_json::to_value(&row).unwrap();
+            assert_eq!(wire.get("detail").map(|s| s.as_str().unwrap()), detail, "{name}");
         }
+        press(&window, &["escape"]);
+        window.close();
+    }
+
+    #[test]
+    fn a_menu_reads_a_program_and_its_status_as_separate_words() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        asked(&window, |cx| {
+            let menu = Menu::new("").item("Build", "build").detail_status("Codex", "Waiting", DetailTone::Warning).item("Review", "review").detail_status("Claude · ", "Done", DetailTone::Muted);
+            popup(cx, menu, Bounds::default(), Corner::BottomLeft, |_, _| ()).expect("the menu opens");
+        });
+        let nodes = menu_nodes(&window).expect("the menu is open");
+        let values = nodes.iter().filter(|n| n.role == "MenuItem").filter_map(|n| n.value.as_deref()).collect::<Vec<_>>();
+        assert_eq!(values, ["Codex Waiting", "Claude · Done"]);
         press(&window, &["escape"]);
         window.close();
     }

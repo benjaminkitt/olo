@@ -147,6 +147,7 @@ impl TreeReply {
             for node in &mut self.tree.nodes {
                 if node.role == "PasswordInput" {
                     node.value = None;
+                    node.detail = None;
                     node.options.clear();
                 }
             }
@@ -193,6 +194,7 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             role: n.role.into(),
             name,
             value: if password { None } else { text(&n.value) },
+            detail: if password { None } else { text(&n.detail) },
             x: f32::from(b.origin.x),
             y: f32::from(b.origin.y),
             // A column already clipped to zero can lie beyond the
@@ -993,7 +995,7 @@ mod tests {
             cx.headless_active(true);
             tree_from(cx, |cx, mut reply| {
                 reply.nodes().push(UiNode { id: 100, role: "Label".into(), name: Some("Gate 3".to_owned()), ..Default::default() });
-                reply.nodes().push(UiNode { id: 101, role: "PasswordInput".into(), value: Some("secret field".to_owned()), ..Default::default() });
+                reply.nodes().push(UiNode { id: 101, role: "PasswordInput".into(), value: Some("secret field".to_owned()), detail: Some("secret hint".to_owned()), ..Default::default() });
                 reply.finish(cx);
             });
         })
@@ -1002,7 +1004,7 @@ mod tests {
         assert!(shown.nodes.iter().any(|n| n.name.as_deref() == Some("Gate 3")));
         let passwords: Vec<_> = shown.nodes.iter().filter(|n| n.role == "PasswordInput").collect();
         assert_eq!(passwords.len(), 2);
-        assert!(passwords.iter().all(|n| n.value.is_none()));
+        assert!(passwords.iter().all(|n| n.value.is_none() && n.detail.is_none()));
         assert!(on(&window, |cx| tree(cx).nodes.iter().all(|n| n.role != "PasswordInput" || n.value.is_none())).unwrap());
         let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap().id;
         assert!(commands::focus(pid, field));

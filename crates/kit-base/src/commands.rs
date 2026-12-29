@@ -98,6 +98,10 @@ pub struct UiNode {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+    /// The detail shown beside a menu item. Older clients read it in
+    /// `value` when the item has no named swatch or window emoji.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// Where it is in the window's content, in logical pixels.
     pub x: f32,
     pub y: f32,

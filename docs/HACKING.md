@@ -5533,7 +5533,12 @@ it.
   (`None` for a choice with no colour), each with its name. A chip
   stands before the choice in the menu, in the icons' column
   (`Menu::swatch_named`), and agents read the colour's name as that
-  row's value. The closed field shows the chosen colour's chip 6 pt
+  row's value. A menu row also exposes its visible status in
+  `UiNode::detail`. A shortcut in that column hides the detail.
+  Without a swatch name or window emoji, the row repeats the detail
+  in `value` for older clients. `olo-screen tree` searches both
+  fields and prints the detail only when it differs from the value.
+  The closed field shows the chosen colour's chip 6 pt
   inside its edge, where its words start otherwise, and its words
   start 22 pt later (a 16 pt column and a 6 pt gap) and are cut 22 pt
   sooner. A choice with no colour has no chip and its words keep their

@@ -3139,7 +3139,7 @@ impl Filter {
         }
         if let Some(t) = &self.contains {
             let t = t.to_lowercase();
-            if ![&n.name, &n.value].iter().any(|s| s.as_ref().is_some_and(|s| s.to_lowercase().contains(&t))) {
+            if ![&n.name, &n.value, &n.detail].iter().any(|s| s.as_ref().is_some_and(|s| s.to_lowercase().contains(&t))) {
                 return false;
             }
         }
@@ -3169,7 +3169,7 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
         for n in &t.nodes {
             let d = n.parent.and_then(|p| depth.get(&p)).map_or(0, |d| d + 1);
             depth.insert(n.id, d);
-            let repeat = last.is_some_and(|l| l.role == n.role && l.name == n.name && l.value == n.value && l.x == n.x && l.y == n.y && l.width == n.width);
+            let repeat = last.is_some_and(|l| l.role == n.role && l.name == n.name && l.value == n.value && l.detail == n.detail && l.x == n.x && l.y == n.y && l.width == n.width);
             last = Some(n);
             if n.role == "Row" {
                 in_row = Some((n.y, n.y + n.height));
@@ -3198,6 +3198,11 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
             }
             if let Some(value) = &n.value {
                 let _ = write!(o, " value={:?}", filter.cut(value));
+            }
+            if let Some(detail) = &n.detail
+                && Some(detail) != n.value.as_ref()
+            {
+                let _ = write!(o, " detail={:?}", filter.cut(detail));
             }
             // (What a dropdown offers, where its items aren't things of
             // their own: what `select` can choose.)
@@ -3886,6 +3891,22 @@ mod tests {
         assert_eq!(found[0].view, popups[0]);
         let o = outline(std::slice::from_ref(&t), &Filter { visible_only: true, ..Default::default() });
         assert!(o.contains("Menu at 400,300 100x20") && o.contains("MenuItem \"Copy\" at 404,304"), "{o}");
+    }
+
+    #[test]
+    fn tree_can_find_a_projects_status_alongside_its_colour() {
+        let nodes = serde_json::from_value(json!([
+            {"id": 1, "role": "MenuItem", "name": "Cedar", "value": "Teal", "detail": "5 running", "x": 0, "y": 0, "width": 200, "height": 20, "enabled": true},
+            {"id": 2, "role": "MenuItem", "name": "Oak", "value": "Busy", "detail": "Busy", "x": 0, "y": 20, "width": 200, "height": 20, "enabled": true},
+            {"id": 3, "role": "MenuItem", "name": "Ash", "value": "Indigo", "x": 0, "y": 40, "width": 200, "height": 20, "enabled": true}
+        ]))
+        .unwrap();
+        let t = ScreenTree { window: 7, app_id: "olo.armada".into(), title: "Projects".into(), focused: true, content: Frame { x: 0, y: 0, width: 200, height: 60 }, nodes, popups: vec![] };
+        let o = outline(std::slice::from_ref(&t), &Filter { contains: Some("Running".into()), ..Default::default() });
+        assert!(o.contains(r#"MenuItem "Cedar" value="Teal" detail="5 running""#) && !o.contains("Oak"), "{o}");
+        let all = outline(&[t], &Filter::default());
+        assert_eq!(all.matches("Busy").count(), 1, "{all}");
+        assert!(all.contains(r#"MenuItem "Ash" value="Indigo""#), "{all}");
     }
 
     /// A page's control under its sticky header: marked in `tree`'s line

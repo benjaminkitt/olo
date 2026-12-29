@@ -1375,6 +1375,7 @@ impl WindowCore {
                 role: agent.role,
                 name: agent.name.clone(),
                 value: agent.value.clone(),
+                detail: None,
                 bounds: inset_across(shown(node.bounds), agent.inset),
                 enabled: !inter.disabled,
                 clickable: !inter.disabled && agent.clickable.unwrap_or(!inter.click.is_empty() || !inter.mouse_down.is_empty()),
