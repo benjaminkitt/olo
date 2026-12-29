@@ -1,6 +1,6 @@
 ---
 name: olo-rex-bridge
-description: Read this before using any `olo` command on a Rex host or handling a `rex-agent://`, `rex-screen://` or `rex://` reference. Send a message with `olo agent tell` and check whether it arrived. Never type into another agent's pane. Use `olo agent` to manage named Rex child tabs running Claude Code, Codex, Antigravity or a command. If the project calls for native subagents, use the current harness even in a Rex terminal. This skill also covers opening links or local pages in the person's browser (`olo open`), file transfers (`olo send`, `olo get`), Olo Passwords (`olo op read`), notifications, the clipboard and graphical apps (`olo screen`).
+description: Read this before using any `olo` command on a Rex host or handling a `rex-agent://`, `rex-screen://` or `rex://` reference. Find connected hosts, sessions and agent references with `olo agent targets`. Send a message with `olo agent tell` and check whether it arrived. Never type into another agent's pane. Use `olo agent` to manage named Rex child tabs running Claude Code, Codex, Antigravity or a command. If the project calls for native subagents, use the current harness even in a Rex terminal. This skill also covers opening links or local pages in the person's browser (`olo open`), file transfers (`olo send`, `olo get`), Olo Passwords (`olo op read`), notifications, the clipboard and graphical apps (`olo screen`).
 ---
 
 # The Olo desktop, from this host
@@ -21,14 +21,14 @@ a command that isn't allowed fails and says so (status 69, as when no
 Olo desktop is connected: then this host isn't open in Olo's Rex now, so
 say so).
 
-**`olo agent` is the exception: it needs no desktop.** The children of
-your tab are this host's own (below): started, read, answered and
-stopped by this host, whether or not an Olo desktop is connected.
+You can start, watch and stop Rex child tabs on this host without a
+desktop. The desktop resolves host names for messages between agents.
 
 ## What is here
 
 | You need to… | Use | Where |
 |---|---|---|
+| Find agents on connected hosts and sessions | `olo agent targets [--json]` | Messages between agents |
 | **Tell another agent something** (the person gave you a `rex-agent://…` reference, or a message you were sent carries one) | `olo agent tell 'REFERENCE' "TEXT"` | Messages between agents |
 | Start a named agent in a Rex tab or run a single prompt there | `olo agent start`, `olo agent run` | Subagents in Rex |
 | Watch, answer, approve or stop agents in your Rex child tabs | `olo agent watch`, `send`, `approve`, `stop` | Subagents in Rex |
@@ -41,18 +41,30 @@ stopped by this host, whether or not an Olo desktop is connected.
 
 ## Messages between agents (`olo agent tell`)
 
-**One command sends a message to any agent on this host:**
+Use the reference from **Copy Reference** in Rex Activity or from a
+message you received. Quote the whole reference, including its `?`.
 
+    olo agent targets --json
     olo agent tell 'rex-agent://HOST/block:ID?name=NAME' "TEXT"
     olo agent tell 'rex-agent://HOST/block:ID?name=NAME' --file /var/tmp/message.md
 
-- **The reference** is what the person pastes to you ("tell
-  rex-agent://… about the failing test": it is what **Copy Reference**
-  gives in Olo Rex Client's Activity), or what a message you were sent
-  names as its sender. Quote it: it has a `?` in it.
-- **Any agent on this host's Rex server**: one you started, your
-  parent, or one in another tab that the person started themselves. It
-  needs no desktop.
+- **Find an agent.** `olo agent targets` lists the hosts and sessions
+  connected to the Olo desktop, including empty sessions. It shows the
+  agents the desktop knows about and their references. With `--json`,
+  each entry in `hosts` includes its `sessions`, each with an `agents`
+  array. Use the exact `reference` for the agent you mean. Names can repeat.
+- **Send across hosts.** The sending host needs **Control Rex windows
+  and panes** in Preferences to list targets or message another host.
+  A child also needs `--desktop inherit`. The agent replying needs the
+  same permission on its host. The sender's helper reads `--file` here
+  and sends up to 128 KiB of text. It never opens the path on the recipient.
+- **Send on this server.** A bare `olo agent tell 'block:ID' "TEXT"`
+  reaches an agent in any session of this server, even offline. Use
+  that form only if you know the pane is here. A `rex-agent://`
+  address needs a connected desktop to verify the host. When Rex
+  refuses it, keep the host in the reference.
+- **Check the result.** If the answer is lost (exit 75), check with the
+  person before sending again. The message may already have arrived.
 - **It is checked, never blind.** The service finds the pane, checks
   that a coding agent runs there (never a shell, which would run your
   words), waits until it is not standing on a question or holding
@@ -84,9 +96,7 @@ stopped by this host, whether or not an Olo desktop is connected.
   showing an approval box, or a shell, by the time Return arrives, and
   your words would answer the one or run in the other. Don't go looking
   for its session id, its harness's queue or its files either. Where
-  `tell` says it can't reach it (an agent on another host is told from
-  that host; no agent in the pane), tell the person what you would have
-  said, and that it has to be passed on by them.
+  `tell` refuses a message, tell the person why and what you wanted to send.
 
 To message your own Rex child tab by ID, use
 `olo agent send ID "TEXT" --enter --paste --verify`. Add `--wait` to print
@@ -294,10 +304,9 @@ thing the service allowed (`did: "allowed"`, `by: "list"`). A list and
 a minder go together well: the list for leave, the minder for
 questions and steering.
 
-**It works with no Olo desktop connected.** Every `olo agent` command
-is answered by this host's own agents service (Olo's helper here, which
-`olo` runs: `olo-rex-link agent`), through this host's Rex server. The
-desktop is not asked and need not be there: children run, are watched,
+**Child tabs work offline.** This host's agents service
+(`olo-rex-link agent`) manages them through its Rex server.
+Children run, are watched,
 answered and stopped while the person's computer sleeps or is away, and
 the moment a desktop connects it shows every one of them, under the tab
 that started it. The service starts by itself at the first command and
@@ -623,15 +632,13 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
     one that is found is the one meant. `NAME` (percent-encoded) is what
     its row was called when it was copied. `HOST` (percent-encoded) is
     how the person's Rex names the computer the pane is on: `local` is
-    the person's own desktop, anything else one of their hosts by its
-    label there (`id%3AKEY` where a label is ambiguous). It is the
-    desktop's name for it, which may not be a name this computer knows.
-    - **To find it:** `rex capture -b block:ID` on the computer you run
-      on. If the pane is here, that prints its screen; if Rex says there
-      is no such block, it is on another computer (`HOST` says which, to
-      tell the person), and you cannot reach it from here: say so.
-    - **To read it:** that capture. Reading is all a reference lets you
-      do to a pane that is not yours.
+    the desktop. A remote host can have a unique label or the encoded
+    key `id%3AKEY`. The target list and reply addresses always use the
+    key for a remote host. Leave it as supplied.
+    - **To find it**, use `olo agent targets --json`. A host can
+      disconnect or a pane can close after you receive its reference.
+    - **To read it**, use `rex capture -b block:ID` only when you know the
+      pane is on this server. A reference does not grant remote screen access.
     - **To tell it something:** `olo agent tell 'REFERENCE' "TEXT"`
       (Messages between agents, above): it checks that an agent is at
       its prompt there and says whether your message arrived. **Never
@@ -855,10 +862,12 @@ person's browser or on your own screen there:
 
 Underneath the desktop's commands is Rex's own `rex do`, which you can
 use directly (`rex actions --json` lists the actions with their
-arguments). (`olo agent` is not underneath it: it asks this host's
-service. The `olo.agent.*` actions are the same commands asked through
-a connected desktop, which passes them to that service; use `olo
-agent`, which needs none.)
+arguments). Use `olo agent` for child tabs. The `olo.agent.*` actions
+pass requests to this host's agents service. The desktop handles
+`rex do olo.targets --args '{"json":true}'` and
+`rex do olo.tell --args '{"target":"rex-agent://HOST/block:ID","text":"…","wait":20,"json":true}'`.
+Use `olo agent tell` for messages so the helper picks one connected
+desktop and checks for a delivery answer.
 `rex do olo.agent.start --args '{"args":["claude","--model","…","--effort","…"]}'`,
 `rex do olo.agent.list --args '{"json":true}'`,
 `rex do olo.agent.status --args '{"target":"ID","json":true}'`,

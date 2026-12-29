@@ -632,15 +632,24 @@ pub async fn run_host_link_within_pinned(
         }
         Some(h.is_local)
     };
-    let is_local = {
+    let (is_local, socket, control) = {
         let st = state.lock().unwrap_or_else(|e| e.into_inner());
-        check_pin(&st)?
+        let h = st.hosts.get(host_key)?;
+        (check_pin(&st)?, h.server_socket.clone(), h.control.clone())
     };
     if is_local {
         let helper = local_helper_ready().await?;
+        // The helper may take time to load. A reconnect can leave the
+        // same local host key pointing at a different Rex server.
+        if pin.is_some() {
+            let st = state.lock().unwrap_or_else(|e| e.into_inner());
+            let h = st.hosts.get(host_key)?;
+            if !check_pin(&st)? || h.server_socket != socket || !h.control.as_ref()?.same_connection(control.as_ref()?) || control.as_ref()?.is_closed() {
+                return None;
+            }
+        }
         let mut cmd = tokio::process::Command::new(&helper);
-        // (The server Rex is connected to, never the account's default.)
-        if let Some(sock) = server_socket(state, host_key) {
+        if let Some(sock) = socket {
             cmd.env("REX_SERVER_SOCKET", sock);
         }
         let mut child = cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;

@@ -4,8 +4,8 @@
 # olo agent …: the children of this tab (agents, and commands of your
 # own, each a Rex tab under it). This host's own: asked of the agents
 # service here (Olo's helper, `olo-rex-link agent`), which starts and
-# keeps them through this host's Rex server. No Olo desktop is asked or
-# need be connected.
+# keeps them through this host's Rex server. For a message addressed
+# to a host by name, the helper asks the connected Olo desktop.
 #
 # olo screen …: a screen of your own (Olo Agent Screens: a headless Olo
 # desktop). On this host itself, drawn here, with no desktop asked:
@@ -70,6 +70,18 @@ helper() {
 	[ -n "$link" ] && [ -x "$link" ]
 }
 if [ "$OLO_BRIDGE_CMD" = agent ]; then
+	# Older helpers ignore a reference's host and try its block here.
+	# A bare block stays on this server and needs no desktop.
+	case "${1:-}/${2:-}" in
+	tell/block:?* | message/block:?*) ;;
+	tell/* | message/* | targets/*)
+		if ! helper || [ "$("$link" agent --protocol tell 2>/dev/null)" != routed-tell ]; then
+			echo "olo agent: this host needs a newer Olo helper for agent references. Use block:ID only for a pane on this server." >&2
+			exit 69
+		fi
+		exec "$link" agent "$@"
+		;;
+	esac
 	if helper && "$link" agent --protocol >/dev/null 2>&1; then
 		exec "$link" agent "$@"
 	fi

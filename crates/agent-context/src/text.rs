@@ -42,11 +42,11 @@ There is no screen, browser or keyring of your own here. One command, `olo`, ask
 - A graphical app, or a browser you drive yourself: `olo screen` (Agent Screens: a screen of your own, on the person's desktop or on this host; start, run, look, tree, click, type).
 - A secret from the person's Olo Passwords, once they approve it: `olo op read op://VAULT/ITEM/FIELD`.
 - Files between here and the desktop, a notification, the clipboard: `olo send`, `olo get`, `olo notify`, `olo clipboard`.
-- A message to another agent on this host: `olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"` (or `--file PATH`). The reference is what the person pastes to you, or what a message sent to you names as its sender. It says whether it arrived. Never type into another agent's pane, and nothing else is needed.
+- `olo agent targets --json` lists connected Rex hosts, sessions and agent references. Send a message with `olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"` (or `--file PATH`). Use the exact reference from the list, the person or a message. Check whether it arrived. Never type into another agent's pane.
 - Follow the project's rules for delegation. If the project calls for native subagents, use the current harness's subagent tools even in a Rex terminal.
 - For a persistent named agent in Rex, use `olo agent start` with `--name`. Use `olo agent run` for a single prompt in a Rex tab. The person can open the tab and answer the agent. You can manage these tabs with `olo agent watch`, `send`, `approve` and `stop` without a desktop.
 
-Each works only for what the person has allowed this host, and only while their desktop is connected (`olo agent`, and screens on this host, excepted). A command that isn't allowed fails and says why: tell the person, and don't look for a way round it.
+The desktop must be connected to list targets or resolve a host in a reference. Listing targets and sending across hosts require “Control Rex windows and panes” for this host. Local child tabs and screens work offline. If a command is refused, tell the person why and don't look for a way round it.
 
 Before you use one of these, read its skill instead of guessing at its options: `olo-rex-bridge` (every `olo` command; its file is `~/.claude/skills/olo-rex-bridge/SKILL.md`) and `rex` (the `rex` command: sessions, tabs, panes, running commands, reading terminals; `rex skill show` prints it).
 ";

@@ -2,17 +2,21 @@
 //! host, and what the Olo desktop runs there to follow it. It finds
 //! the service's socket (starting the service where none answers),
 //! sends one request and prints the answer as the command's own output
-//! and status. No Rex client, no desktop: a socket of this account's.
+//! and status. A reference with a host name goes through the connected
+//! desktop so that only that host can receive it.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+pub(super) mod bridge;
+
+use olo_rex_link::agents::AgentTell;
 use olo_rex_link::agents::wire::{PROTO, Paths, Request, Response, server_socket};
 use serde_json::{Value, json};
 
-const USAGE: &str = "usage: olo agent <start|run|list|status|read|watch|send|tell|approve|mind|escalate|stop|prune|focus> [ARGS…]\n\nA message to any agent on this host, by the reference Copy Reference gives in Olo Rex Client's Activity:\n  olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"   (or --file PATH; --wait SECS; --json)";
+const USAGE: &str = "usage: olo agent <start|run|list|status|read|watch|send|tell|targets|approve|mind|escalate|stop|prune|focus> [ARGS…]\n\nList connected hosts, sessions and agent references with olo agent targets [--json].\nSend a message by a reference from Rex Activity or by block:ID on this server:\n  olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"   (or --file PATH; --wait SECS; --json)";
 
 /// 69: what can't be done from here (no Rex server, no service); 75:
 /// try again (the service ended while it answered).
@@ -39,7 +43,11 @@ pub fn run(mut args: Vec<String>) -> i32 {
     match sub.as_str() {
         // (What this build's service speaks: asked by `olo` before it relies on one.)
         "--protocol" | "protocol" => {
-            println!("{PROTO}");
+            if rest.first().is_some_and(|s| s == "tell") {
+                println!("routed-tell");
+            } else {
+                println!("{PROTO}");
+            }
             return 0;
         }
         "-h" | "--help" | "help" => {
@@ -177,6 +185,21 @@ pub fn run(mut args: Vec<String>) -> i32 {
             let env = |name: &str| std::env::var(name).unwrap_or_default();
             let cwd = Some(env("PWD")).filter(|p| p.starts_with('/')).or_else(|| std::env::current_dir().ok().map(|p| p.display().to_string())).unwrap_or_default();
             let req = Request { proto: PROTO, op: sub.clone(), args, obj: None, cwd, block: env("REX_BLOCK"), session: env("REX_SESSION"), inherit: inherited(), caps: caps(), ..Default::default() };
+            if sub == "targets" {
+                if !req.args.is_empty() && !matches!(req.args.as_slice(), [flag] if flag == "--json") {
+                    return print_answer(Response::err("targets", "usage: olo agent targets [--json]", 2));
+                }
+                return print_answer(bridge::perform(&server, &req, "olo.targets", json!({"json": !req.args.is_empty()})));
+            }
+            if matches!(sub.as_str(), "tell" | "message") {
+                let message = match AgentTell::parse(&req.args) {
+                    Ok(message) => message,
+                    Err(why) => return print_answer(Response::err("tell", why, 2)),
+                };
+                if message.target.host.is_some() {
+                    return print_answer(bridge::perform(&server, &req, "olo.tell", json!(message)));
+                }
+            }
             // Two commands are several askings, made here: one agent for
             // one prompt, start to finish; and a watch that goes on.
             let asked = |op: &str, args: Vec<String>| ask(&server, &paths, &Request { op: op.to_owned(), args, ..req.clone() }, retriable(op));
@@ -806,7 +829,13 @@ fn with_files(sub: &str, args: Vec<String>) -> Result<Vec<String>, Refused> {
                 arg.strip_prefix(flag).and_then(|rest| rest.strip_prefix('=')).map(str::to_owned)
             };
             let Some(path) = path else { continue };
-            let body = std::fs::read(&path).map_err(|e| Refused(format!("couldn't read {what} file {path}: {e}"), 1))?;
+            let body = if *what == "tell" {
+                let mut bytes = Vec::new();
+                std::fs::File::open(&path).and_then(|file| file.take(AgentTell::LIMIT as u64 + 1).read_to_end(&mut bytes)).map_err(|e| Refused(format!("couldn't read tell file {path}: {e}"), 1))?;
+                bytes
+            } else {
+                std::fs::read(&path).map_err(|e| Refused(format!("couldn't read {what} file {path}: {e}"), 1))?
+            };
             out.extend(before.iter().map(|s| (*s).to_owned()));
             out.push(String::from_utf8_lossy(&body).into_owned());
             out.extend(after.iter().map(|s| (*s).to_owned()));

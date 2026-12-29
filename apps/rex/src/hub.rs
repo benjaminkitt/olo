@@ -46,6 +46,7 @@ pub use olo_rex_panels::setup::host_name_from;
 #[path = "files/mod.rs"]
 pub(crate) mod files;
 
+mod agent_bridge;
 pub(crate) mod client;
 pub(crate) mod listeners;
 mod manual_marks;
@@ -2136,8 +2137,8 @@ pub(crate) fn tracker_authority(hosts: &HashMap<String, HostRuntime>, host: &Hos
 /// serves both: `local` for this computer; a host's label where that
 /// names it alone, else `id:KEY` ([`tracker_authority`]). It is this
 /// desktop's name for the host: another computer may know it by another,
-/// or not at all, which is why a reference is found by its pane's id and
-/// the host only says where to look next.
+/// or not at all. The desktop resolves the host before looking up the
+/// pane, so a block with the same ID elsewhere cannot receive a message.
 pub(crate) fn reference_authority_in(hosts: &HashMap<String, HostRuntime>, host_key: &str) -> Option<String> {
     let host = hosts.get(host_key)?;
     Some(if host.is_local { olo_kit_base::tracker::LOCAL_HOST.to_owned() } else { tracker_authority(hosts, host) })
@@ -15269,6 +15270,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             ControlEvent::ClientPromptRequested(req) => self.show_prompt(host_key, ctrl, req),
             ControlEvent::ClientPromptEnded(end) => self.end_prompt(host_key, ctrl, &end.call_id),
             ControlEvent::ClientPerformRequested(req) => {
+                if matches!(req.action.as_str(), "olo.tell" | "olo.targets") {
+                    self.tell_agent(host_key, ctrl, req);
+                    return;
+                }
                 if req.action == "olo.ui" {
                     // Pin the caller before yielding. Opening a new panel
                     // also requires visibility at the time of presentation.

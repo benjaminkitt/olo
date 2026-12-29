@@ -96,6 +96,16 @@ const MAKER_KEPT: Duration = Duration::from_secs(20);
 /// The most connected programs whose makers are kept (`State::makers`).
 const MAKERS_MOST: usize = 4096;
 
+#[derive(Default, Clone)]
+struct SessionReads {
+    // Shared only while a session.view call is in flight. Dropping
+    // this token also invalidates the first read of an empty cache.
+    generation: Option<Arc<()>>,
+    issued: u64,
+    accepted: u64,
+    revision: Option<u64>,
+}
+
 /// A session of the server, as last seen.
 #[derive(Default, Clone)]
 pub struct Sess {
@@ -104,13 +114,19 @@ pub struct Sess {
     pub blocks: HashMap<String, String>,
     pub active: Option<String>,
     /// Whether nothing has been said to change since it was read.
-    fresh: bool,
+    pub(super) fresh: bool,
+    reads: SessionReads,
     /// Whether this connection follows it (its blocks' events, their
     /// streams).
     attached: bool,
 }
 
 impl Sess {
+    pub(super) fn invalidate(&mut self) {
+        self.fresh = false;
+        self.reads.generation = None;
+    }
+
     fn has_anchor(&self, entry: &NativeSubagent) -> bool {
         self.windows.contains(&entry.window_id) && self.blocks.get(&entry.block_id) == Some(&entry.window_id)
     }
@@ -149,6 +165,10 @@ fn inventory_of(view: &Value, session: &str) -> Result<Sess, RexErr> {
         Some(_) => return Err(invalid("has an invalid active window id")),
     };
     let mut inventory = Sess { active, fresh: true, ..Default::default() };
+    inventory.reads.revision = match view.get("revision") {
+        None | Some(Value::Null) => None,
+        Some(revision) => Some(revision.as_u64().ok_or_else(|| invalid("has an invalid revision"))?),
+    };
     for w in windows {
         let wid = inventory_id(&w["window_id"]).ok_or_else(|| invalid("has an invalid window id"))?;
         if !inventory.windows.insert(wid.to_owned()) {
@@ -476,10 +496,9 @@ pub struct Live {
     /// The model and effort its lead was last told it runs, where that
     /// isn't what it was started with (`Service::model_seen`).
     model_told: Option<(String, String)>,
-    /// Another model or effort than it was started with, as its screen
-    /// first showed it, and when: told once it has stood a while
-    /// ([`MODEL_STANDS_MS`]), never from one frame of a screen being drawn.
-    model_first: Option<((String, String), u64)>,
+    /// A different model or effort must stay visible for
+    /// [`MODEL_STANDS_MS`] before we tell the lead.
+    model_check: Option<((String, String), tokio::task::AbortHandle)>,
     /// The approval box that stands (`state::box_hash`), its number among
     /// this child's boxes, and whether an answer has already been written
     /// for this showing (`BoxNow::answered`); none while none stands or
@@ -982,7 +1001,7 @@ impl Live {
             survey: SurveyState::Idle,
             survey_seq: 0,
             model_told: None,
-            model_first: None,
+            model_check: None,
             box_now: None,
             boxes: 0,
             last_elsewhere_box: 0,
@@ -1410,7 +1429,7 @@ pub struct Service {
     pub(super) incarnation: u32,
     /// Serializes `adopt` migrations through durable commit so concurrent
     /// desktop migrations never observe unpersisted staged entries.
-    adopt_lock: tokio::sync::Mutex<()>,
+    pub(super) adopt_lock: tokio::sync::Mutex<()>,
     /// Service-level background timer tasks (empty-minder / `end_minder_in`)
     /// aborted atomically at the freeze boundary.
     timers: Mutex<Vec<tokio::task::AbortHandle>>,
@@ -1816,7 +1835,10 @@ impl Service {
 
 /// How long another model or effort stands on a child's screen before its
 /// lead is told of it.
+#[cfg(not(test))]
 const MODEL_STANDS_MS: u64 = 30_000;
+#[cfg(test)]
+const MODEL_STANDS_MS: u64 = 100;
 
 /// What a Codex child was started with and what its screen says it runs
 /// now, where they differ: (started, now), each a model and an effort.
@@ -1835,8 +1857,10 @@ pub(super) fn model_differs(entry: &NativeSubagent, screen: &str) -> Option<((St
     // ("default" on its foot is no effort named: Codex draws it as it
     // starts, before the one it was given shows. Read as a change, every
     // new child was told as one: ShiftUp's lead, 2026-12-01.)
-    let named = |e: &str| if matches!(e.to_ascii_lowercase().as_str(), "none" | "default") { String::new() } else { e.to_owned() };
-    (!same(&entry.model, &model) || !same(&named(&entry.effort), &named(&effort))).then(|| ((entry.model.clone(), entry.effort.clone()), (model, effort)))
+    // Effort names must match in full. Codex offers both high and xhigh.
+    let named = |e: &str| !e.is_empty() && !e.eq_ignore_ascii_case("none") && !e.eq_ignore_ascii_case("default");
+    let changed_effort = named(&entry.effort) && named(&effort) && !entry.effort.eq_ignore_ascii_case(&effort);
+    (!same(&entry.model, &model) || changed_effort).then(|| ((entry.model.clone(), entry.effort.clone()), (model, effort)))
 }
 
 /// The most rows a tail holds, where a box stands on the screen.
@@ -2014,7 +2038,7 @@ impl Service {
     /// Reads a session's windows and blocks from the server, validated
     /// whole, and publishes nothing: what a presence check stands on is
     /// the reply it read, never what the cache holds a moment later.
-    async fn read_inventory(&self, session: &str) -> Result<Sess, RexErr> {
+    pub(super) async fn read_inventory(&self, session: &str) -> Result<Sess, RexErr> {
         let view = self.rex.call("session.view", json!({ "session_id": session })).await?;
         inventory_of(&view, session)
     }
@@ -2025,28 +2049,60 @@ impl Service {
         self.refresh_saying(session, |_| ()).await
     }
 
-    /// The same, and what `says` decides of the reading, answered before
-    /// it is moved into the cache: a caller decides on what it read, not
-    /// on what the cache holds a moment later, and keeps only its
-    /// decision (Astra, BUG-1 6).
+    /// A session change invalidates every read begun before it. Within
+    /// one generation the newest revision wins. On older servers without
+    /// revisions, keep the reply to the most recent successful request.
     async fn refresh_saying<T>(&self, session: &str, says: impl FnOnce(&Sess) -> T) -> Result<T, RexErr> {
-        let inventory = self.read_inventory(session).await?;
-        let answer = says(&inventory);
-        let mut st = self.lock();
-        let sess = st.sessions.entry(session.to_owned()).or_default();
-        let attached = sess.attached;
-        *sess = Sess { attached, ..inventory };
-        // (A tab an agent made that this reading no longer has closed
-        // unheard: let go of, and what stood under it moved up.)
-        let gone = if !st.frozen && st.reg.tabs.iter().any(|t| t.session_id == session) {
-            let windows = st.sessions.get(session).map(|s| s.windows.clone()).unwrap_or_default();
-            st.reg.close_tabs_gone(HOST, session, &windows, now_unix_ms() as i64)
-        } else {
-            Default::default()
-        };
-        drop(st);
-        self.tabs_closed(gone);
-        Ok(answer)
+        for _ in 0..3 {
+            let (generation, order) = {
+                let mut st = self.lock();
+                let sess = st.sessions.entry(session.to_owned()).or_default();
+                sess.reads.issued += 1;
+                (sess.reads.generation.get_or_insert_with(Default::default).clone(), sess.reads.issued)
+            };
+            let fetched = self.read_inventory(session).await;
+            let mut st = self.lock();
+            let Some(sess) = st.sessions.get_mut(session) else {
+                return Err(RexErr::Protocol("the session closed while Rex was reading its windows".into()));
+            };
+            if sess.reads.generation.as_ref().is_none_or(|current| !Arc::ptr_eq(&generation, current)) {
+                if sess.fresh {
+                    return Ok(says(sess));
+                }
+                continue;
+            }
+            let inventory = match fetched {
+                Ok(inventory) => inventory,
+                Err(e) => {
+                    if !sess.attached && sess.reads.accepted == 0 && sess.reads.issued == order && sess.windows.is_empty() {
+                        st.sessions.remove(session);
+                    }
+                    return Err(e);
+                }
+            };
+            if (inventory.reads.revision, order) < (sess.reads.revision, sess.reads.accepted) {
+                if sess.fresh {
+                    return Ok(says(sess));
+                }
+                continue;
+            }
+            sess.reads.revision = inventory.reads.revision;
+            sess.reads.accepted = order;
+            *sess = Sess { attached: sess.attached, reads: std::mem::take(&mut sess.reads), ..inventory };
+            let answer = says(sess);
+            // A tab can have closed without an event. Only an accepted
+            // view can remove it and move its children.
+            let gone = if !st.frozen && st.reg.tabs.iter().any(|t| t.session_id == session) {
+                let windows = st.sessions.get(session).map(|s| s.windows.clone()).unwrap_or_default();
+                st.reg.close_tabs_gone(HOST, session, &windows, now_unix_ms() as i64)
+            } else {
+                Default::default()
+            };
+            drop(st);
+            self.tabs_closed(gone);
+            return Ok(answer);
+        }
+        Err(RexErr::Protocol("the session changed while Rex was reading its windows".into()))
     }
 
     /// The session as the server has it now (read again only where
@@ -2091,11 +2147,13 @@ impl Service {
     /// Follows a session (its blocks' events, and leave to open their
     /// streams), once.
     async fn attach(&self, session: &str) -> Result<(), RexErr> {
-        if self.lock().sessions.get(session).is_some_and(|s| s.attached) {
+        if self.lock().sessions.entry(session.to_owned()).or_default().attached {
             return Ok(());
         }
         self.rex.call("session.attach", json!({ "session_id": session })).await?;
-        self.lock().sessions.entry(session.to_owned()).or_default().attached = true;
+        let mut st = self.lock();
+        let Some(sess) = st.sessions.get_mut(session) else { return Err(RexErr::Protocol("the session closed while Rex was attaching".into())) };
+        sess.attached = true;
         Ok(())
     }
 
@@ -3289,7 +3347,20 @@ impl Service {
                 .collect()
         };
         // (Files and `/proc`, read off the service's own thread.)
-        let Ok(found) = tokio::task::spawn_blocking(move || crate::agent::inspect_items(&items)).await else { return HashMap::new() };
+        #[cfg(test)]
+        let fixture = self.paths.dir.clone();
+        let Ok(found) = tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            {
+                crate::agent::inspect_fixture(items, &fixture)
+            }
+            #[cfg(not(test))]
+            crate::agent::inspect_items(&items)
+        })
+        .await
+        else {
+            return HashMap::new();
+        };
         let mut map = HashMap::new();
         let mut changed = false;
         {
@@ -3322,9 +3393,13 @@ impl Service {
     /// what its minder (or the child itself) has for the parent. Always
     /// written, as a new event.
     pub fn record_beside(&self, event: SubagentEvent) -> u64 {
+        self.record_beside_if(event, |_| true)
+    }
+
+    fn record_beside_if(&self, event: SubagentEvent, accept: impl FnOnce(&mut State) -> bool) -> u64 {
         let seq = {
             let mut st = self.lock();
-            if st.frozen {
+            if st.frozen || !accept(&mut st) {
                 return st.log.latest_seq();
             }
             let seq = st.log.push_beside(event.clone());
@@ -3613,6 +3688,9 @@ impl Service {
                 if let Some(code) = code {
                     live.exit_code = Some(code);
                 }
+                if let Some((_, timer)) = live.model_check.take() {
+                    timer.abort();
+                }
                 live.pending_handoff = false;
                 live.unconfirmed = false;
                 live.confirm_in_flight = None;
@@ -3804,47 +3882,85 @@ impl Service {
     /// 2026-12-01: a builder started on one model was found on another a
     /// day later, by Codex's own record; `status` still said the first.
     /// BUG-48.)
-    fn model_seen(&self, entry: &NativeSubagent, screen: &str) {
-        let Some((started, now)) = model_differs(entry, screen) else {
-            if let Some(live) = self.lock().live.get_mut(&entry.id).filter(|_| entry.cli == olo_rex_link::agents::AgentCli::Codex && olo_agent_screen::codex_model_now(screen).is_some()) {
-                live.model_told = None;
-                live.model_first = None;
+    fn model_seen(self: &Arc<Self>, entry: &NativeSubagent, looked: &Looked) {
+        if entry.cli != olo_rex_link::agents::AgentCli::Codex {
+            return;
+        }
+        let change = model_differs(entry, &looked.screen).map(|(_, now)| now);
+        if change.is_none() && olo_agent_screen::codex_model_now(&looked.screen).is_none() {
+            return;
+        }
+        let mut st = self.lock();
+        let Some(live) = st.live.get_mut(&entry.id).filter(|l| l.exit_code.is_none() && l.accepted_seq == looked.seq) else { return };
+        if let Some((pending, timer)) = &live.model_check {
+            if change.as_ref() == Some(pending) {
+                return;
             }
+            timer.abort();
+            live.model_check = None;
+        }
+        let Some(now) = change else {
+            live.model_told = None;
             return;
         };
+        if live.model_told.as_ref() == Some(&now) {
+            return;
+        }
+        // The new footer may be the last thing the child writes. Read it
+        // once more after the delay, even if the terminal stays quiet.
+        let service = Arc::downgrade(self);
+        let entry = entry.clone();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(MODEL_STANDS_MS);
+        let timer = tokio::spawn(async move {
+            tokio::time::sleep_until(deadline).await;
+            if let Some(service) = service.upgrade() {
+                service.confirm_model(&entry).await;
+            }
+        });
+        live.model_check = Some((now, timer.abort_handle()));
+    }
+
+    async fn confirm_model(self: &Arc<Self>, entry: &NativeSubagent) {
+        let (rows, output) = {
+            let st = self.lock();
+            let Some(live) = st.live.get(&entry.id).filter(|l| !st.frozen && l.exit_code.is_none()) else { return };
+            (usize::from(live.rows), live.out_seq)
+        };
+        // This timer only reads. It must never dismiss a survey or type
+        // into the tab to find the footer.
+        let read = self.read_screen_once(entry, rows, None).await;
+        let change = read.as_ref().ok().and_then(|(screen, _)| model_differs(entry, screen));
         let state = {
             let mut st = self.lock();
             let Some(live) = st.live.get_mut(&entry.id) else { return };
-            if live.model_told.as_ref() == Some(&now) {
+            // The child may have reverted and changed back during the
+            // read. The later change has its own full delay.
+            let Some((expected, _)) = live.model_check.take_if(|(_, timer)| timer.id() == tokio::task::id()) else { return };
+            let Ok((_, seq)) = &read else { return };
+            if live.accepted_seq > *seq || live.out_seq != output || change.as_ref().is_none_or(|(_, now)| *now != expected) {
+                if live.accepted_seq < *seq {
+                    live.read = None;
+                }
+                live.poke.notify_one();
                 return;
             }
-            // (Told once it has stood: a foot being drawn, as a child
-            // starts or changes its own settings, says many things.)
-            let at = now_unix_ms();
-            match &live.model_first {
-                Some((seen, since)) if seen == &now && at.saturating_sub(*since) >= MODEL_STANDS_MS => {}
-                Some((seen, _)) if seen == &now => return,
-                _ => {
-                    live.model_first = Some((now.clone(), at));
-                    return;
-                }
-            }
-            live.model_told = Some(now.clone());
             live.last_state.unwrap_or(SubagentLiveState::Idle)
         };
+        let (Ok((screen, seq)), Some((started, now))) = (read, change) else { return };
         let named = |(model, effort): &(String, String)| if effort.is_empty() { model.clone() } else { format!("{model} at {effort}") };
-        let msg = format!(
-            "Model changed: `{}` now runs {}; it was started as {}. Nothing in Olo sets a child's model after its start: it was chosen in its own tab (a picker a message's Return answered, a command, a person). `olo agent status {}` has both.",
-            entry.id,
-            named(&now),
-            named(&started),
-            entry.id
-        );
+        let msg = format!("Model changed. `{}` now runs {}. It was started as {}. Check the tab or run `olo agent status {}` for details.", entry.id, named(&now), named(&started), entry.id);
         let mut event = self.event_of(entry, state, Some(msg.clone()), String::new());
         event.event = olo_rex_link::agents::minder::ESCALATION.to_owned();
         event.last_message = Some(msg);
-        event.tail = tail_of(screen, 10);
-        self.record_beside(event);
+        event.tail = tail_of(&screen, 10);
+        self.record_beside_if(event, |st| {
+            let Some(live) = st.live.get_mut(&entry.id) else { return false };
+            if live.exit_code.is_some() || live.accepted_seq > seq || live.out_seq != output || live.model_check.is_some() {
+                return false;
+            }
+            live.model_told = Some(now);
+            true
+        });
     }
 
     /// What a child's end means for minding.
@@ -4182,7 +4298,7 @@ impl Service {
             return;
         }
         let read_expecting = looked.expected;
-        self.model_seen(&entry, &looked.screen);
+        self.model_seen(&entry, &looked);
         let cls = looked.cls;
         // Its tab is gone (the server said so of its screen): its end is
         // said once, as an end is said (`exit`), whichever word of it
@@ -4956,7 +5072,7 @@ impl Service {
                         let (id, closed) = {
                             let mut st = self.lock();
                             if let Some(sess) = st.sessions.get_mut(&session) {
-                                sess.fresh = false;
+                                sess.invalidate();
                             }
                             // (A tab an agent made: its record goes, and
                             // what stood under it moves to its parent.)
@@ -4980,7 +5096,7 @@ impl Service {
                         let waits = {
                             let mut st = self.lock();
                             if let Some(sess) = st.sessions.get_mut(&session) {
-                                sess.fresh = false;
+                                sess.invalidate();
                             }
                             if kind == "window_created"
                                 && let Some(window) = payload["window_id"].as_str()
@@ -5777,6 +5893,7 @@ impl Service {
                     st.live.remove(&entry.id);
                     st.leave.remove(&entry.id);
                     if let Some(sess) = st.sessions.get_mut(&entry.session_id) {
+                        sess.invalidate();
                         sess.windows.remove(&entry.window_id);
                         sess.blocks.remove(&entry.block_id);
                     }
@@ -6566,7 +6683,7 @@ impl Service {
         match scope {
             FollowScope::Subtree { child: Some(id), .. } => self.lock().reg.entries.iter().rev().any(|e| e.id == *id && e.exited_at.is_none()),
             FollowScope::Subtree { session, window, block: Some(block), .. } => {
-                self.seen(session).await.is_ok() && self.lock().sessions.get(session).is_some_and(|s| s.blocks.get(block) == Some(window))
+                self.seen(session).await.is_ok() && self.lock().sessions.get(session).is_some_and(|s| s.fresh && s.blocks.get(block) == Some(window))
             }
             _ => true,
         }
@@ -7021,16 +7138,22 @@ impl Service {
         if tokio::time::timeout(Duration::from_secs(5), write.write_all(b"\n")).await.map_or(true, |r| r.is_err()) {
             return;
         }
-        // (An asker that goes away while a watch is waited for is let
-        // go: nobody waits for it any more. What is done once is done to
-        // its end, asker or no asker.)
+        // A disconnected desktop cannot confirm a delivery. Stop the
+        // routed request before it types more or presses Return. The
+        // sender treats a lost response as uncertain and never replays it.
         // (An asker sends nothing between its request and the answer's end:
         // its end is read for, into a buffer of its own size, and anything it
         // sends then is no part of the protocol and lets the watch go, never
         // gathered into a line that has no end (Astra, round 2). Its receipt
         // is read only after the answer, `RECEIPT_ACK`.)
         let mut sent = [0u8; 64];
-        let answer = if waits {
+        let answer = if req.op == "tell-routed" {
+            tokio::select! {
+                biased;
+                _ = lines.read(&mut sent) => None,
+                answer = self.answer(&req, &caller) => Some(answer),
+            }
+        } else if waits {
             tokio::select! {
                 answer = self.answer(&req, &caller) => Some(answer),
                 _ = self.wait_retiring() => None,
@@ -8891,6 +9014,7 @@ mod box_tests {
     /// The handler's word for "answer with no payload at all" (a malformed
     /// acknowledgement, as a broken server might send it).
     const NO_PAYLOAD_ACK: &str = "\u{0}no-payload";
+    const CLOSE_WITHOUT_REPLY: &str = "\u{0}disconnect";
 
     struct MockRex {
         service: Arc<Service>,
@@ -8987,10 +9111,10 @@ mod box_tests {
                     if tx.send(Message::Text(welcome.to_string().into())).await.is_err() {
                         return;
                     }
-                    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+                    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
                     let writer = tokio::spawn(async move {
                         while let Some(msg) = out_rx.recv().await {
-                            if tx.send(Message::Text(msg.into())).await.is_err() {
+                            if tx.send(msg).await.is_err() {
                                 break;
                             }
                         }
@@ -9012,9 +9136,13 @@ mod box_tests {
                                 Ok(val) => json!({ "type": "response", "id": id, "ok": true, "payload": val }),
                                 // (A server that says nothing of what it answered: no payload at all.)
                                 Err((NO_PAYLOAD_ACK, _)) => json!({ "type": "response", "id": id, "ok": false }),
+                                Err((CLOSE_WITHOUT_REPLY, _)) => {
+                                    let _ = out_tx.send(Message::Close(None));
+                                    return;
+                                }
                                 Err((code, message)) => json!({ "type": "response", "id": id, "ok": false, "error": { "code": code, "message": message } }),
                             };
-                            let _ = out_tx.send(resp.to_string());
+                            let _ = out_tx.send(Message::Text(resp.to_string().into()));
                         });
                     }
                     writer.abort();
@@ -9113,6 +9241,7 @@ mod box_tests {
                             { "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }
                         ] }),
                         "com.superlogical.terminal.format" => seen.lock().unwrap().clone(),
+                        "com.superlogical.terminal.process" if after_write.is_some() => json!({ "foreground": { "pid": 2_000_000_001, "name": cli.binary() } }),
                         "com.superlogical.terminal.blob_read" => json!({ "id": 1, "total": 100, "data": "x", "eof": false }),
                         "com.superlogical.terminal.write" => {
                             typed.lock().unwrap().push(payload["args"]["data"].as_str().unwrap().to_owned());
@@ -9312,11 +9441,11 @@ mod box_tests {
         // gets the window id back and registers the minder.
         let mut sess = Sess { fresh: true, ..Sess::default() };
         sess.windows.extend(["win-lead".into(), "win-sa-w".into()]);
-        sess.blocks.insert("blk-lead".into(), "win-lead".into());
+        sess.blocks.insert("block:blk-lead".into(), "win-lead".into());
         service.lock().sessions.insert(minder.session_id.clone(), sess);
         let launch = service.minder_gate.lock().await;
         let opening = service.open_minder(&req.session);
-        let ordinary = Request { op: "watch".into(), session: req.session.clone(), block: "blk-lead".into(), args: req.args.clone(), ..Default::default() };
+        let ordinary = Request { op: "watch".into(), session: req.session.clone(), block: "block:blk-lead".into(), args: req.args.clone(), ..Default::default() };
         let lead = tokio::time::timeout(Duration::from_secs(2), service.caller(&ordinary, None)).await.expect("the lead can watch during a launch");
         assert_eq!(lead.window.as_deref(), Some("win-lead"));
         // Failure releases the wait without registering a minder.
@@ -9357,6 +9486,7 @@ mod box_tests {
             let mut st = service.lock();
             let mut sess = Sess { fresh: true, ..Sess::default() };
             sess.windows.extend(["win-lead".into(), "win-sa-w".into(), minder.window_id.clone(), nested.window_id.clone()]);
+            sess.blocks.insert("block:blk-lead".into(), "win-lead".into());
             st.sessions.insert("sess-1".into(), sess);
             st.live.insert(minder.id.clone(), Live::new());
             st.reg.register(minder);
@@ -10798,15 +10928,20 @@ mod box_tests {
     async fn a_child_on_another_model_than_it_was_started_with_is_seen() {
         let foot = Arc::new(Mutex::new("gpt-6.2-astra high".to_owned()));
         let ft = foot.clone();
+        let (rendered, mut shown) = tokio::sync::watch::channel(String::new());
         let mock = spawn_mock_service(
             "model-now",
             Arc::new(move |_idx, method, _payload| {
-                let (ft, method) = (ft.clone(), method.to_owned());
+                let (ft, rendered, method) = (ft.clone(), rendered.clone(), method.to_owned());
                 Box::pin(async move {
                     match method.as_str() {
                         "session.list" => Ok(json!({ "sessions": [{ "session_id": "sess-1" }] })),
                         "session.view" => Ok(json!({ "session_id": "sess-1", "windows": [{ "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }] })),
-                        "com.superlogical.terminal.format" => Ok(json!({ "content": format!("• Done.\n\n› Ask Codex to do anything\n\n  {} · ~/work · Context 91% left\n", ft.lock().unwrap()) })),
+                        "com.superlogical.terminal.format" => {
+                            let footer = ft.lock().unwrap().clone();
+                            rendered.send_replace(footer.clone());
+                            Ok(json!({ "content": format!("• Done.\n\n› Ask Codex to do anything\n\n  {footer} · ~/work · Context 91% left\n") }))
+                        }
                         _ => Ok(json!({})),
                     }
                 })
@@ -10843,14 +10978,24 @@ mod box_tests {
         assert_eq!(told.data["model_changed"], json!(false), "{:?}", told.data);
         assert_eq!(told_of_models(&mock), 0);
 
-        // (Its tab's Codex now on another model and effort: told once that has stood, not at its first frame.)
+        // An effort change alone counts. This one disappears before the
+        // second read, with no output event to report the reversion.
+        let mut alerts = mock.service.told.subscribe();
+        *foot.lock().unwrap() = "gpt-6.2-astra xhigh".to_owned();
+        mock.service.lock().live.get_mut(&worker.id).unwrap().out_seq += 1;
+        let told = mock.service.agent_op(&status, &lead).await;
+        assert_eq!((&told.data["effort_now"], &told.data["model_changed"]), (&json!("xhigh"), &json!(true)));
+        mock.service.transition(&worker.id).await;
+        *foot.lock().unwrap() = "gpt-6.2-astra high".to_owned();
+        tokio::time::timeout(Duration::from_secs(2), shown.wait_for(|s| s == "gpt-6.2-astra high")).await.expect("reread the footer").unwrap();
+
+        // This time the new model and effort stay on screen.
         *foot.lock().unwrap() = "gpt-6.2-sol max".to_owned();
         mock.service.lock().live.get_mut(&worker.id).unwrap().out_seq += 1;
         mock.service.transition(&worker.id).await;
         assert_eq!(told_of_models(&mock), 0, "one frame is not yet a change to tell");
-        mock.service.lock().live.get_mut(&worker.id).unwrap().model_first.as_mut().unwrap().1 -= MODEL_STANDS_MS;
-        mock.service.lock().live.get_mut(&worker.id).unwrap().out_seq += 1;
-        mock.service.transition(&worker.id).await;
+        // The tab stays quiet. Its lead should still receive the change.
+        tokio::time::timeout(Duration::from_secs(2), alerts.recv()).await.expect("model change while quiet").unwrap();
         let told = mock.service.agent_op(&status, &lead).await;
         assert_eq!(
             (&told.data["model"], &told.data["model_now"], &told.data["effort_now"], &told.data["model_changed"]),
@@ -10860,6 +11005,8 @@ mod box_tests {
         );
         let said = mock.service.lock().log.after_seq(0).iter().find(|e| e.event == olo_rex_link::agents::minder::ESCALATION).and_then(|e| e.summary.clone()).unwrap_or_default();
         assert!(said.contains("now runs gpt-6.2-sol at max") && said.contains("started as gpt-6.2-astra at high"), "{said}");
+        let plain = mock.service.agent_op(&Request { op: "status".into(), args: vec!["worker".into()], ..Default::default() }, &lead).await;
+        assert!(plain.stdout.lines().next().is_some_and(|s| s.contains("gpt-6.2-sol") && s.contains("max")), "{plain:?}");
         // (Told once: the same foot again says nothing more.)
         mock.service.lock().live.get_mut(&worker.id).unwrap().out_seq += 1;
         mock.service.transition(&worker.id).await;
@@ -11223,19 +11370,33 @@ mod box_tests {
         let idle = format!("● Done.\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n");
         let screen = Arc::new(Mutex::new(idle.clone()));
         let writes = Arc::new(Mutex::new(Vec::<String>::new()));
-        let (sc, wr) = (screen.clone(), writes.clone());
+        let program = Arc::new(AtomicUsize::new(0));
+        let (sc, wr, change) = (screen.clone(), writes.clone(), program.clone());
         let mock = spawn_mock_service(
             "tell",
             Arc::new(move |_idx, method, payload| {
-                let (sc, wr) = (sc.clone(), wr.clone());
+                let (sc, wr, change) = (sc.clone(), wr.clone(), change.clone());
                 let (method, payload) = (method.to_owned(), payload.clone());
                 Box::pin(async move {
                     match method.as_str() {
                         "session.list" => Ok(json!({ "sessions": [{ "session_id": "sess-1" }] })),
-                        "session.view" => Ok(json!({ "session_id": "sess-1", "windows": [{ "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }] })),
+                        "session.view" => Ok(json!({ "session_id": "sess-1", "windows": [
+                            { "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] },
+                            { "window_id": "win-lead", "layers": [{ "blocks": [{ "block_id": "blk-lead" }] }] }
+                        ] })),
+                        "com.superlogical.terminal.process" if payload["block_id"] == "blk-lead" => Ok(json!({"child":{"pid":250,"name":"codex"}})),
+                        "com.superlogical.terminal.process" => {
+                            let state = change.load(std::sync::atomic::Ordering::SeqCst);
+                            let replaced = state == 1 && !wr.lock().unwrap().is_empty();
+                            let shell = json!({"pid": 250, "name":"bash"});
+                            let foreground = if state == 2 { shell.clone() } else { json!({ "pid": if replaced { 301 } else { 300 }, "name": "claude" }) };
+                            Ok(json!({ "child": shell, "foreground": foreground }))
+                        }
                         "com.superlogical.terminal.modes" => Ok(json!({ "modes": [{ "name": "bracketed_paste", "set": true }] })),
                         "com.superlogical.terminal.format" => Ok(json!({ "content": sc.lock().unwrap().clone() })),
                         "com.superlogical.terminal.write" => {
+                            assert_eq!(payload["session_id"], "sess-1");
+                            assert_eq!(payload["block_id"], "blk-sa-w");
                             wr.lock().unwrap().push(payload["args"]["data"].as_str().unwrap_or_default().to_owned());
                             Ok(json!({}))
                         }
@@ -11252,9 +11413,16 @@ mod box_tests {
             st.live.insert(worker.id.clone(), Live::new());
         }
         // (Another agent's pane on the host: no child of the worker's, nor its parent.)
-        let other = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-other".into()), window_from_block: true, block: Some("block:blk-other".into()), child: None };
+        let other =
+            crate::agentd::ops::Caller { session: Some("another-session".into()), window: Some("win-other".into()), window_from_block: true, block: Some("block:blk-other".into()), child: None };
         let tell = |args: &[&str]| Request { op: "tell".into(), args: args.iter().map(|a| (*a).to_owned()).collect(), ..Default::default() };
-        let reference = "rex-agent://dev-box/block:blk-sa-w?name=worker";
+        let reference = "block:blk-sa-w";
+        // A copied reference names the desktop's host, even if a pane
+        // with the same block ID happens to exist on the sending server.
+        let qualified = "rex-agent://dev-box/block:blk-sa-w?name=worker";
+        let refused = mock.service.agent_op(&tell(&[qualified, "Wrong server"]), &other).await;
+        assert_eq!(refused.code, 69);
+        assert!(writes.lock().unwrap().is_empty());
 
         let told = mock.service.agent_op(&tell(&[reference, "The permit fix is in.", "--json"]), &other).await;
         assert!(told.ok, "{told:?}");
@@ -11262,12 +11430,44 @@ mod box_tests {
         let typed = writes.lock().unwrap().clone();
         assert_eq!(typed.len(), 2, "a paste, then Return: {typed:?}");
         assert!(
-            typed[0].starts_with("\x1b[200~[Message from another agent on this host. To answer it: olo agent tell 'rex-agent://dev-box/block:blk-other' ")
-                && typed[0].ends_with("The permit fix is in.\x1b[201~"),
+            typed[0].starts_with("\x1b[200~[Message from another agent on this host. To answer it: olo agent tell 'block:blk-other' ") && typed[0].ends_with("The permit fix is in.\x1b[201~"),
             "{:?}",
             typed[0]
         );
         assert_eq!(typed[1], "\r");
+
+        let routed = |session: &str| Request {
+            op: "tell-routed".into(),
+            obj: Some(json!({
+                "message": {"target": qualified, "text": "First line\nSecond line", "wait": 0, "json": true},
+                "session": session, "window": "win-sa-w", "block": "blk-sa-w", "pid": 300,
+                "from": "rex-agent://id%3Aorigin/block:blk-sa-w?name=One%20agent",
+            })),
+            ..Default::default()
+        };
+        writes.lock().unwrap().clear();
+        let gone = mock.service.agent_op(&routed("old-session"), &other).await;
+        assert!(!gone.ok);
+        assert!(writes.lock().unwrap().is_empty(), "a moved pane didn't receive the message");
+        let remote = mock.service.agent_op(&routed("sess-1"), &other).await;
+        assert!(remote.ok, "{remote:?}");
+        assert_eq!(remote.data["to"]["host"], "dev-box");
+        assert_eq!(remote.data["to"]["session"], "sess-1");
+        let typed = writes.lock().unwrap().clone();
+        assert_eq!(typed.len(), 2);
+        assert!(typed[0].contains("olo agent tell 'rex-agent://id%3Aorigin/block:blk-sa-w?name=One%20agent'"));
+        assert!(typed[0].ends_with("First line\nSecond line\x1b[201~"));
+        assert_eq!(typed[1], "\r");
+        writes.lock().unwrap().clear();
+        program.store(2, std::sync::atomic::Ordering::SeqCst);
+        let shell = mock.service.agent_op(&routed("sess-1"), &other).await;
+        assert!(!shell.ok);
+        assert!(writes.lock().unwrap().is_empty(), "the record still named an agent, but its shell owned the terminal");
+        program.store(1, std::sync::atomic::Ordering::SeqCst);
+        let replaced = mock.service.agent_op(&routed("sess-1"), &other).await;
+        assert!(!replaced.ok);
+        assert_eq!(writes.lock().unwrap().len(), 1, "no Return for the replacement agent");
+        program.store(0, std::sync::atomic::Ordering::SeqCst);
 
         // (A sender whose commands run in Codex's one server for all its
         // windows names that server's pane, whichever window started it,
@@ -11285,7 +11485,16 @@ mod box_tests {
                 let _ = self.0.wait();
             }
         }
-        let server = Ended(std::process::Command::new(dir.join("codex")).args(["app-server", "--listen", "unix://"]).stdin(std::process::Stdio::piped()).spawn().unwrap());
+        let server = Ended(
+            std::process::Command::new(dir.join("codex"))
+                .env_clear()
+                .env("REX_BLOCK", "blk-lead")
+                .env("CODEX_THREAD_ID", "own-thread")
+                .args(["app-server", "--listen", "unix://"])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
         // (Its name is its own once it has started: a moment.)
         let named = std::time::Instant::now() + Duration::from_secs(10);
         while std::fs::read_to_string(format!("/proc/{}/comm", server.0.id())).map(|c| c.trim() != "codex").unwrap_or(true) && std::time::Instant::now() < named {
@@ -11293,22 +11502,255 @@ mod box_tests {
         }
         let through = Request { peer: Some(server.0.id() as i32), ..tell(&[reference, "From a Codex window."]) };
         let told = mock.service.agent_op(&through, &other).await;
-        drop(server);
         assert!(told.ok, "{told:?}");
         let typed = writes.lock().unwrap().clone();
         assert!(typed[0].contains("[Message from a Codex agent on this host") && !typed[0].contains("blk-other") && typed[0].ends_with("From a Codex window.\x1b[201~"), "{:?}", typed[0]);
 
+        // The shared server inherited a person's pane. A Codex child
+        // without a known thread could be the one issuing the command.
+        let origin = Request { op: "tell-origin".into(), session: "sess-1".into(), block: "blk-lead".into(), obj: Some(json!({"pid":server.0.id()})), ..Default::default() };
+        let own = mock.service.agent_op(&origin, &other).await;
+        assert!(own.ok && own.data["reply"] == false && own.data["desktop"].is_null(), "{own:?}");
+        let mut pending = test_entry("sa-pending", "pending");
+        pending.cli = olo_rex_link::agents::AgentCli::Codex;
+        {
+            let mut st = mock.service.lock();
+            st.live.insert(pending.id.clone(), Live::new());
+            st.reg.register(pending);
+        }
+        let unknown = mock.service.agent_op(&origin, &other).await;
+        assert!(!unknown.ok && unknown.code == 69, "{unknown:?}");
+        mock.service.lock().reg.entries.last_mut().unwrap().cli_session_id = Some("different-thread".into());
+        let own = mock.service.agent_op(&origin, &other).await;
+        assert!(own.ok && own.data["reply"] == false && own.data["desktop"].is_null(), "{own:?}");
+        mock.service.lock().reserved_ids.insert("sa-new".into());
+        assert_eq!(mock.service.agent_op(&origin, &other).await.code, 69);
+        mock.service.lock().reserved_ids.clear();
+        let adopting = mock.service.adopt_lock.lock().await;
+        assert_eq!(mock.service.agent_op(&origin, &other).await.code, 69);
+        drop(adopting);
+        {
+            let mut st = mock.service.lock();
+            let child = st.reg.entries.last_mut().unwrap();
+            child.block_id = "blk-lead".into();
+            child.window_id = "win-lead".into();
+        }
+        assert_eq!(mock.service.agent_op(&origin, &other).await.code, 69, "an unrelated inherited pane cannot identify the sender");
+        mock.service.lock().reg.entries.last_mut().unwrap().cli_session_id = Some("own-thread".into());
+        let verified = mock.service.agent_op(&origin, &other).await;
+        assert!(verified.ok && verified.data["desktop"] == "none" && verified.data["reply"] == false, "{verified:?}");
+        drop(server);
+
         // (On a question: nothing typed, and said.)
         writes.lock().unwrap().clear();
         *screen.lock().unwrap() = asking_screen("rm -rf build");
-        let held = mock.service.agent_op(&tell(&[reference, "Still there?", "--wait", "0"]), &other).await;
+        let held = mock.service.agent_op(&routed("sess-1"), &other).await;
         assert!(!held.ok && held.code == 3 && held.stderr.contains("is asking a question"), "{held:?}");
         assert!(writes.lock().unwrap().is_empty(), "nothing typed into a question: {:?}", writes.lock().unwrap());
 
         // (No such pane here.)
-        let none = mock.service.agent_op(&tell(&["rex-agent://dev-box/block:blk-gone?name=x", "Hello"]), &other).await;
+        let none = mock.service.agent_op(&tell(&["block:blk-gone", "Hello"]), &other).await;
         assert!(!none.ok && none.code == 1 && none.stderr.contains("no pane"), "{none:?}");
         assert!(writes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_routed_message_stays_in_its_window_and_never_replays_an_uncertain_write() {
+        use crate::agentd::ops::Caller;
+        let mut wrong = Vec::new();
+        for (case, code, count) in [
+            ("move during wait", 69, 0),
+            ("move before Return", 1, 1),
+            ("move before retry", 1, 2),
+            ("lost paste", 75, 1),
+            ("lost Return", 75, 2),
+            ("lost retry", 75, 3),
+            ("refused", 1, 1),
+            ("sender gone", 0, 0),
+        ] {
+            let writes = Arc::new(Mutex::new(Vec::<String>::new()));
+            let reads = Arc::new(AtomicUsize::new(0));
+            let waiting = Arc::new(Notify::new());
+            let saw_question = waiting.clone();
+            let sent = writes.clone();
+            let mock = spawn_mock_service(
+                "routed-message",
+                Arc::new(move |_, method, payload| {
+                    let (sent, reads, method, payload) = (sent.clone(), reads.clone(), method.to_owned(), payload.clone());
+                    let saw_question = saw_question.clone();
+                    Box::pin(async move {
+                        use std::sync::atomic::Ordering::SeqCst;
+                        let mut writes = sent.lock().unwrap();
+                        match method.as_str() {
+                            "session.view" => {
+                                let moved = match case {
+                                    "move during wait" => reads.load(SeqCst) > 0,
+                                    "move before Return" => !writes.is_empty(),
+                                    "move before retry" => writes.len() >= 2,
+                                    _ => false,
+                                };
+                                Ok(json!({"session_id":"sess-1","windows":[{"window_id":if moved {"other"} else {"original"},"layers":[{"blocks":[{"block_id":"target"}]}]}]}))
+                            }
+                            "com.superlogical.terminal.process" => Ok(json!({"child":{"pid":300,"name":"claude"}})),
+                            "com.superlogical.terminal.format" => {
+                                if reads.fetch_add(1, SeqCst) == 0 && matches!(case, "move during wait" | "sender gone") {
+                                    saw_question.notify_one();
+                                    return Ok(json!({"content":asking_screen("publish")}));
+                                }
+                                let field = if case.ends_with("retry") && writes.len() == 2 { writes[0].as_str() } else { "" };
+                                let rule = "─".repeat(60);
+                                Ok(json!({"content":format!("● Done.\n{rule}\n❯ {field}\n{rule}\n  ? for shortcuts\n")}))
+                            }
+                            "com.superlogical.terminal.write" => {
+                                writes.push(payload["args"]["data"].as_str().unwrap().to_owned());
+                                match (case, writes.len()) {
+                                    ("lost paste", 1) | ("lost Return", 2) | ("lost retry", 3) => Err((CLOSE_WITHOUT_REPLY, "gone".into())),
+                                    ("refused", _) => Err(("denied", "write refused".into())),
+                                    _ => Ok(json!({})),
+                                }
+                            }
+                            _ => Ok(json!({})),
+                        }
+                    })
+                }),
+            )
+            .await;
+            let helper = Caller { session: None, window: None, window_from_block: false, block: None, child: None };
+            let req = Request {
+                op: "tell-routed".into(),
+                obj: Some(json!({
+                    "message":{"target":"rex-agent://dev-box/block:target","text":"Check this change","wait":2,"json":true},
+                    "session":"sess-1","window":"original","block":"target","pid":300,"from":"rex-agent://origin/block:sender"
+                })),
+                ..Default::default()
+            };
+            if case == "sender gone" {
+                let (mut sender, receiver) = UnixStream::pair().unwrap();
+                let serving = tokio::spawn(mock.service.clone().serve_one(receiver));
+                sender.write_all((serde_json::to_string(&req).unwrap() + "\n").as_bytes()).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(5), waiting.notified()).await.expect("delivery waiting on a question");
+                drop(sender);
+                tokio::time::timeout(Duration::from_secs(5), serving).await.expect("sender disconnected").unwrap();
+                if !writes.lock().unwrap().is_empty() {
+                    wrong.push("typed after the sender had gone".into());
+                }
+                continue;
+            }
+            let result = mock.service.agent_op(&req, &helper).await;
+            let sent = writes.lock().unwrap().len();
+            if result.ok || result.code != code || sent != count {
+                wrong.push(format!("{case}: {} writes, code {}, {}", sent, result.code, result.stderr.trim()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    async fn a_bridge_sender_cannot_claim_another_pane_or_drop_its_child_policy() {
+        use crate::agentd::maker::Ran;
+        use crate::agentd::ops::Caller;
+        let command = Ran::new(true, &[("REX_BLOCK", "block:blk-sa-source"), ("CODEX_THREAD_ID", "fixture")]);
+        let pid = command.shell.id();
+        let mock = spawn_mock_service(
+            "message-origin",
+            Arc::new(move |_, method, _| {
+                let method = method.to_owned();
+                Box::pin(async move {
+                    match method.as_str() {
+                        "com.superlogical.terminal.process" => Ok(json!({"child":{"pid":pid,"name":"claude"}})),
+                        _ => Err(("unexpected", method)),
+                    }
+                })
+            }),
+        )
+        .await;
+        let child = test_entry("sa-source", "restricted");
+        {
+            let mut state = mock.service.lock();
+            state.reg.register(child.clone());
+            let mut live = Live::new();
+            live.pid = Some(pid as i32);
+            state.live.insert(child.id.clone(), live);
+        }
+        let helper = Caller { session: None, window: None, window_from_block: false, block: None, child: None };
+        let mut origin = Request { op: "tell-origin".into(), session: child.session_id.clone(), block: child.block_id.clone(), obj: Some(json!({"pid":command.command})), ..Default::default() };
+        let policy = mock.service.agent_op(&origin, &helper).await;
+        assert!(policy.ok, "{policy:?}");
+        assert_eq!(policy.data["desktop"], "none");
+        origin.block = "block:somebody-else".into();
+        assert!(!mock.service.agent_op(&origin, &helper).await.ok);
+        origin.block = child.block_id;
+        mock.service.lock().reg.entries[0].shared_minder = true;
+        assert!(!mock.service.agent_op(&origin, &helper).await.ok);
+    }
+
+    #[tokio::test]
+    async fn agent_messages_stay_on_one_desktop_and_never_retry_a_lost_delivery() {
+        use crate::agentd::client::bridge;
+        let mode = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (state, sent) = (mode.clone(), calls.clone());
+        let mock = spawn_mock_service(
+            "agent-bridge",
+            Arc::new(move |_, method, payload| {
+                let mode = state.load(std::sync::atomic::Ordering::SeqCst);
+                let (sent, method, payload) = (sent.clone(), method.to_owned(), payload.clone());
+                Box::pin(async move {
+                    match method.as_str() {
+                        "client.list" => Ok(json!({"clients":[
+                            {"client_id":"client:gone","connection_state":"lost","info":{"kind":"app","name":"Olo Rex"},"session_ids":["source"]},
+                            {"client_id":"client:other","connection_state":"connected","info":{"kind":"app","name":"Olo Rex","label":"Studio"},"session_ids":[if mode == 1 { "source" } else { "other" }]},
+                            {"client_id":"client:desktop","connection_state":"connected","info":{"kind":"app","name":"Olo Rex","label":"client:gone"},"session_ids":["source"]},
+                        ]})),
+                        "client.perform" => {
+                            sent.lock().unwrap().push(payload.clone());
+                            if mode == 3 {
+                                Err(("not_supported", "unknown action".into()))
+                            } else if mode == 2 {
+                                Err(("timeout", "the answer was lost".into()))
+                            } else if payload["action"] == "olo.wait" {
+                                Ok(json!({"result":{"ok":true,"stdout":"delivered\n","data":{"delivered":true}}}))
+                            } else {
+                                Ok(json!({"result":{"pending":"wait-here"}}))
+                            }
+                        }
+                        _ => Err(("unexpected", method)),
+                    }
+                })
+            }),
+        )
+        .await;
+        let req = Request { op: "tell".into(), block: "block:sender".into(), session: "source".into(), ..Default::default() };
+        let args = json!({"target":"rex-agent://lab%20west/block:target","text":"One message","wait":0,"json":true});
+        let send = |wanted: Option<&'static str>| bridge::call(&mock.service.rex, &req, "olo.tell", args.clone(), wanted);
+        let answer = send(None).await;
+        assert!(answer.ok && answer.data["delivered"] == true, "{answer:?}");
+        let made = std::mem::take(&mut *calls.lock().unwrap());
+        assert_eq!(made.len(), 2);
+        assert!(made.iter().all(|p| p["client_id"] == "client:desktop" && p["session_id"] == "source" && p["block_id"] == "block:sender"));
+        assert_eq!(made[0]["args"], args);
+        assert_eq!(made[1]["action"], "olo.wait");
+        assert_eq!(made[1]["args"], json!({"id":"wait-here"}));
+        assert_eq!(send(Some("client:gone")).await.code, 69, "a label cannot claim a disconnected desktop's ID");
+        assert_eq!(send(Some("client:other")).await.code, 69, "the requested desktop has a different session");
+        assert!(calls.lock().unwrap().is_empty());
+        mode.store(1, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(send(None).await.code, 69);
+        assert!(calls.lock().unwrap().is_empty(), "no message went to an ambiguous desktop");
+        for wanted in ["client:other", "Studio"] {
+            assert!(send(Some(wanted)).await.ok);
+            let chosen = std::mem::take(&mut *calls.lock().unwrap());
+            assert_eq!(chosen.len(), 2);
+            assert!(chosen.iter().all(|call| call["client_id"] == "client:other"), "the message and its wait use the selected desktop");
+        }
+        mode.store(3, std::sync::atomic::Ordering::SeqCst);
+        let old = send(None).await;
+        assert_eq!(old.code, 69, "an unsupported action was explicitly refused");
+        assert!(old.stderr.to_lowercase().contains("update"));
+        assert_eq!(std::mem::take(&mut *calls.lock().unwrap()).len(), 1);
+        mode.store(2, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(send(None).await.code, 75);
+        assert_eq!(calls.lock().unwrap().len(), 1, "an uncertain delivery was sent once");
     }
 
     /// Round 3 regression suite covering A1/A5/A6, A2, A4/N1, A9/A16, A10/N8,
@@ -11723,6 +12165,92 @@ mod box_tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    #[tokio::test]
+    async fn a_list_cannot_claim_a_pane_from_a_stale_session_view() {
+        let mut wrong = Vec::new();
+        for race in ["first invalidated", "overlap", "first request newest", "legacy overlap", "destroyed", "moved before list", "moved before stop"] {
+            let waiting = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let closes = Arc::new(AtomicUsize::new(0));
+            let (entered, resume, closed) = (waiting.clone(), release.clone(), closes.clone());
+            let mock = spawn_mock_service(
+                "delayed-list",
+                Arc::new(move |i, method, _| {
+                    let (entered, resume, closed, method) = (entered.clone(), resume.clone(), closed.clone(), method.to_owned());
+                    Box::pin(async move {
+                        if method == "session.close_window" {
+                            closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        if method != "session.view" {
+                            return Ok(json!({"content":"ready"}));
+                        }
+                        if i == 0 && !race.starts_with("moved") {
+                            entered.notify_one();
+                            tokio::time::timeout(Duration::from_secs(5), resume.notified()).await.expect("release the first view");
+                        }
+                        if i != 0 && race == "destroyed" {
+                            return Err(("session_not_found", "session closed".into()));
+                        }
+                        let newest = (i == 0) == (race == "first request newest");
+                        let (left, right) = if newest { ("other", "lead") } else { ("lead", "other") };
+                        let mut view = json!({"session_id":"sess-1", "active_window_id":"left", "windows":[
+                            {"window_id":"left","layers":[{"blocks":[{"block_id":left}]}]},
+                            {"window_id":"right","layers":[{"blocks":[{"block_id":right}]}]},
+                            {"window_id":"win-sa-left","layers":[{"blocks":[{"block_id":"blk-sa-left"}]}]},
+                            {"window_id":"win-sa-right","layers":[{"blocks":[{"block_id":"blk-sa-right"}]}]}
+                        ]});
+                        if race != "legacy overlap" {
+                            view["revision"] = json!(if newest { 2 } else { 1 });
+                        }
+                        Ok(view)
+                    })
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            for side in ["left", "right"] {
+                let mut worker = test_entry(&format!("sa-{side}"), &format!("worker-{side}"));
+                worker.parent_window_id = side.to_owned();
+                worker.cli = olo_rex_link::agents::AgentCli::Command;
+                let mut st = service.lock();
+                st.live.insert(worker.id.clone(), Live::new());
+                st.reg.register(worker);
+            }
+            let mut req = Request { session: "sess-1".into(), block: "lead".into(), op: "list".into(), args: vec!["--json".into(), "--fast".into()], ..Default::default() };
+            let invalidate = || Event::Session { session: "sess-1".into(), kind: "session_view_changed".into(), payload: json!({}) };
+            let caller = if race.starts_with("moved") {
+                let caller = service.caller(&req, None).await;
+                service.on_event(invalidate()).await;
+                caller
+            } else {
+                let change = async {
+                    tokio::time::timeout(Duration::from_secs(5), waiting.notified()).await.expect("first session.view");
+                    match race {
+                        "destroyed" => service.on_event(Event::Server { kind: "session_destroyed".into(), payload: json!({"session_id":"sess-1"}) }).await,
+                        "overlap" | "first request newest" | "legacy overlap" => service.refresh("sess-1").await.unwrap(),
+                        _ => service.on_event(invalidate()).await,
+                    }
+                    release.notify_one();
+                };
+                tokio::join!(service.caller(&req, None), change).0
+            };
+            if race == "moved before stop" {
+                req.op = "stop".into();
+                req.args = ["left", "--tree", "--force", "--json"].map(str::to_owned).to_vec();
+            }
+            let reply = service.agent_op(&req, &caller).await;
+            let correct = match race {
+                "destroyed" => !reply.ok,
+                "moved before stop" => !reply.ok && closes.load(std::sync::atomic::Ordering::SeqCst) == 0,
+                _ => reply.ok && reply.data["parent_certain"] == true && reply.data["parent_window_id"] == "right" && reply.data["subagents"][0]["id"] == "sa-right",
+            };
+            if !correct {
+                wrong.push(format!("{race}: ok={}, parent={}, child={}, error={}", reply.ok, reply.data["parent_window_id"], reply.data["subagents"][0]["id"], reply.stderr.trim()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// A pane's window is known by a fresh reading of its session alone:
     /// where the session has changed and can't be read again, a follower
     /// naming the pane is told nothing; and one whose pane has moved since
@@ -11762,6 +12290,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: false,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             let ours = test_entry("sa-ours", "ours");
@@ -11838,6 +12367,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             let ours = test_entry("sa-ours", "ours");
@@ -11986,6 +12516,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: false,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             let ours = test_entry("sa-ours", "ours");
@@ -12097,7 +12628,14 @@ mod box_tests {
             let mut st = mock.service.lock();
             st.sessions.insert(
                 "sess-1".into(),
-                Sess { windows: HashSet::from(["win-lead".into()]), blocks: HashMap::from([("blk-lead".into(), "win-lead".into())]), active: Some("win-lead".into()), fresh: true, attached: true },
+                Sess {
+                    windows: HashSet::from(["win-lead".into()]),
+                    blocks: HashMap::from([("blk-lead".into(), "win-lead".into())]),
+                    active: Some("win-lead".into()),
+                    fresh: true,
+                    attached: true,
+                    ..Sess::default()
+                },
             );
         }
         let escalation = |name: &str, parent: &str| {
@@ -12183,6 +12721,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             st.reg.register(child.clone());
@@ -12288,6 +12827,7 @@ mod box_tests {
                     active: Some("win-tabm".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             st.reg.register(minder.clone());
@@ -12494,6 +13034,7 @@ mod box_tests {
                     active: Some("win-lead".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             st.reg.register(minder.clone());
@@ -12946,6 +13487,7 @@ mod box_tests {
                     active: Some("win-tm".into()),
                     fresh: true,
                     attached: true,
+                    ..Sess::default()
                 },
             );
             st.reg.register(tm.clone());

@@ -1492,6 +1492,20 @@ pub(crate) fn inspect_items(items: &[InspectItemRequest]) -> Vec<InspectItemResu
     inspect_items_with(items, Places::here(), read_transcript)
 }
 
+/// A mock service has a private rollout directory and no host daemon.
+/// Its explicitly named transcripts must be in the same fixture.
+#[cfg(test)]
+pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path) -> Vec<InspectItemResult> {
+    let places = Places { home: dir.to_owned(), claude: dir.join("claude"), codex: dir.join("codex") };
+    for item in &mut items {
+        // A mock pane has no live process. Use the same transcript-only
+        // lookup as a closed pane, even if its pid happens to exist.
+        item.exited = true;
+        item.known_transcript = item.known_transcript.take().filter(|p| Path::new(p).starts_with(dir));
+    }
+    inspect_items_with(&items, places, |cli, path| read_transcript(cli, path.filter(|p| p.starts_with(dir))))
+}
+
 fn read_transcript(cli: &str, path: Option<&Path>) -> TranscriptInspection {
     match (cli, path) {
         ("claude", Some(p)) => inspect_claude_transcript(p),

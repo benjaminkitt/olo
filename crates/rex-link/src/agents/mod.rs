@@ -20,6 +20,7 @@
 pub mod events;
 pub mod minder;
 pub mod model;
+mod reference;
 pub mod spec;
 pub mod state;
 pub mod wire;
@@ -30,6 +31,7 @@ mod scratch;
 
 pub use events::{SubagentEvent, SubagentEventLog};
 pub use model::{AgentCli, BoxSeq, DesktopPolicy, NativeSubagent, OpenBox, SubagentRegistry, TreeRow, new_subagent_id, new_tab_id, now_unix_ms, screen_target_name, to_unix_ms};
+pub use reference::{AgentReference, AgentTell};
 pub use spec::{Answer, ApproveSpec, Pressed, SendPayload, StartSpec, WatchSpec, ctrl_byte, is_minder_chooser_key, parse_send_payload, pressed_key, sanitize_paste_text, special_key, start_usage};
 pub use state::{Activity, ScreenClassification, SubagentLiveState, approval_to_json, classify_screen_rich, effective_state, question_of_tools, summary_json};
 

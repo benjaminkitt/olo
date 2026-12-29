@@ -1741,6 +1741,17 @@ mod present_tests {
         // Running via the `~/.local/bin/olo` symlink resolves symlinks (`readlink -f`) and finds `olo.lua`.
         let via_path = bridge(".local/bin/olo").args(["agent", "watch", "--all", "--since", "0"]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&via_path.stdout), format!("rex: --timeout 3660s do {}\ncmd=agent argc=4\n[watch]\n[--all]\n[--since]\n[0]\n", lua.display()));
+        // An old helper accepts a qualified reference but ignores its
+        // host. The wrapper must refuse before it can deliver locally.
+        let helper = home.join("test-link");
+        std::fs::write(&helper, "#!/bin/sh\nif [ \"$2\" = --protocol ]; then echo \"${MODE:-1}\"; else echo \"$2\"; fi\n").unwrap();
+        std::fs::set_permissions(&helper, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let tell = |reference: &str, mode: &str| bridge(".local/bin/olo").env("OLO_REX_LINK", &helper).env("MODE", mode).args(["agent", "tell", reference, "Hello"]).output().unwrap();
+        let old = tell("rex-agent://other/block:here", "1");
+        assert_eq!(old.status.code(), Some(69));
+        assert!(old.stdout.is_empty());
+        assert_eq!(tell("block:here", "1").stdout, b"tell\n");
+        assert_eq!(tell("rex-agent://other/block:here", "routed-tell").stdout, b"tell\n");
         let ui = |args: &[&str]| {
             let out = bridge(".local/bin/olo").arg("ui").args(args).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

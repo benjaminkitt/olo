@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use olo_rex_link::agents::minder;
 use olo_rex_link::agents::wire::{Frame, Request, Response};
 use olo_rex_link::agents::{
-    AgentCli, ApproveSpec, DesktopPolicy, NativeSubagent, ScreenClassification, StartSpec, SubagentEvent, SubagentLiveState, WatchSpec, effective_state, new_subagent_id, now_unix_ms,
-    parse_send_payload, sanitize_paste_text, summary_json, to_unix_ms,
+    AgentCli, AgentReference, AgentTell, ApproveSpec, DesktopPolicy, NativeSubagent, ScreenClassification, StartSpec, SubagentEvent, SubagentLiveState, WatchSpec, effective_state, new_subagent_id,
+    now_unix_ms, parse_send_payload, sanitize_paste_text, summary_json, to_unix_ms,
 };
 use serde_json::{Value, json};
 
@@ -362,68 +362,6 @@ fn input_field_is_empty_or_placeholder(screen: &str) -> bool {
     extract_input_field(screen).is_some_and(|(field, pasted)| is_exact_cli_placeholder(&field, pasted))
 }
 
-/// An agent's reference, as Rex's Copy Reference writes it
-/// (`rex-agent://HOST/block:ID?name=NAME`; `apps/rex`'s `agent_reference`):
-/// the host as the person's Rex calls it, the pane's own id, and the name
-/// it was shown under.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct AgentReference {
-    pub host: String,
-    pub block: String,
-    pub name: Option<String>,
-}
-
-impl AgentReference {
-    /// A reference read: its host and name percent-decoded. A bare pane id
-    /// (`block:ID`) is one too, of this host.
-    pub fn parse(text: &str) -> Option<AgentReference> {
-        let text = text.trim();
-        if let Some(id) = text.strip_prefix("block:").filter(|id| !id.is_empty() && !id.contains(['/', '?', ' '])) {
-            return Some(AgentReference { host: "local".into(), block: format!("block:{id}"), name: None });
-        }
-        let rest = text.strip_prefix("rex-agent://")?;
-        let (place, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let (host, block) = place.split_once('/')?;
-        let (host, block) = (percent_decoded(host), percent_decoded(block));
-        if host.is_empty() || !block.strip_prefix("block:").is_some_and(|id| !id.is_empty() && !id.contains('/')) {
-            return None;
-        }
-        let name = query.split('&').find_map(|pair| pair.strip_prefix("name=")).map(percent_decoded).filter(|n| !n.is_empty());
-        Some(AgentReference { host, block, name })
-    }
-}
-
-impl std::fmt::Display for AgentReference {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let part =
-            |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b':') { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-        write!(f, "rex-agent://{}/{}", part(&self.host), part(&self.block))?;
-        match &self.name {
-            Some(name) => write!(f, "?name={}", part(name)),
-            None => Ok(()),
-        }
-    }
-}
-
-/// `%XX` taken back to its bytes (what isn't one is left as it is).
-fn percent_decoded(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
-    while i < bytes.len() {
-        match (bytes[i], bytes.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                i += 3;
-            }
-            (b, _) => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// Whether process `pid` asks through an agent's server for all its
 /// sessions (Codex's app server: `olo_agent_screen::shared_server`): it,
 /// or one of its family above it, is that server. What such a process
@@ -447,31 +385,8 @@ fn through_shared_server(pid: i32) -> bool {
     false
 }
 
-/// The coding agent running in pane `block`, told from this host's
-/// processes: one whose environment names the pane (`REX_BLOCK`, which Rex
-/// gives every program in it) and whose program is an agent's
-/// (`olo_agent_screen::identify`). Reads `/proc`: call it off the async
-/// threads.
-fn agent_in_pane(block: &str) -> Option<olo_agent_screen::Agent> {
-    let wanted = format!("REX_BLOCK=block:{}", block.trim_start_matches("block:"));
-    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
-        let dir = entry.path();
-        if !entry.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
-            continue;
-        }
-        let Ok(env) = std::fs::read(dir.join("environ")) else { continue };
-        if !env.split(|&b| b == 0).any(|var| var == wanted.as_bytes()) {
-            continue;
-        }
-        let comm = std::fs::read_to_string(dir.join("comm")).unwrap_or_default();
-        let exe = std::fs::read_link(dir.join("exe")).map(|p| p.display().to_string()).unwrap_or_default();
-        let args: Vec<String> =
-            std::fs::read(dir.join("cmdline")).map(|b| b.split(|&c| c == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect()).unwrap_or_default();
-        if let Some(agent) = olo_agent_screen::identify(comm.trim(), &exe, &args) {
-            return Some(agent);
-        }
-    }
-    None
+fn same_block(left: &str, right: &str) -> bool {
+    left.strip_prefix("block:").unwrap_or(left) == right.strip_prefix("block:").unwrap_or(right)
 }
 
 /// Write and sync a replacement before taking the registry lock.
@@ -768,7 +683,9 @@ impl Service {
             "focus" => self.focus(&raw, caller).await,
             "mind" | "minder" => self.mind(req, &raw, caller).await,
             "escalate" => self.escalate(&raw, caller).await,
-            "tell" | "message" => self.tell_reference(&raw, caller, req.peer).await,
+            "tell" | "message" => self.tell_reference(&raw, caller, req.peer, false).await,
+            "tell-origin" => self.tell_origin(req, &raw).await,
+            "tell-routed" => self.tell_reference(&raw, caller, req.peer, true).await,
             other => Response {
                 ok: false,
                 stdout: String::new(),
@@ -845,7 +762,7 @@ impl Service {
         };
         let (window, window_from_block) = session.as_deref().map_or((None, false), |sid| {
             let st = self.lock();
-            let Some(sess) = st.sessions.get(sid) else { return (None, false) };
+            let Some(sess) = st.sessions.get(sid).filter(|s| s.fresh && read) else { return (None, false) };
             match claimed.and_then(|b| sess.blocks.get(b).cloned()) {
                 Some(w) => (Some(w), read),
                 None => (sess.active.clone(), false),
@@ -895,7 +812,7 @@ impl Service {
         };
         self.seen(&sid).await.map_err(|e| format!("Rex session `{sid}` couldn't be read: {e}"))?;
         let st = self.lock();
-        let sess = st.sessions.get(&sid).ok_or_else(|| format!("Rex session `{sid}` is not there"))?;
+        let sess = st.sessions.get(&sid).filter(|s| s.fresh).ok_or_else(|| format!("Rex session `{sid}` changed while reading its tabs"))?;
         let parent = if let Some(p) = explicit_parent.filter(|s| !s.is_empty()) {
             let resolved = if sess.windows.contains(p) {
                 p.to_owned()
@@ -916,6 +833,10 @@ impl Service {
             resolved
         } else if let Some(cc) = &caller.child {
             cc.window_id.clone()
+        } else if let Some(current) = caller.block.as_ref().and_then(|block| sess.blocks.get(block)) {
+            current.clone()
+        } else if caller.window_from_block && caller.block.is_some() {
+            return Err("the pane that made the request is no longer in this session".into());
         } else if let Some(w) = caller.window.clone().filter(|w| sess.windows.contains(w)) {
             w
         } else {
@@ -932,7 +853,7 @@ impl Service {
             return Some(sid);
         }
         for sid in self.session_ids().await.ok()? {
-            if self.seen(&sid).await.is_ok() && self.lock().sessions.get(&sid).is_some_and(|s| s.windows.contains(named)) {
+            if self.seen(&sid).await.is_ok() && self.lock().sessions.get(&sid).is_some_and(|s| s.fresh && s.windows.contains(named)) {
                 return Some(sid);
             }
         }
@@ -2024,135 +1945,187 @@ impl Service {
         self.record(ev);
     }
 
-    /// `olo agent escalate [NAME] "TEXT"`: something for the parent, on
-    /// the parent's own watch at once (`event: escalation`), never
-    /// typed into its pane. A shared minder may escalate about a minded
-    /// agent (`escalate ID|NAME "TEXT"`, recorded as that agent's
-    /// escalation) or about itself (`escalate "TEXT"` / `--self "TEXT"`);
-    /// an older 1:1 minder's is of its one agent; any other child's is of itself.
-    /// `olo agent tell REFERENCE TEXT`: a message to any agent on this
-    /// host's Rex server, by the reference Activity's Copy Reference gives
-    /// (`rex-agent://HOST/block:ID?name=NAME`), whoever started it — a
-    /// child of this service, or a session the person started themselves —
-    /// with an answer that says whether it arrived. (Ben, 2026-12-01: "we
-    /// need an olo native way to send messages to agents based on the agent
-    /// ref from right click". A reference named an agent exactly and gave
-    /// no way to write to it: Codex wanted one tool and its session id,
-    /// Claude Code another, `send` reached only one's own children.)
-    ///
-    /// It is typed into that agent's own pane as it takes typing — a paste,
-    /// then Return — which Claude Code and Codex read at their next step
-    /// when they are working and at once when they are at rest. Never
-    /// blind: what runs there must be an agent (a shell would run the
-    /// words), it must not be standing on a question, a feedback draft or a
-    /// draft of someone's own (what is typed there would answer or join
-    /// it; `--wait SECS` waits for it to be free, 20 by default), and
-    /// after Return its field is read again: `delivered` only where the
-    /// words are seen to have left it. The message says who wrote it and
-    /// the one line that answers them.
-    async fn tell_reference(self: &Arc<Self>, raw: &Value, caller: &Caller, peer: Option<i32>) -> Response {
-        const USAGE: &str = "usage: olo agent tell REFERENCE (TEXT… | --file PATH) [--wait SECS] [--json]\n  REFERENCE is what Copy Reference gives in Olo Rex Client's Activity (rex-agent://HOST/block:ID?name=NAME).\n  The message is typed into that agent's pane as a paste and sent; the answer says whether it arrived.";
+    // The desktop supplies the peer PID from Rex's authenticated control
+    // request. Check the process here, where the terminal and registry live.
+    async fn tell_origin(self: &Arc<Self>, req: &Request, raw: &Value) -> Response {
+        use super::maker::Maker;
+        let refused = || Response::err("tell", "couldn't verify the sending Rex pane", 69);
+        let Some(pid) = raw["pid"].as_i64().and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 1) else { return refused() };
+        let Ok((Some(maker), shared)) = tokio::task::spawn_blocking(move || (Maker::read(pid), through_shared_server(pid))).await else { return refused() };
+        if req.session.is_empty() || req.block.is_empty() || !maker.block.as_deref().is_some_and(|b| same_block(b, &req.block)) {
+            return refused();
+        }
+        let caller = self.caller(req, Some(pid)).await;
+        if let Some(reason) = self.gate_caller(req, &caller) {
+            return reason;
+        }
+        if caller.session.as_ref() != Some(&req.session) || !caller.block.as_deref().is_some_and(|b| same_block(b, &req.block)) {
+            return refused();
+        }
+        let Ok(process) = self.rex.terminal(&req.session, &req.block, "process", json!({})).await else { return refused() };
+        let Some(top) = process["child"]["pid"].as_i64().and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 1) else { return refused() };
+        if !shared && !maker.has(top) {
+            return refused();
+        }
+        // A shared Codex app server inherits one window's pane. Its
+        // commands can run on behalf of a different, restricted child.
+        let mut child = caller.child;
+        if shared {
+            let Some(thread) = maker.codex_thread.as_deref() else { return refused() };
+            // An adoption can still be checking a child's terminal before
+            // the child appears in the registry.
+            let Ok(_adoption) = self.adopt_lock.try_lock() else { return refused() };
+            let st = self.lock();
+            if st.retiring || st.frozen {
+                return refused();
+            }
+            let committed = |e: &NativeSubagent| st.live.get(&e.id).is_some_and(|l| l.committed && l.exit_code.is_none());
+            let mut matched = st.reg.entries.iter().filter(|e| e.exited_at.is_none() && e.cli == AgentCli::Codex && e.effective_session_id() == Some(thread));
+            if let Some(actual) = matched.next() {
+                if matched.next().is_some()
+                    || actual.is_shared_minder()
+                    || actual.minds.is_some()
+                    || actual.session_id != req.session
+                    || !same_block(&actual.block_id, &req.block)
+                    || !committed(actual)
+                {
+                    return refused();
+                }
+                child = Some(actual.clone());
+            } else {
+                // A person's own Codex has no registered thread. Only
+                // accept that explanation once every child is accounted
+                // for. The shared server's pane cannot identify a child.
+                let ambiguous = |e: &NativeSubagent| {
+                    if e.session_id == req.session && same_block(&e.block_id, &req.block) {
+                        return true;
+                    }
+                    let unknown = e.exited_at.is_none() && (e.effective_session_id().is_none() || !committed(e));
+                    e.cli == AgentCli::Codex && (e.effective_session_id() == Some(thread) || unknown)
+                };
+                if child.is_some() || !caller.window_from_block || !st.reserved_ids.is_empty() || st.reg.entries.iter().any(ambiguous) {
+                    return refused();
+                }
+            }
+        }
+        if !runs(pid, maker.chain[0].began) {
+            return refused();
+        }
+        Response::ok(
+            String::new(),
+            json!({
+                "verified": true, "reply": !shared,
+                "name": child.as_ref().and_then(|c| c.name.as_ref()),
+                "desktop": child.as_ref().map(|c| c.desktop_policy.describe()),
+            }),
+        )
+    }
+
+    // Check the foreground program again before writing. A tab can
+    // return to its shell while a question or draft keeps us waiting.
+    async fn tell_program(&self, session: &str, block: &str) -> Option<(u32, olo_agent_screen::Agent)> {
+        let process = self.rex.terminal(session, block, "process", json!({})).await.ok()?;
+        let p = if process["foreground"].is_null() { &process["child"] } else { &process["foreground"] };
+        let pid = u32::try_from(p["pid"].as_u64()?).ok().filter(|pid| *pid != 0)?;
+        let args = ["argv0", "script", "invoked_path"].into_iter().filter_map(|k| p[k].as_str().map(str::to_owned)).collect::<Vec<_>>();
+        let agent = olo_agent_screen::identify(p["name"].as_str()?, p["path"].as_str().unwrap_or_default(), &args)?;
+        Some((pid, agent))
+    }
+
+    async fn tell_window(&self, session: &str, window: &str, block: &str) -> bool {
+        self.read_inventory(session).await.is_ok_and(|view| view.blocks.get(block).map(String::as_str) == Some(window) && view.blocks.keys().filter(|b| same_block(b, block)).count() == 1)
+    }
+
+    /// The desktop resolves a qualified address once. Its receiving
+    /// service can only deliver to that session, window and pane.
+    /// A bare block stays on this server, including across sessions.
+    async fn tell_reference(self: &Arc<Self>, raw: &Value, caller: &Caller, peer: Option<i32>, routed: bool) -> Response {
         let err = |msg: String, code: i32| Response::err("tell", msg, code);
-        let args = args_of(raw).unwrap_or_default();
-        let (mut as_json, mut wait, mut text, mut words, mut literal) = (false, 20u64, None::<String>, Vec::<String>::new(), false);
-        let mut it = args.iter();
-        while let Some(a) = it.next() {
-            match a.as_str() {
-                _ if literal => words.push(a.clone()),
-                "--" => literal = true,
-                "--json" => as_json = true,
-                "--text" => text = it.next().cloned(),
-                "--wait" => match it.next().and_then(|s| s.parse::<u64>().ok()) {
-                    // (Under the client's own two minutes for an answer.)
-                    Some(secs) => wait = secs.min(100),
-                    None => return err("--wait takes a number of seconds".into(), 2),
-                },
-                flag if flag.starts_with("--") => return err(format!("unknown option `{flag}`\n{USAGE}"), 2),
-                _ => words.push(a.clone()),
-            }
-        }
-        if words.is_empty() {
-            return err(USAGE.into(), 2);
-        }
-        let reference = words.remove(0);
-        let body = sanitize_paste_text(text.unwrap_or_else(|| words.join(" ")).trim());
-        if body.is_empty() {
-            return err(format!("nothing to say\n{USAGE}"), 2);
-        }
-        let Some(to) = AgentReference::parse(&reference) else {
-            return err(format!("`{reference}` isn't an agent's reference: Copy Reference in Olo Rex Client's Activity gives one (rex-agent://HOST/block:ID?name=NAME)"), 2);
+        let parsed = if routed { AgentTell::from_wire(&raw["message"]) } else { AgentTell::parse(&args_of(raw).unwrap_or_default()) };
+        let AgentTell { target: to, text: body, wait, json: as_json } = match parsed {
+            Ok(message) => message,
+            Err(why) => return err(why.into(), 2),
         };
-        // (The pane: a child of this service's by its record, any other by
-        // the server's own sessions.)
-        let same = |a: &str, b: &str| a.trim_start_matches("block:") == b.trim_start_matches("block:");
-        let child = self.lock().reg.entries.iter().rev().find(|e| e.exited_at.is_none() && same(&e.block_id, &to.block)).cloned();
-        let (session, block) = match &child {
-            Some(e) => (e.session_id.clone(), e.block_id.clone()),
-            None => {
-                let bare = to.block.trim_start_matches("block:").to_owned();
-                let mut found = None;
-                for candidate in [format!("block:{bare}"), bare] {
-                    if let Some(session) = self.session_of_block(&candidate).await {
-                        found = Some((session, candidate));
-                        break;
-                    }
-                }
-                match found {
-                    Some(found) => found,
-                    None => {
-                        return err(
-                            format!(
-                                "there is no pane `{}` on this host's Rex server: an agent on another host is told from that host (the reference's `{}`), or its pane has closed",
-                                to.block, to.host
-                            ),
-                            1,
-                        );
-                    }
+        if !routed && to.host.is_some() {
+            return err("this reference needs the connected Olo desktop. Use block:ID only for a pane on this server".into(), 69);
+        }
+        let stale = || err("the receiving pane or its agent changed. Copy its reference again in Rex Activity".into(), 69);
+        let child = {
+            let st = self.lock();
+            let mut entries = st.reg.entries.iter().filter(|e| e.exited_at.is_none() && same_block(&e.block_id, &to.block));
+            let first = entries.next().cloned();
+            if entries.next().is_some() {
+                return stale();
+            }
+            first
+        };
+        let (session, block) = if routed {
+            let (Some(sid), Some(wid), Some(bid)) = (raw["session"].as_str(), raw["window"].as_str(), raw["block"].as_str()) else { return stale() };
+            if !same_block(bid, &to.block) || child.as_ref().is_some_and(|e| e.session_id != sid || e.window_id != wid) {
+                return stale();
+            }
+            if !self.tell_window(sid, wid, bid).await {
+                return stale();
+            }
+            (sid.to_owned(), bid.to_owned())
+        } else if let Some(e) = &child {
+            (e.session_id.clone(), e.block_id.clone())
+        } else {
+            let mut found = None;
+            for candidate in [to.block.clone(), to.block.trim_start_matches("block:").to_owned()] {
+                if let Some(session) = self.session_of_block(&candidate).await {
+                    found = Some((session, candidate));
+                    break;
                 }
             }
+            let Some(at) = found else { return err(format!("there is no pane `{}` on this Rex server", to.block), 1) };
+            at
         };
-        if caller.block.as_deref().is_some_and(|mine| same(mine, &block)) {
+        if !routed && caller.block.as_deref().is_some_and(|mine| same_block(mine, &block)) {
             return err("that reference is your own pane's".into(), 2);
         }
         let name = to.name.clone().or_else(|| child.as_ref().map(|e| e.name.clone().unwrap_or_else(|| e.id.clone()))).unwrap_or_else(|| block.clone());
-        // (What runs there. A child the service started is what it was
-        // started as; any other pane is read from its processes. A pane
-        // with no agent in it is a shell: words typed there are run.)
-        let agent = match &child {
-            Some(e) => e.cli.screen_agent(),
-            None => {
-                let pane = block.clone();
-                let found = tokio::task::spawn_blocking(move || agent_in_pane(&pane)).await.ok().flatten();
-                if found.is_none() {
-                    return err(format!("no coding agent runs in `{name}`'s pane (a shell, or a program this can't tell): nothing was typed there"), 1);
+        let Some(program) = self.tell_program(&session, &block).await else {
+            return err(format!("no coding agent runs in `{name}`'s pane. Nothing was typed there"), 1);
+        };
+        if child.as_ref().and_then(|e| e.cli.screen_agent()).is_some_and(|kind| kind != program.1) || (routed && raw["pid"].as_u64() != Some(u64::from(program.0))) {
+            return stale();
+        }
+        let agent = Some(program.1);
+        // A pane can move while we wait for the field to clear, even
+        // when its foreground process stays the same.
+        let still_here = || async { self.tell_program(&session, &block).await == Some(program) && (!routed || self.tell_window(&session, raw["window"].as_str().unwrap_or_default(), &block).await) };
+        let write_failed = |e: super::rex::RexErr, action: &str| {
+            if matches!(&e, super::rex::RexErr::Api { code, .. } if code != "timeout") {
+                err(format!("Rex refused to {action} in `{name}`'s pane. {e}"), 1)
+            } else {
+                err(format!("Rex couldn't confirm the request to {action} in `{name}`'s pane. Check the pane before sending again. {e}"), TRY_AGAIN)
+            }
+        };
+        let (from, said) = if routed {
+            match &raw["from"] {
+                Value::String(reference) => {
+                    let Some(from) = AgentReference::parse(reference).filter(|a| a.host.is_some()) else { return stale() };
+                    let from = from.to_string();
+                    let said = format!("[Message from another Rex agent. To answer it, run olo agent tell '{from}' \"…\"]");
+                    (Some(from), said)
                 }
-                found
+                Value::Null if raw["shared"] == true => (None, "[Message from a Codex agent. Its commands run outside its pane. Ask for its reference before replying.]".to_owned()),
+                _ => return stale(),
             }
+        } else {
+            let me = caller.child.as_ref().map(|c| c.name.clone().unwrap_or_else(|| c.id.clone()));
+            let shared = caller.child.is_none() && tokio::task::spawn_blocking(move || peer.is_some_and(through_shared_server)).await.unwrap_or(true);
+            let from = caller.block.as_deref().filter(|_| !shared).and_then(|mine| AgentReference::parse(&format!("block:{}", mine.strip_prefix("block:").unwrap_or(mine))).map(|a| a.to_string()));
+            let said = match (&me, &from) {
+                (Some(me), Some(from)) => format!("[Message from the agent “{me}”. To answer it: olo agent tell '{from}' \"…\"]"),
+                (None, Some(from)) => format!("[Message from another agent on this host. To answer it: olo agent tell '{from}' \"…\"]"),
+                _ if shared => "[Message from a Codex agent on this host. Its commands run outside its pane. Ask for its reference before replying.]".to_owned(),
+                _ => "[Message from a shell on this host. It has no pane to answer to.]".to_owned(),
+            };
+            (from, said)
         };
-        // (Who writes, and the line that answers them. The pane a sender
-        // names is its own only where its commands run in it. A Codex
-        // window's run in Codex's one server for all its windows, and name
-        // the pane of whichever window started that server: every Codex
-        // sender was answered at that one, a pane long closed (the Jato
-        // agent's messages, 2026-12-01: "block target not found") or
-        // another agent's, which would have been told in its place. Such a
-        // sender is given no address rather than a wrong one. A child of
-        // this service is known by its record, whatever pane it names.)
-        let me = caller.child.as_ref().map(|c| c.name.clone().unwrap_or_else(|| c.id.clone()));
-        let shared = caller.child.is_none() && tokio::task::spawn_blocking(move || peer.is_some_and(through_shared_server)).await.unwrap_or(false);
-        let from = caller.block.as_deref().filter(|_| !shared).map(|mine| AgentReference { host: to.host.clone(), block: mine.to_owned(), name: me.clone() }.to_string());
-        let said = match (&me, &from) {
-            (Some(me), Some(from)) => format!("[Message from the agent “{me}”. To answer it: olo agent tell '{from}' \"…\"]"),
-            (None, Some(from)) => format!("[Message from another agent on this host. To answer it: olo agent tell '{from}' \"…\"]"),
-            _ if shared => {
-                let folder = raw["cwd"].as_str().filter(|d| !d.is_empty()).map(|d| format!(", working in {d}")).unwrap_or_default();
-                format!(
-                    "[Message from a Codex agent on this host{folder}. Its pane can’t be told from here (Codex runs its commands outside it), so there is no reference to answer it by: answer by the reference your person gave you for it, or tell them.]"
-                )
-            }
-            _ => "[Message from a shell on this host; it has no pane to answer to.]".to_owned(),
-        };
-        let message = format!("{said}\n{body}");
+        let message = format!("{}\n{body}", sanitize_paste_text(&said));
         // (Free to be typed into: not on a question, a feedback draft or a
         // draft of someone's own. Waited for, never typed over.)
         let paste = self
@@ -2187,8 +2160,11 @@ impl Service {
         // (Not a paste, where the program takes none: on one line, so no
         // line of it is taken for a Return.)
         let chunk = if paste { format!("\x1b[200~{message}\x1b[201~") } else { message.replace('\n', " ") };
+        if !still_here().await {
+            return stale();
+        }
         if let Err(e) = self.rex.write(&session, &block, &chunk).await {
-            return err(format!("couldn't type into `{name}`'s pane: {e}"), 1);
+            return write_failed(e, "type the message");
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
         // A chooser or a report can open while the paste settles.
@@ -2199,8 +2175,11 @@ impl Service {
         if let Some(why) = blocked(&screen) {
             return err(format!("`{name}` {why}. The message was typed but Return wasn't pressed."), 1);
         }
+        if !still_here().await {
+            return err("the pane or program changed after the paste. Return wasn't pressed".into(), 1);
+        }
         if let Err(e) = self.rex.write(&session, &block, "\r").await {
-            return err(format!("the message is in `{name}`'s input field, but Return couldn't be pressed there: {e}"), 1);
+            return write_failed(e, "press Return");
         }
         // (Seen to have left its field: read again, Return pressed once more
         // where the words still stand in it — a paste a program is still
@@ -2222,8 +2201,13 @@ impl Service {
                     FieldState::VisibleHasDraft => {
                         delivered = Some(false);
                         if look >= 3 && !again {
+                            if !still_here().await {
+                                return err("the pane or program changed. Return wasn't pressed again".into(), 1);
+                            }
                             again = true;
-                            let _ = self.rex.write(&session, &block, "\r").await;
+                            if let Err(e) = self.rex.write(&session, &block, "\r").await {
+                                return write_failed(e, "press Return again");
+                            }
                         }
                     }
                     FieldState::VisibleDifferentDraft | FieldState::Undrawn => {}
@@ -2253,8 +2237,7 @@ impl Service {
             olo_agent_screen::CodexHolds::UntilStep => "step",
             olo_agent_screen::CodexHolds::UntilTurnEnds => "turn",
         });
-        let payload =
-            json!({ "ok": code == 0, "delivered": delivered, "outcome": word, "held_until": held_as, "to": { "block": block, "name": name, "session": session }, "from": from, "bytes": body.len() });
+        let payload = json!({ "ok": code == 0, "delivered": delivered, "outcome": word, "held_until": held_as, "to": { "host": to.host, "block": block, "name": name, "session": session }, "from": from, "bytes": body.len() });
         let line = match (delivered, held) {
             (Some(true), Some(olo_agent_screen::CodexHolds::UntilStep)) => {
                 format!("delivered to {name}: Codex reads it when the step it is on ends (a command that runs long holds it until then)\n")
@@ -2545,6 +2528,7 @@ impl Service {
             };
         };
         if let Some(sess) = self.lock().sessions.get_mut(&sid) {
+            sess.invalidate();
             sess.windows.insert(window_id.to_owned());
             sess.blocks.insert(block_id.to_owned(), window_id.to_owned());
         }
@@ -2789,7 +2773,13 @@ impl Service {
         // (`parent_certain`: the asking tab is the one the asker's own pane
         // is in, not the tab in front taken in its place for a pane that
         // isn't known: what acts on "my children" at once goes by it.)
-        let payload = json!({ "ok": true, "session_id": sid, "parent_window_id": caller_win, "parent_certain": caller.window_from_block, "cursor": self.cursor(), "subagents": items });
+        let parent_certain = caller.window_from_block
+            && (caller.child.as_ref().is_some_and(|c| c.window_id == caller_win)
+                || caller.block.as_ref().is_some_and(|b| self.lock().sessions.get(&sid).is_some_and(|s| s.fresh && s.blocks.get(b) == Some(&caller_win))));
+        if caller.window_from_block && explicit_parent.is_none() && !parent_certain {
+            return Response::err("list", "the asking pane moved while Rex was listing its children. Try again.", TRY_AGAIN);
+        }
+        let payload = json!({ "ok": true, "session_id": sid, "parent_window_id": caller_win, "parent_certain": parent_certain, "cursor": self.cursor(), "subagents": items });
         let stdout = if as_json {
             format!("{payload}\n")
         } else if text.is_empty() {
@@ -3001,8 +2991,17 @@ impl Service {
         let stdout = if as_json {
             format!("{payload}\n")
         } else {
-            let what = if entry.cli.is_agent() { format!("{} ({}, effort={})", entry.cli.binary(), entry.model, entry.effort) } else { "command".to_owned() };
+            let what = if entry.cli.is_agent() {
+                let model = payload["model_now"].as_str().unwrap_or(&entry.model);
+                let effort = payload["effort_now"].as_str().unwrap_or(&entry.effort);
+                if effort.is_empty() { format!("{} ({model})", entry.cli.binary()) } else { format!("{} ({model}, effort={effort})", entry.cli.binary()) }
+            } else {
+                "command".to_owned()
+            };
             let mut s = format!("{}  {}  {}  state={}\n", entry.id, entry.display_title(), what, state.as_str());
+            if payload["model_changed"] == true {
+                s.push_str(&format!("started with {} (effort={})\n", entry.model, entry.effort));
+            }
             if let Some(sid) = entry.effective_session_id() {
                 s.push_str(&format!("session: {sid}\n"));
             }
@@ -6233,17 +6232,18 @@ impl Service {
                     && caller.child.is_none()
                     && save.is_none()
                     && let Some(sid) = caller.session.as_deref()
-                    && self.live_windows(sid).contains(&target)
                 {
-                    if !caller.window_from_block || caller.window.as_deref() != Some(target.as_str()) {
-                        return Response::err(
-                            "stop",
-                            format!("refused: top-level `stop --tree` requires a mapped `REX_BLOCK` in your own tab and may only stop your own tab's descendants, not `{target}`"),
-                            69,
-                        );
+                    if self.seen(sid).await.is_err() {
+                        return Response::err("stop", "couldn't verify the asking pane. No tabs were closed.", TRY_AGAIN);
                     }
-                    let live = self.live_windows(sid);
-                    let mut under = self.lock().reg.descendants_tree(HOST, sid, &target, &live);
+                    let mut under = {
+                        let st = self.lock();
+                        let Some(sess) = st.sessions.get(sid).filter(|s| s.fresh && s.windows.contains(&target)) else { return Response::err("stop", e, 1) };
+                        if !caller.window_from_block || caller.window.as_ref() != Some(&target) || caller.block.as_ref().and_then(|b| sess.blocks.get(b)) != Some(&target) {
+                            return Response::err("stop", "top-level `stop --tree` requires a mapped `REX_BLOCK` and can only stop descendants of its tab", 69);
+                        }
+                        st.reg.descendants_tree(HOST, sid, &target, &sess.windows)
+                    };
                     under.reverse();
                     let targets: Vec<NativeSubagent> = under.into_iter().map(|r| r.entry).collect();
                     let mut running: Vec<(NativeSubagent, i32, u64)> = Vec::new();
@@ -6968,10 +6968,24 @@ mod ops_tests {
     fn a_copied_reference_is_read_back_whole() {
         let copied = "rex-agent://shiftup-rex-server-ovh/block:01a22d9b-1dd9-7f1a-b14d-3f999e02680f?name=Acknowledge%20greeting%20%7C%20jato";
         let r = AgentReference::parse(copied).expect("a reference");
-        assert_eq!((r.host.as_str(), r.block.as_str(), r.name.as_deref()), ("shiftup-rex-server-ovh", "block:01a22d9b-1dd9-7f1a-b14d-3f999e02680f", Some("Acknowledge greeting | jato")));
+        assert_eq!((r.host.as_deref(), r.block.as_str(), r.name.as_deref()), (Some("shiftup-rex-server-ovh"), "block:01a22d9b-1dd9-7f1a-b14d-3f999e02680f", Some("Acknowledge greeting | jato")));
         assert_eq!(AgentReference::parse(&r.to_string()), Some(r), "what a message says to answer with is the same reference");
         assert_eq!(AgentReference::parse("block:01a2").map(|r| r.block), Some("block:01a2".into()), "a pane's own id is one too");
-        for not_one in ["", "rex-agent://host", "rex-agent://host/window:1", "https://example.com/block:1", "rex-agent:///block:1"] {
+        let keyed = "rex-agent://id%3Ak2/block:1?name=O%27Brien";
+        assert_eq!(AgentReference::parse(keyed).unwrap().to_string(), keyed);
+        for not_one in [
+            "",
+            "rex-agent://host",
+            "rex-agent://host/window:1",
+            "https://example.com/block:1",
+            "rex-agent:///block:1",
+            "rex-agent://bad%/block:1",
+            "rex-agent://%FF/block:1",
+            "rex-agent://a/block:1%2F2",
+            "rex-agent://a/block:block:1",
+            "rex-agent://a/block:1?name=one&name=two",
+            "rex-agent://a/block:1?name=%1B",
+        ] {
             assert_eq!(AgentReference::parse(not_one), None, "{not_one}");
         }
     }

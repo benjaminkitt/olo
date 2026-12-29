@@ -50254,14 +50254,12 @@ encoded); the row's name, percent-encoded, for the person's eye alone (a
 tab's title changes with its agent's task). `hub::screen_reference`:
 `rex-screen://HOST/NAME?title=TITLE`: the screen that has that name
 there now. Schemes of their own, never read as a file's address. A
-reference identifies; it gives no leave: the `olo-rex-bridge` skill
-(`apps/rex/src/bridge_skill.md`) tells agents how to find and read what
-one names, to write to an agent only through the agents service where
-they may (a child of theirs, their parent) and never by keys typed into
-its pane, to say which `olo screen --on` they mean, and to tell the
-person what they cannot reach. (Delivering "tell REF …" to any agent the
-person points at needs a message of the service's own, with leave the
-person's Copy gives: docs/TODO.md.)
+reference grants no permissions. `olo agent targets` lists the agents
+known to the connected desktop. `olo agent tell` checks a copied
+reference with that desktop before asking the receiving host to
+deliver the message. For a screen, use `olo screen --on` and check
+the title and contents before acting. See the
+[bridge guide](../apps/rex/src/bridge_skill.md).
 
 **Archive Screen** works on the stopped screen in the listing. Agent
 Screens lists stopped screens and shows archived ones under View ▸
@@ -51107,55 +51105,40 @@ agents through the night, could not move to it.
     with `--tools Bash,Read,Grep,Glob`, `--permission-mode dontAsk`,
     `--allowed-tools Read Grep Glob "Bash(<mind> *)"`, and
     `--strict-mcp-config`.
-  - *A message to any agent, by its reference: `olo agent tell`.* (Ben,
-    2026-12-01: "we need an olo native way to send messages to agents
-    based on the agent ref from right click".) `olo agent tell REFERENCE
-    (TEXT… | --file PATH) [--wait SECS] [--json]`, where REFERENCE is what
-    Activity's Copy Reference gives (`rex-agent://HOST/block:ID?name=NAME`;
-    a bare `block:ID` too): for any agent on this host's Rex server,
-    whoever started it — a child of the service, or a session the person
-    opened themselves (their Claude Code, their Codex) — where `send`
-    reaches only one's own children. The service (`Service::tell_reference`,
-    `AgentReference`) finds the pane (a child by its record, any other by
-    `session_of_block`), tells what runs there (a child is what it was
-    started as; any other pane is read from the host's processes by their
-    `REX_BLOCK`, `agent_in_pane`) and types the message in as that program
-    takes typing: a bracketed paste, then Return, which Claude Code and
-    Codex read at their next step when working and at once when at rest.
-    Never blind: a pane with no agent in it is refused (a shell would run
-    the words); one standing on a question, a feedback draft or words of
-    someone's own in its field gets nothing typed (waited for up to
-    `--wait`, 20 s by default, then exit 3); and after Return the field is
-    read again, Return pressed once more where the words still stand in
-    it, and the answer is `delivered` only where they are seen to have
-    left it (exit 1 "typed, not sent" otherwise; "typed, not confirmed"
-    where the program's field can't be read). The message's first line
-    says who wrote it and the command that answers them, with the
-    sender's own reference: a child's by its record; any other
-    sender's as its `REX_BLOCK` says, but never for one that asks
-    through Codex's server for all its windows
-    (`through_shared_server`: the asking process's family, by the
-    connection's own peer, `Request::peer`). That server runs every
-    Codex window's commands and carries the pane of whichever window
-    started it, so every Codex sender of the person's own was answered
-    at that pane: one long closed (the Jato agent's messages,
-    2026-12-01), or another agent's, which would have been told in its
-    place. Such a message says it has no reference to answer by. (Still
-    to do, MSG-1: find such a sender's own pane.) A minder may not use it. Not there yet: an
-    agent on another host (told from that host), an inbox for what can't
-    be delivered now, and Send Message… in Activity's menu in the app.
-    **It is the one way, and said where an agent looks first** (Ben,
-    2026-12-01, of a lead that went to an old Codex-only tool by session
-    id: "isn't there a native way to send agent messages now?"; "agents
-    seem to have no idea it even has stuff about sending agent
-    messages"): the skill's description (what each agent's list of
-    skills shows: "MESSAGE ANOTHER AGENT … SUBAGENTS … THE PERSON'S OLO
-    DESKTOP", under the 1,024 characters a description may have), its
-    first two sections ("What is here", a table from the need to the
-    command, and "Messages between agents"), and the note every agent
-    on a host is given before it begins (`olo_agent_context`'s
-    `SECTION`, a line of its own). The previous command reached only
-    Codex and required its session ID.
+  - **Messages between Rex hosts.** Use `olo agent targets` to list
+    connected hosts, their sessions and the agents the desktop knows
+    about. Add `--json` for `hosts[].sessions[].agents[]`. The desktop
+    includes sessions with no agents. It uses the current session
+    views and process reports without opening terminals or reading
+    their contents. Each listed agent has a name and a `reference`.
+    Names can repeat. Use the whole reference.
+  - `olo agent tell 'REFERENCE' 'TEXT'` accepts Activity’s Copy
+    Reference address (`rex-agent://HOST/block:ID?name=NAME`).
+    `--file PATH` reads up to 128 KiB on the sending host. A bare
+    `block:ID` stays on this Rex server and works across its sessions
+    without a desktop. A qualified address needs the desktop to
+    verify its host. Remote references in the list and in replies use
+    `id%3AKEY`. The desktop can also resolve a unique host label.
+    If several Olo desktops are attached, set `REX_CLIENT` to the
+    client ID from `rex client ls --json`.
+  - The sending host needs **Control Rex windows and panes** to list
+    targets or send to another host. A child also needs
+    `--desktop inherit`. The same rules apply to replies. Minders
+    cannot use these commands. The host service checks the caller
+    against the Rex connection’s peer process. A shared Codex server
+    can inherit another window’s pane ID. The service refuses an
+    ambiguous child and omits the reply address when it cannot
+    verify the sender’s own pane.
+  - The destination must still have the same session, window, pane
+    and coding agent. A question or unsent draft holds the message
+    for up to `--wait SECS` (20 by default). The service checks again
+    before typing. A shell never receives the paste. The reply
+    distinguishes a delivered message from text left in the input
+    field. With `--json`, `held_until` can tell you whether Codex will
+    read the message at the end of its current step or turn.
+    Exit 75 means the outcome is uncertain. Check before sending
+    again. The bridge never repeats a delivery after a lost answer.
+    Older services that cannot verify the route require an update.
   - *Escalation is an event, not typing.* `olo agent escalate [ID]
     "TEXT"` writes a beside event (`event: "escalation"`,
     `SubagentEventLog::push_beside`) that wakes the parent's `watch` at
