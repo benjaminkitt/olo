@@ -1,5 +1,7 @@
 //! Each case runs Passwords in its own process. Only the child's private
 //! display peer and its disposable local store answer it.
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
 #[path = "../../../tools/dev/test_live.rs"]
 mod test_live;
 
@@ -19,7 +21,11 @@ const GUARD: Duration = Duration::from_secs(75);
 #[test]
 #[ignore = "live: Passwords requests on a private olo-bus"]
 fn passwords_questions_and_lock() {
-    if let Ok(case) = std::env::var(CASE) {
+    let thread = std::thread::current();
+    let test = thread.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_PASSWORDS_CASE_PARENT", test, args: &["--ignored", "--exact", test, "--nocapture"] };
+    if invocation.is_child() {
+        let case = std::env::var(CASE).unwrap();
         std::thread::spawn(|| {
             std::thread::sleep(GUARD);
             eprintln!("hang guard waiting for the Passwords test child");
@@ -66,8 +72,8 @@ fn passwords_questions_and_lock() {
         let dir = test_dir::TestDir::new("pw");
         let address = format!("unix:path={}/bus", dir.display());
         let mut child = Command::new(std::env::current_exe().unwrap());
-        child
-            .env_clear()
+        invocation
+            .prepare(child.env_clear())
             .envs(test_app::checkout())
             .env(CASE, case)
             .env("HOME", &*dir)
@@ -79,8 +85,7 @@ fn passwords_questions_and_lock() {
             .env("OLO_PASSWORDS_KEYFILE", dir.join("key"))
             .env("OLO_1PASSWORD_SOCKET", dir.join("absent"))
             .env("DBUS_SESSION_BUS_ADDRESS", &address)
-            .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}/absent", dir.display()))
-            .args(["--ignored", "--exact", std::thread::current().name().unwrap(), "--nocapture"]);
+            .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}/absent", dir.display()));
         let restore = dir.join("restore");
         let saved = serde_json::json!({"unlocked":case == "interrupted","idle_secs":0,"window":case == "close","source":"All","selected":null,"search":""});
         std::fs::write(&restore, saved.to_string()).unwrap();

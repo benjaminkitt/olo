@@ -15,6 +15,9 @@ use crate::test_app::verified_key;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+#[path = "../../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 const HANG_GUARD: Duration = Duration::from_secs(75);
 
 /// Each migration step has its own deadline. A slow disk can take the
@@ -129,8 +132,7 @@ fn a_bad_copy_or_a_failed_retirement_is_retried() {
 // Only the socket name needs to fit in sockaddr_un.
 const BUS_ADDRESS: &str = "unix:path=bus";
 
-/// The whole environment of the child [`with_service`] runs its test in,
-/// in `dir`.
+/// Everything the migration gets besides the parent and test name.
 fn child_env(dir: &Path) -> BTreeMap<OsString, OsString> {
     let folder = |key: &str| (OsString::from(key), dir.as_os_str().to_owned());
     [folder("MIGRATION_CHILD"), folder("HOME"), folder("TMPDIR"), folder("XDG_RUNTIME_DIR"), folder("XDG_CONFIG_HOME")]
@@ -154,22 +156,22 @@ fn with_service(test: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
 }
 
 fn with_service_in(test: &str, home: &str, run: fn(&Path, &Mutex<State>, &Connection)) {
-    let Some(dir) = std::env::var_os("MIGRATION_CHILD") else {
+    let invocation = test_invocation::Invocation { marker: "OLO_MIGRATION_PARENT", test, args: &["--exact", test, "--nocapture"] };
+    if !invocation.is_child() {
         let scratch = crate::test_dir::TestDir::new("migrate");
         let home = scratch.join(home);
         fs::create_dir_all(&home).unwrap();
         // (As the child finds its working folder: through any link.)
         let dir = home.canonicalize().unwrap();
-        let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).env_clear().envs(child_env(&dir)).current_dir(&dir).status().unwrap();
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        let child = invocation.prepare(cmd.env_clear()).envs(child_env(&dir)).current_dir(&dir).status().unwrap();
         assert!(child.success());
         assert!(dir.join("finished").is_file(), "the migration child ran no test");
         return;
-    };
-    // Only a child this test started goes on, before it arms anything: a
-    // test runner that inherited MIGRATION_CHILD isn't one.
-    let dir = PathBuf::from(dir);
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let started = args == ["--exact", test, "--nocapture"] && std::env::vars_os().collect::<BTreeMap<_, _>>() == child_env(&dir) && std::env::current_dir().is_ok_and(|cwd| cwd == dir);
+    }
+    let dir = PathBuf::from(std::env::var_os("MIGRATION_CHILD").unwrap());
+    let env = std::env::vars_os().filter(|(k, _)| k != invocation.marker).collect::<BTreeMap<_, _>>();
+    let started = env == child_env(&dir) && std::env::current_dir().is_ok_and(|cwd| cwd == dir);
     assert!(started, "{dir:?}: not a child this test started");
     let (fed, guard) = mpsc::channel::<String>();
     *GUARD.lock().unwrap_or_else(|e| e.into_inner()) = Some(fed);

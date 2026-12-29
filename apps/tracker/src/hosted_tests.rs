@@ -29,26 +29,25 @@ impl View for Host {
 fn a_hosted_folder_has_tracker_menus_and_keeps_paths_out_of_script_events() {
     // The folder starts at Home. Run this test alone with its own Home,
     // settings and sockets, without changing other tests' environment.
-    const CHILD: &str = "OLO_TRACKER_PANE_TEST";
-    if std::env::var_os(CHILD).is_none() {
-        let scratch = test_dir::new("folder-pane-");
+    let mut folder = None;
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        let scratch = folder.insert(test_dir::new("folder-pane-"));
         let home = scratch.path().join("Home");
         std::fs::create_dir(&home).unwrap();
         std::fs::write(home.join("Private note"), "Friday").unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+        child
             .env_clear()
-            .env(CHILD, "1")
             .env("HOME", &home)
+            .env("TMPDIR", scratch.path())
             .env("XDG_RUNTIME_DIR", scratch.path())
             .env("XDG_STATE_HOME", scratch.path().join("state"))
             .env("XDG_CONFIG_HOME", scratch.path().join("config"))
             .env("XDG_CACHE_HOME", scratch.path().join("cache"))
             .env("XDG_DATA_HOME", scratch.path().join("data"))
-            .env("OLO_POOL_PORT", "0")
-            .status()
-            .unwrap();
-        assert!(status.success());
+            .env("OLO_POOL_PORT", "0");
+    })
+    .is_some()
+    {
         return;
     }
 

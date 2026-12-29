@@ -673,60 +673,27 @@ mod tests {
     /// reads: no runtime file is made.)
     #[test]
     fn children_are_told_the_runtime_folder() {
-        const CHILD: &str = "OLO_TEST_SESSION_RUNTIME";
-        const SCRATCH: &str = "session-runtime-";
-        // XDG_RUNTIME_DIR, TMPDIR (None: the case's own `tmp`) and a
-        // resume record.
-        let cases = [("", None, None), ("run", Some("tmp"), None), ("run", Some(""), None), ("run", None, Some("{"))];
-        if let Some(case) = std::env::var_os(CHILD) {
-            let here = std::env::current_dir().unwrap();
+        // Each case supplies XDG_RUNTIME_DIR, TMPDIR (or its own tmp
+        // folder) and an optional resume record.
+        let cases = [("empty runtime", "", None, None), ("relative folders", "run", Some("tmp"), None), ("empty temp", "run", Some(""), None), ("invalid resume", "run", None, Some("{"))];
+        let env = |name: &str, root: &Path| {
+            let (_, runtime, temp, resume) = cases.into_iter().find(|(label, ..)| *label == name).unwrap();
+            let mut vars = vec![("HOME", root.join("home").into_os_string()), ("XDG_RUNTIME_DIR", runtime.into()), ("TMPDIR", temp.map_or_else(|| root.join("tmp").into_os_string(), Into::into))];
+            if let Some(resume) = resume {
+                vars.push((crate::RESUME_ENV, resume.into()));
+            }
+            vars
+        };
+        crate::children_tests::in_children(&cases.map(|c| c.0), env, |_, here| {
             let own_temp = here.join("tmp");
-            // Only in a folder of this test's own, with its case's
-            // variables, as its parent started it.
-            let scratch = here.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(SCRATCH));
-            let given = case.to_str().and_then(|c| c.parse::<usize>().ok()).and_then(|i| cases.get(i)).is_some_and(|&(runtime, temp, resume)| {
-                let var = |key: &str| std::env::var_os(key);
-                var("HOME") == Some(here.join("home").into())
-                    && var("XDG_RUNTIME_DIR") == Some(runtime.into())
-                    && var("TMPDIR") == Some(temp.map_or_else(|| own_temp.clone().into_os_string(), Into::into))
-                    && var(crate::RESUME_ENV) == resume.map(Into::into)
-            });
-            assert!(scratch && given, "{case:?}: not this test's child");
-            // The folder chosen before the session says anything: the
-            // case's own temporary folder is the one under its working
-            // folder it may be (no /run/user/UID).
+            std::fs::create_dir(&own_temp).unwrap();
             let expected = olo_xdg::runtime_dir();
             let resume = crate::take_resume();
             crate::take_runtime_dir(resume.is_some());
             let told = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default();
-            let place = told.is_absolute() && (!told.starts_with(&here) || told == own_temp);
+            let place = told.is_absolute() && (!told.starts_with(here) || told == own_temp);
             assert!(place && told == expected && told == crate::runtime_dir(), "told {told:?}, expected {expected:?}, uses {:?}", crate::runtime_dir());
-            return;
-        }
-        let mut wrong = Vec::new();
-        for (i, (runtime, temp, resume)) in cases.into_iter().enumerate() {
-            let scratch = crate::test_dir::new(SCRATCH);
-            let root = scratch.path();
-            std::fs::create_dir_all(root.join("tmp")).unwrap();
-            let temp = temp.map_or_else(|| root.join("tmp").into_os_string(), Into::into);
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-                .env_clear()
-                .current_dir(root)
-                .env(CHILD, i.to_string())
-                .env("HOME", root.join("home"))
-                .env("TMPDIR", &temp)
-                .env("XDG_RUNTIME_DIR", runtime);
-            if let Some(resume) = resume {
-                command.env(crate::RESUME_ENV, resume);
-            }
-            let status = command.status().unwrap();
-            if !status.success() {
-                wrong.push(format!("XDG_RUNTIME_DIR={runtime:?} TMPDIR={temp:?} resume {resume:?}: {status}"));
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:?}");
+        });
     }
 
     #[test]
@@ -1428,24 +1395,11 @@ mod tests {
     /// given aren't absolute (empty, or relative to where it started).
     #[test]
     fn xdg_folders_that_arent_absolute_give_way_to_the_home_folder() {
-        const CHILD: &str = "OLO_TEST_SESSION_HOMES";
-        if let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let env = |_: &str, root: &Path| vec![("HOME", root.join("home").into_os_string()), ("XDG_CONFIG_HOME", "config".into()), ("XDG_DATA_HOME", "".into())];
+        crate::children_tests::in_children(&["relative config, empty data"], env, |_, root| {
+            let home = root.join("home");
             assert_eq!(homes(), Some((home.join(".config"), home.join(".local/share"))));
-            return;
-        }
-        let scratch = crate::test_dir::new("session-homes-");
-        let home = scratch.path().join("home");
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .env_clear()
-            .current_dir(scratch.path())
-            .env(CHILD, &home)
-            .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", "config")
-            .env("XDG_DATA_HOME", "")
-            .status()
-            .unwrap();
-        assert!(status.success(), "{status}");
+        });
     }
 
     #[test]

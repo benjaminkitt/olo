@@ -6,6 +6,9 @@
 
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
 /// How long a child's test may run before it counts as hung.
 pub(crate) const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
 /// How the name of a child's working folder starts.
@@ -35,28 +38,29 @@ pub(crate) fn started_here(scratch: &str, vars: &BTreeMap<OsString, OsString>) -
 /// the variables `env` gives it, in a working folder of its own, and in
 /// such a child runs `run` for its case there. A child goes on only when
 /// its arguments, its folder and its whole environment are as its parent
-/// gave them ([`started_here`]): the case's variable inherited by a test
-/// run elsewhere stops at an assertion, before anything is touched. Every
+/// gave them ([`started_here`]). A runner that inherited another test's
+/// case starts its own children with fresh environments. Every
 /// case runs, and the test fails naming each case that failed.
 pub(crate) fn in_children(cases: &[&str], env: impl Fn(&str, &Path) -> Vec<(&'static str, OsString)>, run: impl FnOnce(&str, &Path)) {
-    if let Some(case) = std::env::var_os(CASE) {
+    let thread = std::thread::current();
+    let test = thread.name().unwrap();
+    let invocation = test_invocation::Invocation { marker: "OLO_TEST_SESSION_PARENT", test, args: &["--exact", test, "--nocapture"] };
+    if invocation.is_child() {
         let root = std::env::current_dir().unwrap();
-        let case = case.to_str().and_then(|c| cases.iter().find(|k| **k == c)).copied();
-        let ours = case.is_some_and(|case| started_here(SCRATCH, &given(case, &root, &env)));
-        assert!(ours, "{case:?}: not a child this test started");
-        run(case.unwrap(), &root);
+        let case = std::env::var(CASE).unwrap();
+        assert!(cases.contains(&case.as_str()), "unexpected case {case:?}");
+        let mut expected = given(&case, &root, &env);
+        expected.insert(invocation.marker.into(), std::env::var_os(invocation.marker).unwrap());
+        assert!(started_here(SCRATCH, &expected), "{case:?}: not a child this test started");
+        run(&case, &root);
         return;
     }
-    let test = std::thread::current().name().unwrap().to_owned();
     let mut failed = Vec::new();
     for case in cases {
         let scratch = crate::test_dir::new(SCRATCH);
         let root = scratch.path().canonicalize().unwrap();
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &test, "--nocapture"])
-            .current_dir(&root)
-            .env_clear()
-            .envs(given(case, &root, &env))
+        let child = invocation
+            .prepare(std::process::Command::new(std::env::current_exe().unwrap()).current_dir(&root).env_clear().envs(given(case, &root, &env)))
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()

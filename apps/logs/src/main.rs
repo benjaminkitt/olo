@@ -2043,6 +2043,10 @@ fn main() {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
@@ -2117,7 +2121,7 @@ mod tests {
 
     #[test]
     fn print_reads_a_relative_log_from_a_deleted_folder() {
-        let Some(dir) = run_alone("OLO_LOGS_DELETED_CWD", "print_reads_a_relative_log_from_a_deleted_folder", ("app.log", "one line\n"), &[]) else { return };
+        let Some(dir) = run_alone(("app.log", "one line\n"), &[]) else { return };
         let gone = dir.join("gone");
         std::fs::create_dir(&gone).unwrap();
         std::env::set_current_dir(&gone).unwrap();
@@ -2131,27 +2135,7 @@ mod tests {
     #[test]
     fn recorder_fix1_log_discovery_leaves_the_window_looper_free() {
         use std::time::Duration;
-        const CHILD: &str = "OLO_LOGS_SCAN_TEST_DIR";
-        let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
-            let directory = tempfile::tempdir().unwrap();
-            let root = directory.path().canonicalize().unwrap();
-            let log = root.join("source.log");
-            std::fs::write(&log, "hello\n").unwrap();
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tests::recorder_fix1_log_discovery_leaves_the_window_looper_free", "--nocapture"])
-                .current_dir(&root)
-                .env(CHILD, &root)
-                .env("XDG_RUNTIME_DIR", &root)
-                .env("XDG_CONFIG_HOME", root.join("config"))
-                .env("OLO_LANGUAGE", "en")
-                .output()
-                .unwrap();
-            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stderr));
-            return;
-        };
-        assert_eq!(std::env::current_dir().unwrap(), root);
-        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
-        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+        let Some(root) = run_alone(("source.log", "hello\n"), &[]) else { return };
         let _lint = olo_kit::lint::Lint::new();
         let (entered, scans) = mpsc::channel();
         SCAN_GATE.set((entered, Mutex::new(false), Condvar::new())).unwrap();
@@ -2269,31 +2253,7 @@ mod tests {
     #[test]
     fn recorder_fix2_multiline_program_filters_paint_and_match() {
         use std::time::{Duration, Instant};
-        const CHILD: &str = "OLO_LOGS_PROGRAM_FIXTURE";
-        let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
-            let directory = tempfile::tempdir().unwrap();
-            let root = directory.path().canonicalize().unwrap();
-            let program_dir = root.join("olo-screens/logs/programs/qa");
-            std::fs::create_dir_all(&program_dir).unwrap();
-            std::fs::write(program_dir.join("foo\nbar.log"), "test log contents\n").unwrap();
-            olo_kit::lint::own_program_with("tests::recorder_fix2_multiline_program_filters_paint_and_match", |command| {
-                command
-                    .current_dir(&root)
-                    .env(CHILD, &root)
-                    .env("HOME", &root)
-                    .env("XDG_RUNTIME_DIR", &root)
-                    .env("XDG_CONFIG_HOME", root.join("config"))
-                    .env("OLO_LANGUAGE", "en")
-                    .env_remove("WAYLAND_DISPLAY")
-                    .env_remove("WAYLAND_SOCKET")
-                    .env_remove("OLO_SOCKET");
-            })
-            .unwrap();
-            return;
-        };
-        assert_eq!(std::env::current_dir().unwrap(), root);
-        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
-        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+        let Some(root) = run_alone(("olo-screens/logs/programs/qa/foo\nbar.log", "test log contents\n"), &[]) else { return };
         let _lint = olo_kit::lint::Lint::new();
         let path = root.join("olo-screens/logs/programs/qa/foo\nbar.log");
         let window =
@@ -2356,6 +2316,39 @@ mod tests {
             assert_eq!(report(false), plain);
             assert_eq!(report(true), json);
         });
+    }
+
+    /// A test runner can inherit another test's language marker. Each
+    /// log still needs its own clock, even when one runner runs both.
+    #[test]
+    fn an_inherited_language_marker_cannot_change_a_logs_time_zone() {
+        use std::process::{Command, Stdio};
+        const NEW_YORK: &str = "tests::days_the_clocks_change_on_begin_and_end_at_their_midnights";
+        const UTC: &str = "tests::local_panels_print_keeps_the_same_bytes_after_a_language_change";
+        let dir = crate::test_dir::new("log-clock-");
+        let pid = std::process::id();
+        for (marker, both) in [(format!("0/{NEW_YORK}"), false), (format!("{pid}/{UTC}"), false), (format!("{pid}/{NEW_YORK}"), true)] {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", NEW_YORK, "--nocapture"]);
+            if both {
+                cmd.arg(UTC);
+            }
+            let child = cmd
+                .env_clear()
+                .env("HOME", dir.path())
+                .env("TMPDIR", dir.path())
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env("OLO_TEST_LANGUAGE_CHILD", &marker)
+                .env("TZ", "UTC")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut lines = Vec::new();
+            let result = olo_kit::lint::follow(child, olo_kit::lint::HANG_GUARD, |line| lines.push(line.to_owned())).unwrap();
+            let expected = if both { "test result: ok. 2 passed;" } else { "test result: ok. 1 passed;" };
+            assert!(result.status.success() && lines.iter().any(|line| line.starts_with(expected)), "{marker}: {lines:?} {result:?}");
+        }
     }
 
     #[test]
@@ -2718,7 +2711,7 @@ mod tests {
     /// process of its own, whose folder it changes.
     #[test]
     fn print_follows_a_link_named_from_the_folder_it_runs_in() {
-        let Some(dir) = run_alone("OLO_LOGS_TEST_RELATIVE", "print_follows_a_link_named_from_the_folder_it_runs_in", ("a.log", "from a\n"), &[]) else { return };
+        let Some(dir) = run_alone(("a.log", "from a\n"), &[]) else { return };
         std::env::set_current_dir(&dir).unwrap();
         std::fs::write("b.log", "from b\n").unwrap();
         std::os::unix::fs::symlink("a.log", "app.log").unwrap();
@@ -2914,7 +2907,7 @@ mod tests {
         use std::{sync::atomic::Ordering::SeqCst, time::Duration};
         const GUARD: Duration = Duration::from_secs(75);
         const HOUR: u64 = 3_600_000_000;
-        let Some(dir) = run_alone("OLO_LOGS_TEST_KEEPS_UP", "the_window_keeps_up_with_its_lines_and_the_day", ("agent.log", ""), &[]) else { return };
+        let Some(dir) = run_alone(("agent.log", ""), &[]) else { return };
         let _lint = olo_kit::lint::Lint::new();
         let log = dir.join("agent.log");
         let real = Now::get();
@@ -3251,35 +3244,41 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// The folder of a test that opens a window, run alone in a process
-    /// of its own: in its own process (`case` unset), the test makes it
-    /// (with `log`, its name and text, a folder for the settings Logs
-    /// keeps, which `XDG_CONFIG_HOME` names, and a mark), runs itself
-    /// again there with `env` too, and is given None; in that process, the
-    /// folder, checked first. Where `case` names a folder it didn't make
-    /// (set by chance), it fails, nothing touched.
-    fn run_alone(case: &str, test: &str, log: (&str, &str), env: &[(&str, &str)]) -> Option<std::path::PathBuf> {
+    /// Only the test's child changes directory or opens Logs. Keep its
+    /// settings, runtime sockets and source log in the same private folder.
+    fn run_alone(log: (&str, &str), env: &[(&str, &str)]) -> Option<std::path::PathBuf> {
         const MARK: &str = "olo-logs-test";
-        if let Some(dir) = std::env::var_os(case).map(std::path::PathBuf::from) {
-            let config = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from);
-            let ours = std::fs::read_to_string(dir.join(MARK)).is_ok_and(|m| m == test) && config == Some(dir.join("config")) && std::fs::read_to_string(dir.join(log.0)).is_ok_and(|t| t == log.1);
-            assert!(ours, "{case} names {dir:?}, which this test didn't make");
-            return Some(dir);
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(test, |child| {
+            let root = folder.insert(crate::test_dir::new("logs-")).path();
+            let path = root.join(log.0);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, log.1).unwrap();
+            std::fs::create_dir(root.join("config")).unwrap();
+            std::fs::write(root.join(MARK), test).unwrap();
+            child
+                .env_clear()
+                .current_dir(root)
+                .env("HOME", root)
+                .env("TMPDIR", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("OLO_LANGUAGE", "en")
+                .envs(["OLO_DATA", "CARGO_MANIFEST_DIR"].into_iter().filter_map(|key| Some((key, std::env::var_os(key)?))))
+                .envs(env.iter().copied());
+        })
+        .is_some()
+        {
+            return None;
         }
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(log.0), log.1).unwrap();
-        std::fs::create_dir(dir.path().join("config")).unwrap();
-        std::fs::write(dir.path().join(MARK), test).unwrap();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &format!("tests::{test}"), "--nocapture", "--test-threads", "1"])
-            .env(case, dir.path())
-            .env("XDG_CONFIG_HOME", dir.path().join("config"))
-            .envs(env.iter().copied())
-            .output()
-            .unwrap();
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success() && said.contains("1 passed"), "{test}: {said}");
-        None
+        let root = std::env::current_dir().unwrap();
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
+        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+        assert_eq!(std::fs::read_to_string(root.join(MARK)).unwrap(), test);
+        assert_eq!(std::fs::read_to_string(root.join(log.0)).unwrap(), log.1);
+        Some(root)
     }
 
     /// More text for a line in the window (a backtrace's frame, a log's last
@@ -3299,7 +3298,7 @@ mod tests {
     #[test]
     fn a_continuation_moves_its_row_into_or_out_of_a_search() {
         use super::{Level, Line, Msg, Update, View as _};
-        let Some(dir) = run_alone("OLO_LOGS_TEST_CONTINUATION_SEARCH", "a_continuation_moves_its_row_into_or_out_of_a_search", ("agent.log", ""), &[]) else { return };
+        let Some(dir) = run_alone(("agent.log", ""), &[]) else { return };
         let _lint = olo_kit::lint::Lint::new();
         let log = dir.join("agent.log");
         let line = |message: &&str| Line { time: 1, program: "agent".into(), pid: 0, level: Level::Warning, message: (*message).into(), olo: true, boot: [0; 16] };
@@ -3390,7 +3389,7 @@ mod tests {
     fn the_bar_reads_in_german() {
         use std::time::{Duration, Instant};
         let log = ("olo-pool.log", "2026-12-09T10:00:00Z  INFO olo: ready\n2026-12-09T10:00:01Z  WARN olo: an account paused\n");
-        let Some(dir) = run_alone("OLO_LOGS_TEST_BAR_IN_GERMAN", "the_bar_reads_in_german", log, &[("OLO_LANGUAGE", "de")]) else { return };
+        let Some(dir) = run_alone(log, &[("OLO_LANGUAGE", "de")]) else { return };
         let _lint = olo_kit::lint::Lint::new();
         assert_eq!(olo_kit::words::tr("Program"), "Programm", "not in German: no German catalog in Olo's data?");
         let log = dir.join("olo-pool.log");
