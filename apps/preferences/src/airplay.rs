@@ -22,8 +22,8 @@ use std::{
 
 use olo_airplay::{Kind, Pairing, Receiver, Speaks, cast, kept};
 use olo_kit::{
-    Child, Cx, IntoElement as _, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px,
-    widgets::{Button, Column, ColumnListView, DEFAULT_RING, EmptyState, ListModel, StringView, TextControl, TextField, TextFieldEvent, inline_warning},
+    Child, Cx, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px,
+    widgets::{Button, Column, ColumnListView, EmptyState, ListModel, StringView, TextControl, TextField, TextFieldEvent, inline_warning},
 };
 use olo_protocol::airplay::{self as ap, Paired, Playing, Shown};
 use olo_sync::Mutex;
@@ -587,11 +587,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                             tracing::warn!("airplay: couldn't show the display: {e}");
                         }
                     });
-                    // The kit snaps both edges of the ring to the nearest pixel.
-                    // At 1.5× that leaves four pixels on the left and five on the right.
-                    let scale = ui.cx.scale_factor();
-                    let ring = DEFAULT_RING * scale;
-                    row = row.child(button.into_element().ml(px((ring - 0.5).ceil() / scale)).mr(px(ring.round() / scale)));
+                    row = row.child(button);
                 }
                 if let Some(f) = found.clone() {
                     let key = r.key.clone();

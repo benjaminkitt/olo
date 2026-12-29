@@ -587,6 +587,9 @@ impl ListModel {
                 shown_of.get(row).copied().filter(|&s| s != usize::MAX)
             };
             m.state.remap_rows(follow);
+            // The first click may already have ended. Its position
+            // counts toward a double click only while it names that row.
+            m.pressed = m.pressed.filter(|&row| follow(row) == Some(row));
             if let Some(Drag::Press { row, base: selection, .. }) = &mut m.drag {
                 if row.is_some_and(|r| follow(r) != Some(r)) {
                     m.cancel_row_press();
