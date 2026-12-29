@@ -63,17 +63,24 @@ struct Live {
     wheel: (i32, i32),
 }
 
+/// A translated keysym holds its key and any Shift it needs independently.
+/// Two letters from the same connection can overlap.
+struct HeldKeysym {
+    connection: Option<u64>,
+    keysym: u32,
+    source: u64,
+    code: u32,
+    shift: Option<u32>,
+}
+
 #[derive(Default)]
 pub struct Remote {
     path: Option<PathBuf>,
     grants: Vec<Grant>,
     live: Vec<Live>,
     next: u64,
-    /// Keysyms held down as keys (`keysym_input`): each with the key it
-    /// was pressed as, and whether Shift was added for it, which goes up
-    /// with it.
-    keysyms: Vec<(Option<u64>, u32, u32, bool)>,
-    /// Each connection's raw keys in press order, before shortcut translation.
+    keysyms: Vec<HeldKeysym>,
+    /// Each source's raw keys in press order, before shortcut translation.
     keys: Vec<(u64, u32)>,
     /// Keys held both at the desk and by at least one connection.
     local: std::collections::HashSet<u32>,
@@ -84,6 +91,12 @@ pub(crate) fn pointer_id(id: u64) -> String {
 }
 
 impl Remote {
+    fn new_source(&mut self) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+
     /// The keymap sees one press and one release, even when several
     /// controllers hold Shift, or the person holds it too.
     pub(crate) fn key_transition(&mut self, remote: Option<u64>, key: u32, pressed: bool, already_down: impl FnOnce() -> bool) -> bool {
@@ -234,8 +247,7 @@ impl<B: Backend> AnvilState<B> {
             return;
         };
         let grant = self.remote.grants.remove(i);
-        let id = self.remote.next;
-        self.remote.next += 1;
+        let id = self.remote.new_source();
         let source = EiInput::new(context);
         let token = match self.handle.insert_source(source, move |event, connection, state| state.remote_event(id, event, connection)) {
             Ok(t) => t,
@@ -371,7 +383,10 @@ impl<B: Backend> AnvilState<B> {
     /// including the Shift added for a keysym.
     fn remote_release(&mut self, id: u64) {
         self.buttons_gone(Some(&pointer_id(id)));
-        self.remote.keysyms.retain(|&(by, ..)| by != Some(id));
+        let symbols: Vec<_> = self.remote.keysyms.iter().rev().filter_map(|k| (k.connection == Some(id)).then_some(k.keysym)).collect();
+        for keysym in symbols {
+            self.keysym_input(keysym, false, Some(id));
+        }
         let keys: Vec<_> = self.remote.keys.iter().rev().filter_map(|&(by, key)| (by == id).then_some(key)).collect();
         for key in keys {
             self.synthetic_input_from(S::Key { key, pressed: false }, crate::swipe::Hand::Anyone, Some(id));
@@ -426,39 +441,37 @@ impl<B: Backend> AnvilState<B> {
         })
     }
 
-    /// `SyntheticEvent::Keysym`: the key that types it, with Shift if it
-    /// takes it (and Shift isn't down already); typed if no key does. A
-    /// release lets go of the key the press went down as: resolved again,
-    /// after the layout changed between the two (US to German), it let go
-    /// of another key and left the first down.
+    /// Hold the key that types this symbol, including Shift if needed.
+    /// Resolving it again on release after a layout change (US to German)
+    /// let go of another key and left the first down.
     pub(crate) fn keysym_input(&mut self, keysym: u32, pressed: bool, remote: Option<u64>) {
-        const SHIFT: u32 = 42;
-        let send = |this: &mut Self, key, pressed| this.synthetic_input_from(S::Key { key, pressed }, crate::swipe::Hand::Anyone, remote);
+        use crate::keymap::code::{LEFTSHIFT, RIGHTSHIFT};
+        let send = |this: &mut Self, source, key, pressed| this.synthetic_input_from(S::Key { key, pressed }, crate::swipe::Hand::Anyone, Some(source));
+        let held = self.remote.keysyms.iter().position(|k| k.connection == remote && k.keysym == keysym);
         if !pressed {
-            if let Some(i) = self.remote.keysyms.iter().rposition(|&(by, k, ..)| by == remote && k == keysym) {
-                let (_, _, code, shifted) = self.remote.keysyms.remove(i);
-                send(self, code, false);
-                if shifted {
-                    send(self, SHIFT, false);
+            if let Some(i) = held {
+                let key = self.remote.keysyms.remove(i);
+                send(self, key.source, key.code, false);
+                if let Some(shift) = key.shift {
+                    send(self, key.source, shift, false);
                 }
             }
             return;
         }
-        // A held shifted character that repeats must not push a second entry
-        // (with Shift already down, it would record shifted=false and leave
-        // Shift stuck down on release).
-        if self.remote.keysyms.iter().any(|&(by, k, ..)| by == remote && k == keysym) {
+        // A repeated character gets only one release.
+        if held.is_some() || self.remote.keysyms.iter().filter(|k| k.connection == remote).count() >= crate::ipc::OWNED_MOST {
             return;
         }
         match self.key_for_keysym(keysym) {
             Some((code, shift)) => {
-                let held = self.seat.get_keyboard().is_some_and(|k| k.modifier_state().shift);
-                let shifted = shift && !held;
-                if shifted {
-                    send(self, SHIFT, true);
+                let source = self.remote.new_source();
+                // Share an existing Shift press, including a right Shift.
+                let shift = shift.then(|| if self.keymap.is_held(&[RIGHTSHIFT]) { RIGHTSHIFT } else { LEFTSHIFT });
+                if let Some(shift) = shift {
+                    send(self, source, shift, true);
                 }
-                self.remote.keysyms.push((remote, keysym, code, shifted));
-                send(self, code, true);
+                self.remote.keysyms.push(HeldKeysym { connection: remote, keysym, source, code, shift });
+                send(self, source, code, true);
             }
             // (On a keymap of its own, as text is typed: any keysym. It
             // goes up as it is typed.)

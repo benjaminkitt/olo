@@ -708,6 +708,7 @@ fn commands_in_an_old_releases_settings_survive_the_upgrade() {
                 assert_eq!(command_keys(&rig), ["Cmd+Key4108"], "before {layout}, writable: {writable}");
                 let settings = sent(&rig.state.told_settings(), &[("layout", layout.into())]);
                 rig.state.set_settings(settings);
+                settled();
                 let kept = &written(config_path())["keyboard"];
                 assert_eq!((kept["layout"].as_str(), kept["commands"][0]["keys"][0].as_str()), (Some(layout), (!writable).then_some("Cmd+Minus")));
             }
@@ -716,11 +717,13 @@ fn commands_in_an_old_releases_settings_survive_the_upgrade() {
                 std::fs::remove_dir(commands_path()).unwrap();
                 let settings = sent(&rig.state.told_settings(), &[("repeat_rate_hz", 40.into())]);
                 rig.state.set_settings(settings);
+                settled();
                 assert!(!commands_path().exists() && written(config_path())["keyboard"]["commands"].is_array(), "the slider wrote the commands");
                 let mut rig = Rig::start();
                 assert_eq!(command_keys(&rig), ["Cmd+Key4108"]);
                 let settings = sent(&rig.state.told_settings(), &[("repeat_rate_hz", 50.into())]);
                 rig.state.set_settings(settings);
+                settled();
                 assert!(written(config_path())["keyboard"].get("commands").is_none());
             }
             assert_eq!(written(commands_path())[0]["keys"][0], "Cmd+Key4108");
@@ -769,6 +772,7 @@ fn commands_that_cannot_be_read_are_not_lost() {
                 assert!(matches!(rig.replace_commands(vec![write()]), Reply::Error { .. }), "{unread}: saved over what is there");
                 let settings = sent(&rig.state.told_settings(), &[("layout", layout.into())]);
                 rig.state.set_settings(settings);
+                settled();
                 assert_eq!(written(config_path())["keyboard"]["commands"][0]["keys"][0], "Cmd+Minus", "{unread}: the settings' copy");
                 last = Some(rig);
             }
@@ -1176,6 +1180,66 @@ fn commands_stay_in_the_settings_no_longer_than_they_must() {
             assert_eq!((rig.replace_commands(new_command()), in_settings()), (Reply::Ok, false), "closed: {closed}");
             assert_eq!(path.is_symlink(), closed);
         }
+    });
+}
+
+/// A damaged settings file must survive an ordinary change and an explicit
+/// save. In particular the defaults used to start Olo can't replace it.
+#[test]
+fn settings_that_could_not_be_loaded_survive_a_change() {
+    use std::os::unix::fs::PermissionsExt;
+    isolated("input_handler::keyboard_layout_tests::settings_that_could_not_be_loaded_survive_a_change", || {
+        let path = config_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let older = OLD_COMMANDS.replacen('{', r#"{"workspace_count":"unknown","#, 1);
+        for (text, mode) in [("{", 0o600), (older.as_str(), 0o600), (r#"{"workspace_count":8}"#, 0o000)] {
+            if mode == 0 && rustix::process::geteuid().is_root() {
+                continue;
+            }
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            let mut rig = Rig::start();
+            let mut settings = rig.state.told_settings();
+            settings.workspace_count = 7;
+            rig.state.set_settings(settings);
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            let reply = rig.state.handle_ipc(Request::SetChromeChoice { use_installed: true }, &conn).unwrap_or_else(|| read_reply(&mut rig, &peer));
+            drop(rig);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+            assert!(matches!(reply, Reply::Error { .. }));
+        }
+    });
+}
+
+/// An explicit save waits for the file. Other settings can change meanwhile,
+/// and the last change must reach the linked file before a reload.
+#[test]
+fn a_slow_settings_save_leaves_room_for_the_next_change() {
+    isolated("input_handler::keyboard_layout_tests::a_slow_settings_save_leaves_room_for_the_next_change", || {
+        let path = config_path();
+        let target = path.with_file_name("linked.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&target, "{}").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let mut rig = Rig::start();
+        let first = hold_settings_read();
+        let (conn, peer) = crate::ipc::Conn::test_pair();
+        assert_eq!(rig.state.handle_ipc(Request::SetChromeChoice { use_installed: true }, &conn), None);
+        let release = first();
+        for workspace_count in [7, 8] {
+            let mut settings = rig.state.told_settings();
+            settings.workspace_count = workspace_count;
+            rig.state.set_settings(settings);
+        }
+        assert_eq!(rig.state.told_settings().workspace_count, 8);
+        release.send(()).unwrap();
+        assert_eq!(read_reply(&mut rig, &peer), Reply::Ok);
+        drop(rig);
+        assert!(path.is_symlink());
+        let disk = written(target);
+        assert_eq!(disk["workspace_count"], 8);
+        assert_eq!(disk["chrome"]["use_installed"], true);
     });
 }
 
@@ -2447,6 +2511,7 @@ fn programs_are_told_which_keys_the_persons_commands_have() {
             rig.state.set_settings(settings);
             assert!(rig.state.told_settings() == told, "a client changed them");
         }
+        settled();
         assert!(!std::fs::read_to_string(config_path()).unwrap().contains("command_keys"));
         // Begun by the same keys, and ended by one that no key types on a
         // BÉPO keyboard: nothing there starts it, so ⌘G is free.

@@ -764,7 +764,8 @@ fn a_request_that_fails_partway_is_taken_back() {
             rig.state.settings.display.main = main;
             let main0 = rig.state.main_output();
             let saved = rig.state.settings.display.clone();
-            crate::desktop::save_settings(&rig.state.settings);
+            rig.state.settings_writer.save(&rig.state.settings);
+            crate::test_panels::settled();
             let path = crate::desktop::config_path();
             let file = std::fs::read(&path).unwrap();
             // The driver advertises another resolution but refuses to set it.

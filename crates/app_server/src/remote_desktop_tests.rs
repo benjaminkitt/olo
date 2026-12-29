@@ -420,3 +420,40 @@ fn a_repeated_shifted_keysym_releases_shift() {
         assert!(keyboard.pressed_keys().is_empty(), "Shift stayed down after releasing repeated 'A'");
     });
 }
+
+/// A controller can press a second uppercase letter before releasing the
+/// first. The person can press Shift while the controller is typing too.
+#[test]
+fn shifted_keysyms_hold_shift_until_the_last_release() {
+    use olo_protocol::SyntheticEvent::Keysym;
+    use smithay::backend::input::InputTime;
+    isolated("input_handler::touch_input_tests::remote_desktop_tests::shifted_keysyms_hold_shift_until_the_last_release", || {
+        let mut rig = Rig::start();
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let letter = |rig: &mut Rig, c: char, pressed| assert!(rig.state.synthetic_input(Keysym { keysym: c.into(), pressed }));
+        for physical in [false, true] {
+            letter(&mut rig, 'A', true);
+            if physical {
+                let _ = rig.state.physical_key(42, true, InputTime::now());
+            } else {
+                letter(&mut rig, 'B', true);
+            }
+            letter(&mut rig, 'A', false);
+            assert!(keyboard.modifier_state().shift, "Shift went up with the first letter, physical Shift {physical}");
+            if physical {
+                let _ = rig.state.physical_key(42, false, InputTime::now());
+            } else {
+                letter(&mut rig, 'B', false);
+            }
+            assert!(!keyboard.modifier_state().shift && keyboard.pressed_keys().is_empty());
+        }
+        // The right Shift was down first. It can come up before the letter.
+        let _ = rig.state.physical_key(54, true, InputTime::now());
+        letter(&mut rig, 'A', true);
+        assert_eq!(keyboard.pressed_keys().len(), 2);
+        let _ = rig.state.physical_key(54, false, InputTime::now());
+        assert!(keyboard.modifier_state().shift);
+        letter(&mut rig, 'A', false);
+        assert!(keyboard.pressed_keys().is_empty());
+    });
+}

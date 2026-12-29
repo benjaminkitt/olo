@@ -9,6 +9,7 @@ use std::{
 };
 
 pub(crate) mod pager;
+pub(crate) mod settings_writer;
 
 use olo_protocol::shortcuts::{COMMANDS_ON, CommandShortcut, KeysOn, cannot_lock, commands_on, name_as, name_commands, read_commands};
 use olo_protocol::{Event, KeyboardSettings, NightLightMode, OutputConfig, OutputInfo, Settings, ThemePreference, WindowInfo};
@@ -700,13 +701,11 @@ const COMMANDS_IN_SETTINGS: &str = "commands";
 /// Command shortcuts of an earlier version that couldn't be read, or written
 /// to `commands.json` with the layout they were recorded on. Set as they are
 /// loaded, and by the thread that has [`COMMANDS_FILE`] as soon as it knows
-/// more. (Held to look at it and never while a file is written: the loop
-/// saves the settings with it.)
+/// more. The settings writer copies this before it writes a file.
 static EARLIER_COMMANDS: std::sync::Mutex<Option<EarlierCommands>> = std::sync::Mutex::new(None);
 
-/// The settings file, as far as app_server knows it. Held while app_server
-/// puts that file in place, and by a thread for the rename and no longer: the
-/// loop waits for it to save the settings.
+/// The settings writer and the upgrade thread share this lock. The loop
+/// only takes it at startup, before the writer starts.
 static SETTINGS_FILE: std::sync::Mutex<SettingsFile> = std::sync::Mutex::new(SettingsFile { has: InSettings { commands: None, on: None, said: None }, older: false, saved: 0 });
 
 struct SettingsFile {
@@ -718,7 +717,7 @@ struct SettingsFile {
     /// It is from before shortcuts went by the letter
     /// ([`KeyboardSettings::from_before_letters`]).
     older: bool,
-    /// How many times the loop has saved it.
+    /// How many times the settings writer has saved it.
     saved: u64,
 }
 
@@ -806,7 +805,7 @@ fn hold_tidying() -> std::sync::MutexGuard<'static, Tidying> {
 #[cfg(test)]
 pub(crate) fn settings_are_tidy() -> bool {
     let tidying = hold_tidying();
-    !tidying.asked && !tidying.under_way
+    !tidying.asked && !tidying.under_way && settings_writer::SAVING.load(Ordering::Acquire) == 0
 }
 
 /// [`tidy_settings`] by a thread, as Olo starts. `older`: the settings are
@@ -832,8 +831,8 @@ pub(crate) fn tidy_settings_soon(older: bool) {
 ///
 /// This reads and writes files, so the loop never does it, and no client waits
 /// for it. One thread at a time does it, for whoever asked meanwhile too.
-/// Where it fails it is tried again with the next save of the commands, or the
-/// loop saves the settings as they are here before that.
+/// The next save of the commands tries again if this fails. An ordinary
+/// settings save may already have brought the file up to date by then.
 fn tidy_settings() {
     if std::mem::replace(&mut hold_tidying().under_way, true) {
         return;
@@ -848,7 +847,7 @@ fn tidy_settings() {
         loop {
             match tidy_once() {
                 Ok(()) => break,
-                // (Another program or the loop wrote it meanwhile. It is read again.)
+                // Another program or the settings writer replaced the file.
                 Err(NotSaved::Changed) => {}
                 Err(NotSaved::Failed(e)) => {
                     warn!(path = %config_path().display(), "could not bring the settings of an earlier version up to date: {e}");
@@ -870,8 +869,7 @@ fn tidy_once() -> Result<(), NotSaved> {
     let undated = commands_need_layout();
     let Some((text, has)) = tidied(&there.text, &had, older, undated)? else { return Ok(()) };
     let same = || if SettingsThere::read()?.as_ref() == Some(&there) && commands_need_layout() == undated { Ok(()) } else { Err(NotSaved::Changed) };
-    // (Whatever waits for a disk comes before this is held: the loop can still
-    // save them until then. If it did, that is known.)
+    // An ordinary save may have finished while this thread waited for disk.
     let hold = || {
         let file = hold_settings_file();
         if file.saved == saved { Ok(file) } else { Err(NotSaved::Changed) }
@@ -919,6 +917,8 @@ fn recorded_by_the_settings() -> std::io::Result<Option<(String, String)>> {
 /// hadn't, or that commands in their own file are `undated` without.
 fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::Result<Option<(String, InSettings)>> {
     use serde_json::value::to_raw_value;
+    // Even if the old shortcuts are readable, leave a damaged file intact.
+    let mut now = serde_json::from_str::<Settings>(text)?;
     let mut settings = fields(text)?;
     let mut keyboard = settings.get("keyboard").map_or(Ok(Fields::new()), |keyboard| fields(keyboard.get()))?;
     let there = settings.get("keyboard").map(|keyboard| InSettings::of(keyboard.get())).unwrap_or_default();
@@ -939,7 +939,7 @@ fn tidied(text: &str, had: &InSettings, older: bool, undated: bool) -> std::io::
         }
     }
     let mut renamed = false;
-    if older && let Ok(mut now) = serde_json::from_str::<Settings>(text) {
+    if older {
         let before = serde_json::to_value(&now.keyboard)?;
         normalize_loaded_settings(&mut now);
         renamed = now.keyboard.from_before_letters(crate::computer_layout::letters);
@@ -1534,7 +1534,8 @@ pub fn load_settings() -> Settings {
 /// which may have command shortcuts of an earlier version ([`load_commands`]).
 /// Of one reading: a second could fail where the first didn't, and those would
 /// be lost.
-pub(crate) fn read_settings() -> (Settings, String) {
+/// The last value says whether a save can start from what we read.
+pub(crate) fn read_settings() -> (Settings, String, bool) {
     // With nothing chosen yet, the keyboard is the computer's.
     let first = || {
         let mut s = Settings::default();
@@ -1545,16 +1546,23 @@ pub(crate) fn read_settings() -> (Settings, String) {
     #[cfg(all(test, feature = "udev"))]
     crate::test_panels::settings_read();
     let raw = text.as_ref().ok().and_then(|text| fields(text).ok()).and_then(|mut all| all.remove("keyboard"));
-    let mut settings = match text {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-            warn!(?e, "ignoring malformed settings");
-            first()
-        }),
-        Err(_) => first(),
+    let (mut settings, writable) = match text {
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(settings) => (settings, true),
+            Err(e) => {
+                warn!(?e, "leaving malformed settings alone");
+                (first(), false)
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !config_path().is_symlink() => (first(), true),
+        Err(e) => {
+            warn!(?e, "leaving unreadable settings alone");
+            (first(), false)
+        }
     };
     settings.deskbar.put_pagers(read_pagers());
     normalize_loaded_settings(&mut settings);
-    (settings, raw.map(|keyboard| keyboard.get().to_owned()).unwrap_or_default())
+    (settings, raw.map(|keyboard| keyboard.get().to_owned()).unwrap_or_default(), writable)
 }
 
 fn pointer_theme_id(id: &str) -> &str {
@@ -1636,24 +1644,20 @@ fn adopt_old_app_ids(settings: &mut Settings) {
     *apps = seen;
 }
 
-pub(crate) fn save_settings(settings: &Settings) {
-    let path = config_path();
-    if let Err(e) = write_settings(&path, settings) {
-        warn!(path = %path.display(), "could not save settings: {e}");
-    }
-}
-
-fn write_settings(path: &std::path::Path, settings: &Settings) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("json.tmp");
+fn write_settings(mut disk: Settings) -> std::io::Result<()> {
     // Old readers must see only measures they can decode.
-    let mut disk = settings.clone();
     disk.deskbar.pagers_omitted.0 = true;
     disk.keyboard.command_keys.clear();
     let mut disk = serde_json::to_vec_pretty(&disk)?;
     let mut file = hold_settings_file();
+    let there = SettingsThere::read()?;
+    let (path, mode) = match &there {
+        Some(old) => {
+            serde_json::from_str::<Settings>(&old.text)?;
+            (old.path.clone(), old.mode)
+        }
+        None => (config_path(), 0o600),
+    };
     let mut has = InSettings::default();
     let earlier = EARLIER_COMMANDS.lock().unwrap().clone();
     if let Some(earlier) = earlier {
@@ -1666,8 +1670,7 @@ fn write_settings(path: &std::path::Path, settings: &Settings) -> std::io::Resul
         has = InSettings::of(&serde_json::to_string(&keyboard)?);
         disk = with_keyboard(settings, &keyboard)?.into_bytes();
     }
-    std::fs::write(&tmp, disk)?;
-    std::fs::rename(&tmp, path)?;
+    replace_file(&path, mode, &disk, |into| if is_at(into, folder_of(&path))? && SettingsThere::read()? == there { Ok(()) } else { Err(std::io::Error::other("settings changed during save")) })?;
     *file = SettingsFile { has, older: false, saved: file.saved + 1 };
     Ok(())
 }
@@ -4620,7 +4623,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !self.settings.display.fits_new {
             self.keeps_displays = true;
             self.settings.display.fits_new = true;
-            save_settings(&self.settings);
+            self.settings_writer.save(&self.settings);
         }
     }
 
@@ -4889,7 +4892,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if told_to_clients(config) {
             self.settings_changed();
         } else {
-            save_settings(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
+            self.settings_writer.save(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
         }
     }
 
@@ -5166,14 +5169,33 @@ impl<B: Backend + 'static> AnvilState<B> {
         None
     }
 
-    pub(crate) fn set_chrome_choice(&mut self, use_installed: bool) -> std::io::Result<()> {
-        let settings = self.rescue.as_mut().map_or(&mut self.settings, |r| &mut r.real);
-        let mut updated = settings.clone();
-        updated.chrome = olo_protocol::ChromeSettings { use_installed, ..Default::default() };
-        write_settings(&config_path(), &updated)?;
-        settings.chrome = updated.chrome;
-        self.ipc.broadcast(Event::SettingsChanged { settings: self.told_settings() });
-        Ok(())
+    pub(crate) fn set_chrome_choice(&mut self, use_installed: bool, conn: &std::rc::Rc<crate::ipc::Conn>) -> Option<olo_protocol::Reply> {
+        use olo_protocol::Reply;
+        use smithay::reexports::calloop::channel;
+        let failed = || Reply::Error { message: "Could not save the Chrome choice.".into() };
+        let (tx, rx) = channel::channel();
+        let mut waiting = Some(conn.clone());
+        let Ok(listener) = self.handle.insert_source(rx, move |event, _, state| {
+            let Some(conn) = waiting.take() else { return };
+            state.settings_writer.choice_done();
+            if let channel::Event::Msg(true) = event {
+                let settings = state.rescue.as_mut().map_or(&mut state.settings, |r| &mut r.real);
+                settings.chrome = olo_protocol::ChromeSettings { use_installed, ..Default::default() };
+                state.ipc.broadcast(Event::SettingsChanged { settings: state.told_settings() });
+                conn.send(&Reply::Ok);
+            } else {
+                conn.send(&failed());
+            }
+        }) else {
+            return Some(failed());
+        };
+        let settings = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
+        if let Err(e) = self.settings_writer.choose_chrome(settings, use_installed, tx) {
+            self.handle.remove(listener);
+            warn!("could not save Chrome choice: {e}");
+            return Some(failed());
+        }
+        None
     }
 
     /// A client's settings (Preferences'): applied and saved; in Olo
@@ -5218,7 +5240,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let windows = self.apps_windows(&changed);
         self.apply_settings(settings);
         self.let_go(windows);
-        save_settings(&self.settings);
+        self.settings_writer.save(&self.settings);
         self.check_offer();
     }
 
@@ -5858,6 +5880,7 @@ mod settings_tests {
         let request: Request = serde_json::from_value(serde_json::json!({"type": "set_settings", "settings": settings})).unwrap();
         assert_eq!(rig.state.handle_ipc(request, &conn), Some(Reply::Ok));
         let k = rig.state.told_settings().keyboard;
+        crate::test_panels::settled();
         let disk = load_settings().keyboard;
         assert_eq!((&disk.profile, &disk.profiles), (&k.profile, &k.profiles));
         k
@@ -6278,6 +6301,7 @@ mod settings_tests {
                 {
                     state.set_settings(serde_json::from_str(wire).unwrap());
                     assert_eq!(state.told_settings().security.never_lock_by_itself, Some(expected));
+                    crate::test_panels::settled();
                     assert_eq!(load_settings().security.never_lock_by_itself, Some(expected));
                 }
             }
@@ -6355,10 +6379,12 @@ mod settings_tests {
             rig.state.settle_scale(new, "DP-1", Some(1.0));
             assert_eq!(rig.state.settings.display.scale_for(used, "eDP-1"), 2.0, "still kept on the next run");
             assert_eq!(rig.state.settings.display.scale_for(new, "DP-1"), 1.0, "a new display is fitted");
+            crate::test_panels::settled();
             assert_eq!(load_settings().display.scale_for(new, "DP-1"), 1.0, "and keeps that scale");
             rig.state.enter_rescue();
             rig.state.settle_scale(later, "DP-2", Some(1.5));
             assert_eq!(rig.state.rescue.as_ref().unwrap().real.display.scale_for(later, "DP-2"), 1.5);
+            crate::test_panels::settled();
             assert_eq!(load_settings().display.scale_for(later, "DP-2"), 1.5, "saved in the person's settings");
             assert_eq!(rig.state.settings.display.scale_for(later, "DP-2"), 1.5, "and Rescue shows the display at it");
             rig.state.leave_rescue();
@@ -6425,6 +6451,7 @@ mod settings_tests {
             assert!(!olo_xdg::experimental::otalk_enabled());
             assert!(matches!(reserve(&mut rig), Some(Reply::Error { .. })));
             assert!(matches!(toggle(&mut rig, true), Some(Reply::Ok)));
+            crate::test_panels::settled();
             assert!(olo_xdg::experimental::otalk_enabled() && load_settings().otalk_enabled());
             rig.state.ipc.disabling_otalk = true;
             assert!(matches!(reserve(&mut rig), Some(Reply::Error { .. })));
@@ -6446,6 +6473,7 @@ mod settings_tests {
             assert!(!window.alive());
             let _ordinary = Window::framed(&mut rig, 1);
             assert!(matches!(toggle(&mut rig, false), Some(Reply::Ok)));
+            crate::test_panels::settled();
             assert!(!olo_xdg::experimental::otalk_enabled() && !load_settings().otalk_enabled());
         });
     }

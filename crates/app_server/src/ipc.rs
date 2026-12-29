@@ -1524,13 +1524,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.set_settings(settings);
                 Reply::Ok
             }
-            Request::SetChromeChoice { use_installed } => match self.set_chrome_choice(use_installed) {
-                Ok(()) => Reply::Ok,
-                Err(e) => {
-                    tracing::warn!("could not save Chrome choice: {e}");
-                    Reply::Error { message: "Could not save the Chrome choice.".into() }
-                }
-            },
+            Request::SetChromeChoice { use_installed } => return self.set_chrome_choice(use_installed, conn),
             Request::SetPowerMode { mode } => match self.select_power_mode(mode) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },

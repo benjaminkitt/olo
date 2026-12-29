@@ -520,6 +520,7 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// device: those releases go nowhere.
     pub twitch_buttons: Vec<(String, u32)>,
     pub settings: olo_protocol::Settings,
+    pub(crate) settings_writer: crate::desktop::settings_writer::Writer,
     /// This run on the DRM backend is the first on settings saved before
     /// Olo fitted new displays (`keep_displays_from_before`): every display
     /// it sets up keeps the scale it has (`settle_scale`).
@@ -1979,7 +1980,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         IdleInhibitManagerState::new::<Self>(&dh);
         let lock = crate::lock::Lock::new::<BackendData>(&dh);
 
-        let (mut settings, raw) = crate::desktop::read_settings();
+        let (mut settings, raw, writable) = crate::desktop::read_settings();
         let commands = crate::computer_layout::upgrade(&mut settings, &raw);
         crate::computer_layout::follow(&mut settings.keyboard, BackendData::IS_SESSION);
 
@@ -2147,6 +2148,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             saving_commands: false,
             named_commands: Vec::new(),
             layouts_to_name: Vec::new(),
+            settings_writer: crate::desktop::settings_writer::Writer::new(writable),
             settings: {
                 olo_kit_base::words::start(&settings.language);
                 // `op` is there (or not) as Preferences ▸ Security says.

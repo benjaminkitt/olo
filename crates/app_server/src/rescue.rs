@@ -413,7 +413,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
         }
         // (With the brightness Rescue left.)
-        crate::desktop::save_settings(&self.settings);
+        self.settings_writer.save(&self.settings);
         self.tell_workspaces();
         self.power_changed();
         self.ipc.broadcast(olo_protocol::Event::SettingsChanged { settings: self.told_settings() });
@@ -569,7 +569,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// The person's settings saved (in Rescue, their own, not Rescue's)
     /// and told.
     pub fn settings_changed(&mut self) {
-        crate::desktop::save_settings(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
+        self.settings_writer.save(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
         self.ipc.broadcast(olo_protocol::Event::SettingsChanged { settings: self.told_settings() });
     }
 }
