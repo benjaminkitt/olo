@@ -32007,6 +32007,75 @@ Aggiorna il servizio BBRv3
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 Questo computer usa ancora una versione precedente di olo-bbr3. Le versioni precedenti perdevano 256 byte di memoria per ogni connessione TCP in uscita. Aggiorna il servizio e riavvia il computer per caricare il nuovo modulo.
 
+Post-Quantum Transition
+Passaggio alla crittografia post-quantistica
+
+Post-Quantum Transition…
+Passaggio alla crittografia post-quantistica…
+
+Post-Quantum Cryptography Transition
+Passaggio alla crittografia post-quantistica
+
+1. OS Upgrades
+1. Aggiornamenti di sistema
+
+2. Keys & Tunnels
+2. Chiavi e tunnel
+
+3. Verification
+3. Verifica
+
+Review Summary
+Vedi riepilogo
+
+Remaining Items
+Attività rimanenti
+
+Protected Layers
+Livelli protetti
+
+Protocols Set by Other Providers
+Protocolli definiti da altri fornitori
+
+RSA {}-bit
+RSA a {} bit
+
+DSA (1024-bit)
+DSA (1024 bit)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Rimuovi questa chiave quando quella nuova è in uso.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Aggiungi PresharedKey a entrambe le estremità del tunnel.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Esegui un backup del volume prima di cifrarlo di nuovo offline.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+Rotazione delle chiavi SSH
+
+Recommended OS-Level Upgrades
+Aggiornamenti di sistema consigliati
+
+Apply Selected Upgrades
+Applica gli aggiornamenti selezionati
+
+Auditing system cryptography…
+Verifica della crittografia di sistema…
+
+OS-Level Hardening
+Protezione del sistema
+
+All automatic OS-level post-quantum upgrades are already in place.
+Tutti gli aggiornamenti automatici di sistema per la crittografia post-quantistica sono già installati.
+
+Olo’s Post-Quantum Encryption
+Crittografia post-quantistica di Olo
+
 A firmware update may restore sound.
 Un aggiornamento del firmware potrebbe ripristinare l’audio.
 

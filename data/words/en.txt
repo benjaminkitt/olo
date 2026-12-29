@@ -10561,6 +10561,29 @@ Restart to use the updated BBRv3 module
 The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
 Update the BBRv3 service
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+Post-Quantum Transition
+Post-Quantum Transition…
+Post-Quantum Cryptography Transition
+1. OS Upgrades
+2. Keys & Tunnels
+3. Verification
+Review Summary
+Remaining Items
+Protected Layers
+Protocols Set by Other Providers
+RSA {}-bit
+DSA (1024-bit)
+• {} ({}). Retire this key once its replacement is in use.
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• {} ({}). {}
+SSH Key Rotation
+Recommended OS-Level Upgrades
+Apply Selected Upgrades
+Auditing system cryptography…
+OS-Level Hardening
+All automatic OS-level post-quantum upgrades are already in place.
+Olo’s Post-Quantum Encryption
 A firmware update may restore sound.
 Kernel and firmware updates may restore sound.
 Update the whole system in OS Updates to install {}.

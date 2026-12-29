@@ -32629,6 +32629,75 @@ Update the BBRv3 service
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 На этом компьютере всё ещё работает старая версия olo-bbr3. В предыдущих сборках при каждом исходящем TCP-соединении терялось 256 байт памяти. Обновите службу и перезагрузите компьютер, чтобы загрузить новый модуль.
 
+Post-Quantum Transition
+Переход на постквантовую криптографию
+
+Post-Quantum Transition…
+Переход на постквантовую криптографию…
+
+Post-Quantum Cryptography Transition
+Переход на постквантовую криптографию
+
+1. OS Upgrades
+1. Обновления ОС
+
+2. Keys & Tunnels
+2. Ключи и туннели
+
+3. Verification
+3. Проверка
+
+Review Summary
+Посмотреть сводку
+
+Remaining Items
+Что осталось сделать
+
+Protected Layers
+Защищённые уровни
+
+Protocols Set by Other Providers
+Протоколы сторонних поставщиков
+
+RSA {}-bit
+RSA, {} бит
+
+DSA (1024-bit)
+DSA (1024 бита)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Выведите этот ключ из обращения, когда начнёте использовать новый.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Добавьте PresharedKey на обоих концах туннеля.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Создайте резервную копию тома перед повторным шифрованием в автономном режиме.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+Замена ключей SSH
+
+Recommended OS-Level Upgrades
+Рекомендуемые обновления ОС
+
+Apply Selected Upgrades
+Применить выбранные обновления
+
+Auditing system cryptography…
+Проверка настроек криптографии в системе…
+
+OS-Level Hardening
+Защита ОС
+
+All automatic OS-level post-quantum upgrades are already in place.
+Все автоматические обновления ОС для постквантовой криптографии уже установлены.
+
+Olo’s Post-Quantum Encryption
+Постквантовое шифрование в Olo
+
 A firmware update may restore sound.
 Обновление прошивки может вернуть звук.
 

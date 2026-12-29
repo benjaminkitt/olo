@@ -231,7 +231,7 @@ pub fn demo_audit() -> PqcAudit {
             },
             dns_tls_upgrade(),
         ],
-        weak_ssh_keys: vec![WeakSshKey { path: "~/.ssh/id_rsa.pub".into(), algorithm: "RSA 2048-bit".into(), reason: weak_rsa_reason() }],
+        weak_ssh_keys: vec![WeakSshKey { path: "~/.ssh/id_rsa.pub".into(), algorithm: en!("RSA {}-bit", 2048), reason: weak_rsa_reason() }],
         ssh_manual: vec![SshReview { id: "pqc:openssh-server-review".into(), name: en!("OpenSSH server").into(), detail: ssh::ADMIN.into() }],
         user_ssh_kex_override: None,
         weak_wireguard: vec![WeakWireGuard { name: "wg0".into(), path: "/etc/wireguard/wg0.conf".into(), peers_missing_psk: 1 }],
@@ -260,7 +260,11 @@ pub fn check(roots: &Roots, report: &mut Report) {
         report.findings.push(Finding { id: u.id, severity: u.severity, title: u.title, detail: u.detail, fix: Some(u.fix) });
     }
     if !a.weak_ssh_keys.is_empty() {
-        let names: Vec<String> = a.weak_ssh_keys.iter().map(|k| format!("{} ({})", k.path, k.algorithm)).collect();
+        let names = a.weak_ssh_keys.iter().map(|k| Detail::Phrase(en!("{} ({})"), vec![Detail::Data(k.path.clone()), Detail::Said(k.algorithm.clone())])).collect();
+        let explanation = en!(
+            "Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key."
+        );
+        let detail = report.describe("pqc:ssh-keys", Detail::Phrase(explanation, vec![Detail::List(Join::Names, names)]));
         report.findings.push(Finding {
             id: "pqc:ssh-keys".into(),
             severity: Severity::Problem,
@@ -269,10 +273,7 @@ pub fn check(roots: &Roots, report: &mut Report) {
             } else {
                 en!("{n} SSH keys use weak legacy algorithms").replace("{n}", &a.weak_ssh_keys.len().to_string())
             },
-            detail: en!(
-                "Found {}. Rotating an SSH key requires adding the new public key to GitHub and your servers before retiring the old one. Open the Post-Quantum Transition Wizard to generate a replacement Ed25519 key.",
-                names.join(", ")
-            ),
+            detail,
             fix: Some(Fix { label: en!("Open Transition Wizard…").into(), root: false, steps: vec![Step::OpenPqcWizard] }),
         });
     }
@@ -564,7 +565,7 @@ fn check_ssh_keys(home: &Path, out: &mut PqcAudit) {
             ssh_key::public::KeyData::Dsa(_) => {
                 out.weak_ssh_keys.push(WeakSshKey {
                     path: display,
-                    algorithm: "DSA (1024-bit)".into(),
+                    algorithm: en!("DSA (1024-bit)").into(),
                     reason: en!("DSA is cryptographically broken and disabled in modern OpenSSH. Generate a replacement Ed25519 key.").into(),
                 });
             }
@@ -946,6 +947,13 @@ mod tests {
                 let roots = test_roots(&dir, false, true);
                 let mut report = Report::default();
                 check(&roots, &mut report);
+                if let Some(keys) = report.find("pqc:ssh-keys") {
+                    let shown = report.shown_detail(&keys.id).unwrap_or_else(|| olo_kit::words::of_said(&keys.detail));
+                    assert!(shown.contains("RSA 2047 Bit") && keys.detail.contains("RSA 2047-bit"), "{shown}");
+                    if keys.detail.contains("id_dsa.pub") {
+                        assert!(shown.contains("DSA (1024 Bit)"), "{shown}");
+                    }
+                }
                 if let Some(luks) = report.find("pqc:luks") {
                     let shown = report.shown_detail(&luks.id).unwrap();
                     assert!(shown.starts_with("Das verschlüsselte Volume luks-root (LUKS2, aes-xts-plain64, effektiv 128-Bit-Chiffre) "), "{shown}");

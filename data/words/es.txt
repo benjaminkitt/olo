@@ -32007,6 +32007,75 @@ Actualizar el servicio de BBRv3
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 Este equipo aún usa una versión anterior de olo-bbr3. Las versiones anteriores perdían 256 bytes de memoria por cada conexión TCP saliente. Actualiza el servicio y reinicia el equipo para cargar el módulo nuevo.
 
+Post-Quantum Transition
+Transición a la criptografía poscuántica
+
+Post-Quantum Transition…
+Transición a la criptografía poscuántica…
+
+Post-Quantum Cryptography Transition
+Transición a la criptografía poscuántica
+
+1. OS Upgrades
+1. Actualizaciones del sistema
+
+2. Keys & Tunnels
+2. Claves y túneles
+
+3. Verification
+3. Verificación
+
+Review Summary
+Ver resumen
+
+Remaining Items
+Tareas pendientes
+
+Protected Layers
+Capas protegidas
+
+Protocols Set by Other Providers
+Protocolos de otros proveedores
+
+RSA {}-bit
+RSA de {} bits
+
+DSA (1024-bit)
+DSA (1024 bits)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Retira esta clave cuando la nueva esté en uso.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Añade PresharedKey en ambos extremos del túnel.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Haz una copia de seguridad del volumen antes de volver a cifrarlo sin conexión.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+Rotación de claves SSH
+
+Recommended OS-Level Upgrades
+Actualizaciones recomendadas del sistema
+
+Apply Selected Upgrades
+Aplicar las actualizaciones seleccionadas
+
+Auditing system cryptography…
+Comprobando la criptografía del sistema…
+
+OS-Level Hardening
+Protección del sistema
+
+All automatic OS-level post-quantum upgrades are already in place.
+Ya se han aplicado todas las actualizaciones automáticas de criptografía poscuántica del sistema.
+
+Olo’s Post-Quantum Encryption
+Cifrado poscuántico de Olo
+
 A firmware update may restore sound.
 Una actualización del firmware podría restablecer el sonido.
 

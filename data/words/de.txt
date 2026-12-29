@@ -32002,6 +32002,75 @@ BBRv3-Dienst aktualisieren
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 Dieser Computer verwendet noch eine ältere Version von olo-bbr3. Frühere Versionen verloren pro ausgehender TCP-Verbindung 256 Byte Speicher. Aktualisieren Sie den Dienst und starten Sie den Computer neu, um das neue Modul zu laden.
 
+Post-Quantum Transition
+Umstieg auf Post-Quanten-Kryptografie
+
+Post-Quantum Transition…
+Umstieg auf Post-Quanten-Kryptografie…
+
+Post-Quantum Cryptography Transition
+Umstieg auf Post-Quanten-Kryptografie
+
+1. OS Upgrades
+1. Systemupdates
+
+2. Keys & Tunnels
+2. Schlüssel und Tunnel
+
+3. Verification
+3. Überprüfung
+
+Review Summary
+Zusammenfassung ansehen
+
+Remaining Items
+Offene Punkte
+
+Protected Layers
+Geschützte Bereiche
+
+Protocols Set by Other Providers
+Protokolle anderer Anbieter
+
+RSA {}-bit
+RSA {} Bit
+
+DSA (1024-bit)
+DSA (1024 Bit)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Entfernen Sie diesen Schlüssel, sobald der neue im Einsatz ist.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Fügen Sie PresharedKey an beiden Enden des Tunnels hinzu.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Sichern Sie das Volume, bevor Sie es offline neu verschlüsseln.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+SSH-Schlüssel austauschen
+
+Recommended OS-Level Upgrades
+Empfohlene Systemupdates
+
+Apply Selected Upgrades
+Ausgewählte Updates anwenden
+
+Auditing system cryptography…
+Die Kryptografie des Systems wird geprüft…
+
+OS-Level Hardening
+Systemschutz
+
+All automatic OS-level post-quantum upgrades are already in place.
+Alle automatischen Systemupdates für Post-Quanten-Kryptografie sind bereits installiert.
+
+Olo’s Post-Quantum Encryption
+Post-Quanten-Verschlüsselung in Olo
+
 A firmware update may restore sound.
 Ein Firmware-Update könnte den Ton wiederherstellen.
 

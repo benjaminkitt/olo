@@ -55,7 +55,11 @@ impl Applied {
         }
         let finding = report.find(id)?;
         let fix = finding.fix.as_ref()?;
-        Some(Self { id: id.into(), title: finding.title.clone(), label: fix.label.clone(), root: fix.root, at: 0, undo: vec![], kept: vec![] })
+        Some(Self::from_fix(id, &finding.title, fix))
+    }
+
+    fn from_fix(id: &str, title: &str, fix: &Fix) -> Self {
+        Self { id: id.into(), title: title.into(), label: fix.label.clone(), root: fix.root, at: 0, undo: vec![], kept: vec![] }
     }
 
     /// "Today, “Present as Hands-Free”. Undo: writing /etc/… and
@@ -179,11 +183,20 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
+    #[cfg(test)]
     pub(crate) fn dispatch(&mut self, id: &str) -> bool {
         self.dispatch_with(id, None)
     }
 
     pub(crate) fn dispatch_with(&mut self, id: &str, report: Option<&Report>) -> bool {
+        self.start(id, report.and_then(|r| Applied::selected(r, id)))
+    }
+
+    pub(crate) fn dispatch_fix(&mut self, id: &str, title: &str, fix: &Fix) -> bool {
+        self.start(id, Some(Applied::from_fix(id, title, fix)))
+    }
+
+    fn start(&mut self, id: &str, entry: Option<Applied>) -> bool {
         if self.closing || self.fixes.contains_key(id) {
             return false;
         }
@@ -194,7 +207,7 @@ impl Pending {
             }
             upgrade.active += 1;
         }
-        self.fixes.insert(id.to_owned(), Fixing { entry: report.and_then(|r| Applied::selected(r, id)) });
+        self.fixes.insert(id.to_owned(), Fixing { entry });
         true
     }
 

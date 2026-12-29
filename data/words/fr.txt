@@ -32006,6 +32006,75 @@ Mettre à jour le service BBRv3
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 Cet ordinateur utilise encore une ancienne version d’olo-bbr3. Les versions précédentes perdaient 256 octets de mémoire par connexion TCP sortante. Mettez le service à jour, puis redémarrez l’ordinateur pour charger le nouveau module.
 
+Post-Quantum Transition
+Passage à la cryptographie post-quantique
+
+Post-Quantum Transition…
+Passage à la cryptographie post-quantique…
+
+Post-Quantum Cryptography Transition
+Passage à la cryptographie post-quantique
+
+1. OS Upgrades
+1. Mises à jour du système
+
+2. Keys & Tunnels
+2. Clés et tunnels
+
+3. Verification
+3. Vérification
+
+Review Summary
+Voir le récapitulatif
+
+Remaining Items
+Éléments à traiter
+
+Protected Layers
+Couches protégées
+
+Protocols Set by Other Providers
+Protocoles définis par d’autres fournisseurs
+
+RSA {}-bit
+RSA {} bits
+
+DSA (1024-bit)
+DSA (1024 bits)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Retirez cette clé dès que la nouvelle est en service.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Ajoutez PresharedKey aux deux extrémités du tunnel.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Sauvegardez le volume avant de le chiffrer à nouveau hors ligne.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+Renouvellement des clés SSH
+
+Recommended OS-Level Upgrades
+Mises à jour système recommandées
+
+Apply Selected Upgrades
+Appliquer les mises à jour sélectionnées
+
+Auditing system cryptography…
+Vérification de la cryptographie du système…
+
+OS-Level Hardening
+Protection du système
+
+All automatic OS-level post-quantum upgrades are already in place.
+Le système a déjà reçu toutes les mises à jour automatiques de cryptographie post-quantique.
+
+Olo’s Post-Quantum Encryption
+Chiffrement post-quantique d’Olo
+
 A firmware update may restore sound.
 Une mise à jour du micrologiciel pourrait rétablir le son.
 

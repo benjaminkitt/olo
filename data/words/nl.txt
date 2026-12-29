@@ -32002,6 +32002,75 @@ BBRv3-service bijwerken
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 Deze computer gebruikt nog een oudere versie van olo-bbr3. Eerdere versies lekten 256 bytes geheugen per uitgaande TCP-verbinding. Werk de service bij en start de computer opnieuw op om de nieuwe module te laden.
 
+Post-Quantum Transition
+Overstappen op postkwantumcryptografie
+
+Post-Quantum Transition…
+Overstappen op postkwantumcryptografie…
+
+Post-Quantum Cryptography Transition
+Overstappen op postkwantumcryptografie
+
+1. OS Upgrades
+1. Systeemupdates
+
+2. Keys & Tunnels
+2. Sleutels en tunnels
+
+3. Verification
+3. Controle
+
+Review Summary
+Overzicht bekijken
+
+Remaining Items
+Openstaande punten
+
+Protected Layers
+Beveiligde lagen
+
+Protocols Set by Other Providers
+Protocollen van andere aanbieders
+
+RSA {}-bit
+RSA van {} bits
+
+DSA (1024-bit)
+DSA (1024 bits)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). Trek deze sleutel in zodra de nieuwe in gebruik is.
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. Voeg PresharedKey aan beide uiteinden van de tunnel toe.
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). Maak een reservekopie van het volume voordat je het offline opnieuw versleutelt.
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+SSH-sleutels vervangen
+
+Recommended OS-Level Upgrades
+Aanbevolen systeemupdates
+
+Apply Selected Upgrades
+Geselecteerde updates toepassen
+
+Auditing system cryptography…
+Cryptografie van het systeem controleren…
+
+OS-Level Hardening
+Systeembeveiliging
+
+All automatic OS-level post-quantum upgrades are already in place.
+Alle automatische systeemupdates voor postkwantumcryptografie zijn al toegepast.
+
+Olo’s Post-Quantum Encryption
+Postkwantumversleuteling van Olo
+
 A firmware update may restore sound.
 Een firmware-update kan het geluid herstellen.
 

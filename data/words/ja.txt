@@ -31690,6 +31690,75 @@ BBRv3 サービスを更新
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 このコンピューターでは古い olo-bbr3 を使用しています。以前のバージョンでは TCP 接続を開始するたびに 256 バイトのメモリリークが発生していました。サービスを更新してからコンピューターを再起動し、新しいモジュールを読み込んでください。
 
+Post-Quantum Transition
+耐量子暗号への移行
+
+Post-Quantum Transition…
+耐量子暗号への移行…
+
+Post-Quantum Cryptography Transition
+耐量子暗号への移行
+
+1. OS Upgrades
+1. OS の更新
+
+2. Keys & Tunnels
+2. 鍵とトンネル
+
+3. Verification
+3. 確認
+
+Review Summary
+概要を確認
+
+Remaining Items
+残りの項目
+
+Protected Layers
+保護されている範囲
+
+Protocols Set by Other Providers
+他社が定めたプロトコル
+
+RSA {}-bit
+RSA {} ビット
+
+DSA (1024-bit)
+DSA（1024 ビット）
+
+• {} ({}). Retire this key once its replacement is in use.
+• {}（{}）。新しい鍵を使い始めたら、この鍵を削除してください。
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}。トンネルの両端に PresharedKey を追加してください。
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {}（{}）。オフラインで再暗号化する前に、ボリュームをバックアップしてください。
+
+• {} ({}). {}
+• {}（{}）。{}
+
+SSH Key Rotation
+SSH 鍵の更新
+
+Recommended OS-Level Upgrades
+推奨する OS の更新
+
+Apply Selected Upgrades
+選択した更新を適用
+
+Auditing system cryptography…
+システムの暗号設定を確認中…
+
+OS-Level Hardening
+OS の保護
+
+All automatic OS-level post-quantum upgrades are already in place.
+耐量子暗号に対応する OS の自動更新はすべて適用済みです。
+
+Olo’s Post-Quantum Encryption
+Olo の耐量子暗号
+
 A firmware update may restore sound.
 ファームウェアの更新で音が出るようになる可能性があります。
 

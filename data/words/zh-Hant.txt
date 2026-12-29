@@ -31690,6 +31690,75 @@ Update the BBRv3 service
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 這部電腦仍使用舊版 olo-bbr3。早期版本每建立一個對外 TCP 連線就會流失 256 位元組的記憶體。請更新服務，然後重新啟動電腦以載入新模組。
 
+Post-Quantum Transition
+移轉至後量子密碼
+
+Post-Quantum Transition…
+移轉至後量子密碼…
+
+Post-Quantum Cryptography Transition
+移轉至後量子密碼
+
+1. OS Upgrades
+1. 系統升級
+
+2. Keys & Tunnels
+2. 金鑰與通道
+
+3. Verification
+3. 驗證
+
+Review Summary
+檢視摘要
+
+Remaining Items
+待處理項目
+
+Protected Layers
+已受保護的層級
+
+Protocols Set by Other Providers
+其他供應商制定的通訊協定
+
+RSA {}-bit
+RSA {} 位元
+
+DSA (1024-bit)
+DSA（1024 位元）
+
+• {} ({}). Retire this key once its replacement is in use.
+• {}（{}）。啟用新金鑰後，請停用這把金鑰。
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}。請在通道兩端加入 PresharedKey。
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {}（{}）。請先備份該卷宗，再離線重新加密。
+
+• {} ({}). {}
+• {}（{}）。{}
+
+SSH Key Rotation
+輪替 SSH 金鑰
+
+Recommended OS-Level Upgrades
+建議的系統升級
+
+Apply Selected Upgrades
+套用所選升級
+
+Auditing system cryptography…
+正在檢查系統加密設定…
+
+OS-Level Hardening
+系統防護
+
+All automatic OS-level post-quantum upgrades are already in place.
+系統已套用所有後量子密碼自動升級。
+
+Olo’s Post-Quantum Encryption
+Olo 的後量子加密
+
 A firmware update may restore sound.
 更新韌體可能會恢復聲音。
 

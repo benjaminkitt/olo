@@ -32003,6 +32003,75 @@ BBRv3 सेवा अपडेट करें
 This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 इस कंप्यूटर पर अभी भी olo-bbr3 का पुराना वर्शन चल रहा है। पुराने वर्शन में हर आउटगोइंग TCP कनेक्शन पर 256 बाइट मेमोरी लीक होती थी। सेवा अपडेट करें, फिर नया मॉड्यूल लोड करने के लिए कंप्यूटर रीस्टार्ट करें।
 
+Post-Quantum Transition
+पोस्ट-क्वांटम क्रिप्टोग्राफ़ी अपनाएँ
+
+Post-Quantum Transition…
+पोस्ट-क्वांटम क्रिप्टोग्राफ़ी अपनाएँ…
+
+Post-Quantum Cryptography Transition
+पोस्ट-क्वांटम क्रिप्टोग्राफ़ी अपनाएँ
+
+1. OS Upgrades
+1. सिस्टम के अपडेट
+
+2. Keys & Tunnels
+2. कुंजियाँ और टनल
+
+3. Verification
+3. सत्यापन
+
+Review Summary
+सारांश देखें
+
+Remaining Items
+बाकी काम
+
+Protected Layers
+सुरक्षित परतें
+
+Protocols Set by Other Providers
+दूसरे प्रदाताओं के तय किए प्रोटोकॉल
+
+RSA {}-bit
+RSA {} बिट
+
+DSA (1024-bit)
+DSA (1024 बिट)
+
+• {} ({}). Retire this key once its replacement is in use.
+• {} ({}). नई कुंजी का इस्तेमाल शुरू होने पर यह कुंजी हटा दें।
+
+• WireGuard {}. Add PresharedKey at both ends of the tunnel.
+• WireGuard {}. टनल के दोनों सिरों पर PresharedKey जोड़ें।
+
+• LUKS {} ({}). Back up the volume before encrypting it again offline.
+• LUKS {} ({}). वॉल्यूम को ऑफ़लाइन फिर से एन्क्रिप्ट करने से पहले उसका बैकअप लें।
+
+• {} ({}). {}
+• {} ({}). {}
+
+SSH Key Rotation
+SSH कुंजियाँ बदलें
+
+Recommended OS-Level Upgrades
+सिस्टम के सुझाए गए अपडेट
+
+Apply Selected Upgrades
+चुने हुए अपडेट लागू करें
+
+Auditing system cryptography…
+सिस्टम की क्रिप्टोग्राफ़ी की जाँच हो रही है…
+
+OS-Level Hardening
+सिस्टम की सुरक्षा
+
+All automatic OS-level post-quantum upgrades are already in place.
+सिस्टम में पोस्ट-क्वांटम क्रिप्टोग्राफ़ी के सभी स्वचालित अपडेट पहले ही लागू हो चुके हैं।
+
+Olo’s Post-Quantum Encryption
+Olo का पोस्ट-क्वांटम एन्क्रिप्शन
+
 A firmware update may restore sound.
 फ़र्मवेयर अपडेट से आवाज़ वापस आ सकती है।
 
