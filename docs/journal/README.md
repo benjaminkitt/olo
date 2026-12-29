@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Inbox keeps the event in a narrow card
+
+*10:51*
+
+The smaller card shortens the project name so you can still see what happened. The next card gives the event a line of its own.
+
+![Inbox keeps the event in a narrow card](2026-12-29/105106-inbox-keeps-the-event-in-a-narrow-card.png)
+
+### Log Viewer follows the desktop language
+
+*10:51*
+
+The filters, warning count and Clear button use German. Each log line keeps the message the program wrote.
+
+![Log Viewer follows the desktop language](2026-12-29/105106-log-viewer-follows-the-desktop-language.png)
+
+### Deskbar tells two Home windows apart
+
+*10:51*
+
+The numbers stay with their windows as focus moves. The checkmark shows which window is active.
+
+![Deskbar tells two Home windows apart](2026-12-29/105105-deskbar-tells-two-home-windows-apart.png)
+
 ### StyledEdit warns about a change before Save All
 
 *08:58*
