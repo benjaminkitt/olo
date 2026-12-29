@@ -47,6 +47,17 @@ pub struct Applied {
 }
 
 impl Applied {
+    /// Check Again can replace the report while a helper runs. Keep
+    /// the title and action the person chose until its reply arrives.
+    pub(crate) fn selected(report: &Report, id: &str) -> Option<Self> {
+        if of(id).is_some() {
+            return report.applied.get(id).cloned();
+        }
+        let finding = report.find(id)?;
+        let fix = finding.fix.as_ref()?;
+        Some(Self { id: id.into(), title: finding.title.clone(), label: fix.label.clone(), root: fix.root, at: 0, undo: vec![], kept: vec![] })
+    }
+
     /// "Today, “Present as Hands-Free”. Undo: writing /etc/… and
     /// restarting bluetooth.service.", and what of it can't be undone.
     pub fn line(&self) -> String {
@@ -75,9 +86,16 @@ fn path() -> PathBuf {
     }
 }
 
+fn regular(file: std::fs::File) -> io::Result<std::fs::File> {
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
 fn read(path: &Path) -> io::Result<Vec<Applied>> {
-    match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+    match std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY).open(path) {
+        Ok(file) => serde_json::from_reader(io::BufReader::new(regular(file)?)).map_err(io::Error::other),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e),
     }
@@ -92,7 +110,9 @@ fn update(change: impl FnOnce(&mut Vec<Applied>) -> bool) -> io::Result<()> {
     let path = path();
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let lock = std::fs::File::options().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path.with_added_extension("lock"))?;
+    let lock = regular(
+        std::fs::File::options().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY).open(path.with_added_extension("lock"))?,
+    )?;
     #[cfg(test)]
     if let Some(started) = tests::LOCKING.get() {
         let _ = started.send(std::thread::current().id());
@@ -135,7 +155,9 @@ pub(crate) fn install() {
     olo_kit::upgrade_waits_while(busy);
 }
 
-struct Fixing;
+struct Fixing {
+    entry: Option<Applied>,
+}
 
 impl Drop for Fixing {
     fn drop(&mut self) {
@@ -158,6 +180,10 @@ pub(crate) struct Pending {
 
 impl Pending {
     pub(crate) fn dispatch(&mut self, id: &str) -> bool {
+        self.dispatch_with(id, None)
+    }
+
+    pub(crate) fn dispatch_with(&mut self, id: &str, report: Option<&Report>) -> bool {
         if self.closing || self.fixes.contains_key(id) {
             return false;
         }
@@ -168,8 +194,12 @@ impl Pending {
             }
             upgrade.active += 1;
         }
-        self.fixes.insert(id.to_owned(), Fixing);
+        self.fixes.insert(id.to_owned(), Fixing { entry: report.and_then(|r| Applied::selected(r, id)) });
         true
+    }
+
+    pub(crate) fn take_entry(&mut self, id: &str) -> Option<Applied> {
+        self.fixes.get_mut(id)?.entry.take()
     }
 
     pub(crate) fn close_requested(&mut self) -> bool {
@@ -205,8 +235,8 @@ fn forget(remove: impl Fn(&Applied) -> bool) -> io::Result<()> {
     })
 }
 
-pub fn remove(id: &str) -> io::Result<()> {
-    forget(|a| a.id == id)
+pub fn remove(entry: &Applied) -> io::Result<()> {
+    forget(|a| a == entry)
 }
 
 /// The finding an undo's `id` is for, if it's one of these.
@@ -214,22 +244,46 @@ pub fn of(id: &str) -> Option<&str> {
     id.strip_prefix(PREFIX)
 }
 
-/// Into `report`: each applied fix that can be undone, as an undo
-/// (`applied:ID`). Those whose finding is found again, or that a
-/// suggestion has an undo of its own for, are dropped (and forgotten).
-pub fn into_report(report: &mut Report) {
-    let stale = |a: &Applied| report.findings.iter().chain(&report.ignored).any(|f| f.id == a.id) || report.undo.iter().any(|u| u.id.contains(&a.id));
-    let (gone, kept): (Vec<Applied>, Vec<Applied>) = all().into_iter().partition(|a| stale(a));
-    if !gone.is_empty() {
-        // A fix applied since the report read the list still needs its undo.
-        let _ = forget(|entry| gone.contains(entry));
-    }
-    for a in kept {
+pub(crate) fn with_history(scan: impl FnOnce() -> Report) -> Report {
+    // The scan can observe a problem that another Doctor fixes before
+    // the last check finishes. Only the old entry can have gone stale.
+    let before = read(&path());
+    let mut report = scan();
+    let current = before.and_then(|before| {
+        let gone: Vec<Applied> = before
+            .into_iter()
+            .filter(|a| {
+                report.find(&a.id).is_some()
+                    || report.undo.iter().any(|u| u.id.strip_prefix("undo:").or_else(|| u.id.strip_suffix(":undo")).or_else(|| u.id.strip_suffix("-undo")) == Some(a.id.as_str()))
+            })
+            .collect();
+        if !gone.is_empty() {
+            forget(|entry| gone.contains(entry))?;
+        }
+        read(&path())
+    });
+    let current = match current {
+        Ok(entries) => entries,
+        Err(why) => {
+            use crate::checks::{
+                Detail::{Data, Phrase},
+                Finding, Severity,
+            };
+            let id = "doctor:undo-history";
+            let detail = report.describe(id, Phrase(olo_kit::en!("Couldn’t read “{}”: {}."), vec![Data(path().display().to_string()), Data(why.to_string())]));
+            report.findings.push(Finding { id: id.into(), title: olo_kit::en!("Undo").into(), severity: Severity::Problem, detail, fix: None });
+            return report;
+        }
+    };
+    for a in current {
         if a.undo.is_empty() {
             continue;
         }
-        report.undo.push(Undo { id: format!("{PREFIX}{}", a.id), title: a.title.clone(), fix: Fix { label: "Undo".into(), root: a.root, steps: a.undo.clone() } });
+        let id = format!("{PREFIX}{}", a.id);
+        report.undo.push(Undo { id: id.clone(), title: a.title.clone(), fix: Fix { label: "Undo".into(), root: a.root, steps: a.undo.clone() } });
+        report.applied.insert(id, a);
     }
+    report
 }
 
 #[cfg(test)]
@@ -301,13 +355,62 @@ pub(crate) mod tests {
     fn own_history(test: &str) -> bool {
         let dir = crate::test_dir::new("doctor-history-");
         olo_kit::lint::own_program_with(&format!("applied::tests::{test}"), |child| {
-            child.env("OLO_DOCTOR_APPLIED", dir.path().join("applied.json"));
+            child.env_clear().env("HOME", dir.path()).env("TMPDIR", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("OLO_DOCTOR_APPLIED", dir.path().join("applied.json"));
         })
         .is_none()
     }
 
     fn fix(id: &str) -> Applied {
         Applied { id: id.into(), title: id.into(), label: "Fix".into(), at: 1, root: false, undo: vec![], kept: vec!["Kept".into()] }
+    }
+
+    #[test]
+    fn a_scan_keeps_the_undo_of_a_fix_applied_after_its_check() {
+        if !own_history("a_scan_keeps_the_undo_of_a_fix_applied_after_its_check") {
+            return;
+        }
+        let entry = |content: &str| Applied { undo: vec![Step::WriteFile { path: path().with_extension("conf"), content: content.into(), mode: 0o600 }], ..fix("setting") };
+        add(entry("first")).unwrap();
+        with_history(|| {
+            let mut report = Report::default();
+            report.findings.push(crate::checks::Finding { id: "setting".into(), severity: crate::checks::Severity::Problem, title: "Setting".into(), detail: String::new(), fix: None });
+            add(entry("second")).unwrap();
+            report
+        });
+        assert_eq!(all(), [entry("second")]);
+        assert_eq!(with_history(Report::default).action("applied:setting").unwrap().steps, entry("second").undo);
+    }
+
+    #[test]
+    fn a_damaged_or_redirected_undo_history_is_reported_and_preserved() {
+        if !own_history("a_damaged_or_redirected_undo_history_is_reported_and_preserved") {
+            return;
+        }
+        let history = path();
+        std::fs::write(&history, b"[{").unwrap();
+        assert!(with_history(Report::default).problems() > 0);
+        assert!(add(fix("new")).is_err());
+        assert_eq!(std::fs::read(&history).unwrap(), b"[{");
+        std::fs::remove_file(&history).unwrap();
+        let other = history.with_extension("other");
+        std::fs::write(&other, b"[]").unwrap();
+        std::os::unix::fs::symlink(&other, &history).unwrap();
+        assert!(add(fix("new")).is_err());
+        assert!(history.is_symlink());
+    }
+
+    #[test]
+    fn a_pipe_cannot_serve_as_the_undo_history_lock() {
+        if !own_history("a_pipe_cannot_serve_as_the_undo_history_lock") {
+            return;
+        }
+        let lock = path().with_added_extension("lock");
+        let name = std::ffi::CString::new(lock.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a terminated name in this test's private directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let _reader = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(lock).unwrap();
+        assert!(add(fix("new")).is_err());
+        assert!(!path().exists());
     }
 
     #[test]
@@ -378,8 +481,7 @@ pub(crate) mod tests {
         // Nothing to undo and nothing to say: not kept.
         add(Applied { undo: Vec::new(), ..entry("c", "") }).unwrap();
         assert_eq!(all().len(), 2);
-        let mut report = Report::default();
-        into_report(&mut report);
+        let report = with_history(Report::default);
         assert_eq!(report.undo.iter().map(|u| u.id.as_str()).collect::<Vec<_>>(), ["applied:b", "applied:a"]);
         assert!(report.undo[1].fix.root && matches!(&report.undo[1].fix.steps[..], [Step::WriteFile { content, .. }] if content == "older"));
         assert_eq!(of("applied:b"), Some("b"));
@@ -387,10 +489,10 @@ pub(crate) mod tests {
         // undo is dropped and forgotten.
         let mut report = Report::default();
         report.findings.push(crate::checks::Finding { id: "b".into(), severity: crate::checks::Severity::Problem, title: "b is wrong".into(), detail: String::new(), fix: None });
-        into_report(&mut report);
+        let report = with_history(|| report);
         assert_eq!(report.undo.iter().map(|u| u.id.as_str()).collect::<Vec<_>>(), ["applied:a"]);
         assert_eq!(all().len(), 1);
-        remove("a").unwrap();
+        remove(&report.applied["applied:a"]).unwrap();
         assert!(all().is_empty() && !path().exists());
     }
 }

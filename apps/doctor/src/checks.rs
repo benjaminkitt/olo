@@ -238,6 +238,9 @@ pub struct Report {
     /// redraws the window without another scan. The report stays English.
     #[serde(skip)]
     pub(crate) details: BTreeMap<String, Detail>,
+    /// The history behind each displayed Undo, keyed by its action id.
+    #[serde(skip)]
+    pub(crate) applied: BTreeMap<String, crate::applied::Applied>,
 }
 
 /// Keep data such as a desktop name separate from words like “for 2 days”.
@@ -377,6 +380,7 @@ impl Report {
         self.undo.extend(other.undo);
         self.ignored.extend(other.ignored);
         self.details.extend(other.details);
+        self.applied.extend(other.applied);
     }
 
     /// The findings most pressing first (critical, problems, what's
@@ -923,12 +927,13 @@ pub fn look() -> Report {
     if crate::demo::on() {
         return crate::demo::report();
     }
-    let mut report = scan(&Roots::real());
-    report.merge(crate::suggest::scan());
-    fixes_this_system_makes(&mut report, Path::new("/"));
-    report.set_aside(&crate::ignored::all());
-    // What was applied and can be undone (applied.rs).
-    crate::applied::into_report(&mut report);
+    let mut report = crate::applied::with_history(|| {
+        let mut report = scan(&Roots::real());
+        report.merge(crate::suggest::scan());
+        fixes_this_system_makes(&mut report, Path::new("/"));
+        report.set_aside(&crate::ignored::all());
+        report
+    });
     report.sort();
     tell_tray(&report);
     report
