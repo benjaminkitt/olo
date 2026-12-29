@@ -8,9 +8,10 @@ Extract the archive on an Olo computer and follow [Running the pilot](PILOT.md).
 
 OTalk starts off. On a desktop built from the same checkout, open
 **O ▸ Preferences ▸ Experimental** and check **Enable OTalk**.
-Registered OTalk apps appear in Deskbar and the Command Palette.
-With the pilot installed, **New App…** appears at the bottom of the
-O menu. Close the OTalk windows to turn the switch off again.
+Choose **O ▸ OTalk Apps** to open a bundled app. Deskbar prepares it
+on the first launch. Registered apps also appear in the Command Palette.
+**New App…** stays at the bottom of the O menu. Close the OTalk windows
+to turn the switch off again.
 Your apps, drafts and records stay on disk.
 
 [Try four more examples](PILOT.md#explore-other-layouts). Pantry combines

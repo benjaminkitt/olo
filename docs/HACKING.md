@@ -2151,6 +2151,10 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   `background_app()` keeps a service running off that list.
   Deskbar’s Quit calls `on_quit_requested(app, f)` (see “Applications
   with no windows”).
+  If a launcher chooses a profile at runtime, call `restart_with_args`
+  with the resolved arguments after the executable name. OTalk uses
+  this to keep an open window in the same profile when a newer
+  installation changes what Deskbar would launch.
   `on_upgrade(f)` and each window's `View::save_state` keep its state
   across an in-place upgrade
   (`restored_state` gives it back; see "In-place reload"), which is also

@@ -38425,11 +38425,14 @@ Experimental
 Enable OTalk
 启用 OTalk
 
+OTalk Apps
+OTalk 应用
+
 New App…
 新建应用…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-安装 OTalk 试验版后，你可以运行 OTalk 应用，也可以在 Deskbar 菜单中选择“新建应用…”。
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+在 Deskbar 的 O 菜单中选择“OTalk 应用”。要创建自己的应用，请选择“新建应用…”
 
 Close all OTalk windows before turning off OTalk.
 停用 OTalk 前，请先关闭所有 OTalk 窗口。

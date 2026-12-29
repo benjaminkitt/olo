@@ -483,7 +483,13 @@ impl Desktop {
 
     /// The host has already tried forwarding this launch and holds the
     /// app's exclusive registration for live changes.
-    pub fn run_local(mut self) {
+    pub fn run_local(self) {
+        self.run_local_with_ready(|| {});
+    }
+
+    /// Release the caller's launch lock once another request can reach
+    /// this process, including during a simultaneous first launch.
+    pub fn run_local_with_ready(mut self, ready: impl FnOnce()) {
         let preview = self.options.preview;
         if preview {
             self.isolate_preview();
@@ -605,6 +611,7 @@ impl Desktop {
             if !preview {
                 instance::listen(&id, olo_kit::proxy());
             }
+            ready();
         });
         if terminal {
             olo_rex::HostedRex::shutdown();

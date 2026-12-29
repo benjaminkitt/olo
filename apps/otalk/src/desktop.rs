@@ -35,6 +35,14 @@ fn foundation(id: &str, base: &otalk_package::Package) -> Result<Foundation> {
 }
 
 pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
+    open_checked(profile, id, flags, false)
+}
+
+pub fn open_bundled(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
+    open_checked(profile, id, flags, true)
+}
+
+fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Result<()> {
     let link = flags.iter().copied().find(|s| s.starts_with("rex://"));
     if let Some(url) = link {
         anyhow::ensure!(id == "rex" && flags.len() == 1 && otalk_kit::accepts_terminal_link(url).map_err(anyhow::Error::msg)?, "Choose a Rex link or open the file path in Tracker.");
@@ -63,6 +71,9 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
     let safe = flags.contains(&"--safe");
     let private = flags.contains(&"--private");
     let launching = crate::activation::launch_lock(&profile, id)?;
+    if bundled {
+        crate::bundled::check_origin(&profile, id)?;
+    }
     // The previous app_server may have exited while a source change
     // held this lock. Check before forwarding files or recording a start.
     crate::reserve_launch()?;
@@ -189,11 +200,10 @@ pub fn open(profile: Profile, id: &str, flags: &[&str]) -> Result<()> {
         }
         return Err(error);
     }
-    drop(launching);
     acknowledge(flags)?;
     olo_kit::on_looper_exit(move || drop(lease));
     drop(owner);
-    desktop.run_local();
+    desktop.run_local_with_ready(move || drop(launching));
     Ok(())
 }
 

@@ -92,6 +92,21 @@ pub fn matches_demo_base(id: &str, base: &Package) -> Result<bool> {
     Ok(*base == checked_demo(id, archived)?)
 }
 
+/// Compare the published package before opening it from Deskbar. This
+/// also covers sample apps that never request a native component.
+pub fn matches_bundled_base(id: &str, base: &Package) -> Result<bool> {
+    if base.manifest.id != id {
+        return Ok(false);
+    }
+    let version = base.manifest.version;
+    match id {
+        "hours" if (1..=4).contains(&version) => Ok(*base == hours_release(version)?),
+        "fieldbook" if version == 1 => Ok(*base == package!(@from "../history/fieldbook-v1", "app.otalk", "survey.otalk", "checks.otalk", "spec.md")),
+        "billing" | "notebook" => Ok(embedded()?.contains(base)),
+        _ => matches_demo_base(id, base),
+    }
+}
+
 /// The samples command exports both the shared profile and the standalone demos.
 pub fn samples() -> Result<Vec<Package>> {
     let mut apps = embedded()?;

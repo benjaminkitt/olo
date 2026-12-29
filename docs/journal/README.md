@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-28
 
+### Open OTalk apps from Deskbar
+
+*21:52*
+
+The OTalk Apps menu lists all 18 bundled apps. Choose one to start it. Deskbar keeps New App… at the bottom of the O menu.
+
+![Open OTalk apps from Deskbar](2026-12-28/215220-open-otalk-apps-from-deskbar.png)
+
+### Experimental shows where to find OTalk apps
+
+*21:52*
+
+The note under Enable OTalk points to the O menu. Choose OTalk Apps to try an existing app or New App… to make one.
+
+![Experimental shows where to find OTalk apps](2026-12-28/215220-experimental-shows-where-to-find-otalk-apps.png)
+
 ### Change session naming after setup in Rex
 
 *20:56*

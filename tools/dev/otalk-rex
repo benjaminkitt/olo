@@ -2633,13 +2633,19 @@ with open(sys.argv[1], "rb") as messages:
           "The job changed a Studio tab or pane.")
 
 
+def deskbar_profile(session):
+    if session.args.client_case == ["deskbar"]:
+        return WORK / "desk/desks" / session.name / "home/.local/share/olo/otalk"
+    return WORK / "desk/profile"
+
+
 def exercise_attention(session, title, target, intent, bar_pid):
     """Check the count on the private OTalk row and the unread mark on its window."""
     owner = session.front(title)
     desktop = session.desktop()
     app = owner["app_id"]
     runtime = session.scratch / "run"
-    check(session.profile == WORK / "desk/profile" and runtime == Path(desktop["XDG_RUNTIME_DIR"])
+    check(session.profile.resolve(strict=True) == session.profile == deskbar_profile(session) and runtime == Path(desktop["XDG_RUNTIME_DIR"])
           and Path(f"/proc/{bar_pid}/exe").samefile("/target/debug/olo-deskbar")
           and Path(f"/proc/{owner['pid']}/exe").samefile(DEV["PROGRAM"]) and app.startswith("olo.otalk."),
           "Expected the fixture’s Deskbar and OTalk window.")
@@ -2725,7 +2731,7 @@ def exercise_deskbar(session, title, target, intent):
 
     desktop = session.desktop()
     bus = session.scratch / "desks" / session.name / "bus"
-    check(session.profile == WORK / "desk/profile" and bus.resolve(strict=True) == bus and bus.is_socket()
+    check(session.profile.resolve(strict=True) == session.profile == deskbar_profile(session) and bus.resolve(strict=True) == bus and bus.is_socket()
           and desktop["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={bus}"
           and session.env["REX_SERVER_SOCKET"] == ENDPOINT == os.environ.get("REX_SERVER_SOCKET") == "unix:///work/rex.sock",
           "Deskbar needs the fixture's private bus and Rex server.")
@@ -4790,7 +4796,8 @@ def workspace(args):
         return window if window and any(n["role"] == "Terminal" for n in nodes) else None
 
     quick = args.client_case == ["quick"]
-    if not quick:
+    bundled = args.client_case == ["deskbar"]
+    if not quick and not bundled:
         session.cli("demo", "rex", "--no-open")
     try:
         reload_case = "reload" in (args.client_case or ())
@@ -4834,10 +4841,25 @@ def workspace(args):
         if args.client_case == ["providers"]:
             providers = runpy.run_path(str(Path(__file__).with_name("otalk-rex-providers")))
             probe = providers["prepare"](session, check)
-        session.launch("open", "rex")
+        if bundled:
+            # Use the same first launch as O > OTalk Apps > Olo Rex Client.
+            data = Path(session.desktop()["XDG_DATA_HOME"])
+            session.profile = data / "olo/otalk"
+            check(data.resolve() == data == WORK / "desk/desks" / session.name / "home/.local/share"
+                  and not session.profile.exists() and (WORK / "rex.sock").is_socket()
+                  and session.env["REX_SERVER_SOCKET"] == ENDPOINT == "unix:///work/rex.sock",
+                  "Expected an empty desktop profile and private Rex server.")
+            session.kit("run", "REX_SERVER_SOCKET=" + ENDPOINT, "OLO_REX_MANAGE_SOCK=" + session.env["OLO_REX_MANAGE_SOCK"],
+                        session.client_binary, "bundled", "rex")
+        else:
+            session.launch("open", "rex")
         active = session.front(title)
         check(Path(f"/proc/{active['pid']}/exe").samefile(session.client_binary), "Expected an OTalk workspace.")
         save_report("inventory", wait_for("the OTalk client to connect to its own local server", connected))
+        if bundled:
+            wait_for("the first bundled Rex workspace", lambda: (state := connected()) and state["frontmost"])
+            check((session.profile / "rex/active.json").is_file() and not (session.profile / ".fixture").exists(),
+                  "Deskbar did not open a normal Rex installation.")
         created = intent("NewRexSessionIntent", name="Studio", host="local", folder=str(sample))
         check(created["result"] == "session", "The provider did not return a new session.")
         target = created["session"]["id"]

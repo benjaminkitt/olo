@@ -39541,11 +39541,14 @@ Experimental
 Enable OTalk
 Включить OTalk
 
+OTalk Apps
+Приложения OTalk
+
 New App…
 Новое приложение…
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-После установки пилотной версии OTalk доступны её приложения и пункт «Новое приложение…» в меню Deskbar.
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+В Deskbar откройте меню O и выберите «Приложения OTalk». Чтобы создать своё приложение, выберите «Новое приложение…»
 
 Close all OTalk windows before turning off OTalk.
 Перед отключением OTalk закройте все его окна.

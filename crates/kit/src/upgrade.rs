@@ -49,7 +49,7 @@ type Refusing = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 #[derive(Default)]
 struct Hooks {
     save: Option<Save>,
-    omit_args: bool,
+    restart_args: Option<Vec<std::ffi::OsString>>,
     private: Option<Arc<Private>>,
     check: Option<Arc<Check>>,
     due: Option<Due>,
@@ -116,7 +116,14 @@ pub fn on_upgrade(save: impl Fn(Vec<String>) -> Option<String> + Send + Sync + '
 /// Use this with [`on_upgrade`] when replaying an old request could open
 /// a document in the wrong account. A fresh launch still gets its arguments.
 pub fn omit_args_on_restart() {
-    hooks().lock().unwrap_or_else(|e| e.into_inner()).omit_args = true;
+    restart_with_args(Vec::new());
+}
+
+/// Keep the resolved destination of a launch across reloads. Supply
+/// arguments after the program name, as for `Command::args`. Without
+/// an override the kit replays the original command line.
+pub fn restart_with_args(args: Vec<std::ffi::OsString>) {
+    hooks().lock().unwrap_or_else(|e| e.into_inner()).restart_args = Some(args);
 }
 
 /// A new version of the app's binary is installed and the app will
@@ -609,7 +616,9 @@ impl Next {
     /// the environment `env` changes (another display's: a move).
     fn exec_with(&self, state: Option<String>, gpu_lost: bool, protocol_errors: Option<u32>, env: Option<&olo_kit_base::moving::MoveTo>, reason: Option<UpgradeReason>) {
         let mut cmd = std::process::Command::new(&self.path);
-        if !hooks().lock().unwrap_or_else(|e| e.into_inner()).omit_args {
+        if let Some(args) = &hooks().lock().unwrap_or_else(|e| e.into_inner()).restart_args {
+            cmd.args(args);
+        } else {
             cmd.args(std::env::args_os().skip(1));
         }
         olo_xdg::upgrade_env(&mut cmd);
@@ -815,12 +824,14 @@ mod tests {
         if let Ok(mode) = std::env::var(CHILD) {
             if mode == "omit" {
                 omit_args_on_restart();
+            } else if mode == "pin" {
+                restart_with_args(vec!["--profile".into(), "/home/test/One folder".into(), "open".into(), "quiz".into()]);
             }
             let next = Binary { path: std::env::temp_dir().join("next"), id: None }.for_exec().unwrap();
             next.exec_with(None, false, None, None, Some(UpgradeReason::Binary));
             panic!("exec failed");
         }
-        for mode in ["keep", "omit"] {
+        for mode in ["keep", "omit", "pin"] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
             // A replacement with no arguments would run the whole Rust
@@ -838,7 +849,11 @@ mod tests {
                 .status()
                 .unwrap();
             assert!(status.success());
-            let expected = if mode == "omit" { "1\n0\n".into() } else { format!("1\n3\n--exact\n{CASE}\n--nocapture\n") };
+            let expected = match mode {
+                "omit" => "1\n0\n".into(),
+                "pin" => "1\n4\n--profile\n/home/test/One folder\nopen\nquiz\n".into(),
+                _ => format!("1\n3\n--exact\n{CASE}\n--nocapture\n"),
+            };
             assert_eq!(std::fs::read_to_string(root.join("args")).unwrap(), expected);
         }
     }

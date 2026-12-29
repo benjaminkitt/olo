@@ -3,6 +3,7 @@
 mod activation;
 mod art;
 mod broker;
+mod bundled;
 mod context;
 mod desktop;
 mod editor;
@@ -34,6 +35,7 @@ const HELP: &str = "\
 [--profile /absolute/path] COMMAND
 
   version                     Show host, language, storage and protocol versions
+  bundled APP                 Open an app from Deskbar’s OTalk Apps menu
   init atlas|rae|blank|large  Make a new sample profile (requires --profile)
   demo SAMPLE APP             Prepare a new sample profile and open its window
   demo NAME [--no-open]       Install a standalone demo in a new profile
@@ -128,7 +130,7 @@ fn opens_window(args: &[&str]) -> bool {
     match args {
         ["demo", _, "--no-open"] => false,
         ["rex", "inventory" | "commands" | "keymap" | "perform"] => true,
-        ["open" | "_requested" | "demo" | "provider-demo" | "new-app" | "open-package" | "inspector", ..] => true,
+        ["open" | "_requested" | "bundled" | "demo" | "provider-demo" | "new-app" | "open-package" | "inspector", ..] => true,
         ["compare" | "preview-selected" | "review" | "review-mapping" | "_permission", ..] => true,
         _ => false,
     }
@@ -281,6 +283,11 @@ fn run(args: Vec<String>) -> Result<()> {
             return output(&broker::initialize(root, name)?);
         }
         _ => (),
+    }
+    if let ["bundled", rest @ ..] = args {
+        let [id] = rest else { bail!("Choose one bundled app.") };
+        ensure!(path.is_none(), "Use open to choose a specific profile.");
+        return bundled::open(id);
     }
     otalk_package::observe_live_inputs(broker::live_inputs);
     otalk_package::coordinate_activation(activation::coordinate);

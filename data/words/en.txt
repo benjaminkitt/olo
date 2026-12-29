@@ -12806,8 +12806,9 @@ From an older save. Add them again or remove them (×).
 it changed since the scan
 Experimental
 Enable OTalk
+OTalk Apps
 New App…
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
 Close all OTalk windows before turning off OTalk.
 Copied to the clipboard
 Couldn’t read recording settings.

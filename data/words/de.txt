@@ -38796,11 +38796,14 @@ Experimentell
 Enable OTalk
 OTalk aktivieren
 
+OTalk Apps
+OTalk-Apps
+
 New App…
 Neue App …
 
-With the OTalk pilot installed, you can run its apps and choose New App… from the Deskbar menu.
-Ist die Pilotversion von OTalk installiert, können Sie OTalk-Apps starten und im Deskbar-Menü „Neue App …“ wählen.
+Choose OTalk Apps from the O menu in Deskbar. To make your own app, choose New App…
+Wählen Sie im O-Menü der Deskbar „OTalk-Apps“. Um eine eigene App zu erstellen, wählen Sie „Neue App …“
 
 Close all OTalk windows before turning off OTalk.
 Schließen Sie alle OTalk-Fenster, bevor Sie OTalk deaktivieren.

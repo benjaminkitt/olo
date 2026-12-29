@@ -54,6 +54,7 @@ mod drag_test;
 mod ending;
 mod glances;
 mod home;
+mod otalk_apps;
 mod pager;
 #[cfg(test)]
 mod power_test;
@@ -707,6 +708,7 @@ impl Launchers {
         match command.split_once(':') {
             Some(("run", bin)) => self.installed.ours.iter().any(|b| *b == bin),
             Some(("desktop", id)) => self.desktop(id).is_some(),
+            Some(("otalk-app", id)) => otalk_apps::offered(self, id),
             Some(("pref", arg)) => self.installed.preferences && preference_panes().any(|(a, _, _)| *a == arg),
             _ => false,
         }
@@ -1598,6 +1600,9 @@ impl Deskbar {
         if let Some(m) = self.appimages_menu() {
             menu = menu.submenu(m).icon("archive");
         }
+        if let Some(apps) = otalk_apps::menu(&self.launchers) {
+            menu = menu.submenu(apps).icon("experimental");
+        }
         authoring::olo_footer(menu.submenu(other).icon("other-applications").submenu(prefs).icon("preferences"), create)
     }
 
@@ -2080,6 +2085,7 @@ impl Deskbar {
 
     fn run_command(&mut self, cmd: &str) {
         match cmd.split_once(':') {
+            Some(("otalk-app", id)) => otalk_apps::launch(&self.launchers, id),
             // An application's place in the list, asked for by an agent
             // ("APP:BEFORE"): what dragging its row does.
             Some(("place-app", rest)) => {

@@ -88,8 +88,14 @@ to read the new settings.
 
 The desktop shortcut starts `olo-otalk open rex --quick-terminal`.
 It uses the default profile (`$XDG_DATA_HOME/olo/otalk`, normally
-`~/.local/share/olo/otalk`). To add Rex there, first export the examples
-to a new folder. Run `install` only if that profile has no Rex yet.
+`~/.local/share/olo/otalk`). On a fresh installation, enable OTalk and
+choose **O ▸ OTalk Apps ▸ Olo Rex Client**. This installs Rex in the
+default profile and opens it.
+
+If you previously tried the `otalk-demo-rex` profile, the menu reopens
+that copy until you install Rex in the default profile. To do that,
+export the examples to a new folder. Run `install` only if the default
+profile has no Rex yet.
 
 ```sh
 olo-otalk samples "$HOME/otalk-examples"
