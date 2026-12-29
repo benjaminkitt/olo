@@ -289,8 +289,21 @@ pub fn open_with(cmd: &str, entries: &[Entry]) {
         if let Some(why) = fs::cannot_open_text(&unopened) {
             fs::cannot_open(why);
         }
-        if !fine.is_empty() {
-            olo_kit::open_with::run(&cmd, kind, fine.into_iter().map(|e| e.path).collect());
+        let mut paths = Vec::with_capacity(fine.len());
+        for e in fine {
+            let Some(remote) = fs::rex_path(&e.path) else {
+                paths.push(e.path);
+                continue;
+            };
+            // Open With and its Other… chooser hand local paths to
+            // applications. Use the same cached copy as Open.
+            match crate::remote::read_to_cache(&remote) {
+                Ok(local) => paths.push(local),
+                Err(why) => ask(FolderAsk::Said(olo_kit::tr!("Couldn’t open “{}”: {}", e.label(), why))),
+            }
+        }
+        if !paths.is_empty() {
+            olo_kit::open_with::run(&cmd, kind, paths);
         }
     });
 }

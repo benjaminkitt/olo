@@ -46,7 +46,8 @@ pub struct Pane {
     pub list: ListState,
     /// Changed on disk while being listed: list again when it lands.
     pub dirty: bool,
-    /// The listing request whose result we are waiting for (see `Loader`).
+    /// The listing request we are waiting for. Zero means a remote
+    /// column is waiting for its parent's listing before it can start.
     pub generation: u64,
     pub loading: bool,
     /// Select the first item once listed (→ came in before the listing).
@@ -176,6 +177,17 @@ impl FolderWin {
 
     /// List the root (`None`) or column `k` on a worker thread.
     pub fn request(&mut self, pane: Option<usize>) {
+        // Keep the restored location and selection available immediately.
+        // A deep path must not occupy a Rex connection for every ancestor.
+        if let Some(k) = pane
+            && fs::is_remote(&self.panes[k].path)
+            && if k == 0 { self.loading } else { self.panes[k - 1].loading }
+        {
+            let child = &mut self.panes[k];
+            child.generation = 0;
+            child.loading = true;
+            return;
+        }
         self.generation += 1;
         let generation = self.generation;
         let path = match pane {
@@ -301,6 +313,9 @@ impl FolderWin {
         if let Some(k) = self.column_of(listed_dir) {
             self.check_child(k);
             self.select_pending(k, true);
+            if self.panes.get(k).is_some_and(|child| child.loading && child.generation == 0) {
+                self.request(Some(k));
+            }
         }
         // Back and Forward queue one child per folder, in order. Keep
         // unopened descendants while the preceding request can still

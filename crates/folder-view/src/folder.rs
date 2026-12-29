@@ -4477,6 +4477,11 @@ pub fn open_with_menu(entries: &[Entry]) -> Option<Menu> {
 
 /// The kind `entries` all are, for Open With (None: none, or mixed).
 pub fn open_with_kind(entries: &[Entry]) -> Option<String> {
+    // Rex can copy a file for another app. A remote folder opens in
+    // Tracker and has no local directory to hand to an app.
+    if entries.iter().any(|e| e.is_dir && fs::is_remote(&e.path)) {
+        return None;
+    }
     olo_kit::open_with::kind_of(entries.iter().map(|e| (e.name.as_str(), e.is_dir)))
 }
 
