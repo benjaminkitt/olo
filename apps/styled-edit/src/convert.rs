@@ -155,7 +155,7 @@ fn markdown(source: &str, dir: Option<&std::path::Path>, mut unread: Option<&mut
             }
             Event::Start(Tag::TableCell) => {
                 if in_cell {
-                    b.text("\t", &Style::default());
+                    b.push("\t", &Style::default());
                 }
                 in_cell = true;
             }
@@ -253,6 +253,8 @@ struct Builder {
     /// The paragraph being filled, and that one is.
     para: Para,
     open: bool,
+    /// An explicit style on the break before the next paragraph.
+    break_style: Option<Style>,
     /// StyledEdit saves the full style of each picture and cell end.
     own_rtf: bool,
 }
@@ -261,9 +263,8 @@ impl Builder {
     fn start(&mut self, para: Para) {
         self.end();
         if !self.paras.is_empty() {
-            // The newline ending the one before, in its style. (It is
-            // text, as one typed after a picture is.)
-            let style = self.runs.last().map(|r| Style { picture: None, ..r.style.clone() }).unwrap_or_default();
+            // A break without its own style inherits the preceding text.
+            let style = self.break_style.take().unwrap_or_else(|| self.runs.last().map(|r| Style { picture: None, ..r.style.clone() }).unwrap_or_default());
             self.push("\n", &style);
         }
         self.para = para.clone();
@@ -316,7 +317,13 @@ impl Builder {
             let kind = if self.para.kind == Kind::Code { Kind::Body } else { self.para.kind };
             self.start(Para { kind, ..Para::default() });
         }
-        self.push(t, style);
+        // A tab in cell text is a space, even in a run of its own.
+        // Only the boundary between cells gets a literal tab.
+        if self.para.row.is_some() && t.contains('\t') {
+            self.push(&t.replace('\t', " "), style);
+        } else {
+            self.push(t, style);
+        }
     }
 
     fn push(&mut self, t: &str, style: &Style) {
@@ -324,12 +331,6 @@ impl Builder {
             return;
         }
         self.text.push_str(t);
-        // (In a row, a tab is the end of a cell: one in a cell's text is
-        // a space.)
-        if self.para.row.is_some() && t != "\t" && t.contains('\t') {
-            let at = self.text.len() - t.len();
-            self.text.replace_range(at.., &t.replace('\t', " "));
-        }
         match self.runs.last_mut() {
             Some(r) if r.style == *style => r.len += t.len(),
             _ => self.runs.push(Run { len: t.len(), style: style.clone() }),
@@ -392,7 +393,7 @@ fn read_rich(doc: olo_richtext::Document, own_rtf: bool) -> std::io::Result<(Str
                                 Some(end) => b.styled(end),
                                 None => b.base(),
                             };
-                            b.text("\t", &s);
+                            b.push("\t", &s);
                         }
                         for (k, cp) in cell.iter().enumerate() {
                             if k > 0 && cp.picture.is_none() && cell[k - 1].picture.is_none() {
@@ -408,6 +409,11 @@ fn read_rich(doc: olo_richtext::Document, own_rtf: bool) -> std::io::Result<(Str
                             }
                         }
                     }
+                    // StyledEdit writes the row's newline on its last
+                    // cell end. Older files left that end unstyled.
+                    if own_rtf && let Some(end) = t.ends.get(r).and_then(|ends| ends.last()).filter(|e| e.size.is_some()) {
+                        b.break_style = Some(b.styled(end));
+                    }
                 }
             }
             None => {
@@ -419,6 +425,7 @@ fn read_rich(doc: olo_richtext::Document, own_rtf: bool) -> std::io::Result<(Str
                     }
                     None => rich_spans(&mut b, &p.spans)?,
                 }
+                b.break_style = p.end.as_deref().map(|end| b.styled(end));
             }
         }
     }
@@ -515,9 +522,9 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
     // it is, a span of its own in its run's style (Word, OpenDocument and
     // RTF keep a picture in the line). A picture whose file can't be read
     // is left out, its name in `unread`.
-    let mut rich = |r: Range<usize>| -> Vec<rt::Span> {
+    let mut rich = |cursor: &mut Runs<'_>, r: Range<usize>| -> Vec<rt::Span> {
         let mut out = Vec::new();
-        for (sr, s) in spans(runs, r) {
+        for (sr, s) in cursor.spans(r) {
             let Some(pic) = &s.picture else {
                 out.push(rich_span(&text[sr], s));
                 continue;
@@ -548,6 +555,7 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
     };
     // The table being made of rows one after another.
     let mut table: Option<rt::Table> = None;
+    let mut cursor = Runs::new(runs);
     for (r, p) in paragraphs(text, paras) {
         let kind = match p.kind {
             Kind::Body => rt::Kind::Body,
@@ -587,6 +595,7 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
             indent: if list.is_none() { p.level } else { 0 },
             align: a,
             spans,
+            end: None,
             table: None,
             left: p.left,
             first: p.first,
@@ -600,9 +609,13 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
             for c in cells(text, r) {
                 // The row's paragraph settings apply to every cell. The
                 // separating tab has its own formatting and link.
-                let tab = spans(runs, c.end..c.end + 1).next().filter(|_| text[c.end..].starts_with('\t'));
-                ends.push(tab.filter(|(_, s)| p.kind != Kind::Body || **s != base(Kind::Body)).map_or_else(rt::Span::default, |(_, s)| rich_span("", s)));
-                cells_of_row.push(vec![para(rich(c))]);
+                cells_of_row.push(vec![para(rich(&mut cursor, c.clone()))]);
+                let end = if text[c.end..].starts_with('\t') {
+                    cursor.spans(c.end..c.end + 1).next().filter(|(_, s)| p.kind != Kind::Body || **s != base(Kind::Body)).map(|(_, s)| rich_span("", s))
+                } else {
+                    cursor.paragraph_end(c.end)
+                };
+                ends.push(end.unwrap_or_default());
             }
             t.rows.push(cells_of_row);
             t.ends.push(ends);
@@ -615,13 +628,11 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
         // link: a picture paragraph, placed by its alignment,
         // the form readers give such a line (`Document::tidy`).
         let plain = p.kind == Kind::Body && list.is_none() && p.level == 0 && p.left == 0.0 && p.first == 0.0 && p.right == 0.0 && tabs.is_empty();
-        let mut out = rich(r);
+        let mut out = rich(&mut cursor, r.clone());
         let alone = plain && out.len() == 1 && out[0].picture.is_some() && out[0].with_text("") == rich_span("", &base(Kind::Body));
-        if alone {
-            doc.paragraphs.push(rt::Paragraph { align: a, picture: out.pop().and_then(|s| s.picture), ..rt::Paragraph::default() });
-        } else {
-            doc.paragraphs.push(para(out));
-        }
+        let mut paragraph = if alone { rt::Paragraph { align: a, picture: out.pop().and_then(|s| s.picture), ..rt::Paragraph::default() } } else { para(out) };
+        paragraph.end = cursor.paragraph_end(r.end).map(Box::new);
+        doc.paragraphs.push(paragraph);
     }
     if let Some(t) = table.take() {
         doc.paragraphs.push(rt::Paragraph { table: Some(t), ..rt::Paragraph::default() });
@@ -670,15 +681,44 @@ fn paragraphs<'a>(text: &'a str, paras: &'a [Para]) -> impl Iterator<Item = (Ran
     })
 }
 
-/// The runs over `range`, as (bytes, style), cut to it.
-fn spans<'a>(runs: &'a [Run], range: Range<usize>) -> impl Iterator<Item = (Range<usize>, &'a Style)> + 'a {
-    let mut at = 0;
-    runs.iter().filter_map(move |r| {
-        let (a, b) = (at, at + r.len);
-        at = b;
-        let (a, b) = (a.max(range.start), b.min(range.end));
-        (b > a).then_some((a..b, &r.style))
-    })
+/// Exporters visit paragraphs and cells in order. Keep the run that
+/// crosses a boundary for the next range.
+struct Runs<'a> {
+    rest: &'a [Run],
+    at: usize,
+}
+
+impl<'a> Runs<'a> {
+    fn new(runs: &'a [Run]) -> Self {
+        Self { rest: runs, at: 0 }
+    }
+
+    /// Only a run starting at the newline needs an explicit style.
+    /// At the end of the document there is no newline to write.
+    fn paragraph_end(&mut self, at: usize) -> Option<olo_richtext::Span> {
+        let (_, style) = self.spans(at..at + 1).next()?;
+        (self.at == at).then(|| olo_richtext::Span { exact: true, ..rich_span("", style) })
+    }
+
+    fn spans(&mut self, range: Range<usize>) -> impl Iterator<Item = (Range<usize>, &'a Style)> + '_ {
+        let mut next = range.start;
+        std::iter::from_fn(move || {
+            if next >= range.end {
+                return None;
+            }
+            loop {
+                let (run, rest) = self.rest.split_first()?;
+                let end = self.at + run.len;
+                if end > next {
+                    let start = next;
+                    next = end.min(range.end);
+                    return Some((start..next, &run.style));
+                }
+                self.at = end;
+                self.rest = rest;
+            }
+        })
+    }
 }
 
 /// The document as Markdown: headings, lists, quotes and code blocks;
@@ -710,6 +750,7 @@ pub fn to_markdown(text: &str, runs: &[Run], paras: &[Para]) -> String {
     // or is a table's row.)
     let lines: Vec<Range<usize>> = all.iter().map(|(r, _)| r.clone()).collect();
     let pictured = pictured(text, &lines, runs);
+    let mut cursor = Runs::new(runs);
     let code_line = |i: usize| all[i].1.kind == Kind::Code && all[i].1.row.is_none() && !pictured[i];
     for (i, (r, p)) in all.iter().cloned().enumerate() {
         let level = p.level as usize;
@@ -737,7 +778,7 @@ pub fn to_markdown(text: &str, runs: &[Run], paras: &[Para]) -> String {
             if !in_table {
                 width = all[i..].iter().take_while(|(_, p)| p.row.is_some()).map(|(r, _)| cells(text, r.clone()).len()).max().unwrap_or(0);
             }
-            let line = |c: &Range<usize>| inline_markdown(text, runs, c.clone(), Inline::default()).replace('|', "\\|");
+            let line = |c: &Range<usize>| inline_markdown(text, &mut cursor, c.clone(), Inline::default()).replace('|', "\\|");
             let mut row: Vec<String> = cells(text, r).iter().map(line).collect();
             if !in_table {
                 row.resize(width.max(row.len()), String::new());
@@ -788,7 +829,7 @@ pub fn to_markdown(text: &str, runs: &[Run], paras: &[Para]) -> String {
         };
         let heading = matches!(p.kind, Kind::Title | Kind::Heading1 | Kind::Heading2 | Kind::Heading3);
         let how = Inline { heading, quote: p.kind == Kind::Quote, line_start: lead.is_empty() && !item, code: p.kind == Kind::Code };
-        let words = inline_markdown(text, runs, r, how);
+        let words = inline_markdown(text, &mut cursor, r, how);
         // (A paragraph that held only a picture left out is an empty one.)
         if words.is_empty() && !item {
             continue;
@@ -884,14 +925,13 @@ struct Inline {
 }
 
 /// One paragraph's text with Markdown's marks for its styles.
-fn inline_markdown(text: &str, runs: &[Run], range: Range<usize>, how: Inline) -> String {
+fn inline_markdown(text: &str, runs: &mut Runs<'_>, range: Range<usize>, how: Inline) -> String {
     let Inline { heading, quote, line_start, code: all_code } = how;
     // Spans with the same marks run together.
     type Marks<'a> = (bool, bool, bool, bool, Option<&'a str>);
-    let mut parts: Vec<(String, Marks)> = Vec::new();
-    // Pictures, as Markdown has them, written as they are.
-    let mut raw: Vec<usize> = Vec::new();
-    for (r, s) in spans(runs, range) {
+    // Pictures have no marks. Their text is already Markdown.
+    let mut parts: Vec<(String, Option<Marks>)> = Vec::new();
+    for (r, s) in runs.spans(range) {
         let marks = (all_code || s.family == MONOSPACE, s.bold && !heading, s.italic && !quote, s.strikeout, s.link.as_deref());
         // (A picture's run holds its pictures' characters. Anything else
         // in it, as an older build could leave it, is text with the
@@ -916,26 +956,24 @@ fn inline_markdown(text: &str, runs: &[Run], range: Range<usize>, how: Inline) -
                 if pic.path.as_os_str().is_empty() {
                     continue;
                 }
-                raw.push(parts.len());
                 // (Its description as text: a mark in it read as a mark
                 // would be lost from it.)
                 let alt = escape_markdown(&pic.alt, false);
-                parts.push((format!("![{alt}]({})", link_path(&pic.path)), (false, false, false, false, None)));
+                parts.push((format!("![{alt}]({})", link_path(&pic.path)), None));
                 continue;
             }
-            let last_raw = parts.len().checked_sub(1).is_some_and(|k| raw.contains(&k));
             match parts.last_mut() {
-                Some((t, m)) if *m == marks && !last_raw => t.push_str(&text[piece]),
-                _ => parts.push((text[piece].to_owned(), marks)),
+                Some((t, Some(m))) if *m == marks => t.push_str(&text[piece]),
+                _ => parts.push((text[piece].to_owned(), Some(marks))),
             }
         }
     }
     let mut out = String::new();
-    for (k, (t, (code, bold, italic, strike, link))) in parts.into_iter().enumerate() {
-        if raw.contains(&k) {
+    for (k, (t, marks)) in parts.into_iter().enumerate() {
+        let Some((code, bold, italic, strike, link)) = marks else {
             out.push_str(&t);
             continue;
-        }
+        };
         // Marks hug the text: spaces at either end go outside them.
         let body = t.trim();
         let (lead, tail) = (&t[..t.len() - t.trim_start().len()], &t[t.trim_end().len()..]);
@@ -1061,6 +1099,7 @@ fn base64(data: &[u8]) -> String {
 /// The document as a web page: its paragraph kinds, lists, alignment and
 /// every style (fonts, sizes, colours too).
 pub fn to_html(text: &str, runs: &[Run], paras: &[Para], title: &str, align: Align) -> String {
+    let mut cursor = Runs::new(runs);
     let mut out = format!("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>{}</title>\n</head>\n<body>\n", escape_html(title));
     // The lists open (numbered or not), innermost last; a quote open; code open.
     let mut lists: Vec<bool> = Vec::new();
@@ -1111,7 +1150,7 @@ pub fn to_html(text: &str, runs: &[Run], paras: &[Para], title: &str, align: Ali
             out.push_str("<tr>");
             for c in cells(text, r) {
                 out.push_str(&format!("<{tag} style=\"border: 1px solid #999; padding: 2px 6px\">"));
-                for (r, s) in spans(runs, c) {
+                for (r, s) in cursor.spans(c) {
                     out.push_str(&inline_html(&text[r], s, false, p.kind));
                 }
                 out.push_str(&format!("</{tag}>"));
@@ -1158,7 +1197,7 @@ pub fn to_html(text: &str, runs: &[Run], paras: &[Para], title: &str, align: Ali
         let style = if css.is_empty() { String::new() } else { format!(" style=\"{}\"", css.join("; ")) };
         out.push_str(&format!("<{tag}{style}>"));
         let heading = tag.starts_with('h');
-        for (r, s) in spans(runs, r.clone()) {
+        for (r, s) in cursor.spans(r.clone()) {
             out.push_str(&inline_html(&text[r], s, heading, p.kind));
         }
         if r.is_empty() {
@@ -1483,6 +1522,14 @@ mod tests {
         assert_eq!(paras4[1].row.as_ref().map(|r| r.columns.clone()), Some(vec![0.75, 0.25]));
         let html = to_html(&text, &runs, &paras, "t", Align::Left);
         assert!(html.contains("<table") && html.contains("<th") && html.contains("<td"));
+
+        // A tab with a style of its own is still text inside the first cell.
+        let mut rich = to_rich(&text, &runs, &paras, Align::Left);
+        rich.paragraphs[0].table.as_mut().unwrap().rows[1][0][0].spans.push(olo_richtext::Span { text: "\t".into(), italic: true, ..Default::default() });
+        let (text, runs, paras) = from_rich(rich).unwrap();
+        assert_eq!(text, "Name\tSize\na \t1\nAfter");
+        let again = to_rich(&text, &runs, &paras, Align::Left);
+        assert_eq!(again.paragraphs[0].table.as_ref().unwrap().rows[1].len(), 2);
     }
 
     #[test]
@@ -1517,6 +1564,25 @@ mod tests {
         for (name, bytes) in [("file.rtf", olo_richtext::write_rtf(&doc)), ("file.docx", olo_richtext::write_docx(&doc)), ("file.odt", olo_richtext::write_odt(&doc))] {
             let back = olo_richtext::read_bytes(std::path::Path::new(name), &bytes.unwrap()).unwrap();
             assert_eq!(from_rich(back).unwrap().1, runs, "{name}");
+        }
+    }
+
+    #[test]
+    fn rich_text_keeps_the_style_of_each_paragraph_break() {
+        let row = Row { columns: vec![0.5, 0.5], header: false };
+        for (first, row) in [("A", None), ("A\tB", Some(row))] {
+            let text = format!("{first}\n\nB");
+            let runs = [
+                Run { len: first.len(), style: Style { bold: true, ..Style::default() } },
+                Run { len: 1, style: Style::default() },
+                Run { len: 1, style: Style { size: 24.0, ..Style::default() } },
+                Run { len: 1, style: Style::default() },
+            ];
+            let rich = to_rich(&text, &runs, &[Para { row, ..Para::default() }], Align::Left);
+            let rtf = olo_richtext::write_rtf(&rich).unwrap();
+            let (back, styles, _) = from_own_rich(olo_richtext::read_rtf(&rtf).unwrap()).unwrap();
+            assert_eq!(back, text);
+            assert_eq!(styles, runs);
         }
     }
 

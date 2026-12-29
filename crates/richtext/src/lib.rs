@@ -79,6 +79,9 @@ pub struct Paragraph {
     pub indent: u8,
     pub align: Align,
     pub spans: Vec<Span>,
+    /// Character formatting set on the paragraph break itself in RTF.
+    /// A cell's final paragraph uses [`Table::ends`] instead.
+    pub end: Option<Box<Span>>,
     /// A table here, in the flow of paragraphs, instead of text (its
     /// spans are empty).
     pub table: Option<Table>,
@@ -418,7 +421,7 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
             if picture.data.is_empty() {
                 continue;
             }
-            out.push(Paragraph { picture: Some(picture), align: p.align, ..Paragraph::default() });
+            out.push(Paragraph { picture: Some(picture), align: p.align, end: p.end, ..Paragraph::default() });
             continue;
         }
         if let Some(mut t) = p.table.take() {
@@ -463,6 +466,7 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
             continue;
         }
         let spans = std::mem::take(&mut p.spans);
+        let end = p.end.take();
         let mut cur = p.clone();
         for s in spans {
             // A picture: where it is, never run together with another.
@@ -485,6 +489,7 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
                 }
             }
         }
+        cur.end = end;
         out.push(lone_picture(cur));
     }
     out
@@ -493,7 +498,7 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
 /// A paragraph that is one plain picture span and nothing else, set only
 /// by its alignment, as the picture paragraph it is written as.
 fn lone_picture(mut p: Paragraph) -> Paragraph {
-    let Paragraph { kind, list, indent, align, spans, table, left, first, right, tabs, picture } = &p;
+    let Paragraph { kind, list, indent, align, spans, table, left, first, right, tabs, picture, .. } = &p;
     let set_by_alignment_alone = *kind == Kind::Body && list.is_none() && *indent == 0 && table.is_none() && *left == 0.0 && *first == 0.0 && *right == 0.0 && tabs.is_empty() && picture.is_none();
     let plain_picture = |s: &Span| s.picture.is_some() && s.text.is_empty() && s.link.is_none() && s.plain();
     if set_by_alignment_alone
@@ -502,7 +507,7 @@ fn lone_picture(mut p: Paragraph) -> Paragraph {
     {
         let align = *align;
         let picture = p.spans.pop().and_then(|s| s.picture);
-        return Paragraph { picture, align, ..Paragraph::default() };
+        return Paragraph { picture, align, end: p.end, ..Paragraph::default() };
     }
     p
 }

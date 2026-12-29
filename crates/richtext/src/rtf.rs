@@ -382,7 +382,10 @@ fn paragraph(out: &mut String, p: &Paragraph, numbering: &mut Numbering, t: &mut
     }
     match place {
         Place::EndsCell(end) => cell_end(out, end, p.kind, t),
-        _ => out.push_str("\\par\n"),
+        _ => match &p.end {
+            Some(end) => styled_end(out, end, "\\par", t),
+            None => out.push_str("\\par\n"),
+        },
     }
 }
 
@@ -401,17 +404,20 @@ fn own_look(s: &Span, kind: Kind) -> bool {
     !s.plain() || look(kind).mono
 }
 
-/// A cell's end, in its last paragraph's kind: `\cell`, in the kind's
-/// look or one of its own ([`own_look`]).
 fn cell_end(out: &mut String, end: &Span, kind: Kind, t: &mut Tables) {
-    if let Some(url) = &end.link {
-        open_link(out, url);
-    }
     if end.link.is_some() || own_look(end, kind) {
-        let _ = writeln!(out, "{{\\plain{} \\cell}}", words(end, false, t));
+        styled_end(out, end, "\\cell", t);
     } else {
         out.push_str("\\cell\n");
     }
+}
+
+/// A paragraph or cell break with its own formatting.
+fn styled_end(out: &mut String, end: &Span, word: &str, t: &mut Tables) {
+    if let Some(url) = &end.link {
+        open_link(out, url);
+    }
+    let _ = writeln!(out, "{{\\plain{} {word}}}", words(end, false, t));
     if end.link.is_some() {
         out.push_str("}}");
     }
@@ -1482,7 +1488,10 @@ impl Reader {
     /// `\par`: the paragraph ends; in a table, in its cell (a table ends
     /// at the first paragraph after it).
     fn end_paragraph(&mut self) {
-        let p = self.take_paragraph();
+        let mut p = self.take_paragraph();
+        if self.st.own {
+            p.end = Some(Box::new(Span { exact: true, ..self.styled() }));
+        }
         if self.st.intbl {
             self.cell.push(p);
         } else {
@@ -1565,7 +1574,7 @@ impl Reader {
                 unlook(s, &lk);
             }
         }
-        Paragraph { kind, list, indent, align: st.align, spans, table: None, left, first, right, tabs, picture: None }
+        Paragraph { kind, list, indent, align: st.align, spans, end: None, table: None, left, first, right, tabs, picture: None }
     }
 }
 

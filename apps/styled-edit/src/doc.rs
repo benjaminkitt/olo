@@ -1287,13 +1287,21 @@ struct Formatting {
 
 fn formatting(file: &File) -> io::Result<Formatting> {
     use attributes::get;
+    // A malformed page or wrap setting shouldn't hide the document's
+    // styles. Keep reporting failures to read the file itself.
+    fn optional<T>(setting: io::Result<Option<T>>) -> io::Result<Option<T>> {
+        match setting {
+            Err(e) if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) && e.raw_os_error().is_none() => Ok(None),
+            other => other,
+        }
+    }
     let names = attributes::names(file)?;
     Ok(Formatting {
         runs: get(file, &names, ATTR_STYLES)?,
         paras: get(file, &names, ATTR_PARAS)?,
         align: get(file, &names, ATTR_ALIGN)?.unwrap_or_default(),
-        wrap: get(file, &names, ATTR_WRAP)?,
-        page: get(file, &names, ATTR_PAGE)?,
+        wrap: optional(get(file, &names, ATTR_WRAP))?,
+        page: optional(get(file, &names, ATTR_PAGE))?,
     })
 }
 
@@ -2259,6 +2267,18 @@ mod tests {
         assert_eq!(loaded.align, Align::Center);
         assert!(loaded.page.is_none() && loaded.wrap && !loaded.styles_unreadable);
         assert_eq!(loaded.runs.unwrap(), [Run { len: 1, style: bold() }]);
+        // Optional settings can be truncated independently of the styles.
+        attributes::set_raw(&file, ATTR_PAGE, b"{").unwrap();
+        attributes::set_raw(&file, ATTR_WRAP, b"false").unwrap();
+        let loaded = load(&path).unwrap();
+        assert!(!loaded.wrap && loaded.page.is_none() && !loaded.styles_unreadable);
+        assert_eq!(loaded.runs.unwrap(), [Run { len: 1, style: bold() }]);
+        attributes::set_raw(&file, ATTR_PAGE, &serde_json::to_vec(&Page::default()).unwrap()).unwrap();
+        attributes::set_raw(&file, ATTR_WRAP, b"broken").unwrap();
+        let loaded = load(&path).unwrap();
+        assert!(loaded.wrap && loaded.page.is_some() && !loaded.styles_unreadable);
+        assert_eq!(loaded.align, Align::Center);
+        assert!(!styles_seen(&path).unwrap().unreadable);
     }
 
     fn kinds(d: &Doc) -> Vec<Kind> {
