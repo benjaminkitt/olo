@@ -1701,6 +1701,13 @@ pub(crate) fn label_distinct_name(
     at
 }
 
+/// A whole point can end between pixels. If layout rounds that edge
+/// down, a name that fit when measured can lose letters when drawn.
+pub(crate) fn rounded_label_width(width: f32) -> f32 {
+    let scale = olo_interface::scale_factor();
+    width.ceil().max((width * scale).ceil() / scale)
+}
+
 /// A file's name as [`label_fit_name`] draws it in `max_width` (whole where it fits), and
 /// how wide that is: for a box as wide as what is drawn in it, where what follows the name
 /// sits right after it (Olo Agent Armada's attached files: a name, then its size). A box as
@@ -1709,10 +1716,10 @@ pub fn fit_name_width(text: &str, font_size: f32, font: Font, max_width: f32) ->
     let width = |t: &str| f32::from(text_width(t.to_owned(), font_size, font.clone()));
     let whole = width(text);
     if whole <= max_width {
-        return (text.to_owned().into(), whole.ceil());
+        return (text.to_owned().into(), rounded_label_width(whole));
     }
     let shown = fit_name_overflow_chars(text, |cand| width(cand) <= max_width);
-    let shown_w = width(&shown).ceil();
+    let shown_w = rounded_label_width(width(&shown));
     (shown.into(), shown_w)
 }
 

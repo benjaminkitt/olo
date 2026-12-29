@@ -333,11 +333,7 @@ impl StringView {
             .h(px(self.height));
         }
         let whole = style::text_width(self.text.clone(), size, font.clone());
-        // A whole point can end between pixels. If layout rounds that
-        // edge down, left_in would move this label out of its column.
-        let scale = olo_interface::scale_factor();
-        let width = f32::from(whole);
-        let w = width.ceil().max((width * scale).ceil() / scale);
+        let w = style::rounded_label_width(f32::from(whole));
         let (text, dim, color, height, beside, line) = (self.text, self.dim, self.color, self.height, self.beside, self.line);
         let key = style::key((&text, dim, style::ink_key(color), size.to_bits(), self.bold, mono, beside.map(f32::to_bits), line.map(f32::to_bits), &found));
         canvas(move |g, b| {

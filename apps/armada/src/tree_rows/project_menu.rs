@@ -3,6 +3,19 @@ use crate::projects::test_host::project;
 use std::time::Instant;
 
 #[test]
+fn the_keyboard_names_match_armadas_message_and_terminal_menus() {
+    let _lint = olo_kit::lint::Lint::new();
+    let window = open_window(WindowOptions::new("Olo Agent Armada", 1060., 680.), |cx| ArmadaApp::with_config(None, ClientConfig::default(), cx));
+    let menus = ask(&window, |app, cx| app.menus(cx));
+    for command in ["message.earlier", "message.later", "term.bigger", "term.smaller", "term.default-size"] {
+        let item = menus.iter().find_map(|m| m.find_action(command)).unwrap();
+        let shortcut = olo_protocol::app_keys::app_key(APP_ID, command).unwrap();
+        assert_eq!(item.english.as_str(), shortcut.title, "{command}");
+    }
+    window.close();
+}
+
+#[test]
 fn the_host_commands_and_manage_hosts_share_one_setup_window() {
     use crate::host_dialog::ManageHostsMsg;
     if !crate::projects::test_host::alone_in("en", "tree_rows::project_menu::the_host_commands_and_manage_hosts_share_one_setup_window") {
