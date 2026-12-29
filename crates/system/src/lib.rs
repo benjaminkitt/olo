@@ -11,6 +11,9 @@ mod test_dir;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_faillock.rs"]
 mod test_faillock;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_isolated.rs"]
+mod test_isolated;
 
 pub mod accounts;
 pub mod airpods;

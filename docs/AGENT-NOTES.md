@@ -1783,6 +1783,19 @@ a child from a thread whose table holds stdio alone:
 its own and copies nothing above 2 into it (`olo-watch`'s
 `tests::alone`). The note above is the same copy, seen from a socket.
 
+The same race affects a test that writes a program and starts it.
+Another test's child can still have the program open for writing, so
+Linux refuses to run it with `ETXTBSY`. In the host handoff and polkit
+tests, `tools/dev/test_isolated.rs` runs the whole test in a child of
+its own. Pass the test function to `test_isolated::here` and return
+from the parent when it answers false.
+
+A lock or connection can outlive its owner for the same reason. When
+the owner knows it has finished, use `File::unlock` (the Agent Screen
+lifecycle lock) or `UnixStream::shutdown` (the QUIC bridge test).
+Keep a `try_clone` open to reproduce the race without depending on
+when a child runs.
+
 ### A test that blocks a runtime thread can hang the suite for good (2026-12-01)
 
 A test in `apps/rex` (`what_is_due_is_done_though_its_timer_is_set_again_as_it_starts`,

@@ -690,6 +690,9 @@ mod tests {
     /// the password the module was asked for, one that refuses.
     #[test]
     fn conversation_with_private_services() {
+        if !crate::test_isolated::here(conversation_with_private_services) {
+            return;
+        }
         let scratch = crate::test_dir::new("pam-");
         let dir = scratch.path();
         std::fs::write(dir.join("allow"), "auth required pam_permit.so\naccount required pam_permit.so\n").unwrap();
@@ -818,13 +821,16 @@ mod tests {
     /// a login that begins with a code can be begun with one.
     #[test]
     fn each_question_gets_its_own_answer() {
+        if !crate::test_isolated::here(each_question_gets_its_own_answer) {
+            return;
+        }
         const RIGHT: &str = "open sesame";
         let scratch = crate::test_dir::new("pam-asks-");
         let dir = scratch.path();
         // (Cargo's `examples` folder is beside one of those this program is in.)
         let program = std::env::current_exe().unwrap();
         let module = program.ancestors().map(|folder| folder.join("examples/libpam_asks_system.so")).find(|module| module.exists());
-        let module = module.expect("the module isn't built: test the whole package (jato cargo test -p olo-system)");
+        let module = module.expect("Run `jato dev test -p olo-system` to build the PAM test module with the tests.");
         let script = dir.join("check.sh");
         std::fs::write(&script, format!("#!/bin/sh\nread -r p\n[ \"$p\" = \"{RIGHT}\" ]\n")).unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
