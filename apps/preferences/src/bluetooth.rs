@@ -51,6 +51,27 @@ pub(crate) struct Link {
     proxy: olo_kit::Proxy,
 }
 
+impl Link {
+    /// Start one search when the panel first has a powered adapter.
+    /// Turning it off ends discovery, even if it returns at the same path.
+    pub(crate) fn find_once(&self, searched: &mut Option<String>, status: Option<&Status>) {
+        let adapter = status.and_then(|s| s.adapter.as_ref()).filter(|a| a.powered);
+        let path = adapter.map(|a| &a.path);
+        if searched.as_ref() != path {
+            *searched = path.cloned();
+            if let Some(path) = path {
+                let _ = self.tx.send(Request::Search(path.clone()));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_link(tx: Sender<Request>) -> Link {
+    let shared = Shared { status: Some(Ok(test_status())), ..Default::default() };
+    Link { shared: Arc::new(Mutex::new(shared)), tx, proxy: olo_kit::Proxy::new(|_| {}) }
+}
+
 /// Test data: this computer's adapter, two paired devices and one nearby.
 const TEST_PHONE: &str = "Mira’s iPhone 17 Pro Max";
 
@@ -185,7 +206,7 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
                         }
                     };
                     let status = bt::status_if_running().map_err(|e| e.to_string()).and_then(|s| s.ok_or_else(|| "BlueZ isn't running".to_owned()));
-                    let adapter = status.as_ref().ok().and_then(|s| s.adapter.as_ref());
+                    let adapter = status.as_ref().ok().and_then(|s| s.adapter.as_ref()).filter(|a| a.powered);
                     if searching.as_ref().is_some_and(|(name, _)| adapter.is_none_or(|a| a.path != *name)) {
                         searching = None;
                     }
@@ -253,8 +274,7 @@ pub struct State {
     list: ListModel,
     /// The selected device's path (the list reorders).
     selected: Option<String>,
-    /// A search was started when the panel first showed.
-    searched: bool,
+    searched: Option<String>,
     /// What's typed for a PIN or passkey.
     typed: Child<TextField>,
     link: &'static Link,
@@ -279,7 +299,7 @@ impl State {
         // are. The panel went out with its last button cut off because
         // the lint only ever saw it with nothing chosen.)
         let selected = demo().then(|| format!("/org/bluez/hci0/{TEST_PHONE}"));
-        State { list: ListModel::new(false), selected, searched: false, typed, link }
+        State { list: ListModel::new(false), selected, searched: None, typed, link }
     }
 }
 
@@ -300,6 +320,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         }
         (sh.status.clone(), sh.doing.clone(), sh.error.clone())
     };
+    link.find_once(&mut st.searched, status.as_ref().and_then(|s| s.as_ref().ok()));
     let status = match status {
         None => return ui.add(EmptyState::new("Looking for Bluetooth…").icon("bluetooth")),
         Some(Err(_)) => return ui.add(EmptyState::new("The Bluetooth service (bluetoothd) isn't running.").icon("bluetooth")),
@@ -309,10 +330,6 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         ui.add(EmptyState::new("There's no Bluetooth adapter.").icon("bluetooth"));
         return;
     };
-    if adapter.powered && !st.searched {
-        st.searched = true;
-        let _ = link.tx.send(Request::Search(adapter.path.clone()));
-    }
 
     let text = if adapter.powered { olo_kit::tr!("This computer is “{}”.", adapter.name) } else { olo_kit::words::tr("Off").to_owned() };
     let path = adapter.path.clone();

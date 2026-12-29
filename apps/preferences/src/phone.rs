@@ -161,14 +161,67 @@ pub struct State {
     link: &'static Link,
     /// Bluetooth's own watcher and pairing agent.
     bluetooth: &'static bluetooth::Link,
-    /// Looking for phones has been started (once, as the steps show).
-    searched: bool,
+    searched: Option<String>,
 }
 
 impl State {
     pub fn new() -> State {
-        State { link: link(olo_kit::proxy()), bluetooth: bluetooth::link(olo_kit::proxy()), searched: false }
+        State { link: link(olo_kit::proxy()), bluetooth: bluetooth::link(olo_kit::proxy()), searched: None }
     }
+}
+
+#[test]
+fn finding_a_phone_restarts_discovery_when_the_adapter_returns_or_changes() {
+    use olo_kit::{WindowOptions, lint};
+
+    crate::test_language::in_language("en", || {
+        let _lint = lint::Lint::new();
+        let settings = olo_protocol::Settings::default();
+        crate::set_for_tests(crate::Prefs { settings: Some(settings.clone()), ..crate::lint::fresh_prefs() });
+        let (tx, requests) = channel();
+        let blue = bluetooth::test_link(tx);
+        let radio = blue.shared.clone();
+        let panel = crate::panel::Panel::Phone;
+        let (w, h) = panel.design();
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+            let mut view = crate::PanelView::new(panel, settings, cx);
+            let crate::panel::State::Phone(st) = &mut view.state else { unreachable!() };
+            let shared = Shared { known: true, ..Default::default() };
+            st.link = Box::leak(Box::new(Link { shared: Arc::new(Mutex::new(shared)), tx: channel().0 }));
+            st.bluetooth = Box::leak(Box::new(blue));
+            view
+        });
+        let set = |powered, path: &str| {
+            let mut service = radio.lock().unwrap();
+            let adapter = service.status.as_mut().unwrap().as_mut().unwrap().adapter.as_mut().unwrap();
+            adapter.powered = powered;
+            adapter.path = path.to_owned();
+            service.error = (!powered).then(|| "Power request failed".to_owned());
+            drop(service);
+            window.update(|_, cx| cx.notify());
+            lint::settle(&window);
+        };
+        let search = || match requests.try_recv() {
+            Ok(bluetooth::Request::Search(path)) => path,
+            _ => panic!("Phone didn’t ask the available adapter to find phones"),
+        };
+        let first = "/org/bluez/hci0";
+        lint::settle(&window);
+        assert_eq!(search(), first);
+        set(false, first);
+        let off: Vec<_> = lint::nodes(&window).into_iter().filter_map(|line| line.name).collect();
+        for text in ["Turn On Bluetooth", "Power request failed"] {
+            assert!(off.iter().any(|name| name.as_str() == text), "{text} missing in {off:?}");
+        }
+        assert!(requests.try_recv().is_err());
+        set(true, first);
+        assert_eq!(search(), first);
+        set(true, first);
+        assert!(requests.try_recv().is_err());
+        set(true, "/org/bluez/hci1");
+        assert_eq!(search(), "/org/bluez/hci1");
+        window.close();
+    });
 }
 
 fn spawn(cmd: &str, app: &str) {
@@ -296,6 +349,10 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
         0
     };
 
+    if at == 0 {
+        blue.find_once(&mut st.searched, status.as_ref().and_then(|s| s.as_ref().ok()));
+    }
+
     // What it is, with its picture.
     let picture = canvas(|g, b: Bounds<Pixels>| {
         let at = style::snap_centred(g, b.center(), 48.0, 48.0);
@@ -327,11 +384,6 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
                     }),
                 ));
                 return;
-            }
-            // Looked for as the steps show, once; again when asked.
-            if !st.searched {
-                st.searched = true;
-                let _ = blue.tx.send(bluetooth::Request::Search(adapter.path.clone()));
             }
             // An iPhone goes by what the computer says it is as they
             // pair: a hands-free device has its contacts offered, a
