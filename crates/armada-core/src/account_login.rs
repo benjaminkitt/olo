@@ -195,9 +195,8 @@ impl ArmadaEngine {
     }
 
     /// The scheduler's hard stop takes priority even with a full input queue.
-    /// It ends any wait on the pool at once. The pool hears the sign-in end
-    /// once the worker has ended the program and lets go of the stage. Once
-    /// it returns, the worker asks the pool to save nothing more.
+    /// It interrupts pool reads except for the bounded reply to a save
+    /// already requested. The worker can request no more saves after this.
     pub fn stop_private_login(&self, program: CliKind) {
         if let Some(s) = self.sign_ins.0.lock().unwrap().live.get(&program) {
             let pool = s.pool.lock().unwrap();
@@ -283,7 +282,7 @@ impl ArmadaEngine {
     }
 }
 
-struct Child(SpawnedPty, SyncSender<Bytes>);
+struct Child(Arc<SpawnedPty>, wire::WriteQueue);
 impl Drop for Child {
     fn drop(&mut self) {
         // A helper can keep the terminal open after its leader exits.
@@ -379,8 +378,19 @@ impl Terminal {
                 Event::Command(Kind::Decline | Kind::Cancel, _) | Event::Stop => return Ok(None),
                 #[cfg(test)]
                 Event::Time(time) if time >= deadline => return Ok(None),
-                Event::Command(..) if held.len() < EVENTS => held.push_back(event),
-                Event::Command(..) => return Err(io::ErrorKind::WouldBlock.into()),
+                Event::Command(kind, data) => {
+                    let joined = kind == Kind::Input
+                        && held.back_mut().is_some_and(|e| match e {
+                            Event::Command(Kind::Input, last) => wire::append_input(last, &data),
+                            _ => false,
+                        });
+                    if !joined {
+                        if held.len() == EVENTS {
+                            return Err(io::ErrorKind::WouldBlock.into());
+                        }
+                        held.push_back(Event::Command(kind, data));
+                    }
+                }
                 _ => {}
             }
             if Instant::now() >= deadline || session.stop.load(Ordering::Acquire) { return Ok(None) }
@@ -392,12 +402,21 @@ impl Terminal {
         let path = crate::account_path::path(&lease.engine.home_dir, Some(&bin), None);
         let cfg = crate::agy_auth::private_login_config(lease.program, bin, root, path, line_mode);
         // (Room for every key held while agy's help was asked.)
-        let (input, pending) = mpsc::sync_channel::<Bytes>(EVENTS);
-        let child = Child(SpawnedPty::spawn(&cfg).map_err(|_| io::ErrorKind::Other)?, input);
+        let (input, pending) = wire::write_queue();
+        let child = Child(Arc::new(SpawnedPty::spawn(&cfg).map_err(|_| io::ErrorKind::Other)?), input);
+        let terminal = child.0.clone();
         let mut write = std::fs::File::from(child.0.master.try_clone()?);
         thread::Builder::new().name("login-input".into()).spawn(move || {
-            while let Ok(data) = pending.recv() {
-                if write.write_all(&data).is_err() { break }
+            for (kind, data) in pending {
+                let sent = if kind == Kind::Size {
+                    let size = |i| u16::from_be_bytes([data[i], data[i + 1]]).clamp(1, 500);
+                    terminal.resize(size(0), size(2), 0, 0)
+                } else {
+                    write.write_all(&data)
+                };
+                if sent.is_err() {
+                    break;
+                }
             }
         })?;
         let pid = child.0.pid;
@@ -490,13 +509,10 @@ impl Terminal {
                 }
                 Event::Eof => { eof = true; None }
                 Event::Exit(clean) => { exited = true; failed = strict && !clean; None }
-                Event::Command(Input, data) if !closed && !exited => {
-                    self.child.as_ref().unwrap().1.try_send(data).map_err(|_| io::ErrorKind::WouldBlock)?;
-                    continue;
-                }
-                Event::Command(Size, data) if !exited => {
-                    let size = |i| u16::from_be_bytes([data[i], data[i + 1]]).clamp(1, 500);
-                    self.child.as_ref().unwrap().0.resize(size(0), size(2), 0, 0)?;
+                Event::Command(kind @ (Input | Size), data) if !exited && (!closed || kind == Size) => {
+                    if !self.child.as_ref().unwrap().1.push(kind, data) {
+                        return Err(io::ErrorKind::WouldBlock.into());
+                    }
                     continue;
                 }
                 Event::Command(Close, _) if !closed => { closed = true; None }
@@ -601,11 +617,21 @@ impl Stage {
 
     fn capture(&mut self, command: u8, deadline: Instant, session: &Session) -> io::Result<Kind> {
         // (Asked under the lock a stop takes, so never once a stop has come.)
-        let pool = session.pool.lock().unwrap();
+        let mut pool = session.pool.lock().unwrap();
         if session.stop.load(Ordering::Acquire) { return Ok(Kind::NoAccount) }
         self.0.write_all(&[command])?;
+        // The pool can commit as soon as it reads our command. Leave
+        // that reply readable across a stop, including on a retry.
+        let socket = pool.take();
         drop(pool);
-        Ok(match self.reply(deadline)? {
+        let result = self.reply(deadline);
+        let mut pool = session.pool.lock().unwrap();
+        *pool = socket;
+        if session.stop.load(Ordering::Acquire) {
+            let _ = self.0.shutdown(Shutdown::Read);
+        }
+        drop(pool);
+        Ok(match result? {
             b'A' => {
                 let _ = self.0.write_all(b"D");
                 Kind::Added
@@ -676,7 +702,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = crate::agy_auth::private_login_config(CliKind::Codex, "/bin/sh".into(), dir.path().to_owned(), "/usr/bin:/bin".into(), false);
         cfg.argv = vec!["/bin/sh".into(), "-c".into(), "trap '' HUP; sleep 6 & exit 0".into()];
-        let child = Child(SpawnedPty::spawn(&cfg).unwrap(), mpsc::sync_channel(1).0);
+        let child = Child(Arc::new(SpawnedPty::spawn(&cfg).unwrap()), wire::write_queue().0);
         let master = child.0.master.try_clone().unwrap();
         let hung_up = |within| {
             let mut fd = libc::pollfd { fd: master.as_raw_fd(), events: 0, revents: 0 };

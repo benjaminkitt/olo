@@ -448,6 +448,8 @@ pub enum FrameMessage {
     BarOpened,
     /// What it shows needs this height (`set_content_height`).
     ContentHeight(Option<f32>),
+    /// A new page replaces the one the user scrolled.
+    ResetScroll,
     /// A control here is lit for a moment (`spotlight::show`).
     Light(Bounds<Pixels>),
     /// The lit control's moment is over.
@@ -865,6 +867,7 @@ impl View for Frame {
                     cx.invalidate();
                 }
             }
+            FrameMessage::ResetScroll => self.scroll.set_offset(cx, olo_interface::point(px(0.), px(0.))),
             FrameMessage::Light(bounds) => {
                 self.lit = Some((bounds, Instant::now()));
                 cx.after(crate::spotlight::LIT, FrameMessage::Unlit);
@@ -1088,6 +1091,12 @@ impl Frame {
 /// (`WindowOptions::content_height`, changed as what it shows changes).
 pub fn set_content_height(cx: &mut WindowCx, height: Option<f32>) {
     cx.send_root::<Frame>(FrameMessage::ContentHeight(height));
+}
+
+/// Show the top left of a new page in a fitted window. Scroll views
+/// inside the page keep their own positions.
+pub fn reset_frame_scroll(cx: &mut WindowCx) {
+    cx.send_root::<Frame>(FrameMessage::ResetScroll);
 }
 
 /// Moves the window with the pointer, as if dragged by its tab, while the

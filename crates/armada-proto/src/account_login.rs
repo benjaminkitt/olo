@@ -2,7 +2,11 @@
 //! message belongs in an RPC, push, saved state or transcript.
 use crate::{CliKind, UserIdentity};
 use serde::{Deserialize, Serialize};
-use std::io::{self, Read, Write};
+use std::{
+    collections::VecDeque,
+    io::{self, Read, Write},
+    sync::{Arc, Mutex, Weak, mpsc},
+};
 use zeroize::Zeroizing;
 
 pub const HEADER: &str = "ACCOUNT_LOGIN";
@@ -68,6 +72,118 @@ impl Kind {
         let mut bytes = Zeroizing::new(vec![0; n]);
         from.read_exact(&mut bytes)?;
         Ok((kind, bytes))
+    }
+}
+
+type Bytes = Zeroizing<Vec<u8>>;
+type Pending = Mutex<VecDeque<(Kind, Bytes)>>;
+const WRITE_LIMIT: usize = 16;
+
+/// The app and the daemon each keep up to sixteen frames for a blocked
+/// writer. A burst of keys can share a frame up to the wire limit.
+pub struct WriteQueue {
+    pending: Weak<Pending>,
+    wake: mpsc::SyncSender<()>,
+}
+
+pub struct Writes {
+    pending: Arc<Pending>,
+    ready: mpsc::Receiver<()>,
+}
+
+pub fn write_queue() -> (WriteQueue, Writes) {
+    let pending = Arc::new(Mutex::new(VecDeque::new()));
+    let (wake, ready) = mpsc::sync_channel(1);
+    (WriteQueue { pending: Arc::downgrade(&pending), wake }, Writes { pending, ready })
+}
+
+/// Join consecutive keystrokes without leaving an unwiped copy behind
+/// if the original buffer is too small.
+pub fn append_input(last: &mut Bytes, more: &[u8]) -> bool {
+    if more.is_empty() || last.len() + more.len() > MAX_BYTES {
+        return false;
+    }
+    if last.capacity() < last.len() + more.len() {
+        let mut grown = Zeroizing::new(Vec::with_capacity(MAX_BYTES));
+        grown.extend_from_slice(last);
+        *last = grown;
+    }
+    last.extend_from_slice(more);
+    true
+}
+
+impl WriteQueue {
+    /// Never wait for I/O. Refuse a full queue or a writer that has gone.
+    pub fn push(&self, kind: Kind, data: Bytes) -> bool {
+        if !kind.accepts(data.len()) {
+            return false;
+        }
+        let Some(pending) = self.pending.upgrade() else { return false };
+        let mut frames = pending.lock().unwrap();
+        if kind == Kind::Input
+            && let Some((Kind::Input, last)) = frames.back_mut()
+            && append_input(last, &data)
+        {
+            return true;
+        }
+        if frames.len() >= WRITE_LIMIT {
+            return false;
+        }
+        if frames.is_empty() && matches!(self.wake.try_send(()), Err(mpsc::TrySendError::Disconnected(()))) {
+            return false;
+        }
+        frames.push_back((kind, data));
+        true
+    }
+}
+
+impl Iterator for Writes {
+    type Item = (Kind, Bytes);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(frame) = self.pending.lock().unwrap().pop_front() {
+                return Some(frame);
+            }
+            self.ready.recv().ok()?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queued_terminal_input_keeps_resizes_in_order_and_stops_at_the_wire_budget() {
+        let (send, writes) = write_queue();
+        for byte in b"one" {
+            assert!(send.push(Kind::Input, Zeroizing::new(vec![*byte])));
+        }
+        assert!(send.push(Kind::Size, Zeroizing::new(vec![0, 80, 0, 24])));
+        for byte in b"two" {
+            assert!(send.push(Kind::Input, Zeroizing::new(vec![*byte])));
+        }
+        drop(send);
+        let mut sent = Vec::new();
+        for (kind, bytes) in writes {
+            kind.send(&mut sent, &bytes).unwrap();
+        }
+        let mut received = &sent[..];
+        for (kind, data) in [(Kind::Input, b"one".as_slice()), (Kind::Size, &[0, 80, 0, 24]), (Kind::Input, b"two")] {
+            let (got, bytes) = Kind::read(&mut received).unwrap();
+            assert_eq!((got, bytes.as_slice()), (kind, data));
+        }
+        assert!(received.is_empty());
+
+        let (send, mut writes) = write_queue();
+        for _ in 0..16 {
+            assert!(send.push(Kind::Input, Zeroizing::new(vec![0; MAX_BYTES])));
+        }
+        assert!(!send.push(Kind::Input, Zeroizing::new(vec![1])));
+        assert!(writes.next().is_some());
+        drop(writes);
+        assert!(!send.push(Kind::Input, Zeroizing::new(vec![2])));
     }
 }
 

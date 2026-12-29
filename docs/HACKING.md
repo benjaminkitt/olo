@@ -11816,6 +11816,11 @@ Run it:
 
 ### Windows fit what they show (`WindowOptions::fits_content`)
 
+When a fitted window replaces a scrolled page, call
+`olo_kit::reset_frame_scroll(cx)` if the new page needs to start at
+the top left. Armada uses this when the sign-in terminal gives way
+to the result. Scroll views inside the page keep their own positions.
+
 A window whose content sets its size (a form, a Preferences panel, a
 dialog, an alert) follows it, on every screen. `fits_content()` (every
 `alert()` and `dialog()` has it; Preferences' panels, Drive Setup's

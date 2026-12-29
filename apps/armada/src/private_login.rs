@@ -1,21 +1,21 @@
 //! The sign-in window has its own terminal and no saved state. Closing
 //! it cancels the sign-in before the app gives up the reconnect key.
 use crate::{terminal_view::TerminalView, transport::ArmadaConn};
-use olo_armada_proto::{CliKind, account_login::{Kind, MAX_BYTES}};
-use olo_rex_term::settings::TermLook;
-use olo_kit::{
-    Child, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions,
-    div, metrics as m, open_window, px, widgets::{Button, StringView, button_row},
+use olo_armada_proto::{
+    CliKind,
+    account_login::{self as wire, Kind, MAX_BYTES},
 };
+use olo_kit::{
+    Child, Cx, Element, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, open_window, px,
+    widgets::{Button, StringView, button_row},
+};
+use olo_rex_term::settings::TermLook;
 use std::{
     io,
     net::Shutdown,
     os::unix::net::UnixStream,
     rc::Rc,
-    sync::{
-        Arc, Mutex, Weak,
-        mpsc::{self, SyncSender},
-    },
+    sync::{Arc, Mutex, Weak, mpsc},
     thread,
 };
 use zeroize::Zeroizing;
@@ -30,7 +30,7 @@ fn terminal_size(cols: u16, rows: u16) -> Bytes {
 // What goes to the daemon: a queue, and the word that ends the sign-in,
 // which the writer sends ahead of anything still queued.
 struct Sender {
-    queue: SyncSender<(Kind, Bytes)>,
+    queue: wire::WriteQueue,
     last: Arc<Mutex<Option<Kind>>>,
 }
 
@@ -42,7 +42,7 @@ impl Sender {
         }
         *last = Some(kind);
         // Wake an idle writer. A busy one sees the request before its next write.
-        let _ = self.queue.try_send((kind, Zeroizing::new(Vec::new())));
+        self.queue.push(kind, Zeroizing::new(Vec::new()));
     }
 }
 
@@ -108,18 +108,39 @@ fn options(program: CliKind) -> WindowOptions {
     WindowOptions { fixed: true, ..WindowOptions::new(title(program), 660., 120.).dialog().child().fits_content() }
 }
 
+pub(super) struct LoginWindow {
+    host: crate::config::HostEntry,
+    user: olo_armada_proto::UserIdentity,
+    program: CliKind,
+    window: olo_kit::WindowHandle<Dialog>,
+}
+
 // The reconnect key stays here. Providers supplies the current presence
 // ticket for the same host and operator on every dial.
-pub(super) fn open(program: CliKind, look: TermLook, connection: impl Fn() -> Option<(Arc<ArmadaConn>, String)> + Send + Sync + 'static) {
+pub(super) fn open(
+    windows: &mut Vec<LoginWindow>,
+    program: CliKind,
+    look: TermLook,
+    host: crate::config::HostEntry,
+    user: olo_armada_proto::UserIdentity,
+    connection: impl Fn(&crate::config::HostEntry, &olo_armada_proto::UserIdentity) -> Option<(Arc<ArmadaConn>, String)> + Send + Sync + 'static,
+) {
+    windows.retain(|w| w.window.is_open());
+    let existing = windows.iter().find(|w| w.program == program && w.host == host && w.user == user);
+    if olo_kit::raise(existing.map(|w| &w.window)) {
+        return;
+    }
+    let (original, owner) = (host.clone(), user.clone());
     let dial = Arc::new(move || {
-        let (conn, ticket) = connection().ok_or(io::ErrorKind::NotConnected)?;
+        let (conn, ticket) = connection(&original, &owner).ok_or(io::ErrorKind::NotConnected)?;
         conn.open_login(ticket, program).map_err(|_| io::ErrorKind::NotConnected.into())
     });
-    open_window(options(program), move |cx| {
+    let window = open_window(options(program), move |cx| {
         let dialog = Dialog::new(program, dial, cx);
         dialog.terminal.update(cx, |view, cx| view.set_look(look, cx));
         dialog
     });
+    windows.push(LoginWindow { host, user, program, window });
 }
 
 impl Drop for Dialog {
@@ -149,7 +170,7 @@ impl Dialog {
         self.disconnected = false;
         self.refused = false;
         let (epoch, dial, key, inbox) = (self.epoch, self.dial.clone(), self.key.clone(), cx.messenger());
-        let (tx, rx) = mpsc::sync_channel::<(Kind, Bytes)>(16);
+        let (tx, rx) = wire::write_queue();
         let last = Arc::new(Mutex::new(None));
         let sender = Arc::new(Sender { queue: tx, last: last.clone() });
         let (done, ended) = mpsc::channel();
@@ -173,7 +194,7 @@ impl Dialog {
                 thread::spawn(move || {
                     // Dropping this wakes finish, including on a failed dial or write.
                     let _done = done;
-                    while let Ok((kind, bytes)) = rx.recv() {
+                    for (kind, bytes) in rx {
                         // (The last word goes in place of what is still queued.)
                         let word = *last.lock().unwrap();
                         let sent = match word {
@@ -247,12 +268,10 @@ impl Dialog {
 
     fn queue(&mut self, kind: Kind, data: Bytes, cx: &mut Cx<Self>) {
         let Some(Sender { queue: tx, .. }) = self.sender.as_deref() else { return };
-        let sent = if kind == Kind::Input {
-            data.chunks(MAX_BYTES).all(|chunk| tx.try_send((kind, Zeroizing::new(chunk.to_vec()))).is_ok())
-        } else {
-            tx.try_send((kind, data)).is_ok()
-        };
-        if !sent { self.disconnect(cx); }
+        let sent = if kind == Kind::Input { data.chunks(MAX_BYTES).all(|chunk| tx.push(kind, Zeroizing::new(chunk.to_vec()))) } else { tx.push(kind, data) };
+        if !sent {
+            self.disconnect(cx);
+        }
     }
 }
 
@@ -285,6 +304,8 @@ impl View for Dialog {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         use Kind::*;
+        let page = |d: &Dialog| (!d.shows_terminal()).then_some((d.phase, d.disconnected));
+        let before = page(self);
         match message {
             Msg::Incoming(epoch, kind, bytes) if epoch == self.epoch => match kind {
                 Key => {
@@ -343,6 +364,9 @@ impl View for Dialog {
             Msg::Dismiss => cx.close_window(),
             _ => return,
         }
+        if page(self) != before {
+            olo_kit::reset_frame_scroll(cx);
+        }
         cx.invalidate();
     }
 
@@ -356,7 +380,7 @@ impl View for Dialog {
         let escape = match self.phase {
             _ if self.refused || self.disconnected => Some(Msg::Dismiss),
             Start | Exited | SaveFailed => Some(Msg::Discard(Cancel)),
-            NoAccount => Some(Msg::Dismiss),
+            NoAccount | AlreadyActive | InUse | Added => Some(Msg::Dismiss),
             // (The standby question's buttons take Esc themselves.)
             _ => None,
         };
@@ -646,11 +670,10 @@ fn cancel_discards_the_sign_in_and_closes_in_one_press() {
     }
 }
 
-#[test]
-fn cancel_reaches_the_daemon_ahead_of_a_full_queue() {
+#[cfg(test)]
+fn blocked_login_writer() -> (olo_kit::WindowHandle<Dialog>, UnixStream, usize) {
     use std::{io::Read, os::fd::AsRawFd, time::Duration};
     const HANG_GUARD: Duration = Duration::from_secs(75);
-    let _lint = olo_kit::lint::Lint::new();
     let (app, mut server) = UnixStream::pair().unwrap();
     server.set_read_timeout(Some(HANG_GUARD)).unwrap();
     // (The app's end holds little unread, so its writer waits inside a
@@ -683,11 +706,44 @@ fn cancel_reaches_the_daemon_ahead_of_a_full_queue() {
         assert_eq!(head[0], Kind::Input as u8);
         break len;
     };
+    (win, server, long)
+}
+
+#[test]
+fn keys_typed_while_a_sign_in_paste_is_sending_arrive_in_order() {
+    use std::io::Read as _;
+    let _lint = olo_kit::lint::Lint::new();
+    let (win, mut server, long) = blocked_login_writer();
+    const KEYS: &[u8] = b"abcdefghijklmnopqrstuvwxyz\r";
+    win.update(|dlg, cx| {
+        for &key in KEYS {
+            dlg.message(Msg::Send(Kind::Input, Zeroizing::new(vec![key])), cx);
+        }
+    });
+    olo_kit::lint::settle(&win);
+    server.read_exact(&mut vec![0; long]).unwrap();
+    let mut heard = Vec::new();
+    while heard.len() < KEYS.len() {
+        let Ok((kind, bytes)) = Kind::read(&mut server) else { break };
+        if kind == Kind::Input {
+            heard.extend_from_slice(&bytes);
+        }
+    }
+    win.close();
+    assert_eq!(heard, KEYS, "typing disconnected the sign-in");
+}
+
+#[test]
+fn cancel_reaches_the_daemon_ahead_of_a_full_queue() {
+    use std::{io::Read, time::Duration};
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+    let _lint = olo_kit::lint::Lint::new();
+    let (win, mut server, long) = blocked_login_writer();
     // Typing fills the queue behind it, then Cancel (what its button sends).
     let (tx, rx) = mpsc::channel();
     win.update(move |dlg, cx| {
         let queue = &dlg.sender.as_ref().expect("connected").queue;
-        while queue.try_send((Kind::Input, Zeroizing::new(b"q".to_vec()))).is_ok() {}
+        while queue.push(Kind::Input, Zeroizing::new(vec![b'q'; MAX_BYTES])) {}
         dlg.message(Msg::Discard(Kind::Cancel), cx);
         tx.send(()).unwrap();
     });
@@ -910,6 +966,49 @@ mod edit_keys {
         let (tx, rx) = mpsc::channel();
         win.update(move |_, _| tx.send(()).unwrap());
         rx.recv_timeout(WAIT) == Err(mpsc::RecvTimeoutError::Disconnected)
+    }
+
+    #[test]
+    fn escape_closes_all_the_final_sign_in_cards() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut stayed = Vec::new();
+        for result in [Kind::Added, Kind::AlreadyActive, Kind::InUse] {
+            let (win, _server) = dialog(CliKind::Claude, 1);
+            from_daemon(&win, Kind::Key, &[7; 32]);
+            from_daemon(&win, Kind::Exited, &[]);
+            from_daemon(&win, result, &[]);
+            key(&win, "escape");
+            if !closed(&win) {
+                stayed.push(result);
+                win.close();
+            }
+        }
+        assert!(stayed.is_empty(), "Escape left these cards open: {stayed:?}");
+    }
+
+    #[test]
+    fn the_sign_in_outcome_starts_at_the_left_edge_after_scrolling_the_terminal() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (app, mut server) = UnixStream::pair().unwrap();
+        server.set_read_timeout(Some(WAIT)).unwrap();
+        let socket = Mutex::new(Some(app));
+        let mut opts = options(CliKind::Claude);
+        // Exceed the headless screen's width as the dialog does on a
+        // narrow display. The Frame supplies the horizontal scroll bar.
+        opts.size.0 = 1600.0;
+        let win = open_window(opts, move |cx| Dialog::new(CliKind::Claude, Arc::new(move || socket.lock().unwrap().take().ok_or(io::ErrorKind::NotConnected.into())), cx));
+        assert_eq!(Kind::read(&mut server).unwrap().0, Kind::Start);
+        from_daemon(&win, Kind::Key, &[7; 32]);
+        from_daemon(&win, Kind::Exited, &[]);
+        olo_kit::lint::settle(&win);
+        let offset = || olo_kit::lint::drawn(&win, |cx| olo_kit::lint::frame_scroll(cx.window_id()).unwrap().0.x);
+        on(&win, |_, cx| cx.headless_wheel(olo_kit::point(px(30.), px(32.)), olo_kit::point(px(320.), px(0.)))).recv_timeout(WAIT).unwrap();
+        assert_ne!(offset(), px(0.), "the terminal never scrolled");
+        from_daemon(&win, Kind::NoAccount, &[]);
+        olo_kit::lint::settle(&win);
+        let card = offset();
+        win.close();
+        assert_eq!(card, px(0.), "the outcome inherited the terminal's scroll position");
     }
 
     fn items(on: [bool; 3]) -> Vec<(String, bool)> {

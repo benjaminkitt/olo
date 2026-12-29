@@ -19,6 +19,7 @@ pub(super) struct Pane {
     refresh_due: bool,
     timer: Option<olo_kit::TimerId>,
     login: Arc<Mutex<Option<Login>>>,
+    sign_ins: Vec<crate::private_login::LoginWindow>,
 }
 
 impl Default for Pane {
@@ -36,6 +37,7 @@ impl Default for Pane {
             refresh_due: false,
             timer: None,
             login: Default::default(),
+            sign_ins: Vec::new(),
         }
     }
 }
@@ -208,7 +210,8 @@ impl ArmadaApp {
         if let Some(timer) = self.accounts.timer.take() { cx.cancel(timer); }
         let login = self.accounts.login.clone();
         *login.lock().unwrap() = None;
-        self.accounts = Pane { login, ..Default::default() };
+        let sign_ins = std::mem::take(&mut self.accounts.sign_ins);
+        self.accounts = Pane { login, sign_ins, ..Default::default() };
     }
 
     pub(super) fn account_ticket(&mut self, conn: &Arc<ArmadaConn>, ticket: &str) {
@@ -312,10 +315,10 @@ impl ArmadaApp {
                 let Some(host) = self.connected_host.clone() else { return };
                 let user = conn.user().clone();
                 let login = Arc::downgrade(&self.accounts.login);
-                crate::private_login::open(cli, self.config.terminal.clone(), move || {
+                crate::private_login::open(&mut self.accounts.sign_ins, cli, self.config.terminal.clone(), host, user, move |host, user| {
                     let pair = login.upgrade()?.lock().unwrap().clone()?;
                     let conn = pair.1.upgrade()?;
-                    (conn.user() == &user && pair.0 == host).then_some((conn, pair.2))
+                    (conn.user() == user && &pair.0 == host).then_some((conn, pair.2))
                 });
             }
             Event::Request(_, command) | Event::Clear(_, command, _) => {
@@ -748,6 +751,55 @@ impl ArmadaApp {
 mod tests {
     use super::*;
 
+    fn ready() -> Program {
+        Program {
+            cli: CliKind::Claude,
+            mode: Some(Mode::AccountPool),
+            phase: Phase::Ready,
+            generation: Some(1),
+            change_id: None,
+            counts: Counts { projects: 0, runs: 0, jobs: 0, pending: 0, paused: 0, missing: 0, stopped: 0, saved: 0 },
+            waiting: Vec::new(),
+            refresh_after_ms: Some(500),
+            next_account: None,
+            wake: None,
+            expected_reset: None,
+            reason: None,
+            fault: false,
+            mode_failure: None,
+            actions: Vec::new(),
+            accounts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn repeated_add_account_before_a_host_update_opens_one_sign_in_window() {
+        use crate::projects::test_host::{WAIT, ask};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("add-account-once");
+        let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: dir.join("unused.sock"), user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT });
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Providers", 800., 600.), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, move |app, cx| {
+            let mut status = crate::projects::test_host::status(true);
+            status.account_pool_revision = Some(REVISION);
+            app.status = Some(status);
+            app.connected_host = Some(serde_json::from_value(serde_json::json!({"id":"one","label":"One","address":"local"})).unwrap());
+            app.account_ticket(&conn, "fixture");
+            app.conn = Some(conn);
+            let mut program = ready();
+            program.actions.push(Action::Add);
+            app.accounts.programs = vec![program];
+            app.account_event(Event::Add(CliKind::Claude), cx);
+            app.account_event(Event::Add(CliKind::Claude), cx);
+        });
+        let title = olo_kit::tr!("Add {} Account", CliKind::Claude.display_name()).to_string();
+        let opened = olo_kit::ask_windows(WAIT, move |cx| (cx.window_title().as_ref() == title.as_str()).then(|| cx.close_window()));
+        window.close();
+        assert_eq!(opened.len(), 1, "Add Account stacked another dialog over the first");
+    }
+
     #[test]
     fn accounts_refresh_due_in_helm_runs_on_leaving_helm() {
         let _lint = olo_kit::lint::Lint::new();
@@ -764,24 +816,7 @@ mod tests {
             st.account_pool_revision = Some(1);
             app.status = Some(st);
             app.helm.active = true;
-            let prog = Program {
-                cli: CliKind::Claude,
-                mode: Some(Mode::AccountPool),
-                phase: Phase::Ready,
-                generation: Some(1),
-                change_id: None,
-                counts: Counts { projects: 0, runs: 0, jobs: 0, pending: 0, paused: 0, missing: 0, stopped: 0, saved: 0 },
-                waiting: Vec::new(),
-                refresh_after_ms: Some(500),
-                next_account: None,
-                wake: None,
-                expected_reset: None,
-                reason: None,
-                fault: false,
-                mode_failure: None,
-                actions: Vec::new(),
-                accounts: Vec::new(),
-            };
+            let prog = ready();
             app.show_accounts(Instant::now(), Some(Snapshot { revision: 1, programs: vec![prog] }), cx);
             // Leaving Helm must run the missed refresh (`accounts.loading` becomes true).
             app.switch_helm(false, cx);

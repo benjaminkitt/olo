@@ -83,6 +83,8 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
     // says; then whether the daemon was still there when the pool let go.)
     type Held = (mpsc::Receiver<()>, mpsc::Sender<bool>);
     let held_stage = Arc::new(Mutex::new(None::<Held>));
+    let hold_reply = Arc::new(Mutex::new(None::<(mpsc::Sender<()>, mpsc::Receiver<()>)>));
+    let commit = hold_reply.clone();
     let staged = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (stage_holding, staging) = (held_stage.clone(), staged.clone());
     let stage = root.join("managed");
@@ -108,7 +110,7 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
                 assert!(!path.exists());
                 std::fs::create_dir_all(path.join("tmp")).unwrap();
                 stream.write_all(b"O").unwrap();
-                let (capture, staging, held) = (capture.clone(), staging.clone(), stage_holding.clone());
+                let (capture, staging, held, commit) = (capture.clone(), staging.clone(), stage_holding.clone(), commit.clone());
                 std::thread::spawn(move || {
                     let mut cmd = [0];
                     // (What the sign-in came to. The pool lets go of it
@@ -133,6 +135,11 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
                                 stream.read_exact(&mut cmd).unwrap();
                                 assert_eq!(cmd[0], expected);
                             }
+                        }
+                        let wait = commit.lock().unwrap().take();
+                        if let Some((committed, release)) = wait {
+                            committed.send(()).unwrap();
+                            release.recv_timeout(HANG_GUARD).unwrap();
                         }
                         // (A save the daemon didn't stay to hear answered
                         // shows as `!`.)
@@ -409,8 +416,8 @@ exit 3
     drop(gate);
     // Keys typed while agy's help is slow, a message each, reach agy in
     // order once it starts. (The app leaves and attaches again. The daemon
-    // answers the attach with the key only after taking the six from its
-    // queue, so all six wait for agy.)
+    // answers the attach with the key only after taking the whole burst
+    // from its queue, so every key waits for agy.)
     let gate = held_open(&root.join("typed.gate"));
     eng.agy_auth.override_cli(CliKind::Antigravity, write_fake_script(&root, "typed", r#"#!/bin/sh
 d=$(dirname -- "$0")
@@ -422,16 +429,23 @@ printf 'heard %s\n' "$line"
     let mut app = connect(&eng, &agy, Principal::Operator, true, None);
     let key = expect(&mut app, Kind::Key);
     until("agy's help started", HANG_GUARD.as_secs(), &|| root.join("typed.opened").exists());
-    for frame in ["fi", "ct", "io", "na", "l-", "line\n"] {
-        Kind::Input.send(&mut app, frame.as_bytes()).unwrap();
+    for key in b"fictional-line-of-input\n" {
+        Kind::Input.send(&mut app, &[*key]).unwrap();
     }
     drop(app);
-    until("the app went", HANG_GUARD.as_secs(), &|| eng.sign_ins.detached(CliKind::Antigravity));
+    let until_detached = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !eng.sign_ins.detached(CliKind::Antigravity) {
+        assert!(eng.sign_ins.active(CliKind::Antigravity), "the burst ended the sign-in");
+        assert!(std::time::Instant::now() < until_detached, "the burst prevented detaching");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let mut app = connect(&eng, &agy, Principal::Operator, true, Some(&key));
+    app.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
     assert!(expect(&mut app, Kind::Key) == key);
     drop(gate);
     let mut printed = Vec::new();
-    while !printed.windows(20).any(|w| w == b"heard fictional-line") {
+    let expected = b"heard fictional-line-of-input";
+    while !printed.windows(expected.len()).any(|w| w == expected) {
         match Kind::read(&mut app).unwrap() {
             (Kind::Output, bytes) => printed.extend_from_slice(&bytes),
             (kind, _) => panic!("{kind:?} before agy heard the whole line: {}", String::from_utf8_lossy(&printed)),
@@ -525,6 +539,22 @@ exit 0
     go_on.send(()).unwrap();
     assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), 0, "the worker asked the pool to save after the stop");
     while Kind::read(&mut app).unwrap().0 != Kind::NoAccount {}
+
+    // The pool has committed the account. A hard stop before its reply
+    // must still let the app hear Added and the pool discard its receipt.
+    let mut app = connect(&eng, &agy, Principal::Operator, true, None);
+    expect(&mut app, Kind::Key);
+    while Kind::read(&mut app).unwrap().0 != Kind::Exited {}
+    let (committed, saved) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    *hold_reply.lock().unwrap() = Some((committed, wait));
+    Kind::Close.send(&mut app, &[]).unwrap();
+    saved.recv_timeout(HANG_GUARD).unwrap();
+    eng.stop_private_login(CliKind::Antigravity);
+    release.send(()).unwrap();
+    expect(&mut app, Kind::Added);
+    assert_eq!(captured.recv_timeout(HANG_GUARD).unwrap(), b'C', "the daemon missed the pool's receipt");
+
     let safe = |bytes: &[u8]| {
         for marker in [b"fictional-display".as_slice(), b"fictional-input"] {
             assert!(!bytes.windows(marker.len()).any(|w| w == marker), "private sign-in escaped");
