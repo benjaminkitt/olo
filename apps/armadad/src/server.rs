@@ -137,18 +137,19 @@ pub(crate) enum RpcFailure {
 }
 
 pub(crate) fn unix_rpc_tracked(sock_path: &Path, env: &RpcEnvelope, level: u32, wait: Duration) -> Result<RpcReply, RpcFailure> {
+    use crate::stdio_bridge::{connect_unix_by_deadline, read_line_by_deadline, write_all_by_deadline};
     let before = |e: std::io::Error| RpcFailure::BeforeRequest(e.to_string());
     let after = |e: std::io::Error| RpcFailure::AfterRequest(e.to_string());
-    let mut stream = UnixStream::connect(sock_path).map_err(|e| RpcFailure::BeforeRequest(connect_failed(sock_path, &e)))?;
-    let _ = stream.set_read_timeout(Some(wait));
-    let line = env.line_at(level).map_err(|e| RpcFailure::BeforeRequest(e.to_string()))?;
+    let deadline = Instant::now() + wait;
+    let mut stream = connect_unix_by_deadline(sock_path, deadline).map_err(|e| RpcFailure::BeforeRequest(connect_failed(sock_path, &e)))?;
+    let mut line = env.line_at(level).map_err(|e| RpcFailure::BeforeRequest(e.to_string()))?;
     // The daemon reads a complete line. After the terminating newline has
     // been sent, the request may act even if we never get a reply.
-    stream.write_all(format!("{line}\n").as_bytes()).map_err(before)?;
-    stream.flush().map_err(after)?;
+    line.push('\n');
+    write_all_by_deadline(&mut stream, line.as_bytes(), deadline).map_err(before)?;
     let mut reader = BufReader::new(stream);
     let mut reply_line = String::new();
-    reader.read_line(&mut reply_line).map_err(after)?;
+    read_line_by_deadline(&mut reader, &mut reply_line, deadline).map_err(after)?;
     serde_json::from_str(&reply_line).map_err(|e| RpcFailure::AfterRequest(format!("invalid reply from daemon: {e}")))
 }
 

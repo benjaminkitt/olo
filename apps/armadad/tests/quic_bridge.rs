@@ -408,6 +408,52 @@ fn a_presence_channel_over_ssh_is_the_bridges_person() {
     let _ = bridge.wait();
 }
 
+#[test]
+fn a_forwarded_port_accepts_the_last_request_after_the_reply_ends() {
+    use olo_armada_proto::ports::{Open, READY, VERSION};
+    use std::io::Read as _;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let dir = test_dir::TestDir::new("port-eof");
+    let sock = dir.join("d.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    let (mut output, writer) = UnixStream::pair().unwrap();
+    output.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut bridge = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+        .args(["bridge", "port", "--sock"])
+        .arg(&sock)
+        .env("HOME", &*dir)
+        .env_remove("OLO_ARMADA_KEY_FP")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(OwnedFd::from(writer)))
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut app = bridge.stdin.take().unwrap();
+    app.write_all(hello("sam", "sam@example.com", "Sam", None).as_bytes()).unwrap();
+    let user = olo_armada_proto::UserIdentity { handle: "sam".into(), email: "sam@example.com".into(), display_name: "Sam".into(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+    let open = Open { version: VERSION, user, ticket: "t".into(), id: "web".into(), revision: 1 };
+    writeln!(app, "{}", serde_json::to_string(&open).unwrap()).unwrap();
+    let mut host = socket::accept(&listener, "a port connection");
+    let mut requests = BufReader::new(host.try_clone().unwrap());
+    requests.read_line(&mut String::new()).unwrap();
+    host.write_all(READY).unwrap();
+    host.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut reply = Vec::new();
+    let ended = output.read_to_end(&mut reply);
+    let sent = app.write_all(b"last request");
+    drop(app);
+    let status = test_child::wait(&mut bridge, Instant::now() + Duration::from_secs(5));
+    let mut body = Vec::new();
+    requests.read_to_end(&mut body).unwrap();
+    ended.expect("the bridge must report EOF while stdin is open");
+    assert_eq!(reply, READY);
+    sent.expect("the remote port closed only its writing half");
+    assert_eq!(body, b"last request");
+    assert!(status.success());
+}
+
 /// A job's log reaches an app on another computer by both of its roads as the socket gives
 /// it: over SSH (`stdio-bridge --mode joblog`) and over QUIC (its `OLO-JOBLOG` stream), the
 /// app's ask handed on as the daemon reads one, and the daemon's first line and bytes back

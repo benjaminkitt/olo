@@ -2000,6 +2000,26 @@ async fn wait_stream_cancelled(cancel: &Option<Arc<(AtomicBool, tokio::sync::Not
     }
 }
 
+/// A remote write can wait indefinitely for credit. Watch the app's
+/// socket for cancellation while leaving its buffered bytes untouched.
+async fn app_hung_up(app: &tokio::net::UnixStream) {
+    use std::os::fd::AsFd as _;
+    use tokio::io::{Interest, Ready, unix::AsyncFd};
+    // A caller can finish writing and still need the reply. Wait until
+    // it closes its reader too. This separate registration can discard
+    // ordinary writable edges without clearing the pump's readiness.
+    let Ok(fd) = app.as_fd().try_clone_to_owned() else { return };
+    // SAFETY: the watch owns this duplicate and keeps its descriptor
+    // open and unchanged until it drops.
+    let Ok(watch) = (unsafe { AsyncFd::register_with_interest(fd, Interest::WRITABLE) }) else { return };
+    while let Ok(mut edge) = watch.writable().await {
+        if edge.ready().is_write_closed() {
+            break;
+        }
+        edge.clear_ready_matching(Ready::WRITABLE);
+    }
+}
+
 enum RecvToAppOutcome {
     PeerEndedOrErrored,
     LocalWriteFailed,
@@ -2065,6 +2085,7 @@ fn quic_stream_with_cancel(
             biased;
             () = wait_stream_cancelled(&cancel) => return,
             res = conn.open_bi() => res,
+            () = app_hung_up(&theirs), if close == QuicClose::ResetOnLocalEof => return,
         };
         let (mut send, mut recv) = match opened {
             Ok(both) => both,
@@ -2081,7 +2102,12 @@ fn quic_stream_with_cancel(
             biased;
             () = wait_stream_cancelled(&cancel) => PumpFinish::ResetBoth,
             outcome = async {
-                if let Err(e) = send.write_all(header.as_bytes()).await {
+                let written = tokio::select! {
+                    biased;
+                    result = send.write_all(header.as_bytes()) => result,
+                    () = app_hung_up(app_buf.get_ref().as_ref()), if close == QuicClose::ResetOnLocalEof => return PumpFinish::ResetBoth,
+                };
+                if let Err(e) = written {
                     note_quic_end(what, &e.into());
                     return PumpFinish::ResetBoth;
                 }
@@ -2245,16 +2271,23 @@ fn ssh_socket(
     let bridge = async move {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let Ok(theirs) = tokio::net::UnixStream::from_std(theirs) else { return };
-        let Some(mut channel) = open.await else { return };
-        if channel.exec(true, line).await.is_err() {
-            return;
-        }
-        if !first.is_empty() && channel.data(&first[..]).await.is_err() {
-            return;
-        }
+        let setup = async {
+            let channel = open.await?;
+            channel.exec(true, line).await.ok()?;
+            if !first.is_empty() {
+                channel.data(&first[..]).await.ok()?;
+            }
+            Some(channel)
+        };
+        let ready = tokio::select! {
+            biased;
+            result = setup => result,
+            () = app_hung_up(&theirs) => return,
+        };
+        let Some(mut channel) = ready else { return };
         let (mut from_app, mut to_app) = theirs.into_split();
         let mut buf = vec![0u8; 64 << 10];
-        let mut sent_eof = false;
+        let (mut sent_eof, mut received_eof) = (false, false);
         // Whether the app wrote bytes that went to the host, and whether it then ended its
         // writing: the one end that owes the host what was written last.
         let (mut wrote, mut finished) = (false, false);
@@ -2265,6 +2298,12 @@ fn ssh_socket(
                         if to_app.write_all(&data).await.is_err() {
                             break;
                         }
+                    }
+                    Some(russh::ChannelMsg::Eof) if port => {
+                        // The remote TCP peer can finish its reply before it
+                        // finishes reading the request.
+                        let _ = to_app.shutdown().await;
+                        received_eof = true;
                     }
                     Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close) | None => break,
                     Some(_) => {}
@@ -2280,12 +2319,23 @@ fn ssh_socket(
                     }
                     Err(_) => break,
                     Ok(n) => {
-                        if channel.data(&buf[..n]).await.is_err() {
+                        let sent = tokio::select! {
+                            biased;
+                            result = channel.data(&buf[..n]) => result,
+                            // After closing our own write half, HUP can also
+                            // mean the last bytes are still waiting to drain.
+                            () = app_hung_up(from_app.as_ref()), if !received_eof => break,
+                        };
+                        if sent.is_err() {
                             break;
                         }
                         wrote = true;
                     }
                 },
+            }
+            if sent_eof && received_eof {
+                finished = true;
+                break;
             }
         }
         // (The app's end first: it does not wait behind the session for a close in order.)
@@ -4275,6 +4325,28 @@ mod tests {
         host.wait_until("the stream's channel to close on the host", ANSWER_WAIT, |h| h.sessions.lock().unwrap()[at].closed);
     }
 
+    #[test]
+    fn ssh_port_keeps_sending_after_the_host_finishes_its_reply() {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        use std::sync::atomic::Ordering::SeqCst;
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        let mut app = ssh_stream(rt, ssh, "A forwarded port", "true".into(), Vec::new(), true).unwrap();
+        app.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        app.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        app.write_all(&envelope_line(1)).unwrap();
+        let mut answers = std::io::BufReader::new(app.try_clone().unwrap());
+        assert!(answers.read_line(&mut String::new()).unwrap() > 0);
+        let session = host.sessions.lock().unwrap()[0].clone();
+        host.set_hold_replies(true);
+        rt.block_on(session.handle.eof(session.id)).unwrap();
+        assert_eq!(answers.read(&mut [0]).unwrap(), 0);
+        app.write_all(&envelope_line(2)).expect("the host closed only its writing half");
+        app.shutdown(std::net::Shutdown::Write).unwrap();
+        host.wait_until("the final request after the host's EOF", Duration::from_secs(5), |h| h.envelopes.load(SeqCst) == 2 && h.channel_eofs.load(SeqCst) == 1);
+    }
+
     /// A stream the app only read (a followed job log, an older daemon's news) closed in
     /// order when it was let go. Beside another channel's stalled data that close was not
     /// taken, and the command on the host went on holding one of its sessions.
@@ -5174,6 +5246,7 @@ pub(crate) mod test_rpc {
         pub(crate) channels_closed: AtomicUsize,
         pub(crate) channel_eofs: AtomicUsize,
         starve_windows: AtomicBool,
+        ssh_received: AtomicUsize,
         upload_delay: std::sync::OnceLock<Duration>,
         pub(crate) sessions: std::sync::Mutex<Vec<MockSession>>,
         refusal: std::sync::Mutex<Option<&'static str>>,
@@ -5538,6 +5611,7 @@ pub(crate) mod test_rpc {
 
             async fn data(&mut self, channel: russh::ChannelId, data: &[u8], session: &mut russh::server::Session) -> Result<(), Self::Error> {
                 let Some(ch) = self.channels.get_mut(&channel) else { return Ok(()) };
+                self.ctrl.ssh_received.fetch_add(data.len(), Ordering::SeqCst);
                 ch.buf.push_str(&String::from_utf8_lossy(data));
                 if let Some(delay) = self.ctrl.upload_delay.get() {
                     // SSH can split one 32 KiB write across several packets.
@@ -5828,6 +5902,14 @@ pub(crate) mod test_rpc {
         F: Fn(quinn::SendStream, quinn::RecvStream) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
+        quic_files_peer(stream_rwnd, None, on_stream)
+    }
+
+    fn quic_files_peer<F, Fut>(stream_rwnd: Option<u32>, no_streams: Option<std::sync::mpsc::Sender<quinn::Connection>>, on_stream: F) -> Arc<ArmadaConn>
+    where
+        F: Fn(quinn::SendStream, quinn::RecvStream) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let on_stream = Arc::new(on_stream);
         let (quic, ssh, token) = rt.block_on(async move {
@@ -5881,7 +5963,11 @@ pub(crate) mod test_rpc {
             srv_tls.alpn_protocols = vec![QUIC_ALPN.to_vec()];
             let srv_crypto = olo_pqc::quic::server(srv_tls).unwrap();
             let mut srv_cfg = quinn::ServerConfig::with_crypto(Arc::new(srv_crypto));
-            if let Some(rwnd) = stream_rwnd {
+            if no_streams.is_some() {
+                let mut transport = quinn::TransportConfig::default();
+                transport.max_concurrent_bidi_streams(0u32.into());
+                srv_cfg.transport_config(Arc::new(transport));
+            } else if let Some(rwnd) = stream_rwnd {
                 let mut transport = quinn::TransportConfig::default();
                 transport.stream_receive_window(rwnd.into());
                 srv_cfg.transport_config(Arc::new(transport));
@@ -5893,8 +5979,12 @@ pub(crate) mod test_rpc {
             tokio::spawn(async move {
                 while let Some(incoming) = srv_ep.accept().await {
                     let on_stream = on_stream.clone();
+                    let no_streams = no_streams.clone();
                     tokio::spawn(async move {
                         let Ok(conn) = incoming.await else { return };
+                        if let Some(connected) = no_streams {
+                            let _ = connected.send(conn.clone());
+                        }
                         while let Ok((send, recv)) = conn.accept_bi().await {
                             let on_stream = on_stream.clone();
                             tokio::spawn(async move {
@@ -5920,6 +6010,24 @@ pub(crate) mod test_rpc {
             (quic, Arc::new(ssh), token)
         });
         Arc::new(ArmadaConn::RemoteQuic { rt: Arc::new(rt), conn: quic, ssh, token, user: dana_user(), next_id: Arc::default(), older: false })
+    }
+
+    #[test]
+    fn dropping_a_download_releases_quic_even_before_the_host_allows_a_stream() {
+        use olo_armada_proto::files::FileAsk;
+        let (connected, received) = std::sync::mpsc::channel();
+        let conn = quic_files_peer(None, Some(connected), |_, _| async {});
+        let peer = received.recv_timeout(Duration::from_secs(10)).unwrap();
+        let ArmadaConn::RemoteQuic { rt, .. } = &*conn else { unreachable!() };
+        let runtime = rt.clone();
+        let download = conn.open_files(FileAsk::HomeGet { path: "notes".into() }).unwrap();
+        let attachment = conn.open_files(FileAsk::Get { tree_id: "t".into(), item_id: "a".into() }).unwrap();
+        drop(conn);
+        assert!(peer.close_reason().is_none());
+        drop((download, attachment));
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), peer.closed()).await.expect("abandoned downloads retained the connection while waiting for credit");
+        });
     }
 
     #[test]
@@ -5994,6 +6102,28 @@ pub(crate) mod test_rpc {
             let result = tokio::time::timeout(ANSWER_WAIT, upload).await.expect("the host never answered").unwrap();
             assert_eq!((result.exit_code, result.stdout), (0, input.len().to_string()));
         });
+    }
+
+    #[test]
+    fn dropping_an_ssh_stream_interrupts_a_stalled_header_or_upload() {
+        use std::io::Write as _;
+        for header in [true, false] {
+            let host = MockRpcController::new();
+            host.set_starve_windows(true);
+            host.upload_delay.set(Duration::ZERO).unwrap();
+            let conn = ssh_conn(host.clone());
+            let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+            let data = vec![b'x'; 1 << 20];
+            let first = if header { data.clone() } else { Vec::new() };
+            let mut app = ssh_stream(rt, ssh, "A file", "true".into(), first, false).unwrap();
+            if !header {
+                app.set_write_timeout(Some(Duration::from_millis(500))).unwrap();
+                let _ = app.write_all(&data);
+            }
+            host.wait_until("the SSH window to fill", Duration::from_secs(5), |h| h.ssh_received.load(Ordering::SeqCst) >= 64 * 1024);
+            drop(app);
+            host.wait_until("the stalled channel to close", Duration::from_secs(3), |h| h.sessions.lock().unwrap()[0].closed);
+        }
     }
 
     #[test]
