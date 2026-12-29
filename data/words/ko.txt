@@ -17917,6 +17917,9 @@ Slowest compiles
 Small
 작게
 
+Small Month
+작은 달력
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 작게는 한 줄로, 중간과 크게는 모든 정보를 표시합니다. 크게에서는 하늘 그림이 더 큽니다.
 

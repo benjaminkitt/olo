@@ -18006,6 +18006,9 @@ Compilations les plus lentes
 Small
 Petit
 
+Small Month
+Petit calendrier
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Petit : une ligne. Moyen et Grand : tout ce qu’il montre, le ciel de Grand plus grand.
 

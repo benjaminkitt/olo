@@ -195,7 +195,7 @@ fn translated_sections_fit_beside_the_doctor_page() {
     let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
     let nodes = lint.tree_after(&options, move |cx| PanelView::new(panel, Settings::default(), cx), |_, _| {});
     let row = Row::new("performance", "Performance");
-    let shown = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some(row.label.as_ref())).unwrap();
+    let shown = nodes.iter().find(|n| n.role == "Tab" && n.name.as_deref() == Some(row.label.as_ref())).unwrap();
     let needed = width(&[row]);
     // The drawn row stops one pixel before the sidebar's edge at 1×.
     assert!(shown.width + 1.0 >= needed, "{shown:?} needs {needed} pt with its edge");
@@ -203,6 +203,30 @@ fn translated_sections_fit_beside_the_doctor_page() {
     let least = panel.narrowest().unwrap();
     assert!(least <= w && w <= olo_kit::screen_room_across());
     assert!(least >= needed + Panel::Performance.least_width().unwrap());
+}
+
+#[test]
+fn an_empty_app_rules_table_can_highlight_both_settings_by_their_headings() {
+    let _lint = Lint::new();
+    let mut settings = Settings::default();
+    settings.tiling.floating_apps.clear();
+    settings.tiling.app_workspaces.clear();
+    settings.tiling.app_opacity = Some(Vec::new());
+    crate::set_for_tests(Prefs { settings: Some(settings.clone()), ..fresh_prefs() });
+    let panel = Panel::Windows;
+    let (w, h) = panel.design();
+    let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, settings, cx));
+    click(&window, "Tab", "App Rules");
+    for name in ["Always float", "Open on"] {
+        let shown = olo_kit::words::tr(name);
+        assert!(
+            olo_kit::lint::drawn(&window, move |cx| {
+                olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "ColumnHeader" && !n.offscreen && n.name.as_deref() == Some(shown)) && olo_kit::spotlight::show(cx, None, shown)
+            }),
+            "the {name} column is not reachable"
+        );
+    }
+    window.close();
 }
 
 #[test]
@@ -1704,7 +1728,12 @@ fn ui_lint_settings_index() {
                 let (cx, cy) = (n.x + n.width / 2.0, n.y + n.height / 2.0);
                 o.x <= cx && cx <= o.x + o.width && o.y <= cy && cy <= o.y + o.height
             };
-            for n in nodes.iter().filter(|n| ROLES.contains(&n.role.as_str()) && n.role != "Window") {
+            // These settings share a column with every app. Its heading
+            // stays visible even before the first rule exists.
+            for n in nodes.iter().filter(|n| {
+                ROLES.contains(&n.role.as_str())
+                    || panel == Panel::Windows && tab.as_deref() == Some("App Rules") && n.role == "ColumnHeader" && matches!(n.name.as_deref(), Some("Always float" | "Open on"))
+            }) {
                 let name = n.name.as_deref().unwrap_or("").trim().trim_end_matches(':').trim().to_owned();
                 // (A list's rows are what's in it, not settings: a device's
                 // buttons, a made-up one's name.)

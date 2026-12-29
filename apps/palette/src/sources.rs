@@ -1725,6 +1725,13 @@ mod tests {
         let mut items = Vec::new();
         preferences(&mut items, false, olo_kit_base::keys::platform());
         let first = |q: &str| ranked(&crate::rank::words(q), items.iter(), |_| 0).first().map(|(_, i)| (i.title.clone(), i.subtitle.clone()));
+        for column in ["Always float", "Open on"] {
+            let hits = ranked(&crate::rank::words(column), items.iter(), |_| 0);
+            assert!(
+                hits.iter().any(|(_, item)| matches!(&item.action, Action::Spawn(args) if args == &["olo-preferences", "windows", "--tab", "App Rules", "--group", "", "--show", column])),
+                "missing {column} in App Rules"
+            );
+        }
         for corner in ["Top left corner", "Top right corner", "Bottom left corner", "Bottom right corner"] {
             assert_eq!(first(&format!("{corner} app overview")), Some((corner.into(), "Preferences ▸ Hot Corners".into())));
         }

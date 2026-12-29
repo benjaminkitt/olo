@@ -18006,6 +18006,9 @@ Traagste compilaties
 Small
 Klein
 
+Small Month
+Kleine kalender
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Klein: één regel. Middelgroot en groot tonen alle gegevens, bij groot met een groter hemelbeeld.
 

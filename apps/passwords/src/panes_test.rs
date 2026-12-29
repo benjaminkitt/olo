@@ -426,10 +426,10 @@ fn the_buttons_under_a_secret_fit_their_labels_and_end_with_its_field() {
         };
         let drawn_at = |show: &'static str| {
             let labels: Vec<&'static str> = buttons.iter().map(|&b| if b == "Show" { show } else { b }).collect();
-            let all = nodes(&main, |n| matches!(n.role.as_str(), "Button" | "TextInput"));
+            let all = nodes(&main, |n| matches!(n.role.as_str(), "Button" | "TextInput" | "PasswordInput"));
             let of = |name: &'static str| all.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(name))).cloned().unwrap_or_else(|| panic!("no {name}"));
             let remove = of("−");
-            let mut line: Vec<f32> = all.iter().filter(|n| n.role == "TextInput" && (n.y - remove.y).abs() < 12.0).map(|n| n.x).collect();
+            let mut line: Vec<f32> = all.iter().filter(|n| matches!(n.role.as_str(), "TextInput" | "PasswordInput") && (n.y - remove.y).abs() < 12.0).map(|n| n.x).collect();
             line.sort_by(f32::total_cmp);
             // (A field's text starts as far in from its edge as the label's
             // does from the form's, which Add Field… starts at.)

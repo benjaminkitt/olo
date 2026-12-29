@@ -18006,6 +18006,9 @@ Compilaciones más lentas
 Small
 Pequeño
 
+Small Month
+Calendario pequeño
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Pequeño: una línea. Medio y Grande: todo lo que muestra, con el cielo de Grande más grande.
 

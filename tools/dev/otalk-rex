@@ -4493,7 +4493,7 @@ def workspace_controls(session, title, target):
               "Expected the private setup desktop and only this computer.")
         session.click("Host Permissions…", title)
         caption = "This computer · Olo Rex Client"
-        panel, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="ListItem")
+        panel, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="Tab")
         check(panel["pid"] != guide_owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
               "Host Permissions did not open the private Preferences window.")
         session.find("Sessions on this computer may:", caption, role="Label")

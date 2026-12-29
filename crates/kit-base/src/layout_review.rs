@@ -365,7 +365,7 @@ fn label_columns(p: &Parts, out: &mut Vec<Finding>) {
     // two isn't a form, 2026-11-19.)
     let inside = |t: &Text| p.controls.iter().any(|o| o.rect.expand(0.5).contains_rect(t.rect));
     let fields: Vec<(&Control, &Text)> = showing(p)
-        .filter(|c| matches!(c.role.as_str(), "TextInput" | "ComboBox" | "SpinButton"))
+        .filter(|c| matches!(c.role.as_str(), "TextInput" | "PasswordInput" | "ComboBox" | "SpinButton"))
         .filter_map(|c| {
             // Its label: words on its row, ending before it starts.
             let label = p
@@ -1092,7 +1092,7 @@ fn section_of(p: &Parts, r: &Rect) -> Option<usize> {
 }
 
 /// The controls a row is made of ([`uneven_gaps`]).
-const ROW_ROLES: [&str; 6] = ["Button", "CheckBox", "RadioButton", "ComboBox", "PopUpButton", "TextInput"];
+const ROW_ROLES: [&str; 7] = ["Button", "CheckBox", "RadioButton", "ComboBox", "PopUpButton", "TextInput", "PasswordInput"];
 
 /// A row of controls one height (buttons along the bottom) spaced
 /// unevenly by a point or few.
@@ -1101,7 +1101,7 @@ fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
     // Group them by their control bounds so a ring stays in its button row.
     let seen = |c: &Control| {
         let r = c.shown();
-        if !matches!(c.role.as_str(), "Button" | "TextInput") {
+        if !matches!(c.role.as_str(), "Button" | "TextInput" | "PasswordInput") {
             return r;
         }
         p.frames.iter().filter(|f| f.expand(SAME).contains_rect(r)).min_by(|a, b| a.area().total_cmp(&b.area())).map_or(r, |f| f.intersect(c.clip))
@@ -1110,7 +1110,7 @@ fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
     let mut rows: Vec<(Rect, Vec<Rect>)> = Vec::new();
     for c in showing(p).filter(|c| ROW_ROLES.contains(&c.role.as_str())) {
         let painted = seen(c);
-        let bounds = if c.role == "TextInput" { painted } else { c.shown() };
+        let bounds = if matches!(c.role.as_str(), "TextInput" | "PasswordInput") { painted } else { c.shown() };
         match rows.iter_mut().find(|(first, _)| (first.min.y - bounds.min.y).abs() <= SAME && (first.height() - bounds.height()).abs() <= SAME) {
             Some((_, row)) => row.push(painted),
             None => rows.push((bounds, vec![painted])),

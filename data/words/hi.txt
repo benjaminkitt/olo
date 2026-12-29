@@ -18006,6 +18006,9 @@ Slowest compiles
 Small
 छोटा
 
+Small Month
+छोटा कैलेंडर
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 छोटे आकार में एक पंक्ति। मध्यम और बड़े में पूरी जानकारी; बड़े में आसमान की तस्वीर भी बड़ी है।
 

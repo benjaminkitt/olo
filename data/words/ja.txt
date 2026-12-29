@@ -17917,6 +17917,9 @@ Slowest compiles
 Small
 小
 
+Small Month
+ミニカレンダー
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 小は1行表示です。中と大はすべての項目を表示し、大では空の表示が広くなります。
 

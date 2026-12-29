@@ -140,7 +140,7 @@ fn panel_width(runtime: &Path, pid: u32, deadline: Instant) -> Option<u64> {
         (false, true) => (b, a),
         _ => return None,
     };
-    let password = |n: &serde_json::Value| n["role"] == "TextInput" && n["name"] == "Password";
+    let password = |n: &serde_json::Value| n["role"] == "PasswordInput" && n["name"] == "Password";
     let mut fields = active["nodes"].as_array()?.iter().filter(|n| password(n));
     if fields.next()?["enabled"] != true || fields.next().is_some() || other["nodes"].as_array()?.iter().any(password) {
         return None;

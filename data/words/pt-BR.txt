@@ -18006,6 +18006,9 @@ Compilações mais lentas
 Small
 Pequeno
 
+Small Month
+Minicalendário
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Pequeno: uma linha. Médio e grande: todos os dados. No grande, a imagem do céu é maior.
 

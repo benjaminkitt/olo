@@ -567,6 +567,12 @@ fn settle_by<V: View>(window: &WindowHandle<V>, deadline: Instant) -> Option<()>
 /// How often [`settle`] looks.
 const SETTLE_POLL: Duration = Duration::from_millis(4);
 
+// Preferences opens each sidebar section separately. Visit the tabs
+// inside that section without switching to another one along the way.
+fn page_tab(node: &UiNode) -> bool {
+    node.role == "Tab" && node.row.is_none()
+}
+
 /// The window's tabs, as agents find them: each one's name, its middle,
 /// and whether it's the one showing; only those that can be chosen (a tab
 /// view turned off shows the page it shows, and clicking its tabs waited
@@ -575,7 +581,7 @@ const SETTLE_POLL: Duration = Duration::from_millis(4);
 fn tabs<V: View>(window: &WindowHandle<V>) -> Vec<(String, Point<Pixels>, bool)> {
     nodes(window)
         .into_iter()
-        .filter(|n| n.role == "Tab" && (n.enabled || n.selected == Some(true)))
+        .filter(|n| page_tab(n) && (n.enabled || n.selected == Some(true)))
         .map(|n| (n.name.unwrap_or_default(), point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0)), n.selected == Some(true)))
         .collect()
 }
@@ -598,7 +604,7 @@ fn click_tab<V: View>(window: &WindowHandle<V>, name: &str, at: Point<Pixels>) -
         Err(mpsc::RecvTimeoutError::Timeout) => panic!("the display didn't queue the click on tab {name}"),
     }
     let name = name.to_owned();
-    let shown = until(window, deadline, move |cx| cx.flush_now() && crate::agent::tree(cx).nodes.iter().any(|n| n.role == "Tab" && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str())))?;
+    let shown = until(window, deadline, move |cx| cx.flush_now() && crate::agent::tree(cx).nodes.iter().any(|n| page_tab(n) && n.selected == Some(true) && n.name.as_deref() == Some(name.as_str())))?;
     if shown {
         settle_by(window, deadline)?;
     }

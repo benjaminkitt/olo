@@ -17917,6 +17917,9 @@ Slowest compiles
 Small
 小
 
+Small Month
+小月曆
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 小尺寸僅顯示一行。中、大尺寸顯示全部資訊，大尺寸的天空圖更大。
 

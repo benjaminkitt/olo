@@ -1093,17 +1093,20 @@ impl WindowCore {
             }
         }
         if self.nodes[id].scroll.is_some() {
-            // (What it holds is under it, wherever it's scrolled to.)
-            reach = bounds;
             self.measure_scroll(id);
         }
-        self.nodes[id].reach = reach;
-        reach
+        // The parent can only show what passes through this node's clip.
+        // An invisible page still takes up its space in layout.
+        let node = &mut self.nodes[id];
+        if node.scroll.is_some() || node.style.overflow.x != crate::Overflow::Visible || node.style.overflow.y != crate::Overflow::Visible {
+            reach = bounds;
+        }
+        node.reach = reach;
+        if node.style.visibility == crate::Visibility::Hidden { Bounds::default() } else { reach }
     }
 
-    /// How far a scroller goes, from what it holds as just laid out
-    /// (GPUI's sum: its children's extent and its padding, less its own
-    /// size); kept within that if it shrank.
+    /// Count visible content that extends past its row or column, while
+    /// keeping the row's own bounds for scrolling to an item.
     fn measure_scroll(&mut self, id: NodeId) {
         let node = &self.nodes[id];
         let Some(handle) = node.scroll.clone() else { return };
@@ -1113,12 +1116,14 @@ impl WindowCore {
         let (mut low, mut high) = (point(Pixels::MAX, Pixels::MAX), Point::default());
         for child in &node.children {
             let Some(child) = self.nodes.get(*child) else { continue };
-            low = low.min(&child.bounds.origin);
-            high = high.max(&child.bounds.bottom_right());
+            if child.style.visibility == crate::Visibility::Visible {
+                low = low.min(&child.bounds.origin);
+                high = high.max(&child.reach.bottom_right());
+            }
             children.push(Bounds { origin: child.bounds.origin - bounds.origin, size: child.bounds.size });
         }
         drop(children);
-        let content: Size<Pixels> = if node.children.is_empty() { bounds.size } else { size(high.x - low.x, high.y - low.y) };
+        let content: Size<Pixels> = if low.x == Pixels::MAX { bounds.size } else { size(high.x - low.x, high.y - low.y) };
         let padding = node.style.padding.to_pixels(bounds.size.into(), self.gfx.rem_size);
         let round = |v: Pixels| px((v.0 * 100.0).round() / 100.0).max(px(0.));
         let mut max = size(round(content.width + padding.left + padding.right - bounds.size.width), round(content.height + padding.top + padding.bottom - bounds.size.height));
@@ -1407,8 +1412,15 @@ impl WindowCore {
             Some(handle) => shift + handle.drawn_offset(self.gfx.scale_factor),
             None => shift,
         };
+        let first = out.len();
         for child in &node.children {
             self.agent_nodes(scope, *child, inner, shift, out);
+        }
+        if let Some(label) = node.inter.as_ref().and_then(|i| i.field_label.as_ref())
+            && let Some(field) = out[first..].iter_mut().find(|n| matches!(n.role, "TextInput" | "PasswordInput" | "MultilineTextInput"))
+            && field.name.as_ref().is_none_or(|name| name.trim().is_empty())
+        {
+            field.name = Some(label.clone());
         }
     }
 

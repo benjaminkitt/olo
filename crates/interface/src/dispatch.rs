@@ -135,6 +135,7 @@ impl WindowCore {
             }
             if style != node.style {
                 let subtree = style.text != node.style.text || style.opacity != node.style.opacity;
+                self.relayout |= style.visibility != node.style.visibility;
                 node.style = style;
                 let layout = node.layout;
                 let (rem, scale) = (self.gfx.rem_size, self.gfx.scale_factor);
@@ -989,7 +990,35 @@ impl WindowCx<'_> {
             (None, false) => 0,
             (None, true) => stops.len() - 1,
         };
-        self.focus_node(Some(stops[next]));
+        let id = stops[next];
+        self.focus_node(Some(id));
+        if self.core.focus == Some(id) {
+            self.reveal_tab_stop(id);
+        }
+    }
+
+    /// Start at the innermost scroller. Each outer one needs to show
+    /// only the part of the control visible through the inner one.
+    fn reveal_tab_stop(&mut self, id: NodeId) {
+        let Some(node) = self.core.nodes.get(id) else { return };
+        let (mut target, mut parent) = (node.bounds, node.parent);
+        while let Some(node) = parent.and_then(|id| self.core.nodes.get(id)) {
+            parent = node.parent;
+            let Some(handle) = node.scroll.clone() else { continue };
+            let view = node.bounds;
+            let at = handle.offset();
+            // Keep the nearest offset that shows both edges. When the
+            // control is larger, let its edges span the viewport.
+            let fit = |at: Pixels, start: Pixels, end: Pixels| at.clamp(start.min(end), start.max(end));
+            let x = fit(at.x, view.left() - target.left(), view.right() - target.right());
+            let y = fit(at.y, view.top() - target.top(), view.bottom() - target.bottom());
+            handle.set_offset(self, Point { x, y });
+            target.origin = target.origin + handle.drawn_offset(self.core.gfx.scale_factor);
+            target = target.intersect(&view);
+            if target.is_empty() {
+                break;
+            }
+        }
     }
 
     /// Hands something to every node that hears the pointer wherever it

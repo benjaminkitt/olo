@@ -108,8 +108,8 @@ PANELS = ["ai", "appearance", "backgrounds", "backup", "datetime", "default-apps
 # The apps' panes, and each one's sections as its sidebar names them
 # (`Panel::sections`, apps/preferences/src/panel.rs, where a test holds
 # this list to them): each section is a window of its own here, opened
-# the way an app's menu and the palette open it (`--tab`), since a
-# sidebar's rows aren't tabs the lint clicks.
+# the way an app's menu and the palette open it (`--tab`). Within each
+# section, page_tab keeps the lint on that section's own tabs.
 PANES = {
     "network": ["Wi-Fi", "Ethernet", "VPN", "Service Order", "DNS", "Hosts", "Shaping", "Details"],
     "rex": ["General", "Appearance", "Agents", "Hosts", "Ports", "Remote Access", "Diagnostics"],
@@ -483,6 +483,10 @@ def windows_of(name, pid):
     return [w for w in ipc(name, {"type": "list_windows"}).get("windows", []) if w.get("pid") == pid]
 
 
+def page_tab(node):
+    return node.get("role") == "Tab" and node.get("row") is None
+
+
 def tab_selected(node):
     # TabStrip marks its active tab as selected. A Control acting as a tab
     # in a sidebar reports the same state through its check mark.
@@ -510,7 +514,7 @@ def placed_tabs(name, pid, wid, trees=None):
         return None, None
     w, nodes = got
     return w, [(n.get("name"), w["content"]["x"] + n["x"] + n["width"] / 2, w["content"]["y"] + n["y"] + n["height"] / 2, tab_selected(n))
-               for n in nodes if n.get("role") == "Tab" and (tab_selected(n) or n.get("clickable"))]
+               for n in nodes if page_tab(n) and (tab_selected(n) or n.get("clickable"))]
 
 
 # How long window_tree waits for app_server's window size to match the app's
@@ -770,7 +774,7 @@ def same_named_tabs(pid, title):
     """The tabs in any of the app's windows titled `title`: what a window
     not told from another of its title may hold."""
     trees = [t for t in ask_app(pid, {"tree": True}) or [] if not t.get("layer") and t.get("nodes") and t["nodes"][0].get("name") == title]
-    return sorted({n.get("name") for t in trees for n in t["nodes"] if n.get("role") == "Tab"})
+    return sorted({n.get("name") for t in trees for n in t["nodes"] if page_tab(n)})
 
 
 MOVED = object()
@@ -1798,7 +1802,7 @@ def selected_tab(pid, title):
     for tree in ask_app(pid, {"tree": True}) or []:
         nodes = tree.get("nodes", [])
         if nodes and nodes[0].get("name") == title:
-            return next((n.get("name") for n in nodes if n.get("role") == "Tab" and tab_selected(n)), None)
+            return next((n.get("name") for n in nodes if page_tab(n) and tab_selected(n)), None)
     return None
 
 
@@ -3071,7 +3075,8 @@ def held_app_cases(saved):
                 queued = None
             tabs = [{"name": n, "role": "Tab", "x": x, "y": 0, "width": 80, "height": 20, "selected": n == shown, "clickable": n != shown}
                     for n, x in (("Agents", 0), ("Board", 100))]
-            trees = [{"title": "W", "width": 400, "height": 300, "nodes": [{"name": "W", "role": "Window"}, *tabs]}]
+            section = {"name": "General", "role": "Tab", "row": 0, "rows": 1, "x": 0, "y": 24, "width": 80, "height": 20, "selected": True}
+            trees = [{"title": "W", "width": 400, "height": 300, "nodes": [{"name": "W", "role": "Window"}, section, *tabs]}]
             return {"trees": trees} if after else trees
 
         g.update(windows_of=lambda name, pid: [window], covered=lambda *a: None, ask_app=ask, ipc=ipc)

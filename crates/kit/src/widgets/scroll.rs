@@ -756,3 +756,59 @@ impl IntoElement for ScrollView {
         root.child(frame)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cx, View, WindowOptions, lint, open_window, widgets::Button};
+
+    #[test]
+    fn tab_reveals_a_button_below_the_fold_and_shift_tab_brings_the_first_one_back() {
+        struct Form {
+            down: ScrollHandle,
+            across: ScrollHandle,
+            show_page: bool,
+        }
+        impl View for Form {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                // The last button extends past the row. A clipped picture
+                // and an inactive page extend further but need no scrolling.
+                let picture = div().w(px(350.)).h(px(24.)).flex_shrink_0().overflow_hidden().child(div().w(px(600.)).h(px(24.)).flex_shrink_0());
+                let page = div().absolute().left(px(0.)).w(px(800.)).h(px(18.));
+                let page = if self.show_page { page } else { page.invisible() };
+                let row = div().relative().w_full().flex().flex_row().child(picture).child(Button::new("Last")).child(page);
+                let across = ScrollView::new(&self.across).vertical(false).horizontal(true).child(row);
+                let fields = div().w_full().flex().flex_col().child(Button::new("First")).child(div().h(px(360.)).flex_shrink_0()).child(div().h(px(48.)).flex_shrink_0().child(across));
+                ScrollView::new(&self.down).child(fields).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Form", 280., 130.), |_| Form { down: ScrollHandle::new(), across: ScrollHandle::new(), show_page: false });
+        let ranges = || lint::drawn(&window, |cx| cx.update_main_view(|form: &mut Form, _| (form.down.max_offset(), form.across.max_offset(), form.across.bounds())).unwrap());
+        let (down, across, view) = ranges();
+        let last = lint::drawn(&window, |cx| crate::agent::tree(cx).nodes.into_iter().find(|n| n.name.as_deref() == Some("Last"))).unwrap();
+        assert!(down.height > px(0.) && across.width > px(0.), "vertical {down:?}, horizontal {across:?}, viewport {view:?}");
+        assert_eq!(view.right() + across.width, px(last.x + last.width));
+        for show_page in [true, false] {
+            window.update(move |form, cx| {
+                form.show_page = show_page;
+                cx.invalidate();
+            });
+            lint::settle(&window);
+            assert_eq!(ranges().1.width, if show_page { px(800.) - view.size.width } else { across.width });
+        }
+        let tab = |back, label| {
+            lint::drawn(&window, move |cx| cx.focus_next(back));
+            let nodes = lint::drawn(&window, |cx| crate::agent::tree(cx).nodes);
+            let focused = nodes.iter().find(|n| n.role == "Button" && n.focused).unwrap();
+            assert_eq!(focused.name.as_deref(), Some(label));
+            assert!(!focused.offscreen && focused.height >= crate::metrics::CONTROL_HEIGHT - 1. && focused.width >= crate::metrics::BUTTON_MIN_WIDTH - 1., "{focused:?}");
+        };
+        tab(false, "First");
+        tab(false, "Last");
+        tab(true, "First");
+        window.close();
+    }
+}

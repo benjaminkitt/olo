@@ -383,7 +383,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
         check(panel["pid"] != owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
               "Permissions must open in desktop Preferences.")
         session.pid = panel["pid"]
-        matches, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="ListItem")
+        matches, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="Tab")
         check(same(matches, panel), "Permissions changed the host inspector.")
         local_host = host == "local"
         session.find("Sessions on this computer may:" if local_host else f"Sessions on {name} may:", caption, role="Label")

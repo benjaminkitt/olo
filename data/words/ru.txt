@@ -18184,6 +18184,9 @@ Slowest compiles
 Small
 Малый
 
+Small Month
+Мини-календарь
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Малый размер — одна строка. Средний и большой показывают все данные; в большом крупнее изображение неба.
 

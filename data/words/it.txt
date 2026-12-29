@@ -18006,6 +18006,9 @@ Compilazioni più lente
 Small
 Piccolo
 
+Small Month
+Calendario piccolo
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Piccolo: una riga. Medio e grande: tutti i dati. Nel formato grande il cielo occupa più spazio.
 

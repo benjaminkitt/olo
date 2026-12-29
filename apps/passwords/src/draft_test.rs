@@ -258,7 +258,7 @@ fn a_value_changed_on_both_sides_is_asked_about_before_either_is_lost() {
     until(&main, "that it isn't saved", |a| status(a) == "Not saved: choose which “password” to keep.");
     node(&main, "the password's question", named("Button", "Keep Mine"));
     assert_eq!(stored(&app(), &id).0, "theirs-1", "Save wrote over the browser's password");
-    node(&main, "the keyboard in the password's field", |n| n.role == "TextInput" && n.name.as_deref() == Some("Password") && n.focused);
+    node(&main, "the keyboard in the password's field", |n| n.role == "PasswordInput" && n.name.as_deref() == Some("Password") && n.focused);
     // Agents read bullets for the one saved, shown or not.
     let bullets = format!("Changed elsewhere to “{}”.", olo_kit::agent::MASKED);
     for shown in [false, true] {

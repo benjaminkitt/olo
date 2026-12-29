@@ -1461,8 +1461,8 @@ impl FormRow {
             _ => "",
         };
         let value = if f.kind == ItemFieldType::Address { &f.address.street } else { &f.value };
-        // (Agents read bullets of a secret, shown or not. One that can be
-        // hidden is in the monospaced face either way.)
+        // Agents get no value even while the secret is visible. Hidden
+        // and revealed text use the same monospaced face.
         let value = make_field(cx, kind_label(f.kind), hint, value, Slot::Value(f.row), |v| {
             let v = v.secret(secret(f.kind)).password(f.hidden());
             if concealed(f.kind) { v.font(style::mono_font(FontWeight::NORMAL)) } else { v }

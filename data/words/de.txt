@@ -18006,6 +18006,9 @@ Langsamste Kompilierungen
 Small
 Klein
 
+Small Month
+Minikalender
+
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Klein: eine Zeile. Mittel und Groß: alles, was es zeigt, bei Groß mit größerem Himmel.
 

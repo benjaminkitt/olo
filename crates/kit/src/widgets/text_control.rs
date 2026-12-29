@@ -138,6 +138,13 @@ impl IntoElement for TextControl {
             }
         })
         .child(div().absolute().left(px(self.inset)).right(px(self.inset)).top(px(0.0)).bottom(px(0.0)).child(self.holds));
+        let well = match self.label {
+            Some(label) => {
+                let name = crate::words::label_name(&label);
+                well.agent_field_label(if name == label.as_str() { label } else { name.to_owned().into() })
+            }
+            None => well,
+        };
         row.child(well)
     }
 }
@@ -146,6 +153,43 @@ impl IntoElement for TextControl {
 mod tests {
     use super::*;
     use crate::{Cx, View, WindowOptions, lint, open_window, review, widgets::MenuField};
+
+    #[test]
+    fn a_field_inherits_its_current_label_and_keeps_its_own_name_and_privacy() {
+        struct Form {
+            label: &'static str,
+            address: Child<TextField>,
+            password: Child<TextField>,
+        }
+        impl View for Form {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                div().flex().flex_col().child(TextControl::new(cx, &self.address).label(self.label)).child(TextControl::new(cx, &self.password).label("Key"))
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Form", 320., 144.), |cx| Form {
+            label: "Origin:",
+            address: cx.new_view(|_| TextField::new().with_text("Canberra")),
+            password: cx.new_view(|_| TextField::new().name("Vault key").password(true).secret(true).with_text("sample key")),
+        });
+        let check = |label| {
+            let nodes = lint::drawn(&window, |cx| crate::agent::tree(cx).nodes);
+            let fields: Vec<_> = nodes.iter().filter(|n| n.role.ends_with("Input")).map(|n| (n.role.as_str(), n.name.as_deref(), n.value.as_deref())).collect();
+            assert_eq!(fields, [("TextInput", Some(label), Some("Canberra")), ("PasswordInput", Some("Vault key"), None)]);
+        };
+        check("Origin");
+        window.update(|form, cx| {
+            form.label = "Destination";
+            form.password.update(cx, |field, cx| field.set_password(false, cx));
+            cx.invalidate();
+        });
+        check("Destination");
+        window.update(|form, cx| form.address.update(cx, |field, cx| field.set_unlabelled(true, cx)));
+        assert!(lint::drawn(&window, |cx| crate::agent::tree(cx).nodes.iter().all(|n| n.role != "TextInput")));
+        window.close();
+    }
 
     struct Save(Child<TextField>);
     impl View for Save {

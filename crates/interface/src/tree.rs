@@ -556,7 +556,11 @@ impl WindowCore {
                     let opacity = style.opacity != node.style.opacity;
                     // (And where the pointer's shape is set: where its
                     // moves matter.)
-                    let clips = style.overflow != node.style.overflow || style.visibility != node.style.visibility || style.mouse_cursor.is_some() != node.style.mouse_cursor.is_some();
+                    let visibility = style.visibility != node.style.visibility;
+                    let clips = style.overflow != node.style.overflow || visibility || style.mouse_cursor.is_some() != node.style.mouse_cursor.is_some();
+                    // Taffy keeps the same geometry when a page is hidden.
+                    // Recalculate how far its visible ancestors can scroll.
+                    self.relayout |= visibility;
                     let look = style.background != node.style.background
                         || style.border_color != node.style.border_color
                         || style.border_widths != node.style.border_widths

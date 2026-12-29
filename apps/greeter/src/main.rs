@@ -1990,20 +1990,21 @@ fn the_field_is_for_what_is_asked() {
                     next.into_iter().for_each(|next| screen.message(ScreenMsg::Shown(Box::new(next)), cx));
                 },
             );
-            let field = nodes.iter().find(|n| n.role == "TextInput").expect("the field");
+            let field = nodes.iter().find(|n| matches!(n.role.as_str(), "TextInput" | "PasswordInput")).expect("the field");
             let said = nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(question));
-            (field.name.clone().unwrap_or_default(), field.value.clone().unwrap_or_default(), said)
+            (field.role.clone(), field.name.clone().unwrap_or_default(), field.value.clone(), said)
         };
         let (mut greeter, _daemon) = at_the_login_screen();
-        let field_for = |name: &str, value: &str, said: bool| (name.to_owned(), value.to_owned(), said);
+        let field_for = |name: &str, value: &str, said: bool| ("TextInput".to_owned(), name.to_owned(), (!value.is_empty()).then(|| value.to_owned()), said);
+        let secret = |name: &str, said: bool| ("PasswordInput".to_owned(), name.to_owned(), None, said);
         greeter.heard(prompt(PromptKind::Secret, "Password: "));
         let password = greeter.shown();
-        assert_eq!(field(password.clone(), "open", None, "Enter your password"), field_for("Password", "••••", true));
+        assert_eq!(field(password.clone(), "open", None, "Enter your password"), secret("Password", true));
         // (A question without words is the password's.)
         greeter.heard(prompt(PromptKind::Visible, " "));
-        assert_eq!(field(greeter.shown(), "open", None, "Enter your password"), field_for("Password", "••••", true));
+        assert_eq!(field(greeter.shown(), "open", None, "Enter your password"), secret("Password", true));
         greeter.heard(prompt(PromptKind::Secret, "Verification code: "));
-        assert_eq!(field(greeter.shown(), "1234", None, "Verification code:"), field_for("Verification code:", "••••", true));
+        assert_eq!(field(greeter.shown(), "1234", None, "Verification code:"), secret("Verification code:", true));
         greeter.heard(prompt(PromptKind::Visible, "\nWhich role?\n\nstaff or operator \n"));
         let (role, asks) = (greeter.shown(), "Which role?\nstaff or operator");
         assert_eq!(field(role.clone(), "operator", None, asks), field_for(asks, "operator", true));
@@ -2013,12 +2014,12 @@ fn the_field_is_for_what_is_asked() {
         answer(&mut greeter, "operator");
         assert_eq!(field(greeter.shown(), "", None, asks), field_for(asks, "", false));
         greeter.heard(Msg::Choose(0));
-        assert_eq!(field(greeter.shown(), "", None, asks), field_for("Password", "", false));
+        assert_eq!(field(greeter.shown(), "", None, asks), secret("Password", false));
         // What the login says before its question stays over it.
         let sent = "A code was sent to your phone.";
         greeter.heard(prompt(PromptKind::Info, sent));
         greeter.heard(prompt(PromptKind::Secret, "Verification code: "));
-        assert_eq!(field(greeter.shown(), "1234", None, sent), field_for("Verification code:", "••••", true));
+        assert_eq!(field(greeter.shown(), "1234", None, sent), secret("Verification code:", true));
     });
 }
 

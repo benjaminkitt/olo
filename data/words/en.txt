@@ -5970,6 +5970,7 @@ Slower, cooler and quieter: the processors favour saving energy and the firmware
 Slowest
 Slowest compiles
 Small
+Small Month
 Small: one line. Medium and Large: all it shows, Large's sky bigger.
 Smaller
 Smaller Text

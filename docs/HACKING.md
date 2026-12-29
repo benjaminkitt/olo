@@ -5596,8 +5596,11 @@ it.
   its own tip where the pointer rests on it and its words to agents (a
   `Status` node): the "2 other projects need you" on Armada's location
   field),
-  `TextControl` (label, divider,
-  the sunken well around a `TextField`), `StringView` (`dim`, `bold`;
+  `TextControl` (label, divider and sunken well around a `TextField`).
+  The control's current label gives an unnamed field its name in
+  the agent tree. The kit drops the final colon. An explicit field
+  name takes precedence and `set_unlabelled(true, cx)` omits the field.
+  `StringView` (`dim`, `bold`;
   `line(height)` a label beside a paragraph, on its first line's
   baseline as `LinkButton::line` is: About Olo's labels beside values
   that may wrap, which centred stood a point low at 1× and 2×; words
@@ -5807,10 +5810,11 @@ it.
   `TextField::password(true)` shows bullets and keeps no copies (no
   undo, no copy); `clear_secret` zeroes it and drops a paste still on its
   way; `set_enabled(false)` dims it and takes no typing. A field with a
-  Show button also needs `TextField::secret(true)`. Without it, agents
-  read the text as soon as `set_password(false)` shows it. With it they
-  read `agent::MASKED`, shown or not, and the text gets no tip and stays
-  out of the caches of laid-out text. The input method gets none of a
+  Show button also needs `TextField::secret(true)`. Either flag makes
+  the field a `PasswordInput` with no value in the agent tree.
+  Keeping `secret` set while `set_password(false)` shows the text
+  also keeps it out of tips and text caches. A label showing a secret
+  uses `agent::MASKED` instead. The input method gets none of a
   secret's text either, and what is copied or cut from a shown one goes
   on the clipboard as `copy::secret_for_chosen_time` puts it there. A
   cut secret leaves the field once the display has taken it, unless the
@@ -5924,8 +5928,10 @@ it.
   (`dispatch::guarding`); a press elsewhere in the window is the window's
   as ever. Kit controls (`Control`) take only the primary button's click
   (`ClickEvent::standard_click`); a right click is for a menu.
-- `widgets::ScrollView::new(id, &handle)` (a `ScrollHandle` kept in the
-  view's state): what it holds scrolled in a sunken frame with BeOS
+- `widgets::ScrollView::new(&handle)` uses a `ScrollHandle` kept in the
+  view's state. Tab and Shift-Tab bring the new control into view
+  on both axes, starting with the innermost scroll view.
+  The view draws its contents in a sunken frame with BeOS
   scroll bars (`horizontal`, `vertical`, `border`, `focused`,
   `background`, which runs under the bars too: they paint their own
   track over it, and stopped at a bar's edge, a point count off the
@@ -7863,24 +7869,27 @@ it.
   draws only when it shows, so the agent socket has each window draw
   what changed (`WindowCx::flush_now`, which doesn't show it; the next
   frame does) before it answers `tree`, `menus`, `invoke` or `review`.
-- `widgets::Sidebar::new(id, rows, chosen).on_choose(f)` (a source
-  list filling its box: `sidebar::Row::new(icon,
-  label).value(v)` and `Row::heading(label)`, `sidebar::height(rows)`,
-  `sidebar::width(rows)` (what shows each row whole in the language
-  shown, for a sidebar of a few fixed rows: a width set for English cut
-  two of the Advanced window's three sections in Russian). Rows keep a
+- `widgets::Sidebar::new(id, rows, chosen).on_choose(f)` fills its
+  box with `sidebar::Row::new(icon, label).value(v)` and
+  `Row::heading(label)`. For a few fixed rows, `sidebar::height(rows)`
+  and `sidebar::width(rows)` measure the list in the current language.
+  A width chosen for English cut two of the Advanced window's
+  three sections in Russian. Rows keep a
   16-point space for an icon before their labels only when at least one
   row has an icon, a dot or a check mark: a sidebar of names alone, such
   as a window's sections, starts them at its inset under its headings,
   and `width` omits that space. (Until 2026-12-18 every sidebar kept it,
   and the five sections of Armada's Advanced window looked like missing
-  icons.) `.sections()`
-  where its rows name pages, as tabs do (a name cut short, or a heading
-  run past its row, is then a `text-cut` the review finds; a list of
-  things, to-do lists or screens, may be cut, its whole in a tip), its `ground`
-  and `edge` colours for what sits on it; ↑ ↓ step over
-  headings, rows past its height scroll, the chosen one is brought into
-  view; `ListItem`s and `Heading`s to agents). `Row::dot(hue)` puts a
+  icons.) Use `.sections()` when rows name pages. The review flags
+  a clipped page name or heading. A list of screens may shorten
+  names and give the full name in a tip. The sidebar supplies
+  `ground` and `edge` colours for controls on it. The arrow keys
+  skip headings and scroll the chosen row into view.
+  A sidebar with `.sections()` exposes pages as `Tab` with
+  zero-based `row` and a page count in `rows`. Headings do not count.
+  Ordinary rows are `ListItem` and headings are `Heading`. Only the
+  chosen row reports focus when the sidebar has the keyboard.
+  `Row::dot(hue)` puts a
   dot of a hue where its icon would be (To-Do's lists; `paint_dot` for
   the same dot elsewhere). A heading after other rows has
   `HEADING_OVER` more over it, so its group stands apart from the one
@@ -7926,7 +7935,9 @@ it.
   running")`: it is drawn at the heading's right on the heading's line
   and in its size, in plain letters, whole or not at all where the
   heading's own words need the room, and agents read it as the
-  heading's value. `sidebar::width` counts both.
+  heading's value. `Row::heading("Host").identifier(host)` shortens
+  a long host name in the middle. Agents read the whole name.
+  `sidebar::width` counts both.
   `.symbols(paint)` draws the rows' icons with the app's own painter in
   one quiet ink, for a sidebar whose rows have counts or lights in
   colour beside them.

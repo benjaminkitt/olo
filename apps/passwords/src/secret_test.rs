@@ -1,6 +1,5 @@
-//! A secret a person has shown is theirs to read: agents reading the
-//! window read bullets, no tip has it, and nothing kept of laid-out text
-//! holds it.
+//! Even when the person shows a secret, agents get bullets for a label
+//! and no value for a field. Tips and text caches never hold the secret.
 use olo_kit::{TextInputEvent, View, WindowHandle, agent, lint};
 use olo_kit_base::commands::UiNode;
 use onepassword::ItemField;
@@ -122,14 +121,14 @@ fn what_a_person_has_shown_of_a_secret_is_read_and_kept_nowhere() {
         lint::until_drawn(&main, "a field shown", move |_, cx| agent::tree(cx).nodes.iter().filter(|n| named("Button", "Show")(n)).count() == left);
     }
     app().add_edit_field(ItemFieldType::Concealed, None);
-    let new = middle(&node(&main, "the new field", |n| n.role == "TextInput" && n.name.as_deref() == Some("Password") && n.value.is_none()));
+    let new = middle(&node(&main, "the new field", |n| n.role == "PasswordInput" && n.name.as_deref() == Some("Password") && n.focused));
     drawn(&main, move |cx| cx.headless_click(new));
     drawn(&main, |cx| cx.headless_text_input(TextInputEvent::Insert(TYPED.into())));
     lint::until_drawn(&main, "what was typed", |_, _| app().editor.as_ref().is_some_and(|e| e.fields.iter().any(|f| f.value == TYPED)));
-    let inputs: Vec<UiNode> = drawn(&main, |cx| agent::tree(cx).nodes).into_iter().filter(|n| n.role == "TextInput").collect();
+    let inputs: Vec<UiNode> = drawn(&main, |cx| agent::tree(cx).nodes).into_iter().filter(|n| matches!(n.role.as_str(), "TextInput" | "PasswordInput")).collect();
     for (name, count) in [("Password", 3), ("Card Number", 1), ("SSH Key", 1), ("One-Time Password", 1)] {
-        let said: Vec<_> = inputs.iter().filter(|n| n.name.as_deref() == Some(name)).map(|n| n.value.as_deref()).collect();
-        if said != vec![Some(agent::MASKED); count] {
+        let said: Vec<_> = inputs.iter().filter(|n| n.name.as_deref() == Some(name)).map(|n| (n.role.as_str(), n.value.as_deref())).collect();
+        if said != vec![("PasswordInput", None); count] {
             wrong.push(format!("the editor's {name} reads as {said:?}"));
         }
     }
@@ -154,8 +153,8 @@ fn the_unlock_password_and_key_passphrase_do_not_report_their_lengths() {
     let Some(main) = crate::test_app::start_under_password(TEST, [1000, 860]) else { return };
     let type_in = |field: &'static str, text: &'static str| {
         let input = || {
-            let inputs = crate::test_app::nodes(&main, |n| n.role == "TextInput");
-            inputs.iter().find(|n| named("TextInput", field)(n)).unwrap_or_else(|| panic!("missing {field} in {inputs:?}")).clone()
+            let inputs = crate::test_app::nodes(&main, |n| n.role == "PasswordInput");
+            inputs.iter().find(|n| named("PasswordInput", field)(n)).unwrap_or_else(|| panic!("missing {field} in {inputs:?}")).clone()
         };
         lint::settle(&main);
         crate::test_app::click(&main, &input());
@@ -171,7 +170,7 @@ fn the_unlock_password_and_key_passphrase_do_not_report_their_lengths() {
     let passphrase = type_in("Passphrase", "abc");
     app().do_lock();
     let password = type_in("Password", TYPED);
-    assert_eq!([passphrase.as_deref(), password.as_deref()], [Some(agent::MASKED); 2]);
+    assert_eq!([passphrase, password], [None, None]);
 }
 
 /// A key made for tests.

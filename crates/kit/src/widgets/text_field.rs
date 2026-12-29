@@ -409,11 +409,10 @@ impl TextField {
         self
     }
 
-    /// Its text is a secret also while the person has it shown
-    /// ([`password`](Self::password) off: a password's Show). Shown or
-    /// not, agents read [`MASKED`](crate::agent::MASKED) in its place, or
-    /// nothing while it's empty; shown, it is drawn as any text is, but no
-    /// tip has it, no review record, and no cache of laid-out text. The
+    /// Its text stays private while the person has it shown
+    /// ([`password`](Self::password) off). Agents read a password field
+    /// without a value either way. No tip, review record or cache of
+    /// laid-out text retains it. The
     /// input method gets none of it either way, and is told it is a
     /// password; what is copied or cut from it is a secret on the
     /// clipboard ([`crate::copy::secret_for_chosen_time`]). (For a field of
@@ -484,14 +483,6 @@ impl TextField {
     /// What it shows: its text, or a bullet for each character.
     fn shown(&self) -> String {
         if self.password { std::iter::repeat_n(BULLET, self.text.chars().count()).collect() } else { self.text.clone() }
-    }
-
-    /// What agents read of its text.
-    fn said(&self) -> String {
-        match (self.secret, self.text.is_empty()) {
-            (true, false) => crate::agent::MASKED.to_owned(),
-            _ => self.shown(),
-        }
     }
 
     /// Where byte `i` of the text is in what's shown.
@@ -1624,8 +1615,9 @@ impl View for TextField {
             // the pointer.)
             .on_drag_move(cx.listener(Self::on_mouse_move))
             .child(cx.canvas(Self::paint).size_full());
+        let secret = self.password || self.secret;
         if !self.unlabelled {
-            root = root.agent("TextInput", self.name.clone()).agent_value(self.said()).agent_clickable(true);
+            root = if secret { root.agent("PasswordInput", self.name.clone()) } else { root.agent("TextInput", self.name.clone()).agent_value(self.text.clone()) }.agent_clickable(true);
         }
         if let Some(handle) = self.scroller.clone().filter(|_| self.multiline) {
             root = self.scrolled(root, &handle, cx);
@@ -1634,7 +1626,7 @@ impl View for TextField {
             // (A secret's is a password's while it shows too: with none of
             // its text offered, an accent picked for a held letter would be
             // dropped, so the letter repeats as in any password field.)
-            let purpose = if self.password || self.secret { olo_interface::TextPurpose::Password } else { olo_interface::TextPurpose::Normal };
+            let purpose = if secret { olo_interface::TextPurpose::Password } else { olo_interface::TextPurpose::Normal };
             root = root.cursor(CursorStyle::IBeam).tab_stop().on_text_input(cx.text_input()).text_purpose(purpose);
         }
         root
