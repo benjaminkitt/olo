@@ -438,8 +438,8 @@ mod tests {
     #[test]
     fn undoing_a_lists_deletion_takes_only_that_list() {
         use olo_xdg::trash::{Moved, move_to_trash_in};
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-todo-untrash-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = crate::test_dir::new("olo-todo-untrash-");
+        let dir = folder.path();
         let (root, trash, elsewhere) = (dir.join("todo"), dir.join("Trash"), dir.join("elsewhere"));
         let trash_it = |from: &Path| move_to_trash_in(&trash, from, "home", from, || Ok(()), |f, t| olo_xdg::file::rename_new(f, t).map_err(Moved::Nowhere)).unwrap();
         for at in [&root, &elsewhere] {
@@ -463,15 +463,6 @@ mod tests {
         assert!(!root.join("home").exists(), "nothing was moved in as the list");
         assert_eq!(std::fs::read_to_string(went.join("photo.jpg")).unwrap(), "someone's");
         assert!(trash.join("info/home.trashinfo").exists(), "and its record is its own still");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A folder of the test's own, beside its program (on disk, not /tmp).
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("olo-todo-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     #[test]
@@ -487,7 +478,8 @@ mod tests {
 
     #[test]
     fn lists_and_to_dos_kept_and_followed() {
-        let root = scratch("kept");
+        let folder = crate::test_dir::new("olo-todo-kept-");
+        let root = folder.path().to_owned();
         let home = create_list(&root, "Home", Hue::Green).unwrap();
         let mut todo = ToDo::new("one@olo", "Fix the gate");
         todo.order = 10;
@@ -531,12 +523,12 @@ mod tests {
         put_back(&item.file, &text).unwrap();
         assert!(book.refresh(&root, std::slice::from_ref(&item.file)));
         assert_eq!(book.items.len(), 1);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn files_attached_go_with_their_to_do() {
-        let root = scratch("attached");
+        let folder = crate::test_dir::new("olo-todo-attached-");
+        let root = folder.path().to_owned();
         let home = create_list(&root, "Home", Hue::Green).unwrap();
         let mut todo = ToDo::new("two@olo", "Frame the print");
         create(&root, &home.id, &todo).unwrap();
@@ -567,6 +559,5 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert!(kept[0].path().unwrap().exists());
         assert_eq!(std::fs::read_dir(files_dir(&root, &work.id, "two@olo")).unwrap().count(), 1);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

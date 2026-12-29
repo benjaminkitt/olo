@@ -94,14 +94,32 @@ impl Daemon {
 
     /// Waits till it answers on its socket.
     fn answers(&mut self) {
-        let by = Instant::now() + Duration::from_secs(30);
-        while self.ask(Request::DaemonStatus).is_none_or(|r| !r.ok) {
-            assert!(Instant::now() < by, "the daemon never answered");
+        const READY_WITHIN: Duration = Duration::from_secs(75);
+        let by = Instant::now() + READY_WITHIN;
+        let status = RpcEnvelope { id: 1, caller: person(), request: Request::DaemonStatus };
+        loop {
+            let left = by.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "the daemon never answered DaemonStatus\n{}", self.log_tail());
+            if olo_armadad::server::unix_rpc_within(&self.sock, &status, olo_armada_proto::WIRE_LEVEL, left).is_ok_and(|r| r.ok) {
+                return;
+            }
             if let Some(status) = self.child.try_wait().unwrap() {
-                panic!("the daemon ended {}", ended_how(status));
+                panic!("the daemon ended {}\n{}", ended_how(status), self.log_tail());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    fn log_tail(&self) -> String {
+        use std::os::unix::fs::FileExt as _;
+        let read = || -> std::io::Result<String> {
+            let file = std::fs::File::open(self.dir.join("daemon.log"))?;
+            let mut tail = [0; 16 * 1024];
+            let at = file.metadata()?.len().saturating_sub(tail.len() as u64);
+            let n = file.read_at(&mut tail, at)?;
+            Ok(String::from_utf8_lossy(&tail[..n]).into_owned())
+        };
+        read().unwrap_or_else(|why| format!("cannot read daemon.log: {why}"))
     }
 
     /// Hands itself to its next build in place (`SIGURG`, as an update does), and waits till

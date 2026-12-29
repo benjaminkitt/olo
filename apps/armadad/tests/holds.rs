@@ -20,9 +20,10 @@ mod test_child;
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
-/// How long a test waits for a push before the test is taken as broken. It is a hang guard
-/// and never a measure.
-const PUSH_HANG_GUARD: Duration = Duration::from_secs(75);
+/// A wait for the daemon reports a missing event after this long.
+const HANG_GUARD: Duration = Duration::from_secs(75);
+// A holder must still be running if a test misses an acquisition push.
+const HELD_SECS: &str = "600";
 
 /// A daemon on a folder of its own, ended and its folder removed as the test ends (its
 /// folder's, after the daemon is ended: fields drop after `drop`).
@@ -40,7 +41,7 @@ impl Oa {
     }
 
     fn wait(&mut self) -> std::process::ExitStatus {
-        test_child::wait(&mut self.0, Instant::now() + Duration::from_secs(20))
+        test_child::wait(&mut self.0, Instant::now() + HANG_GUARD)
     }
 
     fn stop(&mut self, signal: i32) {
@@ -95,7 +96,7 @@ impl Daemon {
             .spawn()
             .unwrap();
         let daemon = Self { dir, child };
-        until(30, "the daemon's socket", || daemon.sock().exists() && std::os::unix::net::UnixStream::connect(daemon.sock()).is_ok());
+        until("the daemon's socket", || daemon.sock().exists() && std::os::unix::net::UnixStream::connect(daemon.sock()).is_ok());
         daemon.project("t");
         daemon
     }
@@ -126,7 +127,7 @@ impl Daemon {
         let user = UserIdentity { handle: "olo-test".into(), email: String::new(), display_name: "olo-test".into(), auth_level: AuthLevel::LocalPeer { uid: unsafe { libc::getuid() } } };
         let presenting = Presenting { user: Some(user), ..Default::default() };
         conn.write_all(format!("{PRESENT_HEADER} {}\n", serde_json::to_string(&presenting).unwrap()).as_bytes()).unwrap();
-        conn.set_read_timeout(Some(PUSH_HANG_GUARD)).unwrap();
+        conn.set_read_timeout(Some(HANG_GUARD)).unwrap();
         let mut reader = std::io::BufReader::new(conn);
         let mut first = String::new();
         reader.read_line(&mut first).unwrap();
@@ -227,11 +228,11 @@ fn env(dir: &Path) -> Vec<(&'static str, PathBuf)> {
     ]
 }
 
-/// Waits (at most `secs`) for `done`.
-fn until(secs: u64, what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(secs);
+/// Wait for the condition named by `what`.
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + HANG_GUARD;
     while !done() {
-        assert!(Instant::now() < end, "{what}: not within {secs} s");
+        assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -242,7 +243,7 @@ fn file_until(path: &Path, what: &str, done: impl Fn() -> bool) {
         let _ = tx.try_send(());
     })
     .expect("watch the test's file");
-    let by = Instant::now() + Duration::from_secs(20);
+    let by = Instant::now() + HANG_GUARD;
     while !done() {
         let left = by.checked_duration_since(Instant::now()).unwrap_or_else(|| panic!("timed out waiting for {what} at {}", path.display()));
         changes.recv_timeout(left).unwrap_or_else(|e| panic!("waiting for {what} at {}: {e}", path.display()));
@@ -277,26 +278,32 @@ fn a_holder_killed_gives_its_place_back_at_once() {
     let d = Daemon::start("killed");
     assert_eq!(d.run(&["slot", "set", "build", "1"]).0, 0);
     let pushes = d.pushes();
-    let mut a = d.spawn("a", &["slot", "exec", "build", "--", "sleep", "60"]);
-    until(10, "a holding", || d.slot("build").held_by.len() == 1);
+    let mut a = d.spawn("a", &["slot", "exec", "build", "--", "sleep", HELD_SECS]);
+    until("a holding", || d.slot("build").held_by.len() == 1);
     // (A hold writes no event: the app's Slots table is told by a push of its own.)
-    assert!(std::iter::from_fn(|| pushes.recv_timeout(PUSH_HANG_GUARD).ok()).any(|p| matches!(p, ServerPush::SlotsChanged)), "no SlotsChanged as a took its place");
+    let until_push = Instant::now() + HANG_GUARD;
+    loop {
+        let left = until_push.checked_duration_since(Instant::now()).expect("no SlotsChanged as a took its place");
+        if matches!(pushes.recv_timeout(left).expect("no SlotsChanged as a took its place"), ServerPush::SlotsChanged) {
+            break;
+        }
+    }
     let mut b = d.spawn("b", &["slot", "exec", "build", "--", "touch", "b-ran"]);
-    until(10, "b waiting", || d.slot("build").queued.len() == 1);
+    until("b waiting", || d.slot("build").queued.len() == 1);
     let c = d.spawn("c", &["slot", "exec", "build", "--", "touch", "c-ran"]);
-    until(10, "c waiting", || d.slot("build").queued.len() == 2);
+    until("c waiting", || d.slot("build").queued.len() == 2);
     file_until(&d.work().join("b.err"), "b to report its wait", || d.said("b").contains("waiting for slot `build`"));
 
     b.stop(libc::SIGKILL);
-    until(5, "b off the queue", || d.slot("build").queued.len() == 1);
+    until("b off the queue", || d.slot("build").queued.len() == 1);
     let sleeper = children(a.id());
     assert_eq!(sleeper.len(), 1, "a's command");
     a.stop(libc::SIGKILL);
-    until(5, "c running once a was killed", || d.work().join("c-ran").exists());
+    until("c running once a was killed", || d.work().join("c-ran").exists());
     let mut c = c;
     assert_eq!(c.wait().code(), Some(0));
     assert!(!d.work().join("b-ran").exists(), "b ran, killed as it waited");
-    until(5, "a's command ended with it", || !Path::new(&format!("/proc/{}", sleeper[0])).exists());
+    until("a's command ended with it", || !Path::new(&format!("/proc/{}", sleeper[0])).exists());
     let slot = d.slot("build");
     assert!(slot.held_by.is_empty() && slot.queued.is_empty(), "{slot:?}");
 }
@@ -312,12 +319,12 @@ fn places_are_had_all_at_once_in_the_order_asked() {
     assert_eq!(code, 1);
     assert!(err.contains("4 places: 5 can never be had at once"), "{err}");
 
-    let mut a = d.spawn("a", &["slot", "exec", "build", "--places", "2", "--", "sleep", "60"]);
-    until(10, "a holding two", || d.slot("build").held_by.len() == 2);
+    let mut a = d.spawn("a", &["slot", "exec", "build", "--places", "2", "--", "sleep", HELD_SECS]);
+    until("a holding two", || d.slot("build").held_by.len() == 2);
     let b = d.spawn("b", &["slot", "exec", "build", "--places", "4", "--", "sh", "-c", "echo b >> order"]);
-    until(10, "b waiting for four", || d.slot("build").queued.len() == 4);
+    until("b waiting for four", || d.slot("build").queued.len() == 4);
     let c = d.spawn("c", &["slot", "exec", "build", "--", "sh", "-c", "echo c >> order"]);
-    until(10, "c waiting behind b", || d.slot("build").queued.len() == 5);
+    until("c waiting behind b", || d.slot("build").queued.len() == 5);
     assert!(d.lines("order").is_empty(), "ran with b at the head: {:?}", d.lines("order"));
 
     a.stop(libc::SIGTERM);
@@ -334,12 +341,12 @@ fn places_are_had_all_at_once_in_the_order_asked() {
 fn a_waiter_its_slot_is_made_too_small_for_is_refused_and_lets_the_next_in() {
     let d = Daemon::start("smaller");
     assert_eq!(d.run(&["slot", "set", "build", "4"]).0, 0);
-    let mut a = d.spawn("a", &["slot", "exec", "build", "--", "sleep", "60"]);
-    until(10, "a holding", || d.slot("build").held_by.len() == 1);
+    let mut a = d.spawn("a", &["slot", "exec", "build", "--", "sleep", HELD_SECS]);
+    until("a holding", || d.slot("build").held_by.len() == 1);
     let mut b = d.spawn("b", &["slot", "exec", "build", "--places", "4", "--", "touch", "b-ran"]);
-    until(10, "b waiting for four", || d.slot("build").queued.len() == 4);
+    until("b waiting for four", || d.slot("build").queued.len() == 4);
     let mut c = d.spawn("c", &["slot", "exec", "build", "--", "touch", "c-ran"]);
-    until(10, "c waiting behind b", || d.slot("build").queued.len() == 5);
+    until("c waiting behind b", || d.slot("build").queued.len() == 5);
     assert_eq!(d.run(&["slot", "set", "build", "3"]).0, 0);
     assert_eq!(b.wait().code(), Some(1), "b: {}", d.said("b"));
     assert!(d.said("b").contains("slot `build` has 3 places: 4 can never be had at once (made smaller while it waited)"), "b: {}", d.said("b"));
@@ -368,7 +375,7 @@ raise SystemExit(3 if received and received.si_pid == os.getppid() else 1)
     let ready = d.work().join("ready");
     file_until(&ready, "the command to block SIGINT", || ready.exists());
     // oa installs its handler after spawning the command.
-    until(10, "oa to install its SIGINT handler", || {
+    until("oa to install its SIGINT handler", || {
         let status = std::fs::read_to_string(format!("/proc/{}/status", a.id())).unwrap();
         let caught = status.lines().find_map(|line| line.strip_prefix("SigCgt:")).expect("oa's signal handlers");
         u64::from_str_radix(caught.trim(), 16).unwrap() & (1u64 << (libc::SIGINT - 1)) != 0
@@ -384,11 +391,11 @@ raise SystemExit(3 if received and received.si_pid == os.getppid() else 1)
 #[test]
 fn a_holder_whose_daemon_is_gone_waits_for_one_at_no_cost() {
     let mut d = Daemon::start("gone");
-    let mut a = d.spawn("a", &["slot", "exec", "build", "--", "sleep", "30"]);
-    until(10, "a holding", || d.slot("build").held_by.len() == 1);
+    let mut a = d.spawn("a", &["slot", "exec", "build", "--", "sleep", HELD_SECS]);
+    until("a holding", || d.slot("build").held_by.len() == 1);
     kill(&mut d.child, libc::SIGKILL);
     std::fs::remove_dir_all(d.sock().parent().unwrap()).unwrap();
-    until(10, "a told its connection closed", || d.said("a").contains("its connection to the daemon closed"));
+    until("a told its connection closed", || d.said("a").contains("its connection to the daemon closed"));
     std::thread::sleep(Duration::from_millis(500));
     let before = cpu_ticks(a.id());
     std::thread::sleep(Duration::from_secs(2));
@@ -404,10 +411,10 @@ fn a_holder_whose_daemon_is_gone_waits_for_one_at_no_cost() {
 #[test]
 fn a_lock_held_in_the_foreground_keeps_a_job_out_till_its_holder_ends() {
     let d = Daemon::start("lock");
-    let mut holder = d.spawn("holder", &["lock", "exec", "landing", "--", "sleep", "60"]);
-    until(10, "the lock held", || d.locks().iter().any(|l| l.name == "landing" && l.held_by.is_some()));
+    let mut holder = d.spawn("holder", &["lock", "exec", "landing", "--", "sleep", HELD_SECS]);
+    until("the lock held", || d.locks().iter().any(|l| l.name == "landing" && l.held_by.is_some()));
     let job = d.job(&["t", "land", "--lock", "landing", "--", "touch", "landed"]);
-    until(10, "the job waiting for it", || d.locks().iter().any(|l| l.name == "landing" && l.held_by.is_some() && l.queued == [job.clone()]));
+    until("the job waiting for it", || d.locks().iter().any(|l| l.name == "landing" && l.held_by.is_some() && l.queued == [job.clone()]));
     assert!(!d.work().join("landed").exists(), "the job ran while the lock was held");
     holder.stop(libc::SIGKILL);
     let (code, out, err) = d.run(&["job", "wait", &job, "--timeout", "10"]);
@@ -475,7 +482,6 @@ fn a_followers_position_belongs_to_the_open_log() {
     use olo_armada_proto::job_log::{JOB_LOG_HEADER, JobLogAsk, JobLogPosition, JobLogSaid};
     use std::io::{BufRead as _, BufReader};
     use std::os::unix::net::UnixStream;
-    const HANG_GUARD: Duration = Duration::from_secs(75);
     let d = Daemon::start("resume");
     let id = d.job(&["t", "talk", "--no-tty", "--", "printf", "one\ntwo\n"]);
     assert_eq!(d.run(&["job", "wait", &id]).0, 0);
@@ -581,16 +587,15 @@ fn a_trees_own_slot_rations_its_own_jobs_alone() {
     assert_eq!(d.run(&["slot", "set", "build", "4"]).0, 0);
     let (code, out, err) = d.run(&["slot", "set", "build", "1", "--tree", "web"]);
     assert_eq!(code, 0, "{out}{err}");
-    const JOB_HANG_GUARD_SECS: u64 = 75;
     let wait = |id: &str| {
-        let (code, out, err) = d.run(&["job", "wait", id, "--timeout", &JOB_HANG_GUARD_SECS.to_string()]);
+        let (code, out, err) = d.run(&["job", "wait", id, "--timeout", &HANG_GUARD.as_secs().to_string()]);
         assert_eq!(code, 0, "{id}: {out}{err}");
     };
     let first = d.job(&["web", "a", "--slot", "build", "--", "sh", "-c", "mkfifo gate && read -r line < gate && echo a >> order"]);
     let mut release = d.gate("gate");
     assert_eq!(d.slot("web/build").held_by, [first.as_str()]);
     let second = d.job(&["web", "b", "--slot", "build", "--", "sh", "-c", "echo b >> order"]);
-    until(JOB_HANG_GUARD_SECS, "web's second waiting", || d.slot("web/build").queued == [second.as_str()]);
+    until("web's second waiting", || d.slot("web/build").queued == [second.as_str()]);
     let other = d.job(&["api", "c", "--slot", "build", "--", "sh", "-c", "echo c >> order"]);
     wait(&other);
     let slot = d.slot("web/build");
@@ -622,12 +627,12 @@ fn a_hold_and_a_job_outlive_the_daemons_update() {
     let mut holder = d.gate("holder");
     assert_eq!(d.slot("build").held_by.len(), 1);
     let mut b = d.spawn("b", &["slot", "exec", "build", "--", "sh", "-c", "echo b >> order"]);
-    until(10, "b waiting", || d.slot("build").queued.len() == 1);
+    until("b waiting", || d.slot("build").queued.len() == 1);
     let job = d.job(&["t", "seven", "--", "sh", "-c", "echo before; mkfifo tty && read -r line < tty || exit 1; echo after; exit 7"]);
     let piped = d.job(&["t", "five", "--no-tty", "--", "sh", "-c", "mkfifo pipe && read -r line < pipe || exit 1; exit 5"]);
     let mut tty = d.gate("tty");
     let mut pipe = d.gate("pipe");
-    until(10, "the job writing", || d.run(&["job", "log", &job]).1 == "before\n");
+    until("the job writing", || d.run(&["job", "log", &job]).1 == "before\n");
 
     // SAFETY: a signal to the daemon we started: its update in place.
     unsafe { libc::kill(d.child.id() as i32, libc::SIGURG) };
@@ -668,7 +673,7 @@ fn an_update_to_a_build_that_takes_no_jobs_terminal_hangs_them_up_and_tells_thei
 
     let d = Daemon::start_from("downgrade", Some(()));
     let job = d.job(&["t", "long", "--", "sh", "-c", "echo before; sleep 60"]);
-    until(10, "the job writing", || d.run(&["job", "log", &job]).1 == "before\n");
+    until("the job writing", || d.run(&["job", "log", &job]).1 == "before\n");
     // (Its section's name changed, as one without it: put in place as an update puts one.)
     let exe = d.dir.join("bin/olo-armadad");
     let mut bytes = std::fs::read(&exe).unwrap();
@@ -686,8 +691,13 @@ fn an_update_to_a_build_that_takes_no_jobs_terminal_hangs_them_up_and_tells_thei
     // (Waiting, its answer being read, as the daemon goes.)
     let (out_file, err_file) = (d.work().join("waiter.out"), d.work().join("waiter.err"));
     let mut waiter = d.oa(&["job", "wait", &job, "--timeout", "40"]).stdout(std::fs::File::create(&out_file).unwrap()).stderr(std::fs::File::create(&err_file).unwrap()).spawn().unwrap();
-    let reading = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/syscall")).ok().and_then(|s| s.split_whitespace().next()?.parse::<libc::c_long>().ok()).is_some_and(|call| call == libc::SYS_read || call == libc::SYS_recvfrom);
-    until(10, "oa job wait reading its answer", || reading(waiter.id()));
+    let reading = |pid: u32| {
+        std::fs::read_to_string(format!("/proc/{pid}/syscall"))
+            .ok()
+            .and_then(|s| s.split_whitespace().next()?.parse::<libc::c_long>().ok())
+            .is_some_and(|call| call == libc::SYS_read || call == libc::SYS_recvfrom)
+    };
+    until("oa job wait reading its answer", || reading(waiter.id()));
     // SAFETY: a signal to the daemon we started: its update in place.
     unsafe { libc::kill(d.child.id() as i32, libc::SIGURG) };
     let code = test_child::wait(&mut waiter, Instant::now() + Duration::from_secs(50)).code();
@@ -708,15 +718,15 @@ fn an_update_to_a_build_that_takes_no_jobs_terminal_hangs_them_up_and_tells_thei
 fn who_holds_a_slot_is_said_with_what_it_runs_and_since_when() {
     let d = Daemon::start("holders");
     assert_eq!(d.run(&["slot", "set", "build", "2"]).0, 0);
-    let mut own = d.spawn("own", &["slot", "exec", "build", "--", "sleep", "60"]);
+    let mut own = d.spawn("own", &["slot", "exec", "build", "--", "sleep", HELD_SECS]);
     let job = d.job(&["t", "lint", "--slot", "build", "--", "sleep", "60"]);
-    until(10, "both holding", || d.slot("build").holders.len() == 2);
+    until("both holding", || d.slot("build").holders.len() == 2);
     let mut waiter = d.spawn("waiter", &["slot", "exec", "build", "--", "true"]);
-    until(10, "one waiting", || d.slot("build").waiting.len() == 1);
+    until("one waiting", || d.slot("build").waiting.len() == 1);
 
     let slot = d.slot("build");
     let theirs = slot.holders.iter().find(|h| h.job_id.is_none()).expect("the person's own command");
-    assert_eq!((theirs.who.as_deref(), theirs.command.as_slice(), theirs.cwd.as_deref()), (Some("@olo-test"), ["sleep", "60"].map(String::from).as_slice(), d.work().to_str()));
+    assert_eq!((theirs.who.as_deref(), theirs.command.as_slice(), theirs.cwd.as_deref()), (Some("@olo-test"), ["sleep", HELD_SECS].map(String::from).as_slice(), d.work().to_str()));
     assert!(theirs.since.is_some(), "{theirs:?}");
     let jobs = slot.holders.iter().find(|h| h.job_id.as_deref() == Some(job.as_str())).expect("the job");
     assert_eq!((jobs.job_name.as_deref(), jobs.command.as_slice()), (Some("lint"), ["sleep", "60"].map(String::from).as_slice()));
@@ -725,13 +735,13 @@ fn who_holds_a_slot_is_said_with_what_it_runs_and_since_when() {
     let (code, out, _) = d.run(&["slot", "list"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains(&format!("holds: job {job} [lint] of @olo-test, since ")), "{out}");
-    assert!(out.contains(&format!("@olo-test's command (pid {}, not a job), since ", own.id())) && out.contains(&format!(": sleep 60 (in {})", d.work().display())), "{out}");
+    assert!(out.contains(&format!("@olo-test's command (pid {}, not a job), since ", own.id())) && out.contains(&format!(": sleep {HELD_SECS} (in {})", d.work().display())), "{out}");
     assert!(out.contains("waits, 1: @olo-test's command"), "{out}");
 
     own.stop(libc::SIGKILL);
     assert_eq!(waiter.wait().code(), Some(0), "{}", d.said("waiter"));
     assert_eq!(d.run(&["job", "cancel", &job]).0, 0);
-    until(10, "nobody holding", || d.slot("build").holders.is_empty());
+    until("nobody holding", || d.slot("build").holders.is_empty());
 }
 
 /// An ended job is archived and put back with `oa job`: out of `oa job list`, listed with
@@ -776,7 +786,6 @@ fn jobs_are_archived_and_put_back_with_oa_job() {
 #[ignore = "live: the scratch daemon keeps serving if its replacement cannot protect an account"]
 fn an_older_daemon_cannot_take_an_account_in_use() {
     use std::os::unix::fs::symlink;
-    const HANG_GUARD: u64 = 75;
     let mut d = Daemon::start_from("ownership", Some(()));
     let exe = d.dir.join("bin/olo-armadad");
     let log = d.dir.join("daemon.log");
@@ -790,9 +799,7 @@ fn an_older_daemon_cannot_take_an_account_in_use() {
     symlink("/bin/false", &next).unwrap();
     std::fs::rename(&next, &exe).unwrap();
     signal(&d.child);
-    until(HANG_GUARD, "the daemon decided whether to hand over", || {
-        d.child.try_wait().unwrap().is_some() || std::fs::read_to_string(&log).unwrap().contains("Account Pool")
-    });
+    until("the daemon decided whether to hand over", || d.child.try_wait().unwrap().is_some() || std::fs::read_to_string(&log).unwrap().contains("Account Pool"));
     assert!(d.child.try_wait().unwrap().is_none(), "an incompatible replacement took over");
     let held = || d.run(&["status"]).1.contains("Restart the pool host");
     assert!(held(), "the original daemon lost the hold");
@@ -804,11 +811,11 @@ fn an_older_daemon_cannot_take_an_account_in_use() {
     assert!(held());
     signal(&d.child);
     loop {
-        match pushes.recv_timeout(Duration::from_secs(HANG_GUARD)) {
+        match pushes.recv_timeout(HANG_GUARD) {
             Ok(_) => continue,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             Err(e) => panic!("the first daemon did not hand over: {e}"),
         }
     }
-    until(HANG_GUARD, "the replacement reports the same hold", held);
+    until("the replacement reports the same hold", held);
 }

@@ -7987,6 +7987,7 @@ name = "olo-agent-context"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "serde_json",
  "tempfile",
 ]
 
@@ -10713,11 +10714,13 @@ name = "olo-todo"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "libc",
  "olo-calendar",
  "olo-theme",
  "olo-xdg",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

@@ -236,7 +236,23 @@ fn live_claude() {
 
     let ask = || {
         let mut cmd = clean_command("claude", &work, &home);
-        cmd.args(["-p", "--no-session-persistence", "--tools", "", "--effort", "low", "--output-format", "text", QUESTION]).env("CLAUDE_CONFIG_DIR", &cfg);
+        cmd.args([
+            "-p",
+            "--no-session-persistence",
+            "--tools",
+            "",
+            "--permission-mode",
+            "dontAsk",
+            "--settings",
+            r#"{"autoMemoryEnabled":false}"#,
+            "--effort",
+            "low",
+            "--output-format",
+            "text",
+            QUESTION,
+        ])
+        .env("CLAUDE_CONFIG_DIR", &cfg)
+        .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
         run_with_timeout(cmd, TIMEOUT)
     };
 
@@ -331,7 +347,8 @@ fn live_agy() {
         create_private(&home.join(".gemini/antigravity-unified-session")).expect("create the Antigravity test session marker");
     }
     fs::write(cli_dir.join("cache/onboarding.json"), r#"{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":true,"onboardingComplete":true}"#).unwrap();
-    fs::write(cli_dir.join("settings.json"), format!(r#"{{"trustedWorkspaces":["{}"]}}"#, work.display())).unwrap();
+    let settings = serde_json::json!({"trustedWorkspaces": [&work]});
+    fs::write(cli_dir.join("settings.json"), settings.to_string()).unwrap();
 
     let env = Env::default();
     let path = Harness::Antigravity.instructions_path(&home, &env);
@@ -384,6 +401,8 @@ case "$HOME" in "$root"/runs/olo-context-*/home) ;; *) exit 90 ;; esac
 case "$0" in
     */claude)
         slot=claude
+        printf '%s\n' "$@" > "$root/claude-options"
+        printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > "$root/memory-off"
         auth=$CLAUDE_CONFIG_DIR/.credentials.json
         instructions=$CLAUDE_CONFIG_DIR/CLAUDE.md ;;
     */codex)
@@ -392,6 +411,8 @@ case "$0" in
         instructions=$CODEX_HOME/AGENTS.md ;;
     */agy)
         slot=agy-legacy
+        printf '%s' "$PWD" > "$root/agy-work"
+        /usr/bin/cat "$HOME/.gemini/antigravity-cli/settings.json" > "$root/agy-settings"
         auth=$HOME/.gemini/antigravity-cli/antigravity-oauth-token
         if [ -f "$HOME/.gemini/antigravity-unified-session" ]; then
             slot=agy-unified
@@ -520,6 +541,30 @@ fi
             runs.push((slot, parent_unchanged, fixture_unchanged, used_fixture));
         }
         assert_eq!(runs, [("claude", true, true, true), ("codex", true, true, true), ("agy-legacy", true, true, true), ("agy-unified", true, true, true)]);
+    }
+
+    #[test]
+    fn the_claude_fixture_turns_off_memory_and_denies_permission_prompts() {
+        let rig = Rig::new();
+        rig.provision("claude");
+        assert_eq!(rig.run("claude", Some(&rig.path("runs/fixtures"))), Some(0));
+        let options = fs::read_to_string(rig.path("claude-options")).unwrap();
+        let args: Vec<_> = options.lines().collect();
+        assert!(args.windows(2).any(|a| a == ["--permission-mode", "dontAsk"]));
+        let settings = args.windows(2).find(|a| a[0] == "--settings").expect("Claude settings");
+        let settings: serde_json::Value = serde_json::from_str(settings[1]).unwrap();
+        assert_eq!(settings["autoMemoryEnabled"], false);
+        assert_eq!(fs::read_to_string(rig.path("memory-off")).unwrap(), "1");
+    }
+
+    #[test]
+    fn the_agy_fixture_trusts_its_work_folder_even_when_the_name_contains_quotes() {
+        let rig = Rig::with_prefix(r#"quoted"\path-"#);
+        rig.provision("agy-unified");
+        assert_eq!(rig.run("agy", Some(&rig.path("runs/fixtures"))), Some(0));
+        let work = fs::read_to_string(rig.path("agy-work")).unwrap();
+        let settings: serde_json::Value = serde_json::from_slice(&fs::read(rig.path("agy-settings")).unwrap()).unwrap();
+        assert_eq!(settings["trustedWorkspaces"], serde_json::json!([work]));
     }
 
     #[test]
