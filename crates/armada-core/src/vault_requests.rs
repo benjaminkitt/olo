@@ -497,15 +497,23 @@ impl ArmadaEngine {
         let mut storage = backend.storage();
         let (items, became_shared) = match &*backend {
             Backend::Legacy(crypto) => (self.legacy_items(crypto, tree)?, self.db.vault_became_shared(tree).map_err(|e| e.refusal())?),
-            Backend::Service(_) => match backend.call(Call::List { tree: tree.to_owned(), agent }) {
-                Ok(Reply::List(items)) => (items, None),
-                Ok(_) => return Err(unavailable()),
-                Err((code, _)) if code == "vault_unavailable" => {
-                    storage = VaultStorage::Unavailable;
-                    (Vec::new(), None)
+            Backend::Service(service) => {
+                let service = service.clone();
+                drop(backend);
+                let reply = crate::vault_backend::call(&service, Call::List { tree: tree.to_owned(), agent });
+                if !self.vault.current(&service) {
+                    return Err(unavailable());
                 }
-                Err(why) => return Err(why),
-            },
+                match reply {
+                    Ok(Reply::List(items)) => (items, None),
+                    Ok(_) => return Err(unavailable()),
+                    Err((code, _)) if code == "vault_unavailable" => {
+                        storage = VaultStorage::Unavailable;
+                        (Vec::new(), None)
+                    }
+                    Err(why) => return Err(why),
+                }
+            }
             _ => (Vec::new(), None),
         };
         let service_update = storage == VaultStorage::Service && self.vault.service_update.load(std::sync::atomic::Ordering::Acquire);
@@ -526,8 +534,18 @@ impl ArmadaEngine {
         })
     }
 
-    fn broadcast_vault(&self, tree: &str) {
-        if let Ok(snapshot) = self.build_vault_snapshot(tree, false) {
+    pub(crate) fn broadcast_vault(&self, tree: &str) {
+        // Another import or a change of service can finish while this
+        // request waits. A late reply cannot replace the newer list.
+        let ticket = Arc::new(());
+        self.vault.publishing.lock().unwrap().insert(tree.to_owned(), ticket.clone());
+        let listed = self.build_vault_snapshot(tree, false);
+        let mut publishing = self.vault.publishing.lock().unwrap();
+        if !publishing.get(tree).is_some_and(|last| Arc::ptr_eq(last, &ticket)) {
+            return;
+        }
+        publishing.remove(tree);
+        if let Ok(snapshot) = listed {
             self.broadcast(ServerPush::VaultUpdated(snapshot));
         }
     }
