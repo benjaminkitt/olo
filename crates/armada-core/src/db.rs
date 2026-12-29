@@ -921,10 +921,30 @@ impl Db {
     /// [`Self::create_project`] refuses it. Written only where `change` changed it (a colour
     /// given again as it was writes nothing). What it is now.
     pub fn update_tree(&self, tree_id: &str, change: impl FnOnce(&mut TreeManifest)) -> Result<TreeManifest, DbError> {
+        self.update_tree_as(tree_id, None, change)
+    }
+
+    /// A folder lookup can take long enough for the project to change
+    /// hands. Check the caller again in the transaction that saves the edit.
+    pub(crate) fn update_tree_as(&self, tree_id: &str, agent: Option<&StoredAgent>, change: impl FnOnce(&mut TreeManifest)) -> Result<TreeManifest, DbError> {
         let now = now_ms();
-        let c = self.conn.lock().unwrap();
+        let guard = self.conn.lock().unwrap();
+        let c = write_tx(&guard)?;
         let json: Option<String> = c.query_row("SELECT manifest_json FROM trees WHERE tree_id = ?1", params![tree_id], |r| r.get(0)).optional()?;
         let mut tree: TreeManifest = serde_json::from_str(&json.ok_or_else(|| DbError::NotFound(format!("tree `{tree_id}`")))?)?;
+        if let Some(agent) = agent {
+            let handle = &agent.manifest.handle;
+            if agent.manifest.tree_id != tree_id || tree.owner_role_handle.as_ref() != Some(handle) {
+                return Err(DbError::ProjectChanged);
+            }
+            let current = match read_agent(&c, tree_id, handle) {
+                Err(DbError::NotFound(_)) => return Err(DbError::ProjectChanged),
+                result => result?,
+            };
+            if current.agent_id != agent.agent_id || current.manifest.cli == olo_armada_proto::CliKind::Command || current.lineage.is_fork || current.lineage.read_only_fork {
+                return Err(DbError::ProjectChanged);
+            }
+        }
         let before = tree.clone();
         change(&mut tree);
         tree.tree_id = tree_id.to_owned();
@@ -946,6 +966,7 @@ impl Db {
             "UPDATE trees SET name = ?2, root_cwd = ?3, manifest_json = ?4, updated_at = ?5 WHERE tree_id = ?1",
             params![tree_id, tree.name, tree.root_cwd, serde_json::to_string(&tree)?, now],
         )?;
+        c.commit()?;
         self.bump_tree_version();
         Ok(tree)
     }

@@ -7425,7 +7425,9 @@ impl ArmadaEngine {
             Request::TreeList => Ok(ResponseData::Trees(self.db.list_trees().map_err(dbe)?)),
 
             Request::ProjectCreate { name, root_cwd, make_folder, accent } => self.project_create(caller, &name, &root_cwd, make_folder, accent.as_deref()),
-            Request::ProjectEdit { tree_id, name, root_cwd, make_folder, accent } => self.project_edit(caller, &tree_id, name.as_deref(), root_cwd.as_deref(), make_folder, accent.as_deref()),
+            Request::ProjectEdit { tree_id, name, root_cwd, make_folder, accent } => {
+                self.project_edit(caller, &tree_id, name.as_deref(), accent.as_deref(), || root_cwd.as_deref().map(|folder| self.project_folder(folder, make_folder)).transpose())
+            }
 
             Request::TreeCreate { manifest } => self.tree_create(caller, manifest),
 
@@ -19079,6 +19081,25 @@ esac
     /// "none" clears it. Its named lead can change it by a request or by its manifest;
     /// another agent can do neither. A project with none is written and told with no
     /// `accent` at all, as an older host wrote it.
+    #[test]
+    fn a_change_of_lead_while_resolving_a_folder_stops_the_former_leads_edit() {
+        let (eng, dir) = test_engine();
+        lead_and_helper(&eng, &dir, CliKind::Codex);
+        let caller = agent_caller(&eng, "website", "lead");
+        let mut expected = eng.db.get_tree("website").unwrap();
+        expected.owner_role_handle = Some("b-1".into());
+        let pushed = eng.subscribe_push();
+        let result = eng.project_edit(&caller, "website", Some("New name"), Some("teal"), || {
+            // A person picks another lead while the old one's folder is being resolved.
+            eng.db.update_tree("website", |tree| tree.owner_role_handle = Some("b-1".into())).unwrap();
+            eng.project_folder(dir.to_str().unwrap(), false).map(Some)
+        });
+        assert_eq!(result.err().map(|error| error.0).as_deref(), Some("forbidden"));
+        assert_eq!(eng.db.get_tree("website").unwrap(), expected);
+        assert!(eng.db.audit_details("project_edit").is_empty());
+        assert!(!pushed.try_iter().any(|p| matches!(p, ServerPush::TreesUpdated(_))));
+    }
+
     #[test]
     fn a_projects_accent_colour_is_kept_as_asked() {
         let (eng, dir) = test_engine();
