@@ -208,7 +208,7 @@ fn an_upgrade_admits_no_new_saves_and_a_failed_restart_restores_save() {
 
 #[test]
 fn an_export_panel_answer_is_refused_once_an_upgrade_can_start() {
-    let _lint = olo_kit::lint::Lint::new();
+    let Some(_lint) = panel_lint() else { return };
     let (dir, _, window) = markdown();
     let copy = dir.path().join("Upgrade export.md");
     let destination = copy.clone();
@@ -325,7 +325,7 @@ fn wait_for_upgrade(shared: &Shared, blocked: &str) {
 
 #[test]
 fn a_rich_export_keeps_the_previous_copy_when_a_picture_is_unreadable() {
-    let _lint = olo_kit::lint::Lint::new();
+    let Some(_lint) = panel_lint() else { return };
     let dir = crate::test_dir::new("se-export-");
     let missing = dir.path().join("Logo.png");
     for (format, name) in [(Format::Word, "Report.docx"), (Format::OpenDocument, "Report.odt"), (Format::Rtf, "Report.rtf")] {
@@ -348,7 +348,7 @@ fn a_rich_export_keeps_the_previous_copy_when_a_picture_is_unreadable() {
 
 #[test]
 fn a_rich_export_reports_a_missing_local_picture_in_markdown() {
-    let _lint = olo_kit::lint::Lint::new();
+    let Some(_lint) = panel_lint() else { return };
     let (dir, _, window) = markdown();
     let path = dir.path().join("Minutes.docx");
     let destination = path.clone();
@@ -366,7 +366,7 @@ fn a_rich_export_reports_a_missing_local_picture_in_markdown() {
 fn an_export_to_a_pipe_fails_without_waiting_for_a_reader() {
     use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _, symlink};
 
-    let _lint = olo_kit::lint::Lint::new();
+    let Some(_lint) = panel_lint() else { return };
     let (dir, _, window) = markdown();
     let name = "Pipe export.md";
     let copy = dir.path().join(name);

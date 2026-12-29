@@ -6871,10 +6871,8 @@ mod tests {
         rx.recv_timeout(HANG_GUARD).unwrap_or_else(|_| panic!("{road}: hit the hang guard waiting for the window to close"));
     }
 
-    /// Closes every window the program still has and waits for each to
-    /// end. A refusal is said in an alert of the app's, which outlives
-    /// the document it is about. Left open, it is read by the next
-    /// test's `said`, which asks every window of the program.
+    /// Close every remaining window, including alerts that outlive
+    /// their documents, and wait for their loopers to end.
     fn close_what_is_left() {
         let loopers = olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
             let _ = reply.send(cx.looper().handle());
@@ -6900,8 +6898,10 @@ mod tests {
         olo_kit::lint::own_program(&format!("tests::{test}")).is_none()
     }
 
-    /// Go To records recent folders. Run tests that use it in a child
-    /// with private settings. The parent removes them when the child exits.
+    /// A test that asks what all the windows show (`said`, `values`)
+    /// needs its own program. A failed test can leave an alert open.
+    /// Give Go To private settings for the folders it remembers too.
+    /// The parent removes them when the child exits.
     fn panel_lint() -> Option<olo_kit::lint::Lint> {
         let mut config = None;
         let ran = olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
@@ -7191,7 +7191,7 @@ mod tests {
     /// they were read away from a file that hasn't them.
     #[test]
     fn a_disk_without_attributes_saves_the_text_and_says_once_the_header_and_footer_werent_kept() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         doc::testing::refuse_attributes_in(scratch.path());
         let said_about = super::page_not_kept_said("Minutes.md", false);
@@ -7331,7 +7331,7 @@ mod tests {
     #[test]
     fn a_document_saved_through_a_link_into_a_folder_named_beyond_utf8_keeps_its_picture() {
         use std::os::unix::ffi::OsStrExt as _;
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let folder = scratch.path().join(std::ffi::OsStr::from_bytes(b"Caf\xe9"));
         let misread = scratch.path().join("Caf\u{FFFD}");
@@ -7459,7 +7459,7 @@ mod tests {
     /// the file holds.
     #[test]
     fn an_old_document_saved_over_its_own_file_keeps_the_original_beside_it() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let path = styled(scratch.path(), "Minutes.txt");
         let window = open(Some(&path));
@@ -7643,7 +7643,7 @@ mod tests {
     /// came before any look at the name.
     #[test]
     fn the_windows_own_name_holding_a_folder_is_refused_and_once_free_is_saved() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let path = styled(dir, "Notes.txt");
@@ -8241,7 +8241,7 @@ mod tests {
 
     #[test]
     fn panel_settled_waits_for_styles_changed_before_the_next_draw() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let notes = scratch.path().join("Notes.txt");
         std::fs::write(&notes, "Agenda").unwrap();
@@ -8263,7 +8263,7 @@ mod tests {
     /// Plain Text kept everything while the note named the styles.
     #[test]
     fn a_panel_opened_again_says_what_its_note_says() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let path = styled(scratch.path(), "Minutes.txt");
         let window = open(Some(&path));
@@ -8400,7 +8400,7 @@ mod tests {
     /// beside it, which saves there.
     #[test]
     fn a_save_over_a_file_changed_elsewhere_is_refused_with_a_name_beside_it() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let path = styled(scratch.path(), "Minutes.txt");
         let window = open(Some(&path));
@@ -8458,7 +8458,7 @@ mod tests {
 
     #[test]
     fn a_direct_save_asks_before_replacing_changed_text() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let path = scratch.path().join("Minutes.md");
         std::fs::write(&path, "# Agenda").unwrap();
@@ -8496,7 +8496,7 @@ mod tests {
     #[test]
     fn a_direct_save_checks_the_target_of_a_link() {
         use std::os::unix::fs::symlink;
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         for name in ["Main.rs", "Report.rtf"] {
             let path = scratch.path().join(name);
@@ -8545,7 +8545,7 @@ mod tests {
     /// why.
     #[test]
     fn a_rich_text_file_is_replaced_only_while_it_is_the_one_read() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let path = scratch.path().join("Report.rtf");
         let rtf = |text: &str| olo_richtext::write_rtf(&super::convert::to_rich(text, &[Run { len: text.len(), style: Style::default() }], &[], Align::Left)).unwrap();
@@ -9075,7 +9075,7 @@ mod tests {
     /// was, and a pipe held up the save, and Close and Quit, for ever.
     #[test]
     fn a_picture_that_cant_be_read_stops_a_save_as_rich_text() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let path = scratch.path().join("Report.rtf");
         std::fs::write(&path, "An older report").unwrap();
@@ -9377,7 +9377,7 @@ mod tests {
     /// leaves the person thinking they have a copy.
     #[test]
     fn a_window_writes_one_save_at_a_time_and_closes_only_over_what_it_wrote() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let file = |name: &str| {
@@ -9521,7 +9521,7 @@ mod tests {
     /// was read, or after it couldn't be, was dropped without a word.
     #[test]
     fn a_window_reads_its_file_once_at_a_time_and_old_answers_change_nothing() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let file = |name: &str| {
@@ -10242,7 +10242,7 @@ mod tests {
     /// replace what is left of the styles with none.
     #[test]
     fn a_file_whose_styles_cant_be_read_is_read_only_by_every_road_it_comes_in() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         // (Where the disk keeps attributes: the account's own folder.)
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
@@ -10738,7 +10738,7 @@ mod tests {
     /// check whose answer was dropped could write.
     #[test]
     fn the_question_that_keeps_the_original_is_answered_for_the_name_it_shows() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         let name = std::ffi::OsStr::new("Minutes.txt");
@@ -10870,7 +10870,7 @@ mod tests {
     /// old file in place with nothing kept.
     #[test]
     fn an_old_file_under_a_window_restored_in_markdown_keeps_its_original() {
-        let _lint = olo_kit::lint::Lint::new();
+        let Some(_lint) = panel_lint() else { return };
         let scratch = tempfile::tempdir().unwrap();
         let path = styled(scratch.path(), "Notes.txt");
         let (_hub, window) = restored_from_an_older_build(&path);
