@@ -31934,6 +31934,54 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 कर्नेल अपडेट से आवाज़ वापस आ सकती है।
 
+Guard the keys against a flood of controller events
+कंट्रोलर के बहुत ज़्यादा इवेंट से कुंजियों को बचाएँ
+
+Guard the Keys
+कुंजियों को बचाएँ
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+लैपटॉप का एम्बेडेड कंट्रोलर एक ही इवेंट बार-बार भेजे, तो चमक की कुंजियों की प्रतिक्रिया, चार्ज की जानकारी और USB-C की पहचान में देर हो सकती है। एक ThinkPad P1 ने एक सेकंड में 23 बार चार्जर की सूचना दी। Olo इस कर्नेल के लिए olo_ec_storm बनाता है और हर बार शुरू होने पर इसे लोड करता है। पहले इवेंट पर काम करते समय यह मॉड्यूल दोहराए गए इवेंट सिर्फ़ गिनता है, ताकि दूसरे इवेंट आगे बढ़ सकें।
+
+TCP could send with BBRv3
+TCP से डेटा भेजने के लिए BBRv3 का इस्तेमाल कर सकते हैं
+
+Use BBRv3
+BBRv3 का इस्तेमाल करें
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+नए TCP कनेक्शन {0} का इस्तेमाल करते हैं। BBRv3 उपलब्ध बैंडविड्थ और आने-जाने में लगने वाले समय का अनुमान लगाकर डेटा भेजने की रफ़्तार तय करता है। 50 Mbit/s के लिंक पर, जहाँ आने-जाने का समय 40 मिलीसेकंड था, BBRv3 ने 45.8 Mbit/s पर डेटा भेजा और यह समय 43 मिलीसेकंड रहा। CUBIC के साथ रफ़्तार 47.1 Mbit/s और समय 69 मिलीसेकंड था। आने वाले डेटा की रफ़्तार भेजने वाला तय करता है। {1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux डिफ़ॉल्ट रूप से CUBIC का इस्तेमाल करता है। अपलोड के दौरान यह सबसे धीमे लिंक की कतार तब तक भरता है जब तक कोई पैकेट गिर न जाए। बाकी ट्रैफ़िक को इंतज़ार करना पड़ता है।
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+इसी जाँच में BBRv1 ने 0.6% डेटा दोबारा भेजा और BBRv3 ने 0.03%। CUBIC कनेक्शन के साथ लिंक साझा करने पर BBRv1 ने 50 में से 40 Mbit/s का इस्तेमाल किया। BBRv3 ने 25 Mbit/s का इस्तेमाल किया।
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+इस कर्नेल में BBRv3 का नाम {} है। Olo इसे अभी और हर बार शुरू होने पर चुनता है।
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+हर नया कर्नेल पहली बार शुरू होने पर Olo कुछ ही सेकंड में tcp_bbr3 बनाता है। हर बार शुरू होने पर Olo मॉड्यूल लोड करता है और नए कनेक्शन के लिए इसका इस्तेमाल करता है।
+
+Olo first installs the kernel headers, compiler and make.
+Olo पहले कर्नेल के हेडर, कंपाइलर और make इंस्टॉल करता है।
+
+The last attempt failed. {}
+पिछली कोशिश विफल रही। {}
+
+Restart to use the updated BBRv3 module
+अपडेट किए गए BBRv3 मॉड्यूल का इस्तेमाल करने के लिए रीस्टार्ट करें
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+चल रहा कर्नेल अभी भी पुराने tcp_bbr3 मॉड्यूल का इस्तेमाल कर रहा है। इंस्टॉल किया गया वर्शन लोड करने के लिए रीस्टार्ट करें।
+
+Update the BBRv3 service
+BBRv3 सेवा अपडेट करें
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+इस कंप्यूटर पर अभी भी olo-bbr3 का पुराना वर्शन चल रहा है। पुराने वर्शन में हर आउटगोइंग TCP कनेक्शन पर 256 बाइट मेमोरी लीक होती थी। सेवा अपडेट करें, फिर नया मॉड्यूल लोड करने के लिए कंप्यूटर रीस्टार्ट करें।
+
 A firmware update may restore sound.
 फ़र्मवेयर अपडेट से आवाज़ वापस आ सकती है।
 

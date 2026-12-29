@@ -10538,6 +10538,22 @@ Linux finds its sound chips ({}; {}) but doesn't know how this computer wires th
 Linux finds its sound chips ({}) but doesn't know how this computer wires them, so it makes no sound card of them: no speakers, microphones or headphone jack.
 It needs a newer kernel (and linux-firmware with this computer's speaker tuning) than there is yet: Olo Doctor offers it as soon as one comes.
 A kernel update may restore sound.
+Guard the keys against a flood of controller events
+Guard the Keys
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+TCP could send with BBRv3
+Use BBRv3
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Olo first installs the kernel headers, compiler and make.
+The last attempt failed. {}
+Restart to use the updated BBRv3 module
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+Update the BBRv3 service
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
 A firmware update may restore sound.
 Kernel and firmware updates may restore sound.
 Update the whole system in OS Updates to install {}.

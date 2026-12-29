@@ -5094,17 +5094,25 @@ fn ec_guard(roots: &Roots, r: &mut Report) {
     }
     // How the service's last try went, where it has tried.
     let failed = read(&fs.join("run/olo-ec-storm/status")).and_then(|s| s.trim().strip_prefix("failed: ").map(str::to_owned));
-    let tried = failed.filter(|why| !why.contains("headers aren't installed") && !why.contains("make couldn't be run")).map(|why| format!(" Its service's last try: {why}.")).unwrap_or_default();
+    let failed = failed.filter(|why| !why.contains("headers aren't installed") && !why.contains("make couldn't be run"));
+    let detail = r.describe("ec-guard", module_offer(vec![Phrase(en!("Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through."), vec![])], &steps, failed));
     r.findings.push(Finding {
         id: "ec-guard".into(),
         severity: Severity::Suggestion,
-        title: "Guard the keys against a flood of controller events".into(),
-        detail: format!(
-            "A laptop's embedded controller tells the system of each thing that happens to it (a key of the top row, the lid, the charger), and the kernel lines up a handler for each without limit. A controller that repeats itself, as a ThinkPad P1's did with its charger 23 times a second, fills that line faster than it empties, and the brightness keys and news of the charger and the USB-C ports wait behind for as long as it lasts. The fix puts Olo's guard in the kernel (olo_ec_storm, a module built for this kernel{} and loaded at every start): of one event arriving over and over, one runs its handler and the rest are only counted, so the others run as they come. It changes nothing while the controller behaves.{tried}",
-            if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) { "; what building it needs (the kernel's headers, the compiler, make) is installed first" } else { "" }
-        ),
-        fix: Some(Fix { label: "Guard the Keys".into(), root: true, steps }),
+        title: en!("Guard the keys against a flood of controller events").into(),
+        detail,
+        fix: Some(Fix { label: en!("Guard the Keys").into(), root: true, steps }),
     });
+}
+
+fn module_offer(mut parts: Vec<Detail>, steps: &[Step], failed: Option<String>) -> Detail {
+    if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) {
+        parts.push(Phrase(en!("Olo first installs the kernel headers, compiler and make."), vec![]));
+    }
+    if let Some(why) = failed {
+        parts.push(Phrase(en!("The last attempt failed. {}"), vec![Data(why)]));
+    }
+    List(Join::Sentences, parts)
 }
 
 /// The laptop's embedded controller is flooding the kernel with events,
@@ -5146,6 +5154,30 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
     let steps = if ours { bbr3_steps(roots) } else { Vec::new() };
     let kept = fs.join(BBR3_UNIT_PATH).is_file() && (roots.units)(BBR3_SERVICE).is_ok_and(|s| s.enabled);
     let in_use = bbr3_in_use(roots);
+    if in_use && now == "bbr3" && !kernels_module {
+        if fs.join(BBR3_PROGRAM_PATH).is_file() && steps.iter().any(|s| matches!(s, Step::CopyFile { .. })) {
+            r.findings.push(Finding {
+                id: "tcp-bbr3:service".into(),
+                severity: Severity::Advice,
+                title: en!("Update the BBRv3 service").into(),
+                detail: en!("This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.").into(),
+                fix: Some(Fix { label: en!("Update It").into(), root: true, steps }),
+            });
+            return;
+        }
+        let places = olo_kmod::Places { root: fs.clone() };
+        let changed = read(&fs.join("proc/sys/kernel/osrelease")).and_then(|release| places.source_changed("tcp_bbr3", &release));
+        if changed.unwrap_or_else(|| read(&fs.join(BBR3_SAID)).as_deref() == Some("bbr3: restart")) {
+            r.findings.push(Finding {
+                id: "tcp-bbr3:restart".into(),
+                severity: Severity::Advice,
+                title: en!("Restart to use the updated BBRv3 module").into(),
+                detail: en!("The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.").into(),
+                fix: None,
+            });
+            return;
+        }
+    }
     if in_use && steps.is_empty() && (ours || kept) {
         r.fine.push(Fine {
             title: "TCP sends with BBRv3".into(),
@@ -5186,32 +5218,38 @@ fn tcp_bbr3(roots: &Roots, r: &mut Report) {
     if !ours || (secure_boot && !kernels && !kernels_module) {
         return;
     }
-    let does = match now.as_str() {
-        "cubic" => "CUBIC, Linux's default: it sends faster and faster until a buffer along the way overflows and a packet is dropped, so an upload keeps the slowest link's queue full, and everything else waits behind it".to_owned(),
-        "bbr" => "the kernel's bbr, which is BBRv1: it goes by a model of the path too, but loses many more packets where the path's buffers are small (0.6% of what it sent was sent again, against BBRv3's 0.03%, in the test below), and takes more than its share beside other connections (40 of the 50 Mbit/s beside a CUBIC flow, where BBRv3 took 25)".to_owned(),
-        other => other.to_owned(),
-    };
-    // How the service's last try went, where it has tried.
-    let failed = read(&fs.join(BBR3_SAID)).and_then(|s| s.strip_prefix("failed: ").map(str::to_owned));
-    let how = if kernels {
-        "This kernel has it as its own bbr; the fix has new connections use it, now and at every start.".to_owned()
-    } else if kernels_module {
-        "This kernel comes with it as a module of its own (tcp_bbr3); the fix has new connections use it, now and at every start.".to_owned()
+    let how = if kernels || kernels_module {
+        Phrase(en!("This kernel supplies BBRv3 as {}. Olo selects it now and at every start."), vec![Data(if kernels { "bbr" } else { "tcp_bbr3" }.into())])
     } else {
-        format!(
-            "Linux doesn't have it, so the fix puts in Olo's module (tcp_bbr3: Google's BBRv3, made for the kernel as it comes) and a service that builds it for each new kernel at its first start (a few seconds), loads it at every start and has new connections use it{}.{}",
-            if steps.iter().any(|s| matches!(s, Step::InstallPackages { .. })) { "; what building it needs (the kernel's headers, the compiler, make) is installed first" } else { "" },
-            failed.map(|why| format!(" At its last try it couldn't: {why}.")).unwrap_or_default()
-        )
+        Phrase(en!("Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections."), vec![])
     };
+    let algorithm = match now.as_str() {
+        "cubic" => "CUBIC",
+        "bbr" => "BBRv1",
+        other => other,
+    };
+    let mut parts = vec![Phrase(
+        en!(
+            "New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}"
+        ),
+        vec![Data(algorithm.into()), how],
+    )];
+    if now == "cubic" {
+        parts.push(Phrase(en!("CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it."), vec![]));
+    } else if now == "bbr" {
+        parts.push(Phrase(
+            en!("In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s."),
+            vec![],
+        ));
+    }
+    let failed = read(&fs.join(BBR3_SAID)).and_then(|s| s.strip_prefix("failed: ").map(str::to_owned));
+    let detail = r.describe("tcp-bbr3", module_offer(parts, &steps, failed));
     r.findings.push(Finding {
         id: "tcp-bbr3".into(),
         severity: Severity::Suggestion,
-        title: "TCP could send with BBRv3".into(),
-        detail: format!(
-            "New TCP connections here use {does}. BBRv3 (Google's) keeps a model of the path, its bandwidth and its round-trip time, and sends at that: on a test link of 50 Mbit/s with 40 ms of round trip it sent 45.8 Mbit/s to CUBIC's 47.1, with the round trip at 43 ms where CUBIC's was 69. It governs what this computer sends (uploads, calls, what it serves to others); what it receives is paced by whoever sends it. {how}"
-        ),
-        fix: Some(Fix { label: "Use BBRv3".into(), root: true, steps }),
+        title: en!("TCP could send with BBRv3").into(),
+        detail,
+        fix: Some(Fix { label: en!("Use BBRv3").into(), root: true, steps }),
     });
 }
 
@@ -7104,6 +7142,33 @@ mod tests {
     /// it needs installed first, where missing); fine once it's in and
     /// its service kept; and not offered with no controller, on a kernel
     /// series the driver wasn't checked in, or without its program.
+    #[test]
+    fn controller_and_tcp_offers_follow_the_language_of_the_window() {
+        crate::test_language::in_language("de", || {
+            let (fs, roots) = machine("kernel-offers");
+            for program in ["olo-bbr3", "olo-ec-storm"] {
+                std::fs::write(roots.bin.join(program), "service").unwrap();
+            }
+            for (path, value) in [("proc/sys/net/ipv4/tcp_congestion_control", "bbr\n"), ("proc/sys/kernel/osrelease", "7.2.15-300.fc45.x86_64\n"), ("run/olo-bbr3/status", "failed: E42\n")] {
+                let path = fs.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, value).unwrap();
+            }
+            std::fs::create_dir_all(fs.join("sys/bus/acpi/devices/PNP0C09:00")).unwrap();
+            let mut report = Report::default();
+            ec_guard(&roots, &mut report);
+            tcp_bbr3(&roots, &mut report);
+            for (language, keys, tcp) in [("de", "Tasten schützen", "BBRv3 verwenden"), ("ja", "キーを保護", "BBRv3 を使用")] {
+                let text = crate::app::shown(&report, language);
+                for term in [keys, tcp, "BBRv1", "olo_ec_storm", "E42"] {
+                    assert!(text.contains(term), "missing {term} in {text}");
+                }
+                assert!(!text.contains("New TCP connections") && !text.contains("embedded controller"));
+            }
+            assert_eq!(report.find("tcp-bbr3").unwrap().title, "TCP could send with BBRv3");
+        });
+    }
+
     #[test]
     fn the_ec_guard_is_suggested_then_fine() {
         let (fs, roots) = machine("ec-guard");
@@ -10081,22 +10146,22 @@ WantedBy=multi-user.target
         // Nothing to build with: installed first.
         let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
         assert_eq!((f.severity, f.fix.as_ref().unwrap().label.as_str(), f.fix.as_ref().unwrap().root), (Severity::Suggestion, "Use BBRv3", true));
-        assert!(f.detail.starts_with("New TCP connections here use CUBIC, Linux's default") && f.detail.ends_with("the compiler, make) is installed first."), "{}", f.detail);
+        assert!(f.detail.contains("CUBIC is the Linux default") && f.detail.ends_with("kernel headers, compiler and make."), "{}", f.detail);
         assert_eq!(said(&roots).unwrap(), [&["Installing kernel-devel-matched, gcc, make"][..], &install[..]].concat());
         // The kernel's headers, make and the compiler there: the service alone.
         w("lib/modules/7.2.15-300.fc45.x86_64/build/Makefile", "");
         w("usr/bin/make", "");
         w("usr/bin/gcc", "");
         assert_eq!(said(&roots).unwrap(), install);
-        assert!(scan(&roots).find("tcp-bbr3").unwrap().detail.ends_with("has new connections use it."));
+        assert!(!scan(&roots).find("tcp-bbr3").unwrap().detail.contains("kernel headers"));
         // The kernel's BBRv1 in use: said for what it is.
         w("proc/sys/net/ipv4/tcp_congestion_control", "bbr\n");
         let roots = Roots { kernels_bbr: Some(1), ..roots };
-        assert!(scan(&roots).find("tcp-bbr3").unwrap().detail.starts_with("New TCP connections here use the kernel's bbr, which is BBRv1"));
+        assert!(scan(&roots).find("tcp-bbr3").unwrap().detail.contains("BBRv1 retransmitted 0.6%"));
         // Its service tried and couldn't: why is said, and the fix stays.
         w("run/olo-bbr3/status", "failed: the kernel's build failed: no rule\n");
         let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
-        assert!(f.detail.ends_with("At its last try it couldn't: the kernel's build failed: no rule.") && f.fix.is_some(), "{}", f.detail);
+        assert!(f.detail.ends_with("the kernel's build failed: no rule") && f.fix.is_some(), "{}", f.detail);
         // In use, its service this build's, enabled and run: fine.
         w("run/olo-bbr3/status", "bbr3\n");
         w("proc/sys/net/ipv4/tcp_congestion_control", "bbr3\n");
@@ -10108,6 +10173,14 @@ WantedBy=multi-user.target
         let r = scan(&roots);
         assert!(r.find("tcp-bbr3").is_none() && r.find("tcp-bbr3:service").is_none(), "{:?}", r.find("tcp-bbr3").or(r.find("tcp-bbr3:service")).map(|f| f.detail.clone()));
         assert!(r.fine.iter().any(|f| f.title == "TCP sends with BBRv3" && f.detail.ends_with("built for this kernel and loaded at every start.")));
+        // The service was refreshed while the previous module was still in use.
+        w("sys/module/tcp_bbr3/srcversion", "ABCDEFABCDEFABCDEFABCDEF\n");
+        w("lib/modules/7.2.15-300.fc45.x86_64/extra/olo/tcp_bbr3.ko", "\0srcversion=00112233445566778899AABB\0");
+        let pending = scan(&roots);
+        assert!(pending.find("tcp-bbr3:restart").is_some_and(|f| f.fix.is_none()));
+        assert!(!pending.fine.iter().any(|f| f.title == "TCP sends with BBRv3"));
+        w("sys/module/tcp_bbr3/srcversion", "00112233445566778899aabb\n");
+        assert!(scan(&roots).find("tcp-bbr3:restart").is_none());
         // A kernel an update brought, of a series the module hasn't been
         // checked on: built and in use all the same, and said.
         w("proc/sys/kernel/osrelease", "7.9.1-200.fc46.x86_64\n");
@@ -10119,7 +10192,8 @@ WantedBy=multi-user.target
         // An older build's program there: brought up to date.
         w("usr/local/libexec/olo/olo-bbr3", "an older service");
         let f = scan(&roots).find("tcp-bbr3:service").unwrap().clone();
-        assert_eq!((f.severity, f.fix.as_ref().unwrap().label.as_str()), (Severity::Advice, "Keep It at Every Start"));
+        assert_eq!((f.severity, f.fix.as_ref().unwrap().label.as_str()), (Severity::Advice, "Update It"));
+        assert!(f.detail.contains("256 bytes") && f.detail.contains("restart"));
         assert_eq!(
             f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>(),
             [
@@ -10140,7 +10214,7 @@ WantedBy=multi-user.target
         std::fs::remove_file(fs.join("usr/bin/gcc")).unwrap();
         let roots = Roots { kernels_bbr: Some(3), ..roots };
         let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
-        assert!(f.detail.ends_with("This kernel has it as its own bbr; the fix has new connections use it, now and at every start."), "{}", f.detail);
+        assert!(f.detail.contains("This kernel supplies BBRv3 as bbr."), "{}", f.detail);
         assert_eq!(said(&roots).unwrap(), ["Restarting olo-bbr3.service"]);
         w("proc/sys/net/ipv4/tcp_congestion_control", "bbr\n");
         let r = scan(&roots);
@@ -10157,7 +10231,7 @@ WantedBy=multi-user.target
         // signed, with nothing to build and nothing installed to build with.
         w("lib/modules/7.2.15-300.fc45.x86_64/kernel/net/ipv4/tcp_bbr3.ko.zst", "");
         let f = scan(&roots).find("tcp-bbr3").unwrap().clone();
-        assert!(f.detail.ends_with("This kernel comes with it as a module of its own (tcp_bbr3); the fix has new connections use it, now and at every start."), "{}", f.detail);
+        assert!(f.detail.contains("This kernel supplies BBRv3 as tcp_bbr3."), "{}", f.detail);
         assert_eq!(said(&roots).unwrap(), ["Restarting olo-bbr3.service"]);
         // In use: said as the kernel's module, not as one Olo built.
         w("proc/sys/net/ipv4/tcp_congestion_control", "bbr3\n");

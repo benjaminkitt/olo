@@ -31933,6 +31933,54 @@ Dafür braucht dieser Computer einen neueren Kernel und linux-firmware mit der A
 A kernel update may restore sound.
 Ein Kernel-Update könnte den Ton wiederherstellen.
 
+Guard the keys against a flood of controller events
+Tasten vor zu vielen Controller-Ereignissen schützen
+
+Guard the Keys
+Tasten schützen
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+Wiederholte Meldungen des eingebetteten Controllers eines Laptops können die Helligkeitstasten, die Ladeanzeige und die USB-C-Erkennung verzögern. Ein ThinkPad P1 meldete sein Netzteil 23-mal pro Sekunde. Olo erstellt olo_ec_storm für diesen Kernel und lädt es bei jedem Start. Während das Modul das erste Ereignis verarbeitet, zählt es Wiederholungen und lässt andere Ereignisse durch.
+
+TCP could send with BBRv3
+TCP könnte mit BBRv3 senden
+
+Use BBRv3
+BBRv3 verwenden
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+Neue TCP-Verbindungen verwenden {0}. BBRv3 schätzt die verfügbare Bandbreite und die Paketumlaufzeit, um das Sendetempo zu steuern. Auf einer Leitung mit 50 Mbit/s und 40 ms Umlaufzeit sendete BBRv3 mit 45,8 Mbit/s bei 43 ms Umlaufzeit. CUBIC erreichte 47,1 Mbit/s bei 69 ms. Bei eingehenden Daten bestimmt der Absender das Tempo. {1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux verwendet standardmäßig CUBIC. Beim Hochladen füllt CUBIC die Warteschlange der langsamsten Teilstrecke, bis ein Paket verloren geht. Anderer Datenverkehr muss warten.
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+Im selben Test übertrug BBRv1 0,6 % der Daten erneut, BBRv3 nur 0,03 %. Neben einer CUBIC-Verbindung beanspruchte BBRv1 40 der 50 Mbit/s. BBRv3 beanspruchte 25 Mbit/s.
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+Dieser Kernel stellt BBRv3 als {} bereit. Olo wählt es jetzt und bei jedem Start aus.
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Beim ersten Start jedes neuen Kernels erstellt Olo tcp_bbr3 in wenigen Sekunden. Olo lädt das Modul bei jedem Start und verwendet es für neue Verbindungen.
+
+Olo first installs the kernel headers, compiler and make.
+Olo installiert zuerst die Kernel-Header, den Compiler und make.
+
+The last attempt failed. {}
+Der letzte Versuch ist fehlgeschlagen. {}
+
+Restart to use the updated BBRv3 module
+Neu starten, um das aktualisierte BBRv3-Modul zu verwenden
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+Der laufende Kernel verwendet noch ein älteres Modul tcp_bbr3. Starten Sie den Computer neu, um die installierte Version zu laden.
+
+Update the BBRv3 service
+BBRv3-Dienst aktualisieren
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+Dieser Computer verwendet noch eine ältere Version von olo-bbr3. Frühere Versionen verloren pro ausgehender TCP-Verbindung 256 Byte Speicher. Aktualisieren Sie den Dienst und starten Sie den Computer neu, um das neue Modul zu laden.
+
 A firmware update may restore sound.
 Ein Firmware-Update könnte den Ton wiederherstellen.
 

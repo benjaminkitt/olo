@@ -31621,6 +31621,54 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 커널을 업데이트하면 소리가 다시 날 수 있습니다.
 
+Guard the keys against a flood of controller events
+컨트롤러 이벤트가 몰릴 때 키 입력 보호
+
+Guard the Keys
+키 입력 보호
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+노트북의 내장 컨트롤러가 같은 이벤트를 반복하면 밝기 키 반응과 충전 상태 갱신, USB-C 감지가 늦어질 수 있습니다. 한 ThinkPad P1은 충전기 상태를 초당 23번 보고했습니다. Olo는 이 커널용으로 olo_ec_storm을 빌드하고 시작할 때마다 불러옵니다. 모듈은 첫 이벤트를 처리하는 동안 반복된 이벤트의 횟수만 세고 다른 이벤트를 통과시킵니다.
+
+TCP could send with BBRv3
+TCP 전송에 BBRv3를 사용할 수 있습니다
+
+Use BBRv3
+BBRv3 사용
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+새 TCP 연결에서는 {0}을 사용합니다. BBRv3는 사용 가능한 대역폭과 왕복 시간을 추정해 데이터 전송 속도를 조절합니다. 대역폭이 50 Mbit/s이고 왕복 시간이 40밀리초인 링크에서 BBRv3는 전송 속도 45.8 Mbit/s, 왕복 시간 43밀리초를 기록했습니다. CUBIC은 47.1 Mbit/s, 69밀리초를 기록했습니다. 수신 데이터의 속도는 보내는 쪽에서 결정합니다. {1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux는 기본적으로 CUBIC을 사용합니다. 업로드 중에 CUBIC은 패킷이 손실될 때까지 가장 느린 링크의 대기열을 채웁니다. 다른 트래픽은 그 뒤에서 기다려야 합니다.
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+같은 테스트에서 BBRv1은 데이터의 0.6%를, BBRv3는 0.03%를 재전송했습니다. CUBIC 연결과 대역폭을 공유할 때 BBRv1은 50 Mbit/s 중 40 Mbit/s를 사용했고 BBRv3는 25 Mbit/s를 사용했습니다.
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+이 커널은 BBRv3를 {} 이름으로 제공합니다. Olo는 지금 이 방식을 선택하고 시작할 때마다 다시 선택합니다.
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Olo는 새 커널을 처음 시작할 때마다 몇 초 안에 tcp_bbr3를 빌드합니다. 시작할 때마다 모듈을 불러와 새 연결에 사용합니다.
+
+Olo first installs the kernel headers, compiler and make.
+Olo가 먼저 커널 헤더와 컴파일러, make를 설치합니다.
+
+The last attempt failed. {}
+지난번 시도가 실패했습니다. {}
+
+Restart to use the updated BBRv3 module
+업데이트된 BBRv3 모듈을 사용하려면 다시 시작하세요
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+실행 중인 커널은 아직 이전 tcp_bbr3 모듈을 사용하고 있습니다. 설치된 버전을 불러오려면 다시 시작하세요.
+
+Update the BBRv3 service
+BBRv3 서비스 업데이트
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+이 컴퓨터는 아직 이전 버전의 olo-bbr3를 사용하고 있습니다. 이전 빌드에서는 외부로 TCP 연결을 시작할 때마다 메모리 256바이트가 누수되었습니다. 서비스를 업데이트한 뒤 컴퓨터를 다시 시작해 새 모듈을 불러오세요.
+
 A firmware update may restore sound.
 펌웨어를 업데이트하면 소리가 다시 날 수 있습니다.
 

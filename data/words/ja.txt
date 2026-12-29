@@ -31621,6 +31621,54 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 カーネルの更新で音が出るようになる可能性があります。
 
+Guard the keys against a flood of controller events
+コントローラーのイベント集中からキーを保護
+
+Guard the Keys
+キーを保護
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+ノートパソコンの組み込みコントローラーが同じイベントを繰り返し通知すると、輝度キーの反応や充電表示の更新、USB-C の検出が遅れることがあります。ある ThinkPad P1 では充電器の通知が毎秒 23 回届きました。Olo はこのカーネル用に olo_ec_storm をビルドし、起動のたびに読み込みます。このモジュールは最初のイベントの処理中に届く同じイベントを数えるだけにして、ほかのイベントを通します。
+
+TCP could send with BBRv3
+TCP の送信に BBRv3 を使用できます
+
+Use BBRv3
+BBRv3 を使用
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+新しい TCP 接続では {0} を使用します。BBRv3 は利用できる帯域幅と往復時間を推定し、データの送信速度を調整します。50 Mbit/s、往復 40 ミリ秒の回線で、BBRv3 は送信速度 45.8 Mbit/s、往復時間 43 ミリ秒を記録しました。CUBIC は 47.1 Mbit/s、69 ミリ秒でした。受信データの速度は送信側が決めます。{1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux の標準は CUBIC です。アップロード時にはパケットが失われるまで最も遅い区間のキューを埋めるため、ほかの通信は順番を待ちます。
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+同じテストで BBRv1 はデータの 0.6%、BBRv3 は 0.03% を再送しました。CUBIC 接続と回線を共有したとき、50 Mbit/s のうち BBRv1 は 40 Mbit/s、BBRv3 は 25 Mbit/s を使用しました。
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+このカーネルは BBRv3 を {} として提供します。Olo は今すぐ、また起動のたびにこれを選択します。
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Olo は新しいカーネルの初回起動時に数秒で tcp_bbr3 をビルドします。起動のたびにこのモジュールを読み込み、新しい接続に使います。
+
+Olo first installs the kernel headers, compiler and make.
+Olo は先にカーネルヘッダー、コンパイラー、make をインストールします。
+
+The last attempt failed. {}
+前回の試行は失敗しました。{}
+
+Restart to use the updated BBRv3 module
+再起動して更新済みの BBRv3 モジュールを使用
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+実行中のカーネルはまだ古い tcp_bbr3 モジュールを使っています。再起動するとインストール済みのバージョンを読み込みます。
+
+Update the BBRv3 service
+BBRv3 サービスを更新
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+このコンピューターでは古い olo-bbr3 を使用しています。以前のバージョンでは TCP 接続を開始するたびに 256 バイトのメモリリークが発生していました。サービスを更新してからコンピューターを再起動し、新しいモジュールを読み込んでください。
+
 A firmware update may restore sound.
 ファームウェアの更新で音が出るようになる可能性があります。
 

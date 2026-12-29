@@ -31937,6 +31937,54 @@ Il faut un noyau plus récent et linux-firmware avec les réglages des haut-parl
 A kernel update may restore sound.
 Une mise à jour du noyau pourrait rétablir le son.
 
+Guard the keys against a flood of controller events
+Protéger les touches en cas d’afflux d’événements du contrôleur
+
+Guard the Keys
+Protéger les touches
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+Les événements répétés du contrôleur intégré d’un portable peuvent ralentir les touches de luminosité, l’affichage de la charge et la détection USB-C. Un ThinkPad P1 signalait son chargeur 23 fois par seconde. Olo compile olo_ec_storm pour ce noyau et le charge à chaque démarrage. Pendant le traitement du premier événement, le module compte les répétitions et laisse passer les autres événements.
+
+TCP could send with BBRv3
+TCP pourrait envoyer des données avec BBRv3
+
+Use BBRv3
+Utiliser BBRv3
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+Les nouvelles connexions TCP utilisent {0}. BBRv3 estime la bande passante disponible et le temps d’aller-retour pour réguler les envois. Sur une liaison de 50 Mbit/s avec un aller-retour de 40 ms, BBRv3 a atteint 45,8 Mbit/s avec un aller-retour de 43 ms. CUBIC a atteint 47,1 Mbit/s avec 69 ms. L’expéditeur contrôle le débit des données reçues. {1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux utilise CUBIC par défaut. Lors d’un envoi, CUBIC remplit la file d’attente du maillon le plus lent jusqu’à la perte d’un paquet. Le reste du trafic doit attendre.
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+Lors du même test, BBRv1 a retransmis 0,6 % des données et BBRv3, 0,03 %. En partageant la liaison avec une connexion CUBIC, BBRv1 a utilisé 40 des 50 Mbit/s disponibles. BBRv3 en a utilisé 25.
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+Ce noyau fournit BBRv3 sous le nom {}. Olo le sélectionne maintenant et à chaque démarrage.
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+Olo compile tcp_bbr3 en quelques secondes au premier démarrage de chaque nouveau noyau. Il charge le module à chaque démarrage et l’utilise pour les nouvelles connexions.
+
+Olo first installs the kernel headers, compiler and make.
+Olo installe d’abord les en-têtes du noyau, le compilateur et make.
+
+The last attempt failed. {}
+La dernière tentative a échoué. {}
+
+Restart to use the updated BBRv3 module
+Redémarrer pour utiliser le module BBRv3 mis à jour
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+Le noyau en cours d’exécution utilise encore un ancien module tcp_bbr3. Redémarrez pour charger la version installée.
+
+Update the BBRv3 service
+Mettre à jour le service BBRv3
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+Cet ordinateur utilise encore une ancienne version d’olo-bbr3. Les versions précédentes perdaient 256 octets de mémoire par connexion TCP sortante. Mettez le service à jour, puis redémarrez l’ordinateur pour charger le nouveau module.
+
 A firmware update may restore sound.
 Une mise à jour du micrologiciel pourrait rétablir le son.
 

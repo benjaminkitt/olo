@@ -31621,6 +31621,54 @@ It needs a newer kernel (and linux-firmware with this computer's speaker tuning)
 A kernel update may restore sound.
 更新核心可能會恢復聲音。
 
+Guard the keys against a flood of controller events
+避免控制器事件過多造成按鍵延遲
+
+Guard the Keys
+保護按鍵
+
+Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+筆記型電腦的嵌入式控制器重複回報相同事件時，亮度鍵反應、充電狀態更新和 USB-C 偵測都可能延遲。有一台 ThinkPad P1 曾每秒回報充電器狀態 23 次。Olo 會為此核心編譯 olo_ec_storm，並在每次啟動時載入。模組處理第一個事件時只記錄重複次數，讓其他事件能及時得到處理。
+
+TCP could send with BBRv3
+TCP 可以使用 BBRv3 傳送資料
+
+Use BBRv3
+使用 BBRv3
+
+New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}
+新的 TCP 連線使用 {0}。BBRv3 會估算可用頻寬和往返時間，以調整資料傳送速度。在頻寬為 50 Mbit/s、往返時間為 40 毫秒的鏈路上，BBRv3 的傳送速度為 45.8 Mbit/s，往返時間為 43 毫秒。CUBIC 的傳送速度為 47.1 Mbit/s，往返時間為 69 毫秒。接收資料的速度由傳送端控制。{1}
+
+CUBIC is the Linux default. During an upload, it fills the queue on the slowest link until a packet drops. Other traffic waits behind it.
+Linux 預設使用 CUBIC。上傳時，CUBIC 會填滿最慢鏈路的佇列，直到出現封包遺失。其他流量必須等待。
+
+In the same test, BBRv1 retransmitted 0.6% of its data and BBRv3 retransmitted 0.03%. Alongside a CUBIC connection, BBRv1 took 40 of the 50 Mbit/s. BBRv3 took 25 Mbit/s.
+在相同測試中，BBRv1 重送了 0.6% 的資料，BBRv3 重送了 0.03%。與 CUBIC 連線共用 50 Mbit/s 的頻寬時，BBRv1 使用了 40 Mbit/s，BBRv3 使用了 25 Mbit/s。
+
+This kernel supplies BBRv3 as {}. Olo selects it now and at every start.
+此核心提供的 BBRv3 名為 {}。Olo 會立即選用，並在每次啟動時選用。
+
+Olo builds tcp_bbr3 in a few seconds the first time each new kernel starts. It loads the module at every start and uses it for new connections.
+每個新核心首次啟動時，Olo 會花幾秒鐘編譯 tcp_bbr3。Olo 在每次啟動時都會載入這個模組，並用於新連線。
+
+Olo first installs the kernel headers, compiler and make.
+Olo 會先安裝核心標頭檔、編譯器和 make。
+
+The last attempt failed. {}
+上次嘗試失敗。{}
+
+Restart to use the updated BBRv3 module
+重新啟動以使用更新後的 BBRv3 模組
+
+The running kernel still uses an older tcp_bbr3 module. Restart to load the installed version.
+正在執行的核心仍使用舊版 tcp_bbr3 模組。重新啟動後即可載入已安裝的版本。
+
+Update the BBRv3 service
+更新 BBRv3 服務
+
+This computer still uses an older copy of olo-bbr3. Earlier builds leaked 256 bytes per outgoing TCP connection. Update the service, then restart the computer to load the new module.
+這部電腦仍使用舊版 olo-bbr3。早期版本每建立一個對外 TCP 連線就會流失 256 位元組的記憶體。請更新服務，然後重新啟動電腦以載入新模組。
+
 A firmware update may restore sound.
 更新韌體可能會恢復聲音。
 
