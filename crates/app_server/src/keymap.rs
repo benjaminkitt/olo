@@ -730,10 +730,21 @@ impl Keymap {
 
     fn emit_press(&mut self, key: u32, out: &mut Vec<Out>) {
         let n = self.down.entry(key).or_insert(0);
-        *n += 1;
-        if *n == 1 {
-            out.push(Out::Key(key, true));
+        if *n != 0 {
+            if MODIFIERS.contains(&key) {
+                *n += 1;
+                return;
+            }
+            // Command+Left and Command+Up both send Home. Release the
+            // first Home so the editor sees the second press with Ctrl.
+            // Only the new holder can release it now.
+            for held in self.held.values_mut() {
+                held.release.retain(|&k| k != key);
+            }
+            out.push(Out::Key(key, false));
         }
+        *n = 1;
+        out.push(Out::Key(key, true));
     }
 
     fn emit_release(&mut self, key: u32, out: &mut Vec<Out>) {
@@ -1347,6 +1358,26 @@ mod tests {
         assert_eq!(r.down(C), [Key(C, true)]);
         assert_eq!(r.up(C), [Key(C, false)]);
         assert_eq!(r.up(LEFTMETA), [Key(RIGHTCTRL, false)]);
+    }
+
+    #[test]
+    fn a_second_shortcut_can_press_home_or_end_while_the_first_is_held() {
+        for (first, second, target) in [(LEFT, UP, HOME), (RIGHT, DOWN, END), (LEFT, BACKSPACE, HOME)] {
+            let mut r = Rig::new();
+            r.focus = Focus::Other;
+            r.down(LEFTMETA);
+            assert_eq!(r.down(first), [Key(RIGHTCTRL, false), Key(target, true)]);
+            if second == BACKSPACE {
+                // The editor needs Shift+Home before Backspace to delete to the start of the line.
+                assert_eq!(r.down(second), [Key(LEFTSHIFT, true), Key(HOME, false), Key(HOME, true), Key(HOME, false), Key(LEFTSHIFT, false), Key(BACKSPACE, true)]);
+                assert_eq!(r.up(second), [Key(BACKSPACE, false), Key(RIGHTCTRL, true)]);
+            } else {
+                assert_eq!(r.down(second), [Key(RIGHTCTRL, true), Key(target, false), Key(target, true)]);
+                assert_eq!(r.up(second), [Key(target, false)]);
+            }
+            assert!(r.up(first).is_empty());
+            assert_eq!(r.up(LEFTMETA), [Key(RIGHTCTRL, false)]);
+        }
     }
 
     #[test]
