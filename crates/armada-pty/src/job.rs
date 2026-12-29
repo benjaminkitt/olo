@@ -215,8 +215,9 @@ fn reads_unshown(master: RawFd) -> bool {
 
 /// Process `pid`'s group, as `/proc/PID/stat` has it.
 fn group_of(pid: i32) -> Option<i32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?.1.split_whitespace().nth(2)?.parse().ok()
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let (_, mut fields) = crate::tree::stat_fields(&stat)?;
+    fields.nth(2)?.parse().ok()
 }
 
 /// The descriptor process `pid` is blocked reading (`read` or `readv`), by `/proc/PID/

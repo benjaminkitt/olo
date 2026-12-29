@@ -9,13 +9,20 @@ pub fn parent_of(pid: i32) -> Option<i32> {
     stat_of(pid).map(|(parent, _)| parent)
 }
 
+/// A Linux process name can contain spaces, parentheses and invalid UTF-8.
+/// Only the fields after the last `)` in `/proc/PID/stat` are always text.
+pub(crate) fn stat_fields(stat: &[u8]) -> Option<(&[u8], std::str::SplitAsciiWhitespace<'_>)> {
+    let open = stat.iter().position(|&b| b == b'(')?;
+    let close = stat.iter().rposition(|&b| b == b')')?;
+    let name = stat.get(open + 1..close)?;
+    let after = std::str::from_utf8(&stat[close + 1..]).ok()?;
+    Some((name, after.split_ascii_whitespace()))
+}
+
 /// Process `pid`'s parent, and whether it has ended (a zombie, not yet waited for).
 fn stat_of(pid: i32) -> Option<(i32, bool)> {
     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
-    // (After the program's name, which is in parentheses and may hold any bytes, a `)` too,
-    // and ones that are no UTF-8: only what follows its last `)` is read as text.)
-    let after = stat.get(stat.iter().rposition(|&b| b == b')')? + 1..)?;
-    let mut fields = std::str::from_utf8(after).ok()?.split_ascii_whitespace();
+    let (_, mut fields) = stat_fields(&stat)?;
     let ended = fields.next()? == "Z";
     Some((fields.next()?.parse().ok()?, ended))
 }
@@ -165,22 +172,58 @@ mod tests {
         assert_eq!(below_with(700, 100, &mut endless), Below::Gone);
     }
 
-    /// A program's name is whatever bytes its file's name has, cut at 15: a process named
-    /// in bytes that are no UTF-8 has its parent all the same.
+    /// A terminal's foreground reader still belongs to its agent and
+    /// counts towards its resources when the kernel name isn't UTF-8.
     #[test]
     fn the_parent_of_a_process_whose_name_is_no_utf8_is_read() {
         use std::os::unix::ffi::OsStrExt as _;
+        use std::time::{Duration, Instant};
         let dir = tempfile::tempdir().unwrap();
-        let named = dir.path().join(std::ffi::OsStr::from_bytes(b"reads-\xff\xfe"));
+        let named = dir.path().join(std::ffi::OsStr::from_bytes(b"reads-)\xff\xfe"));
         std::os::unix::fs::symlink("/bin/cat", &named).unwrap();
-        // (It waits for its input's end, so it is there to be read.)
-        let mut child = olo_armada_proto::fds::command(&named).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
-        let pid = i32::try_from(child.id()).unwrap();
-        let name = std::fs::read(format!("/proc/{pid}/comm")).unwrap();
-        let parent = parent_of(pid);
-        drop(child.stdin.take());
-        child.wait().unwrap();
-        assert_eq!(name, b"reads-\xff\xfe\n", "the stand-in isn't named in those bytes");
-        assert_eq!(parent, i32::try_from(std::process::id()).ok());
+        let manager = crate::PtyManager::new();
+        let cfg = crate::PtySpawnConfig {
+            // Numbering lines forces cat to read the input. It can otherwise use splice.
+            argv: vec!["/bin/sh".into(), "-c".into(), "exec 3<&0; ./reads-* -n <&3 & echo $! > reader; wait".into()],
+            cwd: dir.path().to_owned(),
+            cols: 80,
+            rows: 24,
+            env: Default::default(),
+            env_strip: vec![],
+            allow_token_pool: false,
+            init: None,
+            supervise: None,
+            run: 0,
+            personal: false,
+            inherit: crate::Inherit::Nothing,
+            job: None,
+            gate: None,
+        };
+        let session = manager.spawn("site".into(), "lead".into(), &cfg, None).unwrap();
+        let ready = || {
+            let pid: u32 = std::fs::read_to_string(dir.path().join("reader")).ok()?.trim().parse().ok()?;
+            let name = std::fs::read(format!("/proc/{pid}/comm")).ok()?;
+            let call = std::fs::read_to_string(format!("/proc/{pid}/syscall")).ok()?;
+            let number: libc::c_long = call.split_ascii_whitespace().next()?.parse().ok()?;
+            (name == b"reads-)\xff\xfe\n" && matches!(number, libc::SYS_read | libc::SYS_readv)).then_some(pid)
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            if let Some(pid) = ready() {
+                break pid;
+            }
+            if Instant::now() >= deadline {
+                session.terminate(Duration::from_millis(300));
+                panic!("the named helper never started reading its terminal");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let parent = parent_of(pid as i32);
+        let owner = manager.find_owner_for_pid(pid);
+        let (alive, _, _) = crate::ProcTable::read_light().tree_resources(pid, None);
+        let waiting = session.waits_at_its_terminal();
+        session.terminate(Duration::from_millis(300));
+        assert_eq!(parent, Some(session.pid as i32));
+        assert_eq!((owner, alive, waiting), (Some(("site".into(), "lead".into())), true, true));
     }
 }

@@ -5,6 +5,7 @@ use super::PtySession;
 use olo_armada_proto::helm_preview::{Frame, Ink, Layout, Row, Run};
 use olo_rex_vt::GhosttyTerminal;
 use olo_rex_vt::{CellWide, ProgramColors, RenderCell, RenderRow, RenderState, UnderlineStyle, VtError};
+use olo_sync::Mutex;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
@@ -15,6 +16,9 @@ use std::sync::{
 pub(super) struct Screen {
     term: GhosttyTerminal,
     watching: Vec<Weak<Signal>>,
+    // Ghostty clears the terminal's dirty rows as it copies them. Every
+    // viewer needs that same copy, which the last viewer frees on departure.
+    preview: Weak<Mutex<RenderState>>,
     #[cfg(test)]
     pub(super) wakes: std::sync::atomic::AtomicUsize,
 }
@@ -37,6 +41,7 @@ impl Screen {
         Self {
             term,
             watching: Vec::new(),
+            preview: Weak::new(),
             #[cfg(test)]
             wakes: Default::default(),
         }
@@ -74,7 +79,7 @@ struct Signal {
 pub struct Preview {
     session: Weak<PtySession>,
     signal: Arc<Signal>,
-    state: RenderState,
+    state: Arc<Mutex<RenderState>>,
 }
 
 impl Drop for Preview {
@@ -88,9 +93,17 @@ impl Drop for Preview {
 
 impl Preview {
     pub fn subscribe(session: &Arc<PtySession>) -> Result<Self, VtError> {
-        let state = RenderState::new()?;
         let signal = Arc::new(Signal { dirty: AtomicBool::new(true), worker: std::thread::current() });
-        session.term.lock().unwrap_or_else(|e| e.into_inner()).watching.push(Arc::downgrade(&signal));
+        let mut term = session.term.lock().unwrap_or_else(|e| e.into_inner());
+        let state = match term.preview.upgrade() {
+            Some(state) => state,
+            None => {
+                let state = Arc::new(Mutex::new(RenderState::new()?));
+                term.preview = Arc::downgrade(&state);
+                state
+            }
+        };
+        term.watching.push(Arc::downgrade(&signal));
         Ok(Self { session: Arc::downgrade(session), signal, state })
     }
 
@@ -109,13 +122,18 @@ impl Preview {
 
     pub fn capture(&mut self, watch: u64, tile: u16, revision: u64, cols: u16, rows: u16, detailed: bool) -> Result<Option<Frame>, VtError> {
         let session = self.session.upgrade().ok_or(VtError::InvalidValue)?;
-        let Some(screen) = read_with(&session, &mut self.state, &self.signal.dirty, detailed)? else { return Ok(None) };
-        let (source_cols, source_rows) = self.state.size();
+        // Only viewers take this lock. Release it before building a viewer's
+        // tile, keeping the cursor and dimensions from the same frame.
+        let mut state = self.state.lock().map_err(|_| VtError::InvalidValue)?;
+        let Some(screen) = read_with(&session, &mut state, &self.signal.dirty, detailed)? else { return Ok(None) };
+        let (source_cols, source_rows) = state.size();
+        let cursor = state.cursor();
+        drop(state);
         let (cols, rows) = (cols.min(source_cols), rows.min(source_rows));
         // Keep a fresh prompt near the top visible until the screen fills.
-        let cursor = self.state.cursor().viewport_pos.map_or(0, |(_, y)| y + 1);
+        let cursor_bottom = cursor.viewport_pos.map_or(0, |(_, y)| y + 1);
         let used = screen.rows.iter().rposition(|r| r.cells.iter().any(|c| c.codepoint != 0 || c.bg.is_some())).map_or(0, |i| i as u16 + 1);
-        let top = used.max(cursor).min(source_rows).saturating_sub(rows);
+        let top = used.max(cursor_bottom).min(source_rows).saturating_sub(rows);
         let layout = (cols == source_cols && rows == source_rows).then(|| {
             let wrapped = screen
                 .rows
@@ -127,7 +145,6 @@ impl Preview {
                     (y as u16, cols - u16::from(spacer && cols > 1))
                 })
                 .collect();
-            let cursor = self.state.cursor();
             let appearance = screen.own.as_ref().map(|own| {
                 use olo_rex_vt::CursorStyle;
                 let rgb = |c: olo_rex_vt::Rgb| [c.r, c.g, c.b];
@@ -385,9 +402,9 @@ mod tests {
         let plain = watch.capture(1, 0, 5, 500, 300, false).unwrap().unwrap();
         let plain = serde_json::to_string(&plain).unwrap();
         assert!(!plain.contains("palette") && !plain.contains("appearance"), "{plain}");
-        watch.state.clean().unwrap();
+        watch.state.lock().unwrap().clean().unwrap();
         watch.capture(1, 0, 6, 500, 300, false).unwrap().unwrap();
-        assert_eq!(watch.state.dirty(), olo_rex_vt::DirtyState::Clean, "a plain picture marked the terminal as changed");
+        assert_eq!(watch.state.lock().unwrap().dirty(), olo_rex_vt::DirtyState::Clean, "a plain picture marked the terminal as changed");
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

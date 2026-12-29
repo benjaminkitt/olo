@@ -22,55 +22,140 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     cmd
 }
 
-/// Every descriptor from `first` up closed but `keep` (which is above `first`): for a child
-/// held before its exec (a job's at its gate), which holds nothing of its parent's
-/// meanwhile. System calls alone, nothing allocated. Where the kernel can't close them at
-/// once (`close_range` is Linux 5.9's, and a host's seccomp profile may refuse it), each is
-/// closed by itself.
-pub fn close_from_but(first: u32, keep: u32) -> std::io::Result<()> {
-    // SAFETY: system calls on this process's descriptor table, with integers of ours.
-    unsafe {
-        #[cfg(target_os = "linux")]
-        if libc::syscall(libc::SYS_close_range, first as libc::c_uint, keep.saturating_sub(1) as libc::c_uint, 0 as libc::c_uint) == 0
-            && libc::syscall(libc::SYS_close_range, keep.saturating_add(1) as libc::c_uint, libc::c_uint::MAX, 0 as libc::c_uint) == 0
-        {
+#[cfg(target_os = "linux")]
+fn close_range(first: u32, last: u32, flags: u32) -> bool {
+    #[cfg(test)]
+    if tests::NO_RANGE.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    // SAFETY: the caller supplies the bounds on its own descriptor table.
+    unsafe { libc::syscall(libc::SYS_close_range, first, last, flags) == 0 }
+}
+
+/// A child can inherit descriptors above its current hard limit. Walk
+/// the kernel's table without allocating between fork and exec. If the
+/// kernel won't list it, refuse the launch with the descriptors still open.
+#[cfg(target_os = "linux")]
+fn each_fd(first: u32, mut visit: impl FnMut(i32) -> std::io::Result<()>) -> std::io::Result<()> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    // SAFETY: a constant terminated path. Keep this directory open throughout the walk.
+    let dir = unsafe { libc::open(c"/proc/self/fd".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+    if dir < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let _held = unsafe { OwnedFd::from_raw_fd(dir) };
+    const LEN: usize = std::mem::offset_of!(libc::dirent64, d_reclen);
+    const NAME: usize = std::mem::offset_of!(libc::dirent64, d_name);
+    let invalid = || std::io::Error::from_raw_os_error(libc::EIO);
+    let mut buf = [0u8; 4096];
+    loop {
+        // SAFETY: getdents64 writes complete variable-length records into this buffer.
+        let n = unsafe { libc::syscall(libc::SYS_getdents64, dir, buf.as_mut_ptr(), buf.len()) };
+        if n == 0 {
             return Ok(());
         }
-        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        let top = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 && lim.rlim_max != libc::RLIM_INFINITY { lim.rlim_max.max(lim.rlim_cur).min(1 << 20) } else { 1 << 20 };
-        for fd in first as libc::c_int..top as libc::c_int {
-            if fd as u32 != keep {
-                libc::close(fd);
+        if n < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut entries = &buf[..n as usize];
+        while !entries.is_empty() {
+            if entries.len() <= NAME {
+                return Err(invalid());
+            }
+            let len = u16::from_ne_bytes([entries[LEN], entries[LEN + 1]]) as usize;
+            let (entry, rest) = entries.split_at_checked(len).ok_or_else(invalid)?;
+            entries = rest;
+            let name = std::ffi::CStr::from_bytes_until_nul(entry.get(NAME..).ok_or_else(invalid)?).map_err(|_| invalid())?.to_bytes();
+            if name == b"." || name == b".." {
+                continue;
+            }
+            let fd = std::str::from_utf8(name).ok().and_then(|name| name.parse::<i32>().ok()).ok_or_else(invalid)?;
+            if fd != dir && fd as u32 >= first {
+                visit(fd)?;
             }
         }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn each_fd(first: u32, mut visit: impl FnMut(i32) -> std::io::Result<()>) -> std::io::Result<()> {
+    // The macOS client has no /proc. Keep its full scan even if the limit fell.
+    for fd in first..1 << 20 {
+        visit(fd as i32)?;
     }
     Ok(())
 }
 
-/// Every descriptor from `first` up marked to close as the process executes its program. For
-/// between fork and exec: system calls alone, nothing allocated. Where the kernel can't
-/// mark them at once (`close_range`'s flag is Linux 5.11's, and a host's seccomp profile may
-/// refuse the call), each open one is marked by itself; an error only where one can't be.
-/// (Its result unread, a refused call let every terminal's and socket's descriptor of the
-/// daemon's into what it started while it handed itself to its next build.)
-pub fn cloexec_from(first: u32) -> std::io::Result<()> {
-    // SAFETY: system calls on this process's descriptor table, with integers of ours.
-    unsafe {
-        // (Linux's alone: the crate is the macOS app's too, where each is marked by itself.)
-        #[cfg(target_os = "linux")]
-        if libc::syscall(libc::SYS_close_range, first as libc::c_uint, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_uint) == 0 {
-            return Ok(());
-        }
-        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        // (Above the limit as it is now too, to the kernel's own most: one opened before it
-        // was lowered keeps its number.)
-        let top = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 && lim.rlim_max != libc::RLIM_INFINITY { lim.rlim_max.max(lim.rlim_cur).min(1 << 20) } else { 1 << 20 };
-        for fd in first as libc::c_int..top as libc::c_int {
-            let flags = libc::fcntl(fd, libc::F_GETFD);
-            if flags >= 0 && flags & libc::FD_CLOEXEC == 0 && libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) != 0 {
-                return Err(std::io::Error::last_os_error());
+/// A job waiting at its gate keeps only `keep` from `first` upwards.
+pub fn close_from_but(first: u32, keep: u32) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if (keep == first || close_range(first, keep.saturating_sub(1), 0)) && close_range(keep.saturating_add(1), u32::MAX, 0) {
+        return Ok(());
+    }
+    each_fd(first, |fd| {
+        // SAFETY: the child owns its inherited descriptors after fork.
+        if fd as u32 != keep && unsafe { libc::close(fd) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::EBADF) {
+                return Err(error);
             }
         }
+        Ok(())
+    })
+}
+
+/// Mark every descriptor from `first` upwards to close on exec, including
+/// any terminals and sockets the daemon is handing over to a new build.
+pub fn cloexec_from(first: u32) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if close_range(first, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) {
+        return Ok(());
     }
-    Ok(())
+    each_fd(first, |fd| {
+        // SAFETY: these requests take an integer descriptor and integer flags.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::EBADF) {
+                return Err(error);
+            }
+        } else if flags & libc::FD_CLOEXEC == 0 && unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    pub(super) static NO_RANGE: AtomicBool = AtomicBool::new(false);
+
+    #[test]
+    fn a_lowered_limit_cannot_leak_inherited_descriptors() {
+        const CHILD: &str = "OLO_FD_LIMIT_TEST_PARENT";
+        let args = ["--exact", "fds::tests::a_lowered_limit_cannot_leak_inherited_descriptors", "--test-threads=1", "--nocapture"];
+        // SAFETY: getppid has no preconditions. Only the isolated child lowers its hard limit.
+        let parent = unsafe { libc::getppid() }.to_string();
+        if !std::env::var(CHILD).is_ok_and(|by| by == parent) || !std::env::args().skip(1).eq(args) {
+            let out = command(std::env::current_exe().unwrap()).args(args).env(CHILD, std::process::id().to_string()).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        NO_RANGE.store(true, Ordering::Relaxed);
+        // SAFETY: three fresh copies of this subprocess's stdin, above its new limit.
+        let [first, gate, last] = std::array::from_fn(|_| unsafe { libc::fcntl(0, libc::F_DUPFD, 64) });
+        assert!(first >= 64 && first < gate && gate < last);
+        let low = libc::rlimit { rlim_cur: 32, rlim_max: 32 };
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &low) }, 0);
+        let flags = |fd| unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        cloexec_from(64).unwrap();
+        let before_exec = [first, gate, last].map(flags);
+        close_from_but(64, gate as u32).unwrap();
+        let before_gate = [first, gate, last].map(flags);
+        assert_eq!((before_exec, before_gate), ([libc::FD_CLOEXEC; 3], [-1, libc::FD_CLOEXEC, -1]));
+    }
 }
