@@ -200,6 +200,61 @@ fn bluetooth_is_followed_and_asked_once() {
     assert!(!reads.is_empty() && reads.iter().all(|starts| !starts), "{reads:?}");
 }
 
+// Deskbar's demo answers without contacting the computer's Bluetooth adapter.
+fn refusing_adapter(test: impl FnOnce(status::Bluetooth, String)) {
+    let home = crate::test_dir::new("deskbar-bt-");
+    if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_BLUETOOTH_DEMO", "refusing");
+    })
+    .is_some()
+    {
+        return;
+    }
+    let b = status::Bluetooth {
+        adapter: ADAPTER.into(),
+        powered: true,
+        not_answering: false,
+        devices: vec![status::BluetoothDevice { path: HEADPHONES.into(), address: String::new(), name: "Studio".into(), connected: false, battery: None }],
+    };
+    let menu = crate::bluetooth::menu(&b, &Asks::default(), &Default::default());
+    let action = menu.find_action("bluetooth:off").unwrap();
+    let command = action.popup_command.as_ref().unwrap_or(&action.command);
+    test(b, command.strip_prefix("bluetooth:").unwrap().into());
+}
+
+#[test]
+fn a_bluetooth_menu_cannot_turn_off_a_replacement_adapter() {
+    refusing_adapter(|mut b, off| {
+        let mut asks = Asks::default();
+        b.adapter = "/org/bluez/hci1".into();
+        b.devices.clear();
+        for command in [off, format!("connect {HEADPHONES}")] {
+            let (tx, rx) = mpsc::channel();
+            asks.start(&b, &command, move |m| {
+                let _ = tx.send(m);
+            });
+            assert!(matches!(rx.recv_timeout(HANG_GUARD), Err(mpsc::RecvTimeoutError::Disconnected)), "Deskbar sent {command}");
+        }
+    });
+}
+
+#[test]
+fn failing_to_turn_bluetooth_off_does_not_hide_a_connection_failure() {
+    refusing_adapter(|b, off| {
+        let mut asks = Asks::default();
+        let mut start = |command: &str| {
+            let (tx, rx) = mpsc::channel();
+            asks.start(&b, command, move |m| tx.send(m).unwrap());
+            let Msg::BluetoothAnswer(answer) = rx.recv_timeout(HANG_GUARD).unwrap() else { panic!("expected Bluetooth reply") };
+            answer
+        };
+        let headphones = start(&format!("connect {HEADPHONES}"));
+        let power = start(&off);
+        assert!(asks.finish(power, Some(&b)).is_some());
+        assert_eq!(asks.finish(headphones, Some(&b)).unwrap().body, "Studio");
+    });
+}
+
 /// The adapter is the person's: an agent's screen and a test session have
 /// the same system bus, and leave it alone.
 #[test]

@@ -401,11 +401,64 @@ fn a_tip_waiting_as_a_drag_begins_never_opens() {
     tip::set_delay(olo_protocol::TIP_DELAY_MS);
 }
 
+#[test]
+fn the_active_app_keeps_its_recessed_row_while_deskbar_has_the_drag() {
+    let bar = Bar::open(Spot::TopRight);
+    let row = f32::from(bar.at("Beta").y);
+    let background = || {
+        drawn(&bar.window, move |cx| {
+            olo_kit::review::drawn_fills(cx).into_iter().find(|fill| fill.rect.center().y == row && fill.rect.height() == ROW_H && fill.rect.width() >= WIDTH - 1.).map(|fill| fill.color)
+        })
+    };
+    let focused = |on| {
+        let mut model = bar.model.read();
+        let mut wins = model.windows.clone();
+        wins[1].focused = on;
+        model.set_windows(wins);
+    };
+    focused(true);
+    let active = background().expect("the focused app has a recessed row");
+    let to = by(bar.at("Gamma"), 0., 4.);
+    bar.hold("Alpha", &[to]);
+    focused(false);
+    assert_eq!(background(), Some(active));
+    bar.release(to);
+}
+
+#[test]
+fn the_bluetooth_tip_follows_the_connection_under_a_still_pointer() {
+    let bar = Bar::open(Spot::TopRight);
+    tip::set_delay(0);
+    let bluetooth = status::Bluetooth {
+        adapter: "/test".into(),
+        powered: true,
+        not_answering: false,
+        devices: vec![status::BluetoothDevice { path: "/test/music".into(), name: "Studio".into(), address: String::new(), connected: true, battery: None }],
+    };
+    bar.model.read().status.bluetooth = Some(bluetooth);
+    bar.move_to(bar.at("Bluetooth: Studio"), None);
+    let tip_width = || {
+        assert_eq!(bar.tip(Duration::ZERO).unwrap().to_string(), "tray:bluetooth");
+        let widths = olo_kit::ask_windows(DRAWN_GUARD, |cx| cx.window_title().is_empty().then(|| cx.viewport_size().width));
+        assert_eq!(widths.len(), 1);
+        widths[0]
+    };
+    let before = tip_width();
+    bar.model.read().status.bluetooth.as_mut().unwrap().devices[0].name = "Living room headphones".into();
+    bar.at("Bluetooth: Living room headphones");
+    assert!(tip_width() > before);
+    tip::set_delay(olo_protocol::TIP_DELAY_MS);
+}
+
 /// What an agent asks for through Deskbar's socket.
 #[test]
 fn place_app_moves_only_applications_that_are_listed() {
     let order = ["test.alpha", "pid:7", "test.beta"].map(str::to_owned).to_vec();
     let mut d = Deskbar::new(order, Spot::TopRight, glances::Glances::new(), home::Home::default(), sni::Host::none());
+    // The order survived an upgrade, but no app has reported a window yet.
+    assert!(!d.offers("place-app:test.beta:pid:7"));
+    let app = |id: &str| serde_json::from_value(serde_json::json!({"id": 1, "app_id": id, "title": id, "pid": 7, "workspace": 0, "minimized": false, "focused": false})).unwrap();
+    d.set_windows(vec![app("test.alpha"), app(""), app("test.beta")]);
     d.run_command("place-app:test.beta:pid:7");
     assert_eq!(d.order, ["test.alpha", "test.beta", "pid:7"]);
     d.run_command("place-app:pid:7:test.alpha");
@@ -414,10 +467,9 @@ fn place_app_moves_only_applications_that_are_listed() {
     assert_eq!(d.order, ["test.alpha", "test.beta", "pid:7"]);
     assert!(d.offers("place-app:pid:7:") && !d.offers("place-app:test.gone:test.beta"));
     // "a" before "b:c", or "a:b" before "c".
-    d.order = ["c", "b:c", "a:b", "a"].map(str::to_owned).to_vec();
+    d.set_windows(vec![app("c"), app("b:c"), app("a:b"), app("a")]);
     assert!(!d.offers("place-app:a:b:c") && d.offers("place-app:a:b:a"));
     // One that has quit keeps its place in the order for a while.
-    let app = |id: &str| serde_json::from_value(serde_json::json!({"id": 1, "app_id": id, "title": id, "workspace": 0, "minimized": false, "focused": false})).unwrap();
     d.set_windows(vec![app("test.alpha"), app("test.beta")]);
     d.set_windows(vec![app("test.alpha")]);
     assert!(d.order.contains(&"test.beta".to_owned()));

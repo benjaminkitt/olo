@@ -199,8 +199,8 @@ pub struct Status {
     pub airplay_paired: Vec<olo_protocol::airplay::Paired>,
     /// The supervisor (Preferences ▸ Performance), if it is installed.
     pub supervisor: Option<Supervisor>,
-    /// AirPods connected (olo-airpods' state).
-    pub airpods: Option<olo_protocol::airpods::AirPods>,
+    /// The Bluetooth menu needs the levels of every connected pair.
+    pub airpods: Arc<olo_protocol::airpods::AirPodsState>,
     /// The phone (olo-phone's state), while there's something of it to
     /// show: it's connected, has messages unread, or a one-time code has
     /// just come.
@@ -657,6 +657,13 @@ impl Status {
 /// say they change;
 /// volume changes arrive as events from the sound server.
 pub fn spawn(send: impl Fn(Status) + Send + 'static) {
+    // Installing the watches also reads each service's current state.
+    if let Err(e) = std::thread::Builder::new().name("deskbar-status".into()).spawn(move || watch_status(send)) {
+        tracing::warn!("couldn't follow the tray services: {e}");
+    }
+}
+
+fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let shared = Arc::new(Mutex::new((Status::default(), None::<Status>, send)));
     // The battery and Wi-Fi as UPower and NetworkManager say they
     // change (nothing polled).
@@ -743,7 +750,7 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
             let (state, n, up) = ((all || changed.contains(&notes)).then(NotificationState::load), (all || screens_changed).then(agent_screens), (all || changed.contains(&upgrades)).then(upgrade));
             let shares = (all || changed.contains(&sharing)).then(|| olo_protocol::SharingState::load().shares);
             let remote_device = (all || changed.contains(&remote)).then(|| olo_protocol::remote_desktop::State::load().connected.filter(|_| here));
-            let airpods = (all || changed.contains(&pods)).then(|| olo_protocol::airpods::AirPodsState::load().connected().cloned());
+            let airpods = (all || changed.contains(&pods)).then(|| Arc::new(olo_protocol::airpods::AirPodsState::load()));
             let the_phone = (all || changed.contains(&phone)).then(|| Some(olo_protocol::phone::PhoneState::load()).filter(phone_shown));
             let voice_settings = (all || changed.contains(&voice)).then(olo_protocol::voice::Settings::load);
             let found = (all || changed.contains(&doctor)).then(olo_protocol::doctor::DoctorFound::load);

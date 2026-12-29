@@ -162,6 +162,7 @@ struct Registration {
     owner: OnceLock<String>,
     // Property replies can arrive out of order across a pair of NewStatus signals.
     reading: AtomicU64,
+    menu_reading: AtomicU64,
 }
 
 impl Registration {
@@ -221,6 +222,8 @@ enum Event {
     /// An item's menu, read.
     Menu {
         registration: Arc<Registration>,
+        path: String,
+        reading: u64,
         entries: Vec<Entry>,
     },
     Do(String, Do),
@@ -276,7 +279,7 @@ impl Watcher {
 
     fn record(&self, bus: String, path: String, at: Sequence) -> (Arc<Registration>, bool) {
         let owner = if bus.starts_with(':') { OnceLock::from(bus.clone()) } else { OnceLock::new() };
-        let registration = Arc::new(Registration { bus, path, at, owner, reading: AtomicU64::new(0) });
+        let registration = Arc::new(Registration { bus, path, at, owner, reading: AtomicU64::new(0), menu_reading: AtomicU64::new(0) });
         let mut items = self.items.lock().unwrap();
         if let Some(old) = items.iter_mut().find(|r| r.same_item(&registration)) {
             if old.at < at {
@@ -419,6 +422,8 @@ pub fn start(address: Option<String>, changed: impl Fn(Tray) + Send + 'static) -
             Ok(c) => c,
             Err(e) => return tracing::warn!("tray: no D-Bus for other programs' tray icons: {e}"),
         };
+        let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
+        let _ = conn.request_name(host.as_str());
         let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
         match conn.request_name_with_flags(WATCHER, flags) {
             Ok(zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner) => {}
@@ -428,8 +433,6 @@ pub fn start(address: Option<String>, changed: impl Fn(Tray) + Send + 'static) -
                 follow_other_watcher(&conn, watcher);
             }
         }
-        let name = format!("org.kde.StatusNotifierHost-{}", std::process::id());
-        let _ = conn.request_name(name.as_str());
         listen(&conn, &tx);
         run(conn, rx, tx, items, changed, listen_badges);
     });
@@ -439,6 +442,24 @@ pub fn start(address: Option<String>, changed: impl Fn(Tray) + Send + 'static) -
 /// Another program is the watcher: take its items, and the ones that
 /// register with it from now on.
 fn follow_other_watcher(conn: &Connection, watcher: Watcher) {
+    // An item can register between the watcher reading its list and
+    // sending it. Start listening before asking for that list.
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(WATCHER)
+        .and_then(|r| r.path(WATCHER_PATH))
+        .and_then(|r| r.interface(WATCHER))
+        .and_then(|r| r.member("StatusNotifierItemRegistered"));
+    if let Ok(signals) = rule.and_then(|r| zbus::blocking::MessageIterator::for_match_rule(r.build(), conn, Some(64))) {
+        let listener = watcher.clone();
+        let _ = std::thread::Builder::new().name("tray-watcher".into()).spawn(move || {
+            for m in signals.flatten() {
+                if let Ok(key) = m.body().deserialize::<String>() {
+                    listener.announced(&key, m.recv_position());
+                }
+            }
+        });
+    }
     let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
     let _ = conn.call_method(Some(WATCHER), WATCHER_PATH, Some(WATCHER), "RegisterStatusNotifierHost", &(host,));
     if let Ok(reply) = conn.call_method(Some(WATCHER), WATCHER_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(WATCHER, "RegisteredStatusNotifierItems"))
@@ -449,15 +470,6 @@ fn follow_other_watcher(conn: &Connection, watcher: Watcher) {
             watcher.announced(&key, reply.recv_position());
         }
     }
-    let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(WATCHER).and_then(|r| r.member("StatusNotifierItemRegistered")).map(|r| r.build()) else { return };
-    let Ok(signals) = zbus::blocking::MessageIterator::for_match_rule(rule, conn, Some(64)) else { return };
-    let _ = std::thread::Builder::new().name("tray-watcher".into()).spawn(move || {
-        for m in signals.flatten() {
-            if let Ok(key) = m.body().deserialize::<String>() {
-                watcher.announced(&key, m.recv_position());
-            }
-        }
-    });
 }
 
 /// A watcher's item key ("bus/path", or a bus name alone) as its bus name
@@ -577,6 +589,12 @@ fn badge_app(uri: &str) -> &str {
 }
 
 impl Badge {
+    /// Browser's progress badge counts active transfers. Its urgent
+    /// flag and explicit waiting items still call for attention.
+    pub fn unread_count(&self) -> Option<i64> {
+        self.count.filter(|_| self.app != "olo-browser" || self.progress.is_none() || !self.waits.is_empty())
+    }
+
     fn active(&self) -> bool {
         self.count.is_some_and(|n| n > 0) || self.progress.is_some() || self.urgent
     }
@@ -815,9 +833,11 @@ fn run(
                 }
                 publish(&known, &badges, true);
             }
-            Event::Menu { registration, entries } => {
+            Event::Menu { registration, path, reading, entries } => {
                 if current(&registration)
+                    && registration.menu_reading.load(Ordering::Relaxed) == reading
                     && let Some(k) = known.iter_mut().find(|k| Arc::ptr_eq(&k.registration, &registration))
+                    && k.menu_path.as_ref() == Some(&path)
                 {
                     k.item.menu = Some(entries);
                     publish(&known, &badges, true);
@@ -1137,6 +1157,7 @@ fn read_item(conn: &Connection, registration: &Registration) -> Option<(Sequence
 
 /// Read an item's menu, on a thread of its own.
 fn read_menu(conn: &Connection, tx: &mpsc::Sender<Event>, bus: String, menu: String, registration: Arc<Registration>) {
+    let reading = registration.menu_reading.fetch_add(1, Ordering::Relaxed) + 1;
     let (conn, tx) = (conn.clone(), tx.clone());
     let _ = std::thread::Builder::new().name("tray-menu".into()).spawn(move || {
         type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
@@ -1144,7 +1165,7 @@ fn read_menu(conn: &Connection, tx: &mpsc::Sender<Event>, bus: String, menu: Str
         match layout {
             Ok((_, (_, _, children))) => {
                 let entries = children.iter().filter_map(|c| entry(c)).collect();
-                let _ = tx.send(Event::Menu { registration, entries });
+                let _ = tx.send(Event::Menu { registration, path: menu, reading, entries });
             }
             Err(e) => tracing::debug!("tray: can't read {bus}{menu}: {e}"),
         }
@@ -1750,6 +1771,71 @@ mod tests {
             let trays = peer.finish();
             assert_eq!(public.registered_status_notifier_items(), [format!("{name}{ITEM_PATH}")]);
             assert_eq!(trays.last().unwrap().items[0].title, "New notes");
+        });
+    }
+
+    #[test]
+    fn a_tray_item_announced_while_another_watcher_lists_its_icons_is_not_lost() {
+        private_tray(|| {
+            let (started, desk) = mpsc::channel();
+            let peer = Peer::start_with(move |conn, tx| {
+                started.send(conn.clone()).unwrap();
+                listen_badges(conn, tx)
+            });
+            peer.ready();
+            let desk = desk.recv_timeout(GUARD).unwrap();
+            let (send, events) = mpsc::channel();
+            let watcher = Watcher::new(send, peer.items.clone());
+            let (done, ready) = mpsc::channel();
+            std::thread::spawn(move || {
+                follow_other_watcher(&desk, watcher);
+                done.send(()).unwrap();
+            });
+            let announce = |key: &str| {
+                let signal = zbus::Message::signal(WATCHER_PATH, WATCHER, "StatusNotifierItemRegistered").unwrap().sender(":1.8").unwrap().build(&key).unwrap();
+                peer.conn.send(&signal).unwrap();
+            };
+            peer.conn.reply(&peer.call("RegisterStatusNotifierHost").header(), &()).unwrap();
+            let get = peer.call("Get");
+            announce(":1.5");
+            peer.conn.reply(&get.header(), &Value::from(vec![":1.4"])).unwrap();
+            ready.recv_timeout(GUARD).unwrap();
+            announce(":1.6");
+            let mut names = Vec::new();
+            for _ in 0..3 {
+                let Event::Registered(r) = events.recv_timeout(GUARD).unwrap() else { panic!("expected tray registration") };
+                names.push(r.bus.clone());
+                if r.bus == ":1.6" {
+                    break;
+                }
+            }
+            peer.finish();
+            names.sort_unstable();
+            assert_eq!(names, [":1.4", ":1.5", ":1.6"]);
+        });
+    }
+
+    #[test]
+    fn a_late_tray_menu_cannot_replace_a_newer_menu_or_restore_a_removed_one() {
+        private_tray(|| {
+            let peer = Peer::start();
+            peer.ready();
+            peer.register(":1.5", ":1.5");
+            let get = |menu| peer.answer_get(peer.call("GetAll"), ":1.5", "Notes", menu);
+            let change = |menu| Event::Changed { sender: ":1.5".into(), path: if menu { "/Menu" } else { ITEM_PATH }.into(), menu };
+            peer.worker.send(get(Some("/Menu"))).unwrap();
+            let early = peer.answer_layout("/Menu", "Old");
+            peer.worker.send(change(true)).unwrap();
+            peer.worker.send(peer.answer_layout("/Menu", "New")).unwrap();
+            peer.worker.send(early).unwrap();
+            peer.worker.send(change(true)).unwrap();
+            let late = peer.answer_layout("/Menu", "Stale");
+            peer.worker.send(change(false)).unwrap();
+            peer.worker.send(get(None)).unwrap();
+            peer.worker.send(late).unwrap();
+            let trays = peer.finish();
+            let labels: Vec<_> = trays.iter().map(|t| t.items[0].menu.as_ref().map(|menu| menu[0].label.as_str())).collect();
+            assert_eq!(labels, [None, Some("New"), None]);
         });
     }
 

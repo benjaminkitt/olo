@@ -1264,7 +1264,11 @@ impl Deskbar {
     /// What `display`'s workspace `ws` is called: "Workspace 2", or with
     /// several displays, "D1 Workspace 2".
     fn workspace_name(&self, display: Option<&str>, ws: u32) -> String {
-        olo_protocol::workspace_name(display.and_then(|d| olo_protocol::display_number(&self.outputs, d)), ws)
+        let name = olo_kit::tr!("Workspace {}", ws + 1);
+        match display.and_then(|d| olo_protocol::display_number(&self.outputs, d)) {
+            Some(n) => format!("{} {name}", olo_protocol::display_label(n)),
+            None => name,
+        }
     }
 
     /// The windowing mode of `display`'s workspace `ws`.
@@ -1438,7 +1442,8 @@ impl Deskbar {
     /// and what can be read two ways names nothing. Nor does one that has
     /// quit, though it keeps its place in the order a while.
     fn placing(&self, rest: &str) -> Option<(String, Option<String>)> {
-        let listed = |k: &str| !self.gone.contains_key(k) && self.order.iter().any(|o| o == k);
+        // The saved order arrives before the first list of running apps.
+        let listed = |k: &str| !k.is_empty() && self.app_of(k).is_some();
         let mut ways = rest.match_indices(':').filter_map(|(i, _)| {
             let (app, before) = (&rest[..i], &rest[i + 1..]);
             (listed(app) && (before.is_empty() || listed(before))).then(|| (app.to_owned(), (!before.is_empty()).then(|| before.to_owned())))
@@ -2241,7 +2246,7 @@ impl Deskbar {
             Some(("backup", "stop")) => spawn("olo-diskbackup --stop"),
             Some(("backup", what)) if what.starts_with("enabled=") => spawn(&format!("olo-diskbackup --set {what}")),
             Some(("airpods", what)) => {
-                let address = self.status.airpods.as_ref().map(|a| a.address.clone()).unwrap_or_default();
+                let address = self.status.airpods.connected().map(|a| a.address.clone()).unwrap_or_default();
                 spawn(&format!("olo-airpods --address {address} --{what}"));
             }
             Some(("bluetooth", what)) => {
@@ -2388,7 +2393,7 @@ impl Deskbar {
     fn notes_of(&mut self, team: &Team) -> Option<Dot> {
         let app_id = team.app_id().to_owned();
         let entry = self.launchers.entry(&app_id);
-        let badge = self.badge_of(team).filter(|b| b.count.is_some_and(|c| c > 0) || b.urgent).filter(|_| self.unread_dots);
+        let badge = self.badge_of(team).filter(|b| b.unread_count().is_some_and(|c| c > 0) || b.urgent).filter(|_| self.unread_dots);
         let (apps, fade) = self.status.notifications.as_ref().map_or((&[][..], None), |n| (n.apps.as_slice(), n.fade_minutes));
         let mine: Vec<&NoteApp> = apps.iter().filter(|a| same_app(a, &app_id, entry.as_ref(), &team.name)).collect();
         if mine.is_empty() && badge.is_none() {
@@ -2635,7 +2640,7 @@ impl Deskbar {
                 if let Some(note) = self.bluetooth_asks.finish(answer, self.status.bluetooth.as_ref()) {
                     use olo_kit::notify::{NoteEvent, Notifier};
                     let notes = self.bluetooth_notes.get_or_insert_with(|| {
-                        Notifier::with_events("Bluetooth", "olo-preferences", |e| {
+                        Notifier::with_events("Bluetooth", "olo-deskbar", |e| {
                             if matches!(e, NoteEvent::Action { key, .. } if key == "default") {
                                 olo_kit::app_menu::open_settings("bluetooth");
                             }
@@ -2760,7 +2765,7 @@ impl Deskbar {
                 let now = Instant::now();
                 for b in &tray.badges {
                     let before = self.badges.iter().find(|o| o.app == b.app);
-                    if b.count.unwrap_or(0) > before.and_then(|o| o.count).unwrap_or(0) || (b.urgent && !before.is_some_and(|o| o.urgent)) {
+                    if b.unread_count().unwrap_or(0) > before.and_then(sni::Badge::unread_count).unwrap_or(0) || (b.urgent && !before.is_some_and(|o| o.urgent)) {
                         self.shaking.insert(badge_key(&b.app), now);
                     }
                 }
@@ -4169,6 +4174,8 @@ fn widget_of(key: &str) -> Option<u32> {
 struct Pointer {
     hot: Option<SharedString>,
     open: Option<SharedString>,
+    /// Deskbar takes keyboard focus for Escape during a row drag.
+    drag_focus: Option<u64>,
 }
 
 impl Pointer {
@@ -4624,7 +4631,8 @@ impl View for BarView {
         let view = cx.view_ref();
         // (The application being dragged stays lit, not the one it is over.)
         let held = self.press.as_ref().filter(|p| p.now.is_some()).map(|p| p.key.clone().into());
-        let pointer = Pointer { hot: held.or_else(|| self.hot.clone()), open: self.open.clone() };
+        let drag_focus = held.as_ref().and_then(|_| self.model.read().focused_window());
+        let pointer = Pointer { hot: held.or_else(|| self.hot.clone()), open: self.open.clone(), drag_focus };
         let model = self.model.clone();
         // (At the bottom, drawn again at once if what's over the tray
         // changed height: the tray and the tile go under it.)
@@ -4835,7 +4843,7 @@ impl Deskbar {
                 st.remote_desktop.is_some(),
                 !st.sharing.is_empty(),
                 !st.airplay.is_empty(),
-                st.airpods.is_some(),
+                st.airpods.connected().is_some(),
                 st.phone.is_some(),
                 !st.agent_screens.is_empty(),
                 st.supervisor.is_some(),
@@ -4959,6 +4967,9 @@ impl Deskbar {
             });
             let key = format!("tray:{id}");
             let lit = pointer.open(&key);
+            if pointer.hot(&key) && widget_of(&key).is_none() {
+                d.retext.push((key.clone().into(), tip_text.clone().into()));
+            }
             let said = tip_text.clone();
             d.paint(move |g| {
                 if lit {
@@ -5203,7 +5214,7 @@ impl Deskbar {
             }));
         }
         // AirPods connected: their levels, noise control and settings.
-        if let Some(pods) = st.airpods.clone() {
+        if let Some(pods) = st.airpods.connected().cloned() {
             let levels = pods.levels();
             let mut tip_text = if levels.is_empty() { pods.name.clone() } else { format!("{}: {levels}", pods.name) };
             if let Some(m) = pods.settings.listening_mode {
@@ -5315,11 +5326,9 @@ impl Deskbar {
             let (m, v) = (model.clone(), *view);
             d.hits.push(h.on_any_button(move |e, cx| {
                 if matches!(button(e), MouseButton::Left | MouseButton::Right) {
-                    // (The AirPods' levels, read as it opens: a small file.)
-                    let pods = olo_protocol::airpods::AirPodsState::load();
                     let menu = {
                         let d = m.read();
-                        d.status.bluetooth.as_ref().map(|b| bluetooth::menu(b, &d.bluetooth_asks, &pods))
+                        d.status.bluetooth.as_ref().map(|b| bluetooth::menu(b, &d.bluetooth_asks, &d.status.airpods))
                     };
                     if let Some(menu) = menu {
                         let mm = m.clone();
@@ -5369,7 +5378,7 @@ impl Deskbar {
             let tip_text = if vol.muted { "Muted".into() } else { format!("Volume {}%", (vol.level * 100.0).round()) };
             let (r, h) = tray_item(&mut d, "volume", tip_text, Box::new(move |g, r| status::draw_volume(g, r, &theme::palette(), vol.level, vol.muted)));
             let (m2, v) = (model.clone(), view.clone());
-            let (m3, v3, menu_of) = (model.clone(), view.clone(), (st.sound.clone(), st.airpods.clone(), vol.muted, st.voice));
+            let (m3, v3, menu_of) = (model.clone(), view.clone(), (st.sound.clone(), st.airpods.connected().cloned(), vol.muted, st.voice));
             d.hits.push(
                 h.on_any_button(move |e, cx| {
                     // Either button: every output and input, Mute, and
@@ -5816,7 +5825,7 @@ impl Deskbar {
         let key = format!("team:{}:{}:{}", display.unwrap_or(""), ws.map_or(String::new(), |w| w.to_string()), team.key);
         let open = pointer.open(&key);
         let hovered = pointer.hot(&key);
-        let focused = team.windows.iter().any(|w| w.focused);
+        let focused = team.windows.iter().any(|w| w.focused || pointer.drag_focus == Some(w.id));
         // (One with no windows isn't hidden: it is running, its name in
         // the panel's ink, as BeOS's Deskbar showed it.)
         let hidden = !team.windows.is_empty() && team.windows.iter().all(|w| w.minimized);
@@ -5824,7 +5833,7 @@ impl Deskbar {
         let chosen = team.windows.iter().any(|w| w.chosen);
         // What agents read of it: its unread count, notifications, progress.
         let said: Vec<String> = [
-            badge.as_ref().and_then(|b| b.count).map(|n| format!("{n} unread")),
+            badge.as_ref().and_then(sni::Badge::unread_count).map(|n| format!("{n} unread")),
             notes.and_then(|d| d.notes).map(|(fresh, count)| match (count, fresh < 1.0) {
                 (0, _) => olo_kit::words::tr("has notifications").to_owned(),
                 (n, false) => olo_kit::tr!("has notifications ({})", n),
@@ -7984,6 +7993,32 @@ mod tests {
     }
 
     #[test]
+    fn workspace_choices_use_the_desktop_language() {
+        test_language::in_language("de", || {
+            let d = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+            let menu = d.workspaces_menu(None);
+            assert_eq!(menu.find_action("workspace:0").unwrap().label.to_string(), "Arbeitsfläche 1");
+        });
+    }
+
+    #[test]
+    fn browser_downloads_show_progress_without_an_unread_dot() {
+        let mut d = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+        d.unread_dots = true;
+        let team = |key: &str| Team { key: key.into(), name: key.into(), icon: None, windows: vec![] };
+        let browser = team("olo.browser");
+        d.badges.push(serde_json::from_value(serde_json::json!({"app":"olo-browser","count":2,"progress":0.5})).unwrap());
+        let badge = d.badge_of(&browser).unwrap();
+        assert_eq!((badge.count, badge.progress), (Some(2), Some(0.5)));
+        assert!(d.notes_of(&browser).is_none());
+        d.badges[0].urgent = true;
+        assert!(d.notes_of(&browser).unwrap().unread);
+        d.badges[0].urgent = false;
+        d.badges[0].app = "mail".into();
+        assert!(d.notes_of(&team("mail")).unwrap().unread);
+    }
+
+    #[test]
     fn only_the_presenting_process_can_change_its_row_or_replace_it_with_a_visible_icon() {
         let mut d = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::new(), home::Home::default(), sni::Host::none());
         let window = |id: u64, pid: Option<i32>| {
@@ -8166,6 +8201,18 @@ mod tests {
         b = status::Bluetooth { powered: true, not_answering: false, devices: vec![device(&"m".repeat(60), false, None)], ..b };
         let asks = ask(&b, &[&format!("connect /{}", "m".repeat(60))]);
         assert_eq!((bluetooth::tip(&b, &asks), bluetooth::dots(&b, &asks)), (olo_kit::tr!("Connecting to {}…", "m".repeat(47)), Some(false)));
+        b.devices[0].name = format!("Studio\r\n{}", "h".repeat(47));
+        assert_eq!(bluetooth::tip(&b, &asks), olo_kit::tr!("Connecting to {}…", format!("Studio {}", "h".repeat(40))));
+        let menu = bluetooth::menu(&b, &asks, &pods);
+        let device = menu
+            .items
+            .iter()
+            .find_map(|i| match i {
+                MenuItem::Action(a) if a.command.starts_with("bluetooth:connect") => Some(a),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(device.label.to_string(), format!("Studio {}…", "h".repeat(40)));
         b.devices.clear();
         assert_eq!(bluetooth::menu(&b, &Asks::default(), &pods).items.len(), 5, "Bluetooth, No Paired Devices and the preferences, with a line between each");
     }
