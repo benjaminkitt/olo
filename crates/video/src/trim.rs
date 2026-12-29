@@ -161,7 +161,7 @@ fn trim_with(src: &Path, start: f64, end: f64, cancel: &AtomicBool, create: impl
     if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
         return Err("the end must come after the start".into());
     }
-    let Movie { reader: mut r, track: vt, entries, marked } = Movie::open(src)?;
+    let Movie { reader: mut r, track: vt, entries, marked, .. } = Movie::open(src)?;
     let movie_scale = r.moov.mvhd.timescale;
     let video = &r.tracks()[&vt];
     let play = Playback::of(video, movie_scale, end)?;
@@ -212,6 +212,16 @@ fn trim_with(src: &Path, start: f64, end: f64, cancel: &AtomicBool, create: impl
     }
     if visible_end - first.start_time > u64::from(u32::MAX) {
         return Err("the trimmed video is too long for this MP4".into());
+    }
+    // The writer needs a key frame at each retained stream change.
+    // Check this before it opens the destination.
+    for run in entries.windows(2) {
+        if let Ok(at) = samples.binary_search_by_key(&run[1].0, |(i, _)| *i)
+            && !samples[at].1.is_sync
+            && run[0].1 != run[1].1
+        {
+            return Err("another encoder's stream must start with a key frame".into());
+        }
     }
     let lead = (visible_start - first.start_time) as u32;
     let shown = (visible_end - visible_start) as u32;
@@ -308,6 +318,7 @@ pub(crate) type Reader = mp4::Mp4Reader<BufReader<File>>;
 /// together even if someone replaces the file at its name.
 pub(crate) struct Movie {
     pub(crate) reader: Reader,
+    pub(crate) source: (u64, u64),
     pub(crate) track: u32,
     pub(crate) entries: Vec<(u32, Vec<u8>)>,
     marked: bool,
@@ -315,9 +326,10 @@ pub(crate) struct Movie {
 
 impl Movie {
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
-        use std::io::Seek as _;
+        use std::{io::Seek as _, os::unix::fs::MetadataExt as _};
         let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        let size = metadata.len();
         let moov = read_moov(&mut file, size).ok_or("no movie header")?;
         file.rewind().map_err(|e| e.to_string())?;
         let reader = mp4::Mp4Reader::read_header(BufReader::new(file), size).map_err(|e| format!("not a video Olo can read: {e}"))?;
@@ -335,7 +347,7 @@ impl Movie {
         let body = track_box(&moov, track).ok_or("missing video track")?;
         let runs = video.sample_description_runs().map_err(|e| e.to_string())?;
         let entries = entries_for(body, runs).ok_or("missing or unsupported video sample description (H.264, HEVC or AV1)")?;
-        Ok(Self { reader, track, entries, marked: marked(&moov) })
+        Ok(Self { reader, source: (metadata.dev(), metadata.ino()), track, entries, marked: marked(&moov) })
     }
 }
 
@@ -813,6 +825,20 @@ mod tests {
     }
 
     #[test]
+    fn trim_preserves_the_destination_when_a_new_stream_starts_without_a_key_frame() {
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let src = dir.path().join("src");
+        resized(&src, true);
+        // Only the first picture is a sync sample. Keep both sample descriptions.
+        let mut bytes = std::fs::read(&src).unwrap();
+        let at = bytes.windows(4).rposition(|w| w == b"stss").unwrap();
+        bytes[at + 8..at + 12].copy_from_slice(&1u32.to_be_bytes());
+        std::fs::write(&src, bytes).unwrap();
+        assert_eq!(cut(&src, 0., 1.).unwrap().0.frames, 1);
+        assert!(cut(&src, 0., 2.).is_err());
+    }
+
+    #[test]
     fn mp4_empty_video_sample_at_a_resolution_change_cannot_start_a_cut() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("src");
@@ -940,6 +966,13 @@ mod tests {
         replace_index(&src, before_moov(&src), &index);
         let cancel = AtomicBool::new(false);
         assert!(crate::export::peaks(&src, 4, &cancel).unwrap().is_some());
+        let mut frames = 0;
+        crate::export::each_sound(&src, &cancel, &mut |pcm, channels| {
+            frames += pcm.len() / channels;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(frames, 2 * 1024 + 128);
         let table = &mut index.traks[1].mdia.minf.stbl;
         table.stts.entries.swap(1, 2);
         replace_index(&src, before_moov(&src), &index);
@@ -1668,6 +1701,71 @@ mod tests {
         use crate::export::{Edit, Options, export};
         let opts = Options { encoder: crate::Choice::Cpu, ..Options::default() };
         export(src, dst, &Edit { mute, ..Edit::default() }, &opts, &AtomicBool::new(false), &|_| {})
+    }
+
+    #[test]
+    fn reordered_hevc_keeps_every_picture_at_its_presentation_time() {
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let src = dir.path().join("reordered.mp4");
+        // The conformance stream ends each picture with a suffix SEI.
+        // Its first nine pictures arrive in this order.
+        let order = [0i32, 8, 4, 2, 1, 3, 6, 5, 7];
+        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/hevc-10bit.h265")).unwrap();
+        let mut mux = Mp4::create_for(&src, 416, 240, 1000, crate::Codec::Hevc).unwrap();
+        let mut sample = Vec::new();
+        for unit in crate::nal_units(&data) {
+            if (unit[0] >> 1) & 63 == 40 {
+                mux.add(&sample, mux.is_empty(), 100).unwrap();
+                sample.clear();
+                if mux.len() == order.len() {
+                    break;
+                }
+            } else {
+                sample.extend_from_slice(&[0, 0, 0, 1]);
+                sample.extend_from_slice(unit);
+            }
+        }
+        mux.finish().unwrap();
+        // Insert signed composition offsets without rewriting the hvc1 entry.
+        let mut offsets = (order.len() as u32).to_be_bytes().to_vec();
+        for (i, picture) in order.into_iter().enumerate() {
+            offsets.extend(1u32.to_be_bytes());
+            offsets.extend(((picture - i as i32) * 100).to_be_bytes());
+        }
+        let ctts = crate::full(b"ctts", 1 << 24, &offsets);
+        let mut bytes = std::fs::read(&src).unwrap();
+        for tag in [b"moov", b"trak", b"mdia", b"minf", b"stbl"] {
+            let at = bytes.windows(4).rposition(|w| w == tag).unwrap() - 4;
+            let size = u32_at(&bytes, at).unwrap() + ctts.len() as u32;
+            bytes[at..at + 4].copy_from_slice(&size.to_be_bytes());
+        }
+        let at = bytes.windows(4).rposition(|w| w == b"stts").unwrap() - 4;
+        bytes.splice(at..at, ctts);
+        std::fs::write(&src, bytes).unwrap();
+
+        let video = crate::read::Video::open(&src).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut times = Vec::new();
+        let mut pictures = Vec::new();
+        video
+            .each_picture(&cancel, &mut |from, to, rgb| {
+                times.push(((from * 1000.).round() as usize, (to * 1000.).round() as usize));
+                let mut small = vec![0; 8 * 8 * 4];
+                crate::read::shrink(rgb, 416, 240, &mut small, 8, 8);
+                pictures.push(small);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(times, (0..9).map(|i| (i * 100, (i + 1) * 100)).collect::<Vec<_>>());
+        let mut shown = 0;
+        video
+            .each_shown(10, 8, 8, &cancel, &mut |i, rgba| {
+                assert_eq!(rgba, pictures[i]);
+                shown += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(shown, order.len());
     }
 
     fn open_fragment(src: &Path, track: usize, offset: u32) {
