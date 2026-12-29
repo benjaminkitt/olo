@@ -232,6 +232,45 @@ fn wait_for_upgrade(shared: &Shared, blocked: &str) {
 }
 
 #[test]
+fn a_rich_export_keeps_the_previous_copy_when_a_picture_is_unreadable() {
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("se-export-");
+    let missing = dir.path().join("Logo.png");
+    for (format, name) in [(Format::Word, "Report.docx"), (Format::OpenDocument, "Report.odt"), (Format::Rtf, "Report.rtf")] {
+        let window = open(None);
+        let path = dir.path().join(name);
+        std::fs::write(&path, "Previous copy").unwrap();
+        let (logo, destination) = (missing.clone(), path.clone());
+        on(&window, move |d, cx| {
+            d.reset(with_pictures(logo.to_str().unwrap(), PRINTER), 0..0);
+            d.chosen(Purpose::Export(format), Some(destination), cx);
+        });
+        settled(&window, "export with a missing picture in a table");
+        assert!(std::fs::read(&path).unwrap() == b"Previous copy", "{name} was replaced without its logo");
+        let reason = olo_kit::tr!("The picture “{}” can’t be read.", "Logo.png");
+        assert!(says(&olo_kit::tr!("“{}” couldn't be written. {}", name, reason)), "{:?}", said());
+        window.close();
+    }
+    close_what_is_left();
+}
+
+#[test]
+fn a_rich_export_reports_a_missing_local_picture_in_markdown() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (dir, _, window) = markdown();
+    let path = dir.path().join("Minutes.docx");
+    let destination = path.clone();
+    on(&window, move |d, cx| {
+        typed(d, "\n\n![Map](Meeting%20room.png)");
+        d.chosen(Purpose::Export(Format::Word), Some(destination), cx);
+    });
+    settled(&window, "export with a missing local picture");
+    assert!(!path.exists(), "Word export omitted the map");
+    assert!(says(&olo_kit::tr!("The picture “{}” can’t be read.", "Meeting room.png")), "{:?}", said());
+    close_what_is_left();
+}
+
+#[test]
 fn an_export_to_a_pipe_fails_without_waiting_for_a_reader() {
     use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _, symlink};
 

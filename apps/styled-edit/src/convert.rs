@@ -73,6 +73,10 @@ pub fn styled_copy(text: &str, source: &Source) -> (String, Vec<Run>, Vec<Para>)
 }
 
 pub fn from_markdown_in(source: &str, dir: Option<&std::path::Path>) -> (String, Vec<Run>, Vec<Para>) {
+    markdown(source, dir, None)
+}
+
+fn markdown(source: &str, dir: Option<&std::path::Path>, mut unread: Option<&mut Vec<String>>) -> (String, Vec<Run>, Vec<Para>) {
     use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
     // The picture being read: its file, and its alt text so far.
     let mut image: Option<(String, String)> = None;
@@ -177,6 +181,8 @@ pub fn from_markdown_in(source: &str, dir: Option<&std::path::Path>) -> (String,
                     let picture = crate::doc::Picture { path: path.to_string_lossy().into_owned(), width, height, alt };
                     let style = Style { picture: Some(picture), ..b.base() };
                     b.text(&olo_kit::editor::PICTURE.to_string(), &style);
+                } else if let Some(unread) = &mut unread {
+                    unread.push(crate::file_name(&path));
                 }
             }
             Event::Start(Tag::Link { dest_url, .. }) => links.push(dest_url.to_string()),
@@ -483,27 +489,29 @@ fn rich_spans(b: &mut Builder, spans: &[olo_richtext::Span]) -> std::io::Result<
     Ok(())
 }
 
-/// The document as `olo_richtext`'s, for Word or OpenDocument: every
-/// paragraph's setting and every style (each span's size said, so it
-/// looks as it does here). A picture whose file can't be read is left
-/// out (Export).
+#[cfg(test)]
 pub fn to_rich(text: &str, runs: &[Run], paras: &[Para], align: Align) -> olo_richtext::Document {
-    rich_document(text, runs, paras, align, None)
+    to_rich_whole(text, runs, paras, align).expect("every picture in the document")
 }
 
-/// The document as `to_rich` makes it, with every picture read whole for
-/// it (`pictures::whole`), or the file names of the pictures that
-/// couldn't be (a save as Rich Text holds every picture or is refused).
-/// On a worker.
-pub fn to_rich_whole(text: &str, runs: &[Run], paras: &[Para], align: Align) -> Result<olo_richtext::Document, Vec<String>> {
+/// Word, OpenDocument and Rich Text need every picture. Report any
+/// local files Markdown couldn't size as well as those that fail to decode.
+pub fn rich_source(text: &str, source: &Source) -> Result<olo_richtext::Document, Vec<String>> {
     let mut unread = Vec::new();
-    let doc = rich_document(text, runs, paras, align, Some(&mut unread));
-    if unread.is_empty() { Ok(doc) } else { Err(unread) }
+    let (text, runs, paras) = match source {
+        Source::Markdown(dir) => markdown(text, dir.as_deref(), Some(&mut unread)),
+        Source::Code(_) => styled_copy(text, source),
+    };
+    rich_document(&text, &runs, &paras, Align::Left, unread)
 }
 
-/// The document as `olo_richtext`'s. With `unread`, a picture is read
-/// whole or named there; without, one that can't be read is left out.
-fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unread: Option<&mut Vec<String>>) -> olo_richtext::Document {
+/// The styled document with every picture read whole, or the names of
+/// the pictures that couldn't be read. On a worker.
+pub fn to_rich_whole(text: &str, runs: &[Run], paras: &[Para], align: Align) -> Result<olo_richtext::Document, Vec<String>> {
+    rich_document(text, runs, paras, align, Vec::new())
+}
+
+fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unread: Vec<String>) -> Result<olo_richtext::Document, Vec<String>> {
     use olo_richtext as rt;
     // Text in the system font is in Olo's.
     let mut doc = rt::Document { font: olo_kit::palette::fonts::UI.first().map(|f| f.to_string()), ..rt::Document::default() };
@@ -528,14 +536,12 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
                 }
                 from = at + olo_kit::editor::PICTURE.len_utf8();
                 let file = std::path::Path::new(&pic.path);
-                let data = crate::pictures::export_bytes(file, false).filter(|data| unread.is_none() || crate::pictures::whole(data));
-                match (data, &mut unread) {
-                    (Some(data), _) => {
+                match crate::pictures::export_bytes(file, false).filter(|data| crate::pictures::whole(data)) {
+                    Some(data) => {
                         let picture = rt::Picture { data, width: pic.width, height: pic.height, alt: pic.alt.clone() };
                         out.push(rt::Span { picture: Some(picture), ..rich_span("", s) });
                     }
-                    (None, Some(unread)) => unread.push(file.file_name().map_or_else(|| pic.path.clone(), |n| n.to_string_lossy().into_owned())),
-                    (None, None) => {}
+                    None => unread.push(crate::file_name(file)),
                 }
             }
             if from < sr.end {
@@ -612,8 +618,7 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
             picture: None,
         };
         // A picture alone on a plain line, in the plain style and with no
-        // link, judged by what is written out (a picture left out beside
-        // it doesn't count): a picture paragraph, placed by its alignment,
+        // link: a picture paragraph, placed by its alignment,
         // the form readers give such a line (`Document::tidy`).
         let plain = p.kind == Kind::Body && list.is_none() && p.level == 0 && p.left == 0.0 && p.first == 0.0 && p.right == 0.0 && tabs.is_empty();
         let mut out = rich(r);
@@ -627,7 +632,7 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
     if let Some(t) = table.take() {
         doc.paragraphs.push(rt::Paragraph { table: Some(t), ..rt::Paragraph::default() });
     }
-    doc
+    if unread.is_empty() { Ok(doc) } else { Err(unread) }
 }
 
 /// `text` in `s` as an `olo_richtext` span (each size said, so it looks
@@ -1544,13 +1549,10 @@ mod tests {
         let pic = rich.paragraphs[1].picture.as_ref().expect("a picture");
         assert_eq!((pic.width, pic.height, rich.paragraphs[1].align), (48.0, 48.0, olo_richtext::Align::Center));
         assert_eq!(pic.data, std::fs::read(&file).unwrap());
-        // A linked picture beside one whose file is gone (left out): in
-        // its line, its link kept.
-        let gone = crate::doc::Picture { path: concat!(env!("CARGO_MANIFEST_DIR"), "/no-such-picture.png").into(), width: 48.0, height: 48.0, alt: "Gone".into() };
+        // A linked picture alone on a line keeps its link.
         let url = "https://example.com/printer";
         let linked = Style { underline: true, color: Some(LINK), link: Some(url.into()), picture: runs[1].style.picture.clone(), ..Style::default() };
-        let pair = [Run { len: 3, style: Style { picture: Some(gone), ..Style::default() } }, Run { len: 3, style: linked }];
-        let beside = to_rich("\u{FFFC}\u{FFFC}", &pair, &[Para::default()], Align::Left);
+        let beside = to_rich("\u{FFFC}", &[Run { len: 3, style: linked }], &[Para::default()], Align::Left);
         assert!(beside.paragraphs[0].picture.is_none(), "a linked picture became a paragraph of its own");
         let kept: Vec<_> = beside.paragraphs[0].spans.iter().filter(|s| s.picture.is_some()).map(|s| s.link.as_deref()).collect();
         assert_eq!(kept, [Some(url)], "the linked picture or its link left out");

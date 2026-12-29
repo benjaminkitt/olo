@@ -459,9 +459,8 @@ struct DocView {
     /// The words that name was made of: its file's name, and the numbers
     /// its folder is checked for, are in that language too.
     untitled_words: olo_kit::save_folder::UntitledWords,
-    /// The file this window read or last wrote, and its entry (its links
-    /// followed): the only file Save All replaces in place. A look never
-    /// sets it.
+    /// Save and Save All can replace the file this window read or last
+    /// wrote at this entry. Checking its styles never sets this.
     known: Option<(olo_kit::files::Identity, PathBuf)>,
     /// An act's count, answered once the window is idle.
     pending_count: Option<(u64, u64)>,
@@ -2406,7 +2405,7 @@ struct AskedAgain {
     there: olo_kit::files::Identity,
     /// The panel opened again with the question about replacing it: only
     /// an answer to that question counts (`Chose::again`). Else (the
-    /// window's own Rich Text file, its panel opened with no question)
+    /// window's own file, its panel opened with no question)
     /// the path and the file decide alone.
     question: bool,
 }
@@ -4243,11 +4242,9 @@ impl DocView {
                 // A window restored from a build that kept no entry or
                 // identity takes them from the file looked at, together,
                 // the identity unless it is Rich Text that isn't old.
-                // Another file is written in place, or replaced with its
-                // original kept beside it, so that only guards it from
-                // changes made from now. A Rich Text file is replaced with
-                // nothing kept, so
-                // the window asks first, not knowing which file it read.
+                // This protects an original kept beside the new file from
+                // changes made from now on. A look never establishes which
+                // file the window read (`known`).
                 // (Not one whose file couldn't be read: the file looked at
                 // may not be the one it showed.)
                 if self.own_entry.is_none() && !self.unread {
@@ -4386,7 +4383,7 @@ impl DocView {
                 path: path.clone(),
                 dir,
                 format: keeps::Saved::Rich,
-                road: saving::Road::Replace(self.identity),
+                road: saving::Road::Current(self.known.clone()),
                 own: None,
                 mine,
                 styled: true,
@@ -4419,27 +4416,16 @@ impl DocView {
         let (text, wrap, page, generation) = (self.doc.text().to_owned(), self.doc.wrap, self.doc.page.clone(), self.doc.generation);
         self.start_writing(path.clone(), generation, after, cx);
         let to = cx.messenger();
-        let own = self.own_file();
+        let known = self.known.clone();
         #[cfg(test)]
-        let held = self.held.take();
+        let (held, injected) = (self.held.take(), self.calls.take());
         std::thread::spawn(move || {
             #[cfg(test)]
             wait_for_test(held);
-            let outcome = match doc::save(&path, &text, wrap, page.as_ref()) {
-                Ok(written) => saving::Outcome::Saved { written, kept: entry::Saved::Done, text: None, elsewhere: None },
-                Err(entry::Refused::Failed { error, put: None, .. }) if error.kind() == std::io::ErrorKind::NotFound && matches!(olo_kit::files::entry(&path), Ok(olo_kit::files::Entry::Dangling)) => {
-                    saving::Outcome::Dangling
-                }
-                // (A folder that couldn't be synced says which file is
-                // there, and whether it is the window's own: `refused`.)
-                Err(r) => {
-                    let own_put = match &r {
-                        entry::Refused::Failed { put: Some((written, _)), .. } if own.and_then(|own| own.entry()).is_some_and(|own| own == *written) => Some(stamp(written)),
-                        _ => None,
-                    };
-                    saving::Outcome::Refused(r, None, saving::Found { own_put, ..saving::Found::default() })
-                }
-            };
+            let calls: &dyn entry::Calls = &entry::System;
+            #[cfg(test)]
+            let calls = injected.as_deref().map_or(calls, |c| c as &dyn entry::Calls);
+            let outcome = saving::save_text(&path, known.as_ref(), &text, wrap, page.as_ref(), calls);
             to.send(DocMsg::Saved(generation, path, Box::new(outcome)));
         });
     }
@@ -4560,10 +4546,9 @@ impl DocView {
             Why::Asked => None,
             Why::Plain if self.old_and_plain() => Some(olo_kit::tr!("“{}” still has the styles this document had when it was opened. Choose a format to save the document in.", self.title())),
             Why::Plain => Some(olo_kit::tr!("“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.", self.title())),
-            // (A Rich Text window that knows no file it read or wrote,
-            // restored from an older build, or one whose file couldn't be
-            // read, can't say the file changed.)
-            Why::Changed if self.unread || (self.known.is_none() && self.mode.is_styled() && self.path.as_deref().is_some_and(doc::is_rich_text)) => {
+            // A window restored without a record of the file it read
+            // can't tell whether it changed.
+            Why::Changed if self.unread || self.known.is_none() => {
                 Some(olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.", self.title()))
             }
             Why::Changed => Some(olo_kit::tr!("“{}” changed outside this window. Save it under another name, or replace it.", self.title())),
@@ -5217,9 +5202,8 @@ impl DocView {
                 let folder = path.parent().map(file_name).unwrap_or_default();
                 self.save_again(after, Again::Reason(olo_kit::tr!("StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.", folder), None), cx);
             }
-            // The window's own Rich Text file, no longer the one it read
-            // (case 4c): the panel, saying why. (A Replace of that file
-            // there answers this, the person told.)
+            // The window's own file changed. The panel explains why it
+            // opened and asks before replacing the file there now.
             entry::Refused::Changed { .. } if self.saving.is_none() => {
                 self.save_panel(after, Why::Changed, None, cx);
                 if let Some(s) = &mut self.saving {
@@ -5576,18 +5560,25 @@ impl DocView {
             wait_for_test(held);
             // Markdown as Markdown is its own text, as written.
             let own = matches!(source, Some(convert::Source::Markdown(_))) && format == Format::Markdown;
-            if let Some(source) = source.as_ref().filter(|_| !own) {
+            if let Some(source) = source.as_ref().filter(|_| !own && matches!(format, Format::Markdown | Format::Html)) {
                 (text, runs, paras) = convert::styled_copy(&text, source);
                 align = Align::Left;
             }
-            let rich = || convert::with_page(convert::to_rich(&text, &runs, &paras, align), page.as_ref());
+            let rich = |write: fn(&olo_richtext::Document) -> Result<Vec<u8>, String>| {
+                let document = match &source {
+                    Some(source) => convert::rich_source(&text, source),
+                    None => convert::to_rich_whole(&text, &runs, &paras, align),
+                };
+                let document = document.map_err(|unread| saving::pictures_unread(&unread))?;
+                write(&convert::with_page(document, page.as_ref()))
+            };
             let out = match format {
                 Format::Markdown if own => Ok(text.clone().into_bytes()),
                 Format::Markdown => Ok(convert::to_markdown(&text, &runs, &paras).into_bytes()),
                 Format::Html => Ok(convert::to_html(&text, &runs, &paras, &title, align).into_bytes()),
-                Format::Word => olo_richtext::write_docx(&rich()),
-                Format::OpenDocument => olo_richtext::write_odt(&rich()),
-                Format::Rtf => olo_richtext::write_rtf(&rich()),
+                Format::Word => rich(olo_richtext::write_docx),
+                Format::OpenDocument => rich(olo_richtext::write_odt),
+                Format::Rtf => rich(olo_richtext::write_rtf),
                 Format::Pdf(_) => unreachable!("made above"),
             };
             let r = out.and_then(|bytes| write_export(&to, &bytes));
@@ -8087,6 +8078,87 @@ mod tests {
         window.close();
     }
 
+    #[test]
+    fn a_direct_save_asks_before_replacing_changed_text() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("Minutes.md");
+        std::fs::write(&path, "# Agenda").unwrap();
+        let window = open(Some(&path));
+        settled(&window, "opened");
+        on(&window, |d, _| typed(d, " for Monday"));
+        std::fs::write(&path, "Their minutes").unwrap();
+        on(&window, |d, cx| d.command("save", cx));
+        settled(&window, "checked the file");
+        assert_eq!(text_in(&path), "Their minutes");
+        assert!(on(&window, |d, _| d.doc.edited()));
+        shown(&window, &olo_kit::tr!("“{}” changed outside this window. Save it under another name, or replace it.", "Minutes.md"));
+        let panel = save_panel(&window);
+        to_panel(&window, &panel, file_panel::PanelMsg::Save);
+        shown(&window, &replace_said("Minutes.md"));
+        to_panel(&window, &panel, file_panel::PanelMsg::Replace(true));
+        settled(&window, "confirmed replacement");
+        assert_eq!(text_in(&path), "# Agenda for Monday");
+        assert!(!on(&window, |d, _| d.doc.edited()));
+
+        // Another editor saves after the check, just before the rename.
+        let writer = Meanwhile::new(crate::entry::Step::Put, put_theirs(&path, "Their later edit"), false);
+        on(&window, move |d, cx| {
+            typed(d, " and Tuesday");
+            d.calls = Some(writer);
+            d.command("save", cx);
+        });
+        settled(&window, "checked the file at publication");
+        assert_eq!(text_in(&path), "Their later edit");
+        assert!(on(&window, |d, _| d.doc.edited()));
+        to_panel(&window, &save_panel(&window), file_panel::PanelMsg::Cancel);
+        window.close();
+    }
+
+    #[test]
+    fn a_direct_save_checks_the_target_of_a_link() {
+        use std::os::unix::fs::symlink;
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        for name in ["Main.rs", "Report.rtf"] {
+            let path = scratch.path().join(name);
+            let target = scratch.path().join(format!("First {name}"));
+            let other = scratch.path().join(format!("Second {name}"));
+            let text = "// First";
+            if doc::is_rich_text(&path) {
+                let rich = super::convert::to_rich(text, &[Run { len: text.len(), style: Style::default() }], &[], Align::Left);
+                std::fs::write(&target, olo_richtext::write_rtf(&rich).unwrap()).unwrap();
+            } else {
+                std::fs::write(&target, text).unwrap();
+            }
+            symlink(&target, &path).unwrap();
+            let window = open(Some(&path));
+            settled(&window, "opened through a link");
+            on(&window, |d, cx| {
+                typed(d, " edit");
+                d.command("save", cx);
+            });
+            settled(&window, "saved through a link");
+            assert_eq!(std::fs::read_link(&path).unwrap(), target);
+            assert_eq!(doc::load(&target).unwrap().text, "// First edit");
+
+            // The identity alone still matches, but a rename over the second name
+            // would split it from the first and leave the original untouched.
+            on(&window, |d, _| typed(d, " again"));
+            std::fs::hard_link(&target, &other).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            symlink(&other, &path).unwrap();
+            on(&window, |d, cx| d.command("save", cx));
+            settled(&window, "checked the moved link");
+            assert_eq!(doc::load(&other).unwrap().text, "// First edit");
+            shown(&window, &olo_kit::tr!("“{}” changed outside this window. Save it under another name, or replace it.", name));
+            to_panel(&window, &save_panel(&window), file_panel::PanelMsg::Cancel);
+            assert!(on(&window, |d, _| d.doc.edited() && d.doc.text() == "// First edit again"));
+            assert_eq!(std::fs::read_link(&path).unwrap(), other);
+            window.close();
+        }
+    }
+
     /// A Rich Text file is replaced only while it is the one the window
     /// read or last wrote: a window reloaded by this build knows which that
     /// is and saves over it; one reloaded from an older build, which kept no
@@ -9667,9 +9739,8 @@ mod tests {
 
         // Restored with unsaved changes, its file not looked at yet (the
         // answer is held here, and given by the test): Save writes
-        // nothing to the file, and asks where. Once the file is known
-        // to be whole (a plain file: an old document's Save keeps its
-        // original), Save writes it.
+        // nothing to the file, and asks where. Checking its styles
+        // can't establish which version the old window read.
         let unlooked = dir.join("Unlooked.txt");
         std::fs::write(&unlooked, "Agenda").unwrap();
         let stored = std::fs::read(&unlooked).unwrap();
@@ -9685,9 +9756,8 @@ mod tests {
         assert!(on(window, |d, _| !d.saving() && d.doc.edited()), "Save wrote a file whose styles hadn’t been looked at");
         assert_eq!(std::fs::read(&unlooked).unwrap(), stored);
         let path = unlooked.clone();
-        // The answer comes while the Save panel is open: it saves nothing
-        // by itself. Once the panel is put away, the next Save writes the
-        // file.
+        // The answer comes while the Save panel is open. The next Save
+        // still needs permission to replace the file.
         on(window, move |d, cx| d.styles_looked_at(path.clone(), stamp(&path), doc::styles_seen(&path), cx));
         assert!(on(window, |d, _| !d.saving() && d.doc.edited()), "the answer about the file saved the document by itself");
         assert_eq!(std::fs::read(&unlooked).unwrap(), stored);
@@ -9697,7 +9767,13 @@ mod tests {
         on(window, |d, cx| {
             d.command("save", cx);
         });
-        settled(window, "saved once its file was looked at");
+        shown(window, &olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.", "Unlooked.txt"));
+        assert_eq!(std::fs::read(&unlooked).unwrap(), stored);
+        let panel = save_panel(window);
+        to_panel(window, &panel, file_panel::PanelMsg::Save);
+        shown(window, &replace_said("Unlooked.txt"));
+        to_panel(window, &panel, file_panel::PanelMsg::Replace(true));
+        settled(window, "confirmed the replacement after checking styles");
         assert_eq!(text_in(&unlooked), "New Agenda");
         window.close();
 

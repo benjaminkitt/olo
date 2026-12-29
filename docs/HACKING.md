@@ -24588,8 +24588,12 @@ nothing was saved.”). The roads:
   (`Entry::replace_keeping`): the original is kept beside it under a
   second name, “NAME (original).EXT”, pinned by a hidden spare name
   while the save runs, and checked to be the file the window read.
-- A Markdown, plain text or code file's own name (`Entry::put_in_place`):
-  moved over it with no check, as before.
+- For Markdown, plain text and code, Save and Save All check the entry
+  and identity of the file the window read or wrote. If the name is
+  free, they use `Entry::put_new`. For a matching file they use
+  `Entry::replace`. If the file changed or a link points elsewhere,
+  Save opens the panel and asks before replacing anything. Save All
+  leaves the file alone and says why on its row.
 
 Every road looks at the draft's hidden name once more just before it
 moves the draft under a name, and again before a fallback when the file
@@ -24853,7 +24857,8 @@ picture is read only from a plain file, opened without waiting and
 read and decoded through that one handle (`pictures::export_bytes`,
 `olo_images::open_bytes`): a pipe or a device put in its place is a
 picture that can't be read, never a save that waits for ever.
-Export still leaves out a picture it can't read. A picture is written
+Word, OpenDocument and Rich Text exports also stop if a picture can't
+be read, including a local image referenced by Markdown. A picture is written
 where it is in its line, in its run's style (`olo_richtext::Span::picture`),
 in a heading, a list, a quote, code, a link or a table's cell alike, and
 the tab between two cells in its own style as the first cell's end

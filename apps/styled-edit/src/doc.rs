@@ -1592,19 +1592,49 @@ pub fn refused(r: crate::entry::Refused) -> io::Error {
     }
 }
 
-/// Write a Markdown, plain text or code document's text in place, whole
-/// (a draft beside its file, moved over it, keeping its permissions; a
-/// link at the name followed, never replaced), Wrap Lines and the header
-/// and footer beside it. Nothing at the name is checked first, as ever.
-/// A folder that couldn't be synced once the file was there says which
-/// file that is (`Refused::Failed`'s `put`). On a worker thread.
-pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
-    let Some(entry) = crate::entry::Entry::open(path)? else { return Err(io::Error::from(io::ErrorKind::NotFound).into()) };
+/// Save and Save All may replace only the file the window read or wrote
+/// at this entry. A link can move to a second name for the same file.
+/// A missing file can be created, provided the name stays free.
+pub fn replacing(entry: &crate::entry::Entry, known: Option<&(Identity, PathBuf)>) -> Result<Option<Identity>, crate::entry::Refused> {
+    use crate::entry::{Held, Refused};
+    match (entry.look()?, known) {
+        (Held::Nothing, _) => Ok(None),
+        (Held::File(there), Some((read, at))) if there == *read && entry.path() == *at => {
+            // Permission to rename in the folder needn't include permission to edit this file.
+            if !entry.writable() {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+            }
+            Ok(Some(there))
+        }
+        _ => Err(Refused::Changed { kept: None }),
+    }
+}
+
+/// Save Markdown, plain text or code without changing its text or undo history.
+pub fn save_text(
+    entry: &crate::entry::Entry,
+    known: Option<&(Identity, PathBuf)>,
+    text: &str,
+    wrap: bool,
+    page: Option<&Page>,
+    calls: &dyn crate::entry::Calls,
+) -> Result<Written, crate::entry::Refused> {
+    let replacing = replacing(entry, known)?;
     let mode = entry.mode()?;
     let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 })?;
     let (kept, identity) = write_draft(&mut draft, text.as_bytes(), wrap, page, mode)?;
-    entry.put_in_place(draft, &crate::entry::System)?;
+    match replacing {
+        None => entry.put_new(draft, calls),
+        Some(there) => entry.replace(draft, &there, calls),
+    }?;
     Ok(Written { page: kept, identity, entry: entry.path() })
+}
+
+#[cfg(test)]
+pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
+    let entry = crate::entry::Entry::open(path)?.unwrap();
+    let known = Identity::at(path)?.map(|id| (id, entry.path()));
+    save_text(&entry, known.as_ref(), text, wrap, page, &crate::entry::System)
 }
 
 /// Read a file's identity as it was read (`Loaded::identity`).

@@ -41,9 +41,9 @@ pub enum Road {
     /// A name given without the panel: the file there, looked at here,
     /// is replaced (road b), or the name is new (road a).
     Given,
-    /// A name that holds this file: the one the panel asked about
-    /// replacing, or the window's own Rich Text file as it read or last
-    /// wrote it (road b). None: not known, which is never the file there.
+    /// The Rich Text file this window read or wrote, at its original entry.
+    Current(Option<(Identity, PathBuf)>),
+    /// The file the panel asked about replacing (road b).
     Replace(Option<Identity>),
     /// The window's own name, for a document its file can't hold (road c):
     /// the file the window read (None: not known), the entry the panel's
@@ -207,6 +207,32 @@ fn plain(text: &str, runs: &[Run]) -> String {
     out
 }
 
+/// Save the window's text at its own name. If another file appeared,
+/// the Save panel can ask about that file and check it again on Replace.
+pub fn save_text(path: &Path, known: Option<&(Identity, PathBuf)>, text: &str, wrap: bool, page: Option<&doc::Page>, calls: &dyn Calls) -> Outcome {
+    let entry = match Entry::open(path) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return Outcome::Dangling,
+        Err(e) => return Outcome::Failed(e),
+    };
+    match doc::save_text(&entry, known, text, wrap, page, calls) {
+        Ok(written) => Outcome::Saved { written, kept: entry::Saved::Done, text: None, elsewhere: None },
+        Err(Refused::Changed { .. } | Refused::Taken) => {
+            let there = olo_kit::file_panel::replacing(path);
+            Outcome::Refused(Refused::Changed { kept: None }, None, Found { there, ..Found::default() })
+        }
+        Err(r) => {
+            let mut found = Found::default();
+            match &r {
+                Refused::Failed { put: Some((written, _)), .. } => found.own_put = Some(crate::stamp(written)),
+                Refused::Unfinished { .. } => found.elsewhere = elsewhere(&entry, path.parent().unwrap_or(path)),
+                _ => {}
+            }
+            Outcome::Refused(r, None, found)
+        }
+    }
+}
+
 /// Save `d` as `job` says. On a worker.
 pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
     let entry = match Entry::open(&job.path) {
@@ -237,6 +263,13 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
     // written over, by any road (a new file there replaces nothing).
     if job.unread && !matches!(job.road, Road::New) && job.mine.as_ref().and_then(|m| m.file.entry()).is_some_and(|own| own == entry.path()) {
         return Outcome::Unread;
+    }
+    if let Road::Current(known) = &job.road {
+        match doc::replacing(&entry, known.as_ref()) {
+            Ok(Some(_)) => {}
+            Ok(None) => return refused(&entry, job, Refused::Changed { kept: None }),
+            Err(r) => return refused(&entry, job, r),
+        }
     }
     // A file not known is never the one the window read or the panel
     // asked about: nothing is written.
@@ -326,8 +359,8 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
     }
     let done = match &job.road {
         Road::New | Road::Given => entry.put_new(draft, calls),
-        Road::Replace(Some(asked)) => entry.replace(draft, asked, calls),
-        Road::Replace(None) | Road::Keep { read: None, .. } => return refused(&entry, job, Refused::Changed { kept: None }),
+        Road::Current(Some((asked, _))) | Road::Replace(Some(asked)) => entry.replace(draft, asked, calls),
+        Road::Current(None) | Road::Replace(None) | Road::Keep { read: None, .. } => return refused(&entry, job, Refused::Changed { kept: None }),
         Road::Keep { read: Some(read), second, .. } => {
             let mut next = entry::second_names_after(entry.name(), second);
             entry.replace_keeping(draft, read, second, &mut next, calls)
@@ -351,7 +384,7 @@ fn refused(entry: &Entry, job: &Job, r: Refused) -> Outcome {
         _ => None,
     };
     let there = match (&r, road) {
-        (Refused::Changed { .. }, Road::Replace(_)) => match entry.look() {
+        (Refused::Changed { .. }, Road::Current(_) | Road::Replace(_)) => match entry.look() {
             Ok(entry::Held::File(id)) => Some(id),
             _ => None,
         },
@@ -469,8 +502,8 @@ fn row_path(job: &RowJob) -> PathBuf {
     }
 }
 
-/// Why pictures kept a row from being saved: their files can't be read.
-fn pictures_unread(unread: &[String]) -> String {
+/// Why StyledEdit couldn't export the document or save its row in Save All.
+pub fn pictures_unread(unread: &[String]) -> String {
     match unread {
         [one] => olo_kit::tr!("The picture “{}” can’t be read.", one),
         many => olo_kit::words::count(many.len() as u64, "1 picture in this document can’t be read.", "{n} pictures in this document can’t be read."),
@@ -509,25 +542,17 @@ fn row_refused(r: Refused, entry: &Entry, at: &Path) -> RowOutcome {
 /// Anything else is not written over: “changed outside”, or, where the
 /// window knows no file, that it can't tell.
 fn in_place(body: &Body<'_>, path: &Path, known: Option<&(Identity, PathBuf)>, calls: &dyn Calls, stopped: &dyn Fn() -> bool) -> RowOutcome {
-    use olo_kit::widgets::Reason;
     let name = crate::file_name(path);
     let entry = match Entry::open(path) {
         Ok(Some(entry)) => entry,
         Ok(None) => return failed(RowWhy::Said(olo_kit::tr!("“{}” is a link to a file that isn’t there.", name))),
         Err(e) => return failed(RowWhy::Io(path.to_path_buf(), e)),
     };
-    let replacing = match (entry.look(), known) {
-        (Ok(entry::Held::Nothing), _) => None,
-        (Ok(entry::Held::File(there)), Some((read, at))) if there == *read && entry.path() == *at => Some(there),
-        (Ok(_), Some(_)) => return failed(RowWhy::Reason(Reason::ChangedOutside)),
-        (Ok(_), None) => return failed(RowWhy::Said(olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name))),
-        (Err(e), _) => return failed(RowWhy::Io(path.to_path_buf(), e)),
+    let replacing = match doc::replacing(&entry, known) {
+        Ok(replacing) => replacing,
+        Err(Refused::Changed { .. }) if known.is_none() => return failed(RowWhy::Said(olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name))),
+        Err(r) => return row_refused(r, &entry, path),
     };
-    // (The system's answer, not the mode bits: a file the person may not
-    // change is never replaced by an exchange the folder allows.)
-    if replacing.is_some() && !entry.writable() {
-        return failed(RowWhy::Io(path.to_path_buf(), io::Error::from(io::ErrorKind::PermissionDenied)));
-    }
     let (draft, page, identity) = match drafted(&entry, body, path, stopped) {
         Ok(drafted) => drafted,
         Err(outcome) => return *outcome,
