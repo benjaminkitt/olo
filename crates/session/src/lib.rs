@@ -1469,7 +1469,7 @@ impl Session {
     /// the build tree (tests, development) never follows a build.
     fn follow_install(&mut self) {
         let Some(w) = self.upgrades.as_ref().filter(|_| !self.real) else { return };
-        let server = self.server.pid > 0 && std::fs::read_link(format!("/proc/{}/exe", self.server.pid)).is_ok_and(|exe| w.replaced_here(&exe));
+        let server = self.server.pid > 0 && w.replaced_here(self.server.pid).is_some();
         let me = own_binary().is_some() && own_binary() != self.binary;
         let proxy = self.proxy.as_ref().is_some_and(|p| p.2.pid > 0) && proxy_binary().is_some() && proxy_binary() != self.proxy_binary;
         if !server && !me && !proxy {
@@ -1501,9 +1501,13 @@ impl Session {
     /// upgrade: asked to end (SIGTERM) at the first look, killed at the
     /// second if they're still there.
     fn sweep_leftovers(&mut self, stage: u8, skip: &[i32]) {
+        let runtime = runtime_dir();
         if stage == 0 {
             self.leftovers.clear();
-            for (pid, started, why) in upgrade::leftovers(&runtime_dir(), skip) {
+            for (pid, started, why) in upgrade::leftovers(&runtime, skip) {
+                if upgrade::leftover(&runtime, pid).is_none_or(|(now, _)| now != started) {
+                    continue;
+                }
                 log(format!("left from a session that has gone: {why}; asking it to end"));
                 // SAFETY: SIGTERM to our own program.
                 unsafe { libc::kill(pid, libc::SIGTERM) };
@@ -1511,7 +1515,7 @@ impl Session {
             }
         } else {
             for (pid, started) in std::mem::take(&mut self.leftovers) {
-                if upgrade::start_time(pid) == Some(started) {
+                if !skip.contains(&pid) && upgrade::leftover(&runtime, pid).is_some_and(|(now, _)| now == started) {
                     log(format!("pid {pid}, left from a session that has gone, didn't end; killing it"));
                     // SAFETY: SIGKILL to our own program, the same process.
                     unsafe { libc::kill(pid, libc::SIGKILL) };
@@ -1561,7 +1565,7 @@ impl Session {
             }
         }
         let Some(w) = &self.upgrades else { return };
-        let mut stale = w.stale(&skip, &self.display);
+        let mut stale = w.stale(&skip, &self.wayland_path());
         // An agent screen's own bus stays as it is until the screen
         // restarts: it can't become the new version in place, and a new one
         // cuts off every program on the screen (Chrome and every GTK
@@ -1589,7 +1593,7 @@ impl Session {
             if stage == 0 {
                 log("every program is the new version");
             }
-            self.stale_check = None;
+            self.stale_check = (stage == 0 && !self.leftovers.is_empty()).then_some((since, 1));
             return;
         }
         for (pid, name) in stale {
