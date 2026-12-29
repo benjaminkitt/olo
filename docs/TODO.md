@@ -36,9 +36,6 @@ release candidate's layouts before publication.
 - **Activity Monitor's last minute of touches.** A quiet touchpad
   leaves old counts on screen. The totals also survive a trip to
   another section.
-- **Tabs that move during a layout check.** Changing pages moves
-  the tab bar in a short Agent Screen. The next click lands where
-  the tab used to be and waits for a page that never opens.
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -180,11 +177,6 @@ release candidate's layouts before publication.
   no longer travels in a backup. To carry it, Backup would hand the
   items to `olo-secrets`, which seals them under that computer's key.
   Not planned yet.
-- **The control tree names some kit buttons in English in every language
-  (P3, found by browser-1 on 2026-12-17).** In German and Spanish
-  a tab strip's buttons read “New Tab” and “Close TITLE” to an agent,
-  and a scroll bar's “Scroll Up” and “Scroll Down”, though the catalogs
-  hold the words. The names are not put through the words layer.
 - **Armada words a failed save in the system's English (P3).** A
   save that fails shows the system's own text under the alert's
   first line, such as "File exists (os error 17)", in every
@@ -18334,7 +18326,10 @@ spaces when another filter changes. Four tests, each failing on main
      still covers the behaviour; the lead reads every cut, Codex the large
      ones (was a real guard lost?). The first item puts the rule in
      HACKING's Testing section.
-  1b. [~] **BUG-12: Rex's host tweaks can lose a host's own files** (data loss on another person's machine; "Rex server limits (the Host window's tweak): left by its reviews", below, its 6, 9 and the base's). **Done 2026-12-01 (bundle 7):** *the SSH-session tweak, and the temporary files' SetEnv* (`SSH_KEEP`): a file at Olo's name that isn't Olo's (by its first line) is refused and left, by Apply and by Put Back; what was there is kept under another name while the new one is tried, and is back when `sshd -t` refuses it (the file was written over where it stood and deleted on any `sshd -t` failure: the host lost the setting it had). *The Rex limits tweak:* Olo's previous file is kept before anything changes as the file itself under another name beside it (a hard link: no copy to find room for, its own mode), and goes back by a rename; where it can't go back it is KEPT and said where, and the message no longer says "restored" (the backup was deleted by the exit trap); an absent target is installed without replacing (`ln`), and a replaced one only over the file that was kept; a rollback, an interrupted run and Put Back touch the target only while it is still the file this run put or took (`-ef`), so a file saved there by someone else as it ran is left as it is; Put Back takes the file away by name and looks at what it took before it goes. Tests: `the_ssh_tweak_never_loses_a_file_that_was_there`; the fixtures' case 3b (the folder locked at rollback: kept and said; a foreign file saved mid-run: left; Put Back's failed reload: the very file back, nothing hidden left). **Left:** the other tweaks (open files, tasks, sysctl, the profile and environment files) still write their `90-olo…` files where they stand and `rm -f` them on Put Back, whatever is there; the commit interval isn't protected from the 30 s time limit beyond putting back on exit; `mv` onto a name that became a directory (`mv -T` isn't everywhere). Codex was to read this (root, another machine's config): the lead read it alone, by Ben's word of 2026-12-01.
+  1b. [x] **BUG-12.** Rex keeps the host’s existing settings during
+     Apply and Put Back (`10f7c586c`). If a service refuses the change,
+     Rex restores the earlier files. If another writer edited one,
+     Rex leaves the edit in place and reports the saved file’s path.
   2. [ ] **BUG-2: the desktop judders while the NVIDIA card is busy**
      (Ben, 2026-11-29: "when the nvidia card is maxxing out for
      cuda/encoding in my desktop it is making everything judder and go
@@ -18439,24 +18434,22 @@ spaces when another filter changes. Four tests, each failing on main
      cut. Show the bar while it holds action feedback; a width-aware
      presentation for the whole reason; checked in the short and narrow
      layouts with the refusal on screen.
-  8k. [~] **BUG-22: Empty Trash and a Delete at the same moment can lose a record or a file** (Codex Astra on BUG-11, `/var/tmp/olo-reviews/astra-4751b3332e/astra-review.md`, its 3, 5 and 7; and on BUG-36, `/var/tmp/olo-reviews/astra-e084d281d3/astra-review.md`, its 1, 2, 3, 5's second half, 6, 7). Bundle 1 had done: staged entries restored without replacing anything, a stage kept while anything in it can't go back, one emptying at a time (`trash_turn`), what a killed emptying left put back at start (`recover_trash`); and a move's cleanup already touches only a record that is still its own (`Slot::release`). **Done 2026-12-01 (bundle 6):** a `files` or `info` that is a link is refused and nothing it leads to touched (`real_folders`; swapped into a stage, the folder it led to was emptied); only `.emptying` and `.emptying N` are stages (`is_stage`: a folder called `.emptying-notes` had its `files` put into the Trash); a volume mounted inside a trashed folder isn't emptied through (`OwnFolder::is_mount_root`: it stays, "in use"); where the file system can't swap two folders each item goes into the stage with its record, so nothing is emptied where it stands (a Restore meanwhile was emptied at home) and both swaps happen or neither; an emptying cut short between its two swaps gives each item back to its own record (it came back as "name 2" with none); something put in the Trash between the two swaps gets its record back from the stage at once (`return_records`), and the mover waits a moment for it before saying the Trash was emptied under it; a long name whose place is taken comes back under a numbered one that leaves room for its record's name (`trash_name`). Tests: `an_emptying_touches_only_the_trashs_own_and_puts_back_whole`, `an_emptying_without_a_swap_and_a_delete_between_two`, `a_mounted_volumes_root_is_told_from_a_folder`. **Left, and a decision first:** a lock the Trash's writers share with the swap. Without it a move into the Trash that was reserved long before the emptying (a copy across volumes, minutes long) still lands after it with its record gone, and says so. With it, an emptying would wait for such a move and then empty what it brought, though the person confirmed the emptying without it in the count: which of the two is right is the person's to say. Also left: the count pass can follow a folder swapped for a link (it only counts); BUG-25's stale reservations (they need that lock).
+  8k. [x] **BUG-22.** Trash writers and Empty Trash now share a lock.
+     An item that arrives while Empty Trash waits stays in the Trash
+     with its record. Counting uses the open folder even if a link
+     replaces it (`4c7b49754`, `67e0cae3a`).
   8l. [x] **BUG-23 (done 2026-12-01, bundle 2)**: a named pipe in a folder is made again in the copy, never opened; a socket or device is refused by name. (Its other half, source children added during the copy, was closed by BUG-11's manifest.)
   8m. [x] **BUG-24: Restore and Undo trust a Trash name that can be reused** (Codex Astra on BUG-11, its 9). **Done 2026-12-01 (bundle 6).** A restore takes its item and record together (`olo_xdg::trash::claim`: an exclusive lock on the record's own file, checked to be the record at its place; `Claim::done` removes only that record): a second restorer of the same item is refused ("is being put back already") or finds it gone, and never moves something newly deleted that took the place, nor removes its record. Used by `put_back` (Disk Usage), Tracker's Put Back and its Undo of a Delete, and To-Do's undo of a list's deletion, which also checks that the record says the item came from that list's place (after an Empty Trash, whatever had the place was moved in as the list). Tests: `one_restorer_has_an_item_and_none_takes_its_successor` (xdg), `undoing_a_lists_deletion_takes_only_that_list` (To-Do).
-  8n. [ ] **BUG-25: the Trash after a power cut, what is left**: done 2026-12-01 (bundle 2): the record written through before the move, the copy synced (`syncfs`) before the source goes. Left: a crash just after a reservation leaves a record that takes a name on every retry; reconcile stale reservations when no writer is active (needs the lock the Trash's writers share with emptying: with BUG-22).
+  8n. [x] **BUG-25.** A second Delete can reclaim an interrupted
+     reservation for that same file once the writer releases it.
+     If the record has changed or lacks the optional marker, Olo
+     still picks a numbered name (`67e0cae3a`).
   8o. [x] **BUG-26 (done 2026-12-01, bundle 2)**: names are carried as bytes through the Trash's helpers; Screenshot's Undo puts back on a worker.
-  8p. [ ] **BUG-27: Tracker's staged copy, hardened against a process
-     renaming it** (Codex Astra's last read of BUG-11, `/var/tmp/olo-reviews/astra-a35d774524/astra-review.md`, its 1, 2, 9
-     and 10): the stage is published through the claim's descriptor, but
-     copied into and cleaned up by its path, so a same-user process that
-     renames the stage aside and puts a directory at its name mid-copy can
-     get a partial copy published, or its own files removed by the
-     cleanup; most cleanup failures are silent (`Drop`); a stage made
-     `0700` isn't private on a FAT volume mounted with a permissive mask.
-     Copy and clean up through the claim's descriptor, say a cleanup
-     failure on every terminal path, check the claim's effective access
-     before writing. With them: a mixed Move counts a local copy's bytes
-     twice; the partial-removal error doesn't say when the record can no
-     longer be trusted.
+  8p. [x] **BUG-27.** Tracker checks that the temporary folder is
+     private and copies and cleans up through its open descriptor.
+     It reports incomplete cleanup and replaced Trash records, counts
+     copied bytes once and keeps the source if the destination fails
+     to flush the copy (`67e0cae3a`).
   8q. [x] **BUG-28 (done 2026-12-01, bundle 2)**: letting go of a source with hard links accounts for the worker's own unlinks.
   8r. [ ] **BUG-34: an older Rex re-extracting its helper can take the
      local agents service back from a newer one** (Codex's read of BUG-29,
@@ -19849,7 +19842,7 @@ spaces when another filter changes. Four tests, each failing on main
   `/proc/PID/stat` for non-UTF-8 names. Measure the cost of software
   recording at 2880 × 1800. The live input protocol still lacks a
   message for inserting text remotely.
-- **P3 · Kit contrast, typography, localization, and `app_server` polish (`crates/kit`, `crates/app_server/src/text.rs:146`, `apps/disk-usage/src/main.rs:466-467`, `apps/preferences/src/sound.rs`, `crates/archive/src/lib.rs:265-275`, `data/words/`):** Add one shared Kit error-text contrast helper across ~128 raw `p.failure` sites; fix night-theme link ink contrast (`vault_details.rs`, `passwords/src/view.rs:1752`); fix Devanagari window-title vertical centering (`app_server/src/text.rs:146`), tab titles with embedded LF, and tooltips on live scale change; standardize mixed catalog terms (`nl` `"Bewaren stoppen"` vs `"Opslaan stoppen"`, `ru`/`zh-Hans`/`zh-Hant`/`it` pin and file nouns, `de`/`es` duplicates); and translate `apps/disk-usage`, `apps/preferences/src/sound.rs`, `crates/archive` errors, and `apps/styled-edit` status line.
+- **P3 · Kit contrast, typography, localization, and `app_server` polish (`crates/kit`, `crates/app_server/src/text.rs:146`, `crates/archive/src/lib.rs:265-275`, `data/words/`):** Add one shared Kit error-text contrast helper across ~128 raw `p.failure` sites; fix night-theme link ink contrast (`vault_details.rs`, `passwords/src/view.rs:1752`); fix Devanagari window-title vertical centering (`app_server/src/text.rs:146`), tab titles with embedded LF, and tooltips on live scale change; standardize mixed catalog terms (`nl` `"Bewaren stoppen"` vs `"Opslaan stoppen"`, `ru`/`zh-Hans`/`zh-Hant`/`it` pin and file nouns, `de`/`es` duplicates); and check the remaining archive errors and the StyledEdit status line.
 - **P3 · Mail, StyledEdit, Viewer, Video, Kit, and Tracker polish (`apps/mail/src/{composer.rs:406-411,save_all.rs:201}`, `apps/styled-edit/src/save_all.rs:1298`, `apps/viewer/src/main.rs`, `crates/video/src/export.rs`, `crates/kit/src/{save_folder.rs:312,file_panel.rs,links.rs,agent.rs}`, `crates/protocol/src/app_keys.rs`, `crates/files/src/trash.rs:248`, `apps/tracker/src/archive_win.rs`):** expose `resizing` on `WindowTree`; include global `app.*` keys in `protocol/src/app_keys.rs` clash checks; reduce `trash.rs:248` per-`.trashinfo` fsyncs; and fix Tracker archive-window path-replacement race and Rex drag-out behavior.
 - **P3 · Voice, Audio, Chrome, Deskbar, Logs, Bus, Watch, and Keyboard polish (`apps/voice`, `apps/airpods`, `apps/calendar`, `apps/chrome/src/{install.rs,main.rs}`, `apps/deskbar`, `apps/logs/src/main.rs`, `crates/bus/src/bus/mod.rs:62`, `crates/watch/src/lib.rs:630,698`, `crates/images/src/bin/wallpaper-hdr.rs`, `crates/protocol/src/lib.rs:5109-5118`):** Fix `apps/voice` idle `latency_ms` sync, failed-model filter reset, shortened-tag speech credit, `Names::late` FIFO read, and `args_os()`; add `apps/airpods` default-device retry; fix `apps/calendar`/`looper.rs` `CLOCK_MONOTONIC` and dead heap timers; add multi-layout keyboard switcher follow-up to `#222`; fix Deskbar off-roster windowless app `"isn't answering"` label; fix `logs/src/main.rs` `"Agent Screen Logs"` 1 px placement lint and one-pass `screen_log_labels` tie-breaker; fix `crates/bus` `unix:abstract=` panic, `zbus 5.19` `%`-escaped Unix socket path parsing, `crates/watch` >16,384 `IN_IGNORED` burst, `wallpaper-hdr.rs` non-exclusive output writes.
 - **P3 · Docs, dev tooling, and Clippy/rustfmt cleanup (`website/assets/manual.{md,html}`, `docs/HACKING.md`, `docs/TODO.md:37578-37609`, `apps/armadad/src/quic_server.rs`, `tools/dev/`, workspace warnings):** Fix page 9 TIP box clipping in `website/assets/manual.{md,html}`, document `went[].not_placed` in `docs/HACKING.md`, fix stale `quic_server.rs:13-14` module doc, and update stale lock-screen share-blackout note in `docs/TODO.md`; fix `tools/dev/gpu-holds` `bpftrace` UTF-8 handling, `tools/dev/armada-live` strict `read_text()` on `user-dirs.dirs`, `tools/dev/armada-lint` `Agent Cut Off` seed timeout, `tools/dev/test-changed` missing sibling live tests, and `tools/dev/ui-lint` missing Helm entry / real host journal read; clean up pre-existing Clippy warnings in `crates/rex-link/src/quic.rs:399`, `apps/passwords/src/{cli_write,main,store,vault}.rs`, `crates/armada-core/src/{account_mode,engine}.rs`, `apps/chrome/src/{codes.rs:74,main.rs:385}`, `crates/interface/build.rs:6`, `apps/notifications/src/main.rs:3015`, duplicate `#[ignore]` in `crates/rex-link/tests/screens.rs:839-841`, and `rustfmt` drift in `apps/armadad/src/quic_server.rs` and `apps/armadad/tests/quic_bridge.rs`.
@@ -19909,8 +19902,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **File panel follow-ups.** Check how a new profile selects the
   clock format. A German panel can show AM and PM with a 12-hour
   clock. Check navigation when a Save As name starts with `/`.
-- P3 (pre-existing, `apps/armada/src/host_setup.rs:4435`): Live test `a_host_with_another_build_of_the_daemon_is_updated_and_keeps_its_agents` downloads `brush` from GitHub inside the test container under a 180 s remote timeout and can flake when GitHub is slow.
-- **P3 · `host_setup.rs:4435` live test downloads from GitHub with a 180 s limit:** Replace network dependency or isolate from standard live suites and keep hang guards within policy.
 - **P3 · Two pre-existing clippy warnings in `crates/armada-core` (`account_mode.rs:405`, `engine.rs:19376`):** Clean up so `jato dev clippy -p olo-armada-core` is warning-free.
 - **P3 · Pre-existing warnings/test noise:** Unused `mut` in `crates/app_server/src/felt.rs:253`, clippy warnings in `apps/deskbar` and `crates/kit/src/app.rs:1162`, and two `xdg_toplevel_icon_v1` protocol error messages printed during `app_server`'s existing icon unit test.
 - **P3 · StyledEdit & kit test clippy warnings:** `apps/styled-edit/src/doc/attributes.rs:56` (items after test module), `apps/styled-edit/src/doc.rs:1657` (single range in slice), `apps/styled-edit/src/doc.rs:1670` (needless range loop), and `crates/kit/src/widgets/text_field.rs:367` (`from_shown`).
@@ -35997,6 +35988,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Interrupted file moves and host settings changes.**~~ Tracker
+  keeps the source if the destination cannot flush its copy. Rex
+  keeps the old settings through a failed change. See BUG-12, BUG-22,
+  BUG-25 and BUG-27 (`67e0cae3a`, `10f7c586c`).
+- ~~**Translated controls and layout checks.**~~ Kit names buttons in
+  the window’s language. Sound, DiskUsage and Tracker translate their
+  status and error text. The layout checker finds each tab again after
+  a page switch moves it (`8c89fb383`, `de2c19353`, `847520f5e`).
+- ~~**Armada’s host update test.**~~ The live update check starts with
+  the guest's native daemon and sends the bundled build. It verifies
+  the running shell and scrollback without waiting for a download
+  from GitHub (`5afcfb22f`).
 
 - ~~**Tracker copies and Trash (`4c7b49754`, `3aad33f7a`).**~~
   Cancelling a copy leaves another writer's file intact. Duplicate
