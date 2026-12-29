@@ -2853,9 +2853,17 @@ pub fn import_selected(
     if skipped_login {
         notes.push(olo_kit::words::tr("Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.").to_string());
     }
-    // The vaults that come only with their keys: on another computer, a
-    // backup without one leaves this computer's vault as it is.
-    let has_secret = |k: &secrets::Kept| kept.iter().any(|s| s.kept() == Some(*k));
+    // TABV 2 carries its own wrapped key. Passwords can open it with
+    // the previous login password. Keep the choice to omit passwords
+    // on an open export, and never replace a v1 key for a v2 vault.
+    let mut vaults = files.iter().filter(|(name, ..)| name == Path::new(PASSWORDS_VAULT));
+    let wrapped = vaults.next().filter(|(_, _, bytes)| bytes.starts_with(b"TABV\x02"));
+    // The header, payload nonce and tag checked by Passwords' Header::read.
+    if vaults.next().is_some() || wrapped.is_some_and(|(_, _, bytes)| bytes.len() < 141 + 24 + 16) {
+        return Err(olo_kit::words::tr("The backup is damaged.").into());
+    }
+    let wrapped = wrapped.is_some();
+    let has_secret = |k: &secrets::Kept| (*k == secrets::PASSWORDS_KEY && wrapped && manifest.sealed.is_some()) || kept.iter().any(|s| s.kept() == Some(*k));
     // (A backup that names no computer, one from before they did, may be
     // another's: the pool's pair comes only with its key then too; Astra's
     // second review, 2026-11-28, #8: taken for this computer's, it took
@@ -2895,7 +2903,7 @@ pub fn import_selected(
         if k == Some(secrets::POOL_KEY) && pool_files.is_empty() {
             continue;
         }
-        if k == Some(secrets::PASSWORDS_KEY) && !passwords {
+        if k == Some(secrets::PASSWORDS_KEY) && (!passwords || wrapped) {
             continue;
         }
         if elsewhere && k.is_none_or(|k| k.carry == Carry::SameComputer) {
@@ -4952,6 +4960,9 @@ impl State {
 
     /// The file panel chose where to write the requested export.
     fn export_to(&mut self, dest: PathBuf, choice: Choice, how: Seal, cx: &mut Cx<PanelView>) {
+        if matches!(self.phase, Phase::Working { .. }) {
+            return;
+        }
         self.tab = 0;
         let fields = [&self.password, &self.again];
         if let Seal::Passphrase(password) = &how
@@ -5592,6 +5603,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     crate::windows::tabbed(ui, tabs, items, 548.0);
 }
 
+#[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
@@ -9116,6 +9130,38 @@ mod tests {
         assert!(collect(&roots, &Protected::new(&roots, &Disk).unwrap()).unwrap().iter().all(|(n, _)| !n.starts_with("state/backups")));
     }
 
+    #[test]
+    fn a_sealed_backup_moves_a_password_wrapped_vault_without_replacing_a_legacy_key() {
+        let (base, source) = dirs("vault-source");
+        let (_target, target) = dirs("vault-target");
+        let no = AtomicBool::new(false);
+        let archive = base.path().join("vault.olo-backup");
+        let vault = target[0].1.join("passwords.vault");
+        let source_keys = Memory::default();
+        let origin = on(&source_keys, &here("/home/other", "other"));
+        let keys = Memory::default();
+        keys.put(secrets::PASSWORDS_KEY, b"a legacy key");
+        let local = on(&keys, &here("/home/sam", "new"));
+        write_atomic(&vault, b"local vault", 0o600).unwrap();
+        let wrapped = [b"TABV\x02".as_slice(), &[7; 176]].concat();
+        write_atomic(&source[0].1.join("passwords.vault"), &wrapped, 0o600).unwrap();
+        write_atomic(&source[0].1.join("terminal.json"), b"{}", 0o600).unwrap();
+        export(&source, &archive, &Seal::Open, &origin, &|_, _| {}, &no).unwrap();
+        import(&target, &archive, None, &local, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(&vault).unwrap(), b"local vault");
+        export(&source, &archive, &words("pw"), &origin, &|_, _| {}, &no).unwrap();
+        import_only(&target, &archive, Some("pw"), &local, &Choice::selected(["Terminal".into()]), &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(&vault).unwrap(), b"local vault");
+        import_only(&target, &archive, Some("pw"), &local, &Choice::selected(["Passwords".into()]), &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(&vault).unwrap(), wrapped);
+        assert_eq!(keys.get(secrets::PASSWORDS_KEY).unwrap(), b"a legacy key");
+        // An older export might still include the retiring v1 key.
+        source_keys.put(secrets::PASSWORDS_KEY, b"old source key");
+        export(&source, &archive, &words("pw"), &origin, &|_, _| {}, &no).unwrap();
+        import(&target, &archive, Some("pw"), &local, &|_, _| {}, &no).unwrap();
+        assert_eq!(keys.get(secrets::PASSWORDS_KEY).unwrap(), b"a legacy key");
+    }
+
     /// A sealed backup brings Passwords and the rest to another computer
     /// and person: the keyring's secrets with it, paths moved to the new
     /// home, Telegram's sign-in left behind, the pool's accounts paused.
@@ -10913,7 +10959,7 @@ mod tests {
             let runtime = profile.path().join("runtime");
             std::fs::create_dir(&home).unwrap();
             std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
-            let status = invocation
+            let mut child = invocation
                 .prepare(&mut Command::new(std::env::current_exe().unwrap()))
                 .env(CHILD, profile.path())
                 .env("HOME", &home)
@@ -10922,18 +10968,21 @@ mod tests {
                 .env("XDG_CACHE_HOME", profile.path().join("cache"))
                 .env("XDG_DATA_HOME", profile.path().join("data"))
                 .env("XDG_RUNTIME_DIR", &runtime)
+                .env("OLO_SOCKET", runtime.join("no-display"))
                 .env("OLO_HEADLESS", "1")
                 .env("OLO_LANGUAGE", "en")
                 .env("OLO_POOL_PORT", "0")
                 .env("OLO_POOL_PROXY_PORT", "0")
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("DISPLAY")
-                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+                .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
                 .env_remove("OLO_ARMADA_SOCK")
                 .env_remove("OLO_ARMADA_POOL_SOCK")
                 .env_remove("SSH_AUTH_SOCK")
-                .status()
+                .spawn()
                 .unwrap();
+            let status = test_child::wait(&mut child, Instant::now() + Duration::from_secs(90));
             assert!(status.success(), "the isolated Export panel test failed");
             return;
         };
@@ -10972,7 +11021,7 @@ mod tests {
         };
         let saved_name = suggested_name();
         let mut failures = Vec::new();
-        for (sealed, cancel) in [(false, false), (true, false), (true, true)] {
+        for (sealed, cancel, importing) in [(false, false, false), (true, false, false), (true, true, false), (true, false, true)] {
             let original = if sealed { "original backup password" } else { "" };
             let later = if sealed { "password for next backup" } else { "" };
             window.update(move |v, cx| {
@@ -11024,12 +11073,52 @@ mod tests {
                 },
                 "the sealing checkbox did not change",
             );
+            // Start an import on the other tab with Save still open. Its
+            // result comes back after the late answer from Save.
+            let (finish, waiting) = channel();
+            if importing {
+                window.update(move |v, cx| {
+                    let st = state_of(v).unwrap();
+                    st.tab = 1;
+                    st.work(false, false, move |send, _| {
+                        if waiting.recv_timeout(Duration::from_secs(20)).is_ok() {
+                            send(Report::Imported(Err("Disk full".into())));
+                        }
+                    });
+                    cx.notify();
+                });
+            }
             let action = if cancel { "Cancel" } else { "Save" };
             until(&|| click("Export Settings", "Button", action), "the Save panel action was not ready");
             until(&|| !save_panel_open(), "the Save panel did not close");
             // Verify the file even if the panel saved it in a changed HOME.
             let saved = PathBuf::from(std::env::var_os("HOME").unwrap()).join(&saved_name);
-            if cancel {
+            if importing {
+                finish.send(()).unwrap();
+                let (tx, rx) = channel();
+                until(
+                    &|| {
+                        let tx = tx.clone();
+                        window.update(move |v, cx| {
+                            let st = state_of(v).unwrap();
+                            st.poll();
+                            if matches!(st.phase, Phase::Idle) {
+                                let _ = tx.send((st.tab, st.imported.clone()));
+                            }
+                            cx.notify();
+                        });
+                        match rx.recv_timeout(Duration::from_millis(100)) {
+                            Ok(result) => {
+                                assert_eq!(result, (1, Some((false, "Not imported: Disk full".into()))), "Save replaced the import report");
+                                true
+                            }
+                            Err(_) => false,
+                        }
+                    },
+                    "the import worker did not finish",
+                );
+                assert!(!saved.exists(), "Save wrote a backup while importing");
+            } else if cancel {
                 assert!(!saved.exists(), "Cancel saved a backup");
             } else {
                 until(&|| saved.is_file(), "the backup was not saved");
