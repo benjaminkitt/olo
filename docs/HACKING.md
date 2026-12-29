@@ -14594,7 +14594,10 @@ display's workspace) and `move_workspace(from, n, to, m)` (Deskbar's
 heading menu, `Request::MoveWorkspace`), both through `move_windows`,
 move across displays as ⌃⌥⌘→ moves one (`move_to_output`, tiled or
 zoomed as it was, hidden ones staying hidden, in front if that
-workspace is showing there). Each display's desktop colour is its workspace's
+workspace is showing there). When an ordinary window moves before its
+first buffer arrives, the destination display reserves a place for it.
+The first buffer supplies its size. Using the empty frame for a resize
+would ask the app for a single pixel. Each display's desktop colour is its workspace's
 (`desktop_color(output)`); auto-tiling's trees are per display and
 workspace already (`(workspace, output)`), and every tick works on each
 display's showing. The IPC: `{"type":"workspaces"}` answers the active
@@ -21924,7 +21927,11 @@ begins).
 **A window shown gets its frames, idle or not.** Smithay sends a
 surface its frame callbacks every frame only on its *primary scanout
 output* (the screen showing most of it, from the last frame's render
-states), else once a second. The DRM backend updates that only from a
+states). Ordinary windows off that output get a callback once a second.
+For a layer surface, app_server holds the pending callback while the
+surface is completely covered. As soon as part of it shows again,
+`send_frames` delivers the callback without waiting for another commit
+from the client. The DRM backend updates the primary output only from a
 frame that was drawn (`render_surface`): a frame with nothing new (an
 idle screen) reports nothing as presented, and would take it from every
 window there, so an idle Olo window (which scrolls in its frames) barely

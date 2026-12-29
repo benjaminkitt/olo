@@ -2419,7 +2419,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         });
         let map = smithay::desktop::layer_map_for_output(output);
         for layer_surface in map.layers() {
-            layer_surface.send_frame(output, time, throttle, surface_primary_scanout_output);
+            // Layer shell has no suspended state. Keep a covered surface's
+            // callbacks pending until the renderer sees part of it again.
+            layer_surface.send_frame(output, time, None, surface_primary_scanout_output);
         }
         if let Some(surface) = self.lock.surface_for(output) {
             smithay::desktop::utils::send_frames_surface_tree(surface, output, time, throttle, |_, _| Some(output.clone()));
@@ -2638,11 +2640,9 @@ pub fn update_primary_scanout_output(space: &Space<WindowElement>, output: &Outp
             });
         });
     });
-    // A layer surface belongs to one display, and only that display's pass
-    // sees it: the default comparison would keep the display it was on
-    // before moving (Deskbar and the desktop follow the main display), and
-    // its frame callbacks would then come only from the once-a-second
-    // fallback, leaving it all but deaf to clicks.
+    // A layer belongs to one display. When Deskbar and the desktop move
+    // to a new main display, only that display sees them. Keeping the
+    // old one as primary would stop their frame callbacks.
     let map = smithay::desktop::layer_map_for_output(output);
     for layer_surface in map.layers() {
         layer_surface.with_surfaces(|surface, states| {

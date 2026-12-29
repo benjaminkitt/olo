@@ -527,6 +527,29 @@ fn a_running_otalk_window_survives_reload_even_without_a_launcher() {
     });
 }
 
+#[test]
+fn a_move_before_the_first_buffer_keeps_the_apps_size() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_move_before_the_first_buffer_keeps_the_apps_size", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.editor", false);
+        app.heard.hold = true;
+        app.heard.follow = true;
+        let n = app.surface();
+        let id = app.begin(&mut rig, n);
+        let before = listed(&mut rig, id);
+        assert_eq!(before.output.as_deref(), Some("DSI-1"));
+        rig.request_ok(Request::MoveToWorkspace { id, index: 0, output: Some("DSI-2".into()) });
+        app.draw(&mut rig, n);
+        let moved = listed(&mut rig, id);
+        assert_eq!(moved.output.as_deref(), Some("DSI-2"));
+        let content = moved.content.unwrap();
+        assert_eq!((content.width, content.height), (WIDTH / 2, HEIGHT / 2));
+        rig.request_ok(Request::Minimize { id });
+        rig.request_ok(Request::Activate { id });
+        assert_eq!(listed(&mut rig, id).frame, moved.frame);
+    });
+}
+
 /// What `list_windows` says of window `id`.
 fn listed(rig: &mut Rig, id: u64) -> olo_protocol::WindowInfo {
     let (Reply::Windows { windows }, _) = rig.ask(&Request::ListWindows) else { panic!("no window list") };

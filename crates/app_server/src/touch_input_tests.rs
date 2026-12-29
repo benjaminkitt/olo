@@ -177,6 +177,7 @@ struct Client {
     buttons: Vec<wl_pointer::ButtonState>,
     closes: usize,
     layer_closes: usize,
+    layer_frames: usize,
     synced: usize,
     outputs: std::collections::HashMap<u32, SeenOutput>,
     xdg_outputs: Option<ZxdgOutputManagerV1>,
@@ -360,6 +361,14 @@ delegate_noop!(Client: ignore ZwpConfinedPointerV1);
 impl Dispatch<wl_callback::WlCallback, ()> for Client {
     fn event(c: &mut Self, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         c.synced += 1;
+    }
+}
+
+struct LayerFrame;
+
+impl Dispatch<wl_callback::WlCallback, LayerFrame> for Client {
+    fn event(c: &mut Self, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &LayerFrame, _: &Connection, _: &QueueHandle<Self>) {
+        c.layer_frames += 1;
     }
 }
 
@@ -1129,6 +1138,66 @@ impl KeyboardLayer {
     fn sync(&mut self, rig: &mut Rig) {
         Window::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
+}
+
+#[test]
+fn a_covered_layer_waits_for_its_next_frame_until_a_strip_shows() {
+    use smithay::backend::renderer::{Color32F, damage::OutputDamageTracker, pixman::PixmanRenderer};
+    use std::time::Duration;
+
+    isolated("input_handler::touch_input_tests::a_covered_layer_waits_for_its_next_frame_until_a_strip_shows", || {
+        let mut rig = Rig::start();
+        let mut app = Window::on_panel(&mut rig, 0, false);
+        let cover = rig.state.all_windows().pop().unwrap();
+        rig.state.space.relocate_element(&cover, (WIDTH, 0));
+        let qh = app.queue.handle();
+        let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let layer = app.client.layers.as_ref().unwrap().get_layer_surface(&surface, None, zwlr_layer_shell_v1::Layer::Bottom, "clock".into(), &qh, surface.clone());
+        layer.set_size(200, 150);
+        surface.commit();
+        app.sync(&mut rig);
+        let ask = |rig: &mut Rig, app: &mut Window| {
+            surface.frame(&qh, LayerFrame);
+            surface.commit();
+            app.sync(rig);
+        };
+        let output = &rig.panels[0].clone();
+        let start = rig.state.clock.now();
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut tracker = OutputDamageTracker::from_output(output);
+        let mut frame = |rig: &mut Rig, ms| {
+            let state = &mut rig.state;
+            state.pre_repaint(output, start + Duration::from_millis(ms));
+            let (elements, _) = crate::render::output_elements(output, &state.space, [], &mut renderer, None, Color32F::BLACK, false);
+            let (_, states) = tracker.damage_output(1, &elements).unwrap();
+            crate::state::update_primary_scanout_output(&state.space, output, &state.dnd_icon, &state.cursor_status, &states);
+            state.post_repaint(output, None, &states);
+        };
+
+        ask(&mut rig, &mut app);
+        frame(&mut rig, 0);
+        frame(&mut rig, 16);
+        app.sync(&mut rig);
+        assert_eq!(app.client.layer_frames, 1);
+        rig.state.space.relocate_element(&cover, (0, 0));
+        frame(&mut rig, 32);
+        ask(&mut rig, &mut app);
+        frame(&mut rig, 2048);
+        app.sync(&mut rig);
+        assert_eq!(app.client.layer_frames, 1, "the hidden clock was asked to draw again");
+
+        // Reveal one column. The callback requested while covered is due
+        // at the next frame, without a new commit from the clock.
+        rig.state.space.relocate_element(&cover, ((WIDTH - 200) / 2 + 1, 0));
+        frame(&mut rig, 2064);
+        frame(&mut rig, 2080);
+        app.sync(&mut rig);
+        assert_eq!(app.client.layer_frames, 2);
+        ask(&mut rig, &mut app);
+        frame(&mut rig, 2096);
+        app.sync(&mut rig);
+        assert_eq!(app.client.layer_frames, 3);
+    });
 }
 
 #[test]
