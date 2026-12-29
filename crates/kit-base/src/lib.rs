@@ -40,6 +40,9 @@ pub mod notify;
 #[cfg(not(target_os = "linux"))]
 #[path = "notify_nonlinux.rs"]
 pub mod notify;
+#[cfg(all(test, target_os = "linux"))]
+#[allow(dead_code)]
+mod notify_nonlinux;
 pub mod numbers;
 pub mod places;
 #[cfg(target_os = "linux")]

@@ -379,7 +379,9 @@ mod tests {
         let rows = keys.iter().rev().inspect(|_| visits.set(visits.get() + 1));
         assert!(matching_rows(&keys, rows).eq(0..ROWS));
         assert_eq!(visits.get(), ROWS);
-        assert_eq!(hashes.get(), ROWS * 2, "{} key comparisons restoring {ROWS} selected rows", comparisons.get());
+        assert_eq!(hashes.get(), ROWS * 2);
+        // A single bucket would still hash each key twice.
+        assert!(comparisons.get() <= ROWS * 4, "{} key comparisons restoring {ROWS} selected rows", comparisons.get());
     }
 
     #[test]
