@@ -240,7 +240,7 @@ pub struct Placement {
     /// trees name its tile by (0: none).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub slot: u64,
-    /// Its connection then: a window on the same one isn't coming back.
+    /// A new window on this connection cannot claim the place again.
     #[serde(skip)]
     pub client: Option<smithay::reexports::wayland_server::backend::ClientId>,
     /// The windows under it and over it as it went (bottom first; None:
@@ -788,7 +788,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let owner = window.meta().owner.borrow().clone();
         let age = |e: &Placement| now().saturating_sub(e.at);
         // The same process, reconnected or re-executed.
-        let same = |e: &Placement| age(e) < KEEP.as_secs() && owner.as_ref().is_none_or(|(pid, client)| (e.pid == 0 || e.pid == *pid) && e.client.as_ref() != Some(client));
+        let same = |e: &Placement| age(e) < KEEP.as_secs() && owner.as_ref().is_none_or(|(pid, _)| e.pid == 0 || e.pid == *pid);
         // An alert or a dialog of an app started again is a new one: in
         // the middle of the screen or over its parent, not where the last
         // one was (which may have been on a screen of another size).
@@ -815,7 +815,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // By the key its app gave it, if it gave one: that window's place,
         // and no other's.
         let key = restore_key(window);
-        let theirs = |e: &Placement| e.app_id == app_id && e.transient == transient && over(e);
+        let theirs = |e: &Placement| e.app_id == app_id && e.transient == transient && over(e) && owner.as_ref().is_none_or(|(_, client)| e.client.as_ref() != Some(client));
         let eligible = |e: &Placement| theirs(e) && (same(e) || restarted(e));
         let i = key.as_ref().and_then(|_| matching_place(&self.layout, |e| e.key == key && eligible(e)));
         let i = i.or_else(|| matching_place(&self.layout, |e| e.key.is_none() && e.title == title && eligible(e)));
@@ -825,7 +825,20 @@ impl<B: Backend + 'static> AnvilState<B> {
         // the place of the Header & Footer dialog that had been over the
         // document, 20 points off its own centre.)
         let i = i.or_else(|| matching_place(&self.layout, |e| !transient && e.key.is_none() && theirs(e) && same(e)))?;
-        Some(self.layout.remove(i))
+        let claimed = self.layout.remove(i);
+        // Reload lost the old connection id. A window that was open then
+        // can have closed twins in the file. Keep them for a disconnect,
+        // but a new window on this connection must open as new.
+        if !claimed.closed
+            && let Some((_, client)) = &owner
+        {
+            for p in &mut self.layout {
+                if p.closed && !p.closed_here && p.pid == claimed.pid && p.key == claimed.key && (p.key.is_some() || p.title == claimed.title) && theirs(p) {
+                    p.client = Some(client.clone());
+                }
+            }
+        }
+        Some(claimed)
     }
 
     /// On a window's first commit, before its first configure: if it is

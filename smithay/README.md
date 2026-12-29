@@ -16,6 +16,13 @@ docs aren't here: app_server (`crates/app_server`) is Olo's anvil.
 What Olo changed, so far (see "Every frame on time" in
 [docs/HACKING.md](../docs/HACKING.md)):
 
+- A synchronized subsurface's position belongs to its parent. On the
+  parent commit, `MultiCache` commits only that position. The other
+  pending surface state waits for the child to commit it.
+- A surface that needs colour conversion or group clipping offers no
+  buffer for direct scanout. The primary DRM plane can accept even
+  `Kind::Unspecified`, which would bypass the renderer.
+
 - No default features: Olo is Wayland only, and a workspace build
   unifies a package's features across members, so upstream's default
   (X11, Xwayland, winit with X11) reached app_server. It names what it

@@ -480,10 +480,9 @@ where
 {
     #[inline]
     fn underlying_storage(&self, _renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
-        // Keep the layers together so a plane cannot bypass the clip.
-        self.opacity_group
-            .is_none()
-            .then_some(UnderlyingStorage::Wayland(&self.buffer))
+        // A primary plane can take even an unspecified element. Keep
+        // colour conversion and group clipping in the renderer.
+        (self.color.is_none() && self.opacity_group.is_none()).then_some(UnderlyingStorage::Wayland(&self.buffer))
     }
 
     #[instrument(level = "trace", skip(frame))]

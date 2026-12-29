@@ -11349,11 +11349,10 @@ not used). A surface's description is cached state (Smithay's
 `SurfaceColor`), applied with its next commit, and the renderer converts
 its buffers from it as they're drawn (`Frame::set_texture_color`), never
 straight to a plane. A new description redraws the whole surface,
-even when its commit attaches no buffer. `color_management.rs` keeps
-the description until the surface's own commit. Smithay reads a
-synchronized subsurface's pending state again when its parent commits.
-Storing a new description there too early could apply it before the
-commit or replace a committed description.
+even when its commit attaches no buffer. The parent commit applies the position
+from `wl_subsurface.set_position` and the child's committed state.
+The child's next buffer, damage and colour description wait for the
+child's own commit.
 
 A display's description tells app_server how to draw for it. In HDR it
 uses PQ in BT.2020 with SDR white as the reference and the display's

@@ -2655,6 +2655,44 @@ fn an_acts_new_folders_take_their_tabs_in_its_order() {
     });
 }
 
+#[test]
+fn a_new_window_after_reload_cannot_take_the_closed_twins_place() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::a_new_window_after_reload_cannot_take_the_closed_twins_place",
+        &[("WAYLAND_DISPLAY", "wayland-twins")],
+        || {
+            let mut rig = Rig::start();
+            let connect = |rig: &mut Rig| Program::connect(rig, "olo.test.notes", true);
+            let mut app = connect(&mut rig);
+            let old = app.open(&mut rig);
+            let closed = (43, 58).into();
+            rig.state.space.relocate_element(&window(&rig, old), closed);
+            app.close(&mut rig, 0);
+            let open = app.open(&mut rig);
+            app.windows[&1].1.set_title("olo.test.notes 0".into());
+            app.sync(&mut rig);
+            let live = (122, 96).into();
+            rig.state.space.relocate_element(&window(&rig, open), live);
+            rig.state.save_layout();
+            app.quit(&mut rig);
+            rig.state.layout = crate::layout::load();
+
+            let mut app = connect(&mut rig);
+            let back = app.open(&mut rig);
+            assert_eq!(frame(&rig, back).loc, live);
+            let new = app.open(&mut rig);
+            let fresh = frame(&rig, new).loc;
+            assert_ne!(fresh, closed, "the new window took a place its app had closed before reload");
+
+            app.quit(&mut rig);
+            let mut app = connect(&mut rig);
+            let back = app.open(&mut rig);
+            let new = app.open(&mut rig);
+            assert_eq!((frame(&rig, back).loc, frame(&rig, new).loc), (live, fresh));
+        },
+    );
+}
+
 /// A window coming back after app_server restarted keeps its tab's place
 /// before an act's new folder made while it was on its way back.
 #[test]
@@ -2995,12 +3033,87 @@ fn a_superseded_acts_new_folders_take_their_tabs_in_its_order(a_first: bool) {
 
 #[test]
 fn a_superseded_acts_new_folders_take_their_tabs_in_its_order_a_first() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_superseded_acts_new_folders_take_their_tabs_in_its_order_a_first", || a_superseded_acts_new_folders_take_their_tabs_in_its_order(true));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_superseded_acts_new_folders_take_their_tabs_in_its_order_a_first", || {
+        a_superseded_acts_new_folders_take_their_tabs_in_its_order(true)
+    });
 }
 
 #[test]
 fn a_superseded_acts_new_folders_take_their_tabs_in_its_order_b_first() {
-    isolated("input_handler::touch_input_tests::raise_group_tests::a_superseded_acts_new_folders_take_their_tabs_in_its_order_b_first", || a_superseded_acts_new_folders_take_their_tabs_in_its_order(false));
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_superseded_acts_new_folders_take_their_tabs_in_its_order_b_first", || {
+        a_superseded_acts_new_folders_take_their_tabs_in_its_order(false)
+    });
+}
+
+#[test]
+fn a_pq_surface_keeps_its_buffer_off_the_scanout_plane() {
+    use smithay::backend::renderer::{
+        ColorSource, SurfaceColor,
+        element::{
+            Kind, RenderElement,
+            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+        },
+        pixman::PixmanRenderer,
+    };
+
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_pq_surface_keeps_its_buffer_off_the_scanout_plane", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.movie", true);
+        let id = app.open(&mut rig);
+        let surface = window(&rig, id).wl_surface().unwrap().into_owned();
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut can_scan_out = || {
+            let elements: Vec<WaylandSurfaceRenderElement<_>> = render_elements_from_surface_tree(&mut renderer, &surface, (0, 0), 1.0, 1.0, Kind::ScanoutCandidate);
+            elements[0].underlying_storage(&mut renderer).is_some()
+        };
+        assert!(can_scan_out());
+        let pq = ColorSource { primaries: olo_color::Primaries::BT2020, transfer: olo_color::Transfer::Pq };
+        for description in [Some(pq), None] {
+            smithay::wayland::compositor::with_states(&surface, |s| s.cached_state.get::<SurfaceColor>().pending().0 = description);
+            app.heard.surfaces[0].commit();
+            app.sync(&mut rig);
+            assert_eq!(can_scan_out(), description.is_none(), "the plane would skip colour conversion");
+        }
+    });
+}
+
+#[test]
+fn a_parent_moves_the_subsurface_without_committing_its_pending_buffer() {
+    use smithay::backend::renderer::{
+        element::{
+            Element, Kind,
+            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+        },
+        pixman::PixmanRenderer,
+    };
+
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_parent_moves_the_subsurface_without_committing_its_pending_buffer", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.movie", true);
+        let id = app.open(&mut rig);
+        let surface = window(&rig, id).wl_surface().unwrap().into_owned();
+        let qh = app.queue.handle();
+        let parent = app.heard.surfaces[0].clone();
+        let child = app.heard.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let sub = app.heard.subcompositor.as_ref().unwrap().get_subsurface(&child, &parent, &qh, ());
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut commit_parent = |app: &mut Program| {
+            parent.commit();
+            app.sync(&mut rig);
+            let elements: Vec<WaylandSurfaceRenderElement<_>> = render_elements_from_surface_tree(&mut renderer, &surface, (0, 0), 1.0, 1.0, Kind::Unspecified);
+            elements.iter().map(|e| e.geometry(1.0.into())).find(|g| g.loc.x != 0)
+        };
+        app.heard.paint(&child, &qh);
+        sub.set_position(15, 20);
+        child.set_buffer_scale(2);
+        let shown = commit_parent(&mut app).unwrap();
+        assert_eq!(shown.size, (WIDTH / 2, HEIGHT / 2).into(), "the child never committed the new scale");
+        child.attach(None, 0, 0);
+        sub.set_position(37, 43);
+        assert_eq!(commit_parent(&mut app).unwrap().loc, (37, 43).into());
+        child.commit();
+        assert!(commit_parent(&mut app).is_none());
+    });
 }
 
 /// A dialog held for its window, made larger by a subsurface drawing on
