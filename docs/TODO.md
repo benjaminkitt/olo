@@ -26,9 +26,6 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Graphics buffers on two GPUs ([#318](https://github.com/benmyles/olo/pull/318)).**
-  A GPU that only supplies window pictures keeps every readback buffer.
-  Check repeated copies, an open picture and a resize.
 - **Raising a window after a reminder ([#310](https://github.com/benmyles/olo/pull/310)).**
   If Calendar is closed, Show opens it on its assigned workspace but
   leaves the reminder’s workspace on screen.
@@ -19942,7 +19939,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (German localization, live QA, `apps/kache`) · German Kache `"Builds nach Stunde"` graph X-axis ticks show English `"4 AM / 10 AM / 4 PM / 10 PM"` instead of 24-hour/localized German hour labels.**
 - **P3 (UX design item, design review, `apps/browser`) · Reload during a stalled initial load could restart the requested address directly:** Today Stop then Reload retries a stalled initial load; consider letting Reload during an initial load restart the requested address in one key as other browsers do (separate behavioral design change).
 - **P3 (optional Browser C++ adapter refinement, review, `tools/browser/adapter/{Adapter.cpp,Commands.inc,Related.inc}`) · Replay unbound top-level commit on related-view adoption:** Next time `tools/browser/build-engine` rebuilds the pinned engine set, retain an unbound child's top-level commit in `Page` and emit `view_top_level_navigation_commit` on adoption so even an adopted child still loading subresources knows its committed address before `ViewLoadFinish`.
-- **P3 (pre-existing, code review, `apps/armada/src/pin_files.rs:225-244`) · Pin-file save drops a failed worker thread spawn after marking the pane busy:** Unlike `activity_tab.rs:1579-1581`, `pin_files.rs` discards the `thread::Builder::spawn` error after setting `self.pins_pane.files.saving = Some(...)`, leaving pin saves disabled forever if thread creation fails.
 - **P3 (deferred from Armada saved pictures FIX 1, code review, `apps/armada/src/picture_window.rs:339-344,372-378`, `crates/kit/src/menu.rs`) · Right-clicking a saved picture whose file was externally deleted shows stale `"Show in Folder"` in the already-open popup:** Because `olo-kit`'s `menu::context_menu` takes a static `Menu` snapshot and right-click must not block on filesystem I/O, an external deletion only flips the button to `"Save"` once the async check finishes; if `olo-kit` gains live item updates for an open popup (or designer prefers a different interaction), update the open popup when `Checked` returns.
 
 - **1Password support across all Olo features
@@ -20034,13 +20030,6 @@ spaces when another filter changes. Four tests, each failing on main
   `2.32.0`. Add `--strict`, `--no-warning` / `OP_INJECT_NO_WARNING`
   warnings, and env-file key variables (`${STAGE}_URL=...`) as a
   follow-up.
-- **Armada Legacy Vault: `oa vault edit` refusal wording and invalid
-  `--use` list (P3, pre-existing, live QA on `a31d5d22c`).**
-  `crates/armada-core/src/vault_backend.rs:90` refuses `oa vault edit
-  ... --use/--ask/--no-ask/--tag/--clear-tags` with `"Set up the Vault
-  service to share individual items."` instead of the tags/Key Use
-  message, and invalid `--use` errors list `crx, ed25519 or ml-dsa-87`
-  without naming `inactive` and `ssh`.
 - **Armada layout and focus after a late reply.** Check the German
   closing quote on “other.txt”, the half-tile left edge at 2× and
   sidebar baselines beside the project switcher. Verify that a
@@ -23808,8 +23797,6 @@ spaces when another filter changes. Four tests, each failing on main
       the wrong action for this row."
 - ~~**Rex: Cmd+click on OSC 8 / plain `file://` links in remote panes opens local Viewer ("can't be found") instead of resolving on the remote host (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**: RFC 8089 `file://` & `file:/` parsing in Rex (`apps/rex/src/{links,hub,ui,files_sock}.rs`), `olo-kit-base` (`RexPath::new` preserving exact trailing spaces/newlines), and `olo-xdg` (`parse_local_file_url` with `gethostname()` parity, `InvalidInput` before MIME/handler lookup, FIFO-safe `mime::for_path`, `Handler::Entry` non-UTF-8 Olo guard, word-level `%F`/`%U` expansion, relative `%u` resolution). Non-critical follow-ups from Round 2 (`astra-4b6d7b0f65`):
   - Include established SSH connection's verified hostname (from `crates/rex/src/ssh.rs:1034`) in `host_known_names_in` for SSH `HostName` aliases (#10).
-  - Await `tracker::open_uri` on a blocking worker in remote `olo.open` RPC so launch errors return `ok: false` instead of detached logging (#9).
-  - Surface hidden-file reveal feedback (matching Tracker's Navigator) when a remote `file:` reveal targets a dotfile with hidden files off (#15).
   - Recognize minimal single-slash `file:/` scheme in `crates/kit/src/links.rs:142` and `crates/preview/src/kit/rich.rs:584` (#12; deferred while Wave 1A owns `crates/kit`).
   - Carry source `host_instance_id` through `files_sock` reveal resolution for the IPC window during an endpoint edit under the same ID (#3).
 - **Tracker remote Quick Look, inline address bar & Column View Up non-critical / pre-existing follow-ups (Round 2 reviews `astra-66fdde3372`, `agy-shots-r2`, `opus-shots-r2`, 2026-11-28, and `tracker-r2-followups` R2 `astra-e6418af15b`, `agyrev-7cc2aa2cb4`, 2026-11-29; reviewers' words):**
@@ -35995,6 +35982,26 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Window copies between GPUs ([#318](https://github.com/benmyles/olo/pull/318)).**~~
+  A GPU that supplied window pictures without drawing a frame of
+  its own kept a buffer for every copy. Derek McTavish’s fix releases
+  dropped mappings before the next read and reuses a matching buffer
+  (`cd587d24f`). The regression kept all 12 buffers before the fix.
+  Software EGL also checked the pixels in a held picture while other
+  copies changed dimensions (`de743859f`).
+- ~~**Pin saves after a worker fails to start.**~~ The app retries
+  queued work on a timer and hands that timer to another looper if
+  the original window closes. A failed start no longer leaves a
+  single save waiting for a second request (`19ad2feb2`).
+- ~~**Legacy Vault edit errors.**~~ `oa vault edit` lists all five
+  choices for `--use`. It explains when tags, Key Use or Ask Before
+  Signing require the Vault service (`a90c83763`).
+- ~~**Rex and Tracker replies.**~~ Rex checks an explicit desktop
+  ID separately from client labels (`499313990`). Rex waits
+  for Tracker’s launch result (`fbd54a1e3`). Tracker explains how
+  to show a hidden file and selects the visible files in the same
+  request (`d4b9a3cbb`).
 
 - ~~**Rex shells can use the connected desktop’s vaults.**~~ The
   installed `op` link looks up references locally and asks the
