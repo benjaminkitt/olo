@@ -124,11 +124,12 @@ impl ArmadaConn {
     /// Keep the legacy snapshot off the command pipe. Closing this one
     /// interrupts only its own read, including during a rapid switch.
     pub(crate) fn read_terminal(self: &Arc<Self>, request: Request, stop: &crate::terminal_work::Stop) -> Answer {
-        let session = if let Self::RemoteSshStdio { rt, ssh, .. } = &**self {
+        let session = if let Self::RemoteSshStdio { rt, ssh, user, key_fp, older, .. } = &**self {
+            let start = rpc_start(user, key_fp.as_deref(), older.load(Ordering::Relaxed))?;
             let Some((session, _)) = terminal_session(rt, ssh, stop)? else {
                 return self.read_existing_terminal(request, stop);
             };
-            Some(session)
+            Some((session, start))
         } else {
             None
         };
@@ -240,7 +241,7 @@ impl Line {
 
     // Only one caller dials. The next request may open a replacement,
     // but no caller resends a request after an uncertain write.
-    fn connect(&self, deadline: Instant, session: Option<Closing>) -> Result<(), String> {
+    fn connect(&self, deadline: Instant, session: Option<(Closing, RpcStart)>) -> Result<(), String> {
         let deadline = deadline.min(Instant::now() + ANSWER_WAIT);
         let (epoch, wait) = {
             let mut state = self.pending.lock().unwrap();

@@ -810,7 +810,10 @@ impl ArmadaConn {
     }
 
     fn observed_pipe(
-        self: &Arc<Self>, open_wait: Duration, dial: Option<&SignIn>, session: Option<Closing>,
+        self: &Arc<Self>,
+        open_wait: Duration,
+        dial: Option<&SignIn>,
+        session: Option<(Closing, RpcStart)>,
         on_event: impl Fn(PipeEvent) + Send + Sync + 'static,
         progress: impl Fn(usize) + Send + Sync + 'static,
     ) -> Result<RpcPipe, String> {
@@ -856,7 +859,7 @@ impl ArmadaConn {
             Self::LocalUnix { sock_path, .. } => {
                 #[cfg(test)]
                 test_roads::socket(sock_path, "pipelined terminal input");
-                let stream = connect_unix_by_deadline(sock_path, Instant::now() + open_wait, dial)?;
+                let stream = connect_unix_by_deadline(sock_path, Instant::now() + open_wait, dial.map(LocalStop::Dial))?;
                 stream.set_nonblocking(false).map_err(|e| e.to_string())?;
                 stream.set_write_timeout(Some(ANSWER_WAIT)).map_err(|e| e.to_string())?;
                 let read_stream = stream.try_clone().map_err(|e| e.to_string())?;
@@ -980,7 +983,10 @@ impl ArmadaConn {
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
                 let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
                 let ssh = ssh.clone();
-                let (cmd, hello) = bridge_start("rpc", user, key_fp.as_deref(), None, older.load(Ordering::Relaxed));
+                let (session, RpcStart { line, hello }) = match session {
+                    Some((channel, start)) => (Some(channel), start),
+                    None => (None, rpc_start(user, key_fp.as_deref(), older.load(Ordering::Relaxed))?),
+                };
                 rt.spawn(async move {
                     let opened = tokio::select! {
                         _ = &mut stop_rx => return,
@@ -989,7 +995,7 @@ impl ArmadaConn {
                                 Some(ch) => ch,
                                 None => Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?),
                             };
-                            exec_line(&ch, "Asking the host's daemon", &cmd, LinePath::Account).await?;
+                            exec_line(&ch, line).await?;
                             if !hello.is_empty() {
                                 ch.data(&hello[..]).await.map_err(|e| format!("SSH write: {e}"))?;
                             }
@@ -1112,6 +1118,12 @@ impl ArmadaConn {
     /// aborting a QUIC file stream resets both directions promptly even while
     /// `copy_buf` is stalled on send-window backpressure or `open_bi` is pending.
     pub(crate) fn open_files_cancellable(&self, ask: olo_armada_proto::files::FileAsk) -> Result<(std::os::unix::net::UnixStream, StreamCancel), String> {
+        self.open_files_until(ask, None)
+    }
+
+    // The SSH and QUIC bridges open in the background. A local socket
+    // can wait here for a place in the daemon's queue or for a write.
+    pub(crate) fn open_files_until(&self, ask: olo_armada_proto::files::FileAsk, cancel: Option<crate::transfers::Cancel<'_>>) -> Result<(std::os::unix::net::UnixStream, StreamCancel), String> {
         use olo_armada_proto::files::{FILES_HEADER, FileAsk, FileHeader};
         let close = if matches!(ask, FileAsk::Put { .. } | FileAsk::HomePut { .. }) { QuicClose::DrainReplyOnPeerReset } else { QuicClose::ResetOnLocalEof };
         let user = match self {
@@ -1122,7 +1134,7 @@ impl ArmadaConn {
         let header = serde_json::to_string(&FileHeader { ask, user: Some(user.clone()) }).map_err(|e| e.to_string())?;
         match self {
             #[cfg(unix)]
-            Self::LocalUnix { sock_path, .. } => Ok((local_stream(sock_path, format!("{FILES_HEADER} {header}\n"))?, StreamCancel::default())),
+            Self::LocalUnix { sock_path, .. } => Ok((local_stream_until(sock_path, format!("{FILES_HEADER} {header}\n"), cancel.map(LocalStop::Save))?, StreamCancel::default())),
             Self::RemoteQuic { rt, conn, token, .. } => {
                 let inner = Arc::new((AtomicBool::new(false), tokio::sync::Notify::new()));
                 let stream = quic_stream_with_cancel(rt, conn, format!("AUTH {token} {FILES_HEADER}\n{header}\n"), Some(inner.clone()), close)?;
@@ -1276,7 +1288,7 @@ impl ArmadaConn {
                 let dial = Arc::new(SignIn::default());
                 let cancel = dial.clone();
                 if !stop.arm(move || cancel.cancel()) { return Err(String::new()) }
-                let socket = local_stream_until(sock_path, format!("{word} {header}\n"), Some(&dial))?;
+                let socket = local_stream_until(sock_path, format!("{word} {header}\n"), Some(LocalStop::Dial(&dial)))?;
                 (socket, StreamCancel::default())
             }
             Self::RemoteQuic { rt, conn, token, .. } => {
@@ -1285,10 +1297,10 @@ impl ArmadaConn {
                 (stream, cancel)
             }
             Self::RemoteSshStdio { rt, ssh, user, key_fp, older, .. } => {
-                let Some((channel, cancel)) = terminal_session(rt, ssh, stop)? else { return Ok(None) };
                 let (cmd, mut first) = bridge_start("helm-preview", user, key_fp.as_deref(), None, older.load(Ordering::Relaxed));
                 first.extend_from_slice(format!("{header}\n").as_bytes());
                 let line = carried("A bridge on the host", &cmd, LinePath::Account)?;
+                let Some((channel, cancel)) = terminal_session(rt, ssh, stop)? else { return Ok(None) };
                 let socket = ssh_socket(rt, async move { Some(channel) }, line, first, false, cancel.clone())?;
                 (socket, cancel)
             }
@@ -1746,13 +1758,33 @@ fn local_stream(sock_path: &std::path::Path, first: String) -> Result<std::os::u
 }
 
 #[cfg(unix)]
-fn local_stream_until(sock_path: &Path, first: String, dial: Option<&SignIn>) -> Result<std::os::unix::net::UnixStream, String> {
+#[derive(Clone, Copy)]
+enum LocalStop<'a> {
+    Dial(&'a SignIn),
+    Save(crate::transfers::Cancel<'a>),
+}
+
+#[cfg(unix)]
+impl LocalStop<'_> {
+    fn cancelled(self) -> bool {
+        match self {
+            Self::Dial(dial) => dial.cancelled.load(Ordering::Acquire),
+            Self::Save(save) => save.is_cancelled(),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn local_stream_until(sock_path: &Path, first: String, stop: Option<LocalStop<'_>>) -> Result<std::os::unix::net::UnixStream, String> {
     #[cfg(test)]
     test_roads::socket(sock_path, "a stream from the daemon");
     let deadline = Instant::now() + ANSWER_WAIT;
-    let mut stream = connect_unix_by_deadline(sock_path, deadline, dial)?;
-    let _watch = dial.map(|d| d.watch(&stream)).transpose()?;
-    write_local(&mut stream, first.as_bytes(), deadline, dial)?;
+    let mut stream = connect_unix_by_deadline(sock_path, deadline, stop)?;
+    let _watch = match stop {
+        Some(LocalStop::Dial(d)) => Some(d.watch(&stream)?),
+        _ => None,
+    };
+    write_local(&mut stream, first.as_bytes(), deadline, stop)?;
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
     Ok(stream)
 }
@@ -1802,13 +1834,13 @@ impl Drop for CancelOnDrop {
 }
 
 #[cfg(unix)]
-fn poll_unix_fd(fd: std::os::unix::io::RawFd, events: libc::c_short, abs_deadline: Instant, dial: Option<&SignIn>) -> Result<(), String> {
+fn poll_unix_fd(fd: std::os::unix::io::RawFd, events: libc::c_short, abs_deadline: Instant, stop: Option<LocalStop<'_>>) -> Result<(), String> {
     loop {
-        if dial.is_some_and(|d| d.cancelled.load(Ordering::Acquire)) {
+        if stop.is_some_and(LocalStop::cancelled) {
             return Err(String::new());
         }
         let rem = remaining(abs_deadline)?;
-        let wait = if dial.is_some() && events == libc::POLLOUT { rem.min(Duration::from_millis(20)) } else { rem };
+        let wait = if stop.is_some() && events == libc::POLLOUT { rem.min(Duration::from_millis(20)) } else { rem };
         let timeout_ms = i32::try_from(wait.as_millis().max(1)).unwrap_or(i32::MAX);
         let mut pfd = libc::pollfd { fd, events, revents: 0 };
         let n = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
@@ -1834,7 +1866,7 @@ thread_local! {
 }
 
 #[cfg(unix)]
-fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, dial: Option<&SignIn>) -> Result<std::os::unix::net::UnixStream, String> {
+fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, stop: Option<LocalStop<'_>>) -> Result<std::os::unix::net::UnixStream, String> {
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::io::{AsRawFd as _, FromRawFd as _, OwnedFd};
 
@@ -1850,7 +1882,7 @@ fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, dial: Optio
     let addr_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1) as libc::socklen_t;
 
     loop {
-        if dial.is_some_and(|d| d.cancelled.load(Ordering::Acquire)) {
+        if stop.is_some_and(LocalStop::cancelled) {
             return Err(String::new());
         }
         let _ = remaining(abs_deadline)?;
@@ -1866,7 +1898,7 @@ fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, dial: Optio
         let err = std::io::Error::last_os_error();
         match err.raw_os_error() {
             Some(libc::EINPROGRESS) => {
-                poll_unix_fd(fd.as_raw_fd(), libc::POLLOUT, abs_deadline, dial)?;
+                poll_unix_fd(fd.as_raw_fd(), libc::POLLOUT, abs_deadline, stop)?;
                 let mut so_err: libc::c_int = 0;
                 let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
                 let g = unsafe { libc::getsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_ERROR, (&raw mut so_err).cast(), &mut len) };
@@ -1890,11 +1922,14 @@ fn connect_unix_by_deadline(sock_path: &Path, abs_deadline: Instant, dial: Optio
 }
 
 #[cfg(unix)]
-fn write_local(stream: &mut std::os::unix::net::UnixStream, body: &[u8], abs_deadline: Instant, dial: Option<&SignIn>) -> Result<(), String> {
+fn write_local(stream: &mut std::os::unix::net::UnixStream, body: &[u8], abs_deadline: Instant, stop: Option<LocalStop<'_>>) -> Result<(), String> {
     use std::os::fd::AsRawFd;
     let fd = stream.as_raw_fd();
     let mut written = 0;
     while written < body.len() {
+        if stop.is_some_and(LocalStop::cancelled) {
+            return Err(String::new());
+        }
         let _ = remaining(abs_deadline)?;
         match stream.write(&body[written..]) {
             Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).to_string()),
@@ -1903,7 +1938,7 @@ fn write_local(stream: &mut std::os::unix::net::UnixStream, body: &[u8], abs_dea
                 let _ = remaining(abs_deadline)?;
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll_unix_fd(fd, libc::POLLOUT, abs_deadline, dial)?,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll_unix_fd(fd, libc::POLLOUT, abs_deadline, stop)?,
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -1918,11 +1953,12 @@ fn local_unix_call_by_deadline(sock_path: &Path, body: &[u8], abs_deadline: Inst
     use std::io::Read as _;
     use std::os::unix::io::AsRawFd as _;
 
-    let mut stream = connect_unix_by_deadline(sock_path, abs_deadline, dial)?;
+    let stop = dial.map(LocalStop::Dial);
+    let mut stream = connect_unix_by_deadline(sock_path, abs_deadline, stop)?;
     let _watch = dial.map(|d| d.watch(&stream)).transpose()?;
     let fd = stream.as_raw_fd();
 
-    write_local(&mut stream, body, abs_deadline, dial)?;
+    write_local(&mut stream, body, abs_deadline, stop)?;
 
     let mut resp = Vec::with_capacity(512);
     let mut chunk = [0u8; 4096];
@@ -1948,7 +1984,7 @@ fn local_unix_call_by_deadline(sock_path: &Path, body: &[u8], abs_deadline: Inst
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll_unix_fd(fd, libc::POLLIN, abs_deadline, dial)?,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => poll_unix_fd(fd, libc::POLLIN, abs_deadline, stop)?,
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -2598,9 +2634,9 @@ impl OrderedLink {
                     let deadline = tokio::time::Instant::now() + wait;
                     tokio::time::timeout_at(deadline, async {
                         if channel.is_none() {
+                            let RpcStart { line, hello } = rpc_start(user, key_fp.as_deref(), older.load(Ordering::Relaxed))?;
                             let opened = Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
-                            let (cmd, hello) = bridge_start("rpc", user, key_fp.as_deref(), None, older.load(Ordering::Relaxed));
-                            exec_line(&opened, "Asking the host's daemon", &cmd, LinePath::Account).await?;
+                            exec_line(&opened, line).await?;
                             if !hello.is_empty() {
                                 opened.data(&hello[..]).await.map_err(|e| format!("SSH write: {e}"))?;
                             }
@@ -2675,7 +2711,8 @@ pub struct HostKey {
     pub kind: String,
     /// "SHA256:…"
     pub fingerprint: String,
-    /// The key itself, as an `authorized_keys` line has it.
+    /// The OpenSSH identity we saw. A certificate carries the signer
+    /// needed to check for revocation again when the person answers.
     pub openssh: String,
 }
 
@@ -2706,8 +2743,12 @@ impl HostKey {
     }
 
     fn trust_in(&self, file: &std::path::Path) -> Result<(), String> {
-        let key = russh::keys::PublicKey::from_openssh(&self.openssh).map_err(|e| olo_kit::en!("the host’s key couldn’t be read: {}", e))?;
-        match russh::keys::known_hosts::check_known_hosts_path(&self.host, self.port, &key, file) {
+        use russh::keys::{Certificate, PublicKey, PublicKeyOrCertificate};
+        let identity = Certificate::from_openssh(&self.openssh)
+            .map(PublicKeyOrCertificate::from)
+            .or_else(|_| PublicKey::from_openssh(&self.openssh).map(PublicKeyOrCertificate::from))
+            .map_err(|e| olo_kit::en!("the host’s key couldn’t be read: {}", e))?;
+        match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, &identity, file) {
             Ok(false) => {}
             Ok(true) | Err(russh::keys::Error::KeyChanged { .. } | russh::keys::Error::KeyRevoked { .. }) => return Ok(()),
             Err(e) => return Err(olo_kit::en!("{}’s identity couldn’t be checked ({}). Nothing was sent to it.", self.host, e)),
@@ -2716,7 +2757,7 @@ impl HostKey {
             use std::os::unix::fs::DirBuilderExt as _;
             let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
         }
-        russh::keys::known_hosts::learn_known_hosts_path(&self.host, self.port, &key, file).map_err(|e| olo_kit::en!("{} couldn’t be written: {}", file.display(), e))
+        russh::keys::known_hosts::learn_known_hosts_path(&self.host, self.port, &identity.public_key(), file).map_err(|e| olo_kit::en!("{} couldn’t be written: {}", file.display(), e))
     }
 }
 
@@ -2949,7 +2990,7 @@ impl russh::client::Handler for SshClientHandler {
         };
         let found = match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, identity, &path) {
             Ok(true) => return Ok(true),
-            Ok(false) => match pubkey_openssh_line(&key) {
+            Ok(false) => match identity.certificate().map_or_else(|| pubkey_openssh_line(&key), |cert| cert.to_openssh().ok()) {
                 Some(openssh) => {
                     Unverified::Unknown(HostKey { host: self.host.clone(), port: self.port, kind: key.algorithm().to_string().trim_start_matches("ssh-").to_uppercase(), fingerprint, openssh })
                 }
@@ -3401,9 +3442,10 @@ async fn start_ssh_command(
     use tokio::time::{Instant, timeout_at};
     let timed_out = |_| olo_kit::en!("remote command timed out after {}s", timeout.as_secs());
     let mut deadline = Instant::now() + timeout;
+    let line = carried(what, command, path)?;
     let channel = timeout_at(deadline, async {
         let channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
-        exec_line(&channel, what, command, path).await?;
+        exec_line(&channel, line).await?;
         Ok::<_, String>(channel)
     })
     .await
@@ -3479,14 +3521,14 @@ fn bridge_reply(out: &ExecOutput) -> Result<RpcReply, String> {
 async fn ssh_probe(ssh: &russh::client::Handle<SshClientHandler>, user: &UserIdentity, key_fp: Option<&str>, older: &AtomicBool, body: &str, deadline: Instant) -> Result<Option<RpcReply>, String> {
     loop {
         let flags = older.load(Ordering::Relaxed);
-        let (cmd, mut input) = bridge_start("rpc", user, key_fp, None, flags);
+        let RpcStart { line, hello: mut input } = rpc_start(user, key_fp, flags)?;
         input.extend_from_slice(format!("{body}\n").as_bytes());
         let mut channel = match until(Some(deadline), async { Ok(ssh.channel_open_session().await) }).await? {
             Ok(channel) => Closing::new(channel),
             Err(russh::Error::ChannelOpenFailure(_)) => return Ok(None),
             Err(e) => return Err(format!("SSH open channel: {e}")),
         };
-        let said = until(Some(deadline), ssh_probe_reply(&mut channel, &cmd, &input)).await;
+        let said = until(Some(deadline), ssh_probe_reply(&mut channel, line, &input)).await;
         // (Closed now, the reply in hand or not: `Channel::close` waits for room in the
         // session's queue, and a close given up at the deadline was lost.)
         drop(channel);
@@ -3500,8 +3542,8 @@ async fn ssh_probe(ssh: &russh::client::Handle<SshClientHandler>, user: &UserIde
 
 /// [`ssh_probe`]'s question on its `channel`: the reply, or all the command said where it
 /// ended without one.
-async fn ssh_probe_reply(channel: &mut russh::Channel<russh::client::Msg>, cmd: &str, input: &[u8]) -> Result<Result<RpcReply, ExecOutput>, String> {
-    exec_line(channel, "Asking the host's daemon", cmd, LinePath::Account).await?;
+async fn ssh_probe_reply(channel: &mut russh::Channel<russh::client::Msg>, line: String, input: &[u8]) -> Result<Result<RpcReply, ExecOutput>, String> {
+    exec_line(channel, line).await?;
     channel.data(input).await.map_err(|e| format!("SSH stdin write: {e}"))?;
     channel.eof().await.map_err(|e| format!("SSH stdin eof: {e}"))?;
     let (mut stdout, mut stderr, mut exit_code) = (ReplyLines::default(), ReplyLines::default(), None);
@@ -3559,9 +3601,10 @@ async fn try_bootstrap_quic(
     };
     let (mut channel, established) = loop {
         let flags = older.load(Ordering::Relaxed);
-        let mut channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
         let (cmd, hello) = bridge_start("quic", &person, Some(&key_info.fingerprint), None, flags);
-        exec_line(&channel, "Starting QUIC's bridge on the host", &cmd, LinePath::Account).await.map_err(|e| format!("the QUIC bridge: {e}"))?;
+        let line = carried("Starting QUIC's bridge on the host", &cmd, LinePath::Account).map_err(|e| format!("the QUIC bridge: {e}"))?;
+        let mut channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
+        exec_line(&channel, line).await.map_err(|e| format!("the QUIC bridge: {e}"))?;
         if !hello.is_empty() {
             channel.data(&hello[..]).await.map_err(|e| format!("SSH write to the QUIC bridge: {e}"))?;
         }
@@ -3812,18 +3855,26 @@ pub(crate) fn by_sh(cmd: &str, path: LinePath) -> String {
     format!("exec /bin/sh -c '{first}olo_armada_cmd=$(printf %s {b64} | base64 -d) || exit 127; eval \"$olo_armada_cmd\"'")
 }
 
-/// The one road of every line the app gives a host over SSH (its bridges, QUIC's start, its
-/// helpers', Token Manager's, Set Up's and Deprovision's): [`by_sh`]'s, so it is read by sh
-/// whatever shell the account signs in to (ARMADA-HOST-9 S-3: under fish or tcsh none of them
-/// was, and the app reached no daemon there). One too long for a shell is refused here, by
-/// the name of the road (`what`), never its words: an older daemon's bridge is started with the
-/// person's name and email on its line ([`bridge_start`]'s flags).
-pub(crate) async fn exec_line(channel: &russh::Channel<russh::client::Msg>, what: &str, line: &str, path: LinePath) -> Result<(), String> {
-    channel.exec(true, carried(what, line, path)?).await.map_err(|e| format!("SSH exec: {e}"))
+struct RpcStart {
+    line: String,
+    hello: Vec<u8>,
 }
 
-/// [`by_sh`]'s line for `line`, where a shell takes it ([`one_argument`]).
-fn carried(what: &str, line: &str, path: LinePath) -> Result<String, String> {
+fn rpc_start(user: &UserIdentity, key_fp: Option<&str>, older: bool) -> Result<RpcStart, String> {
+    let (cmd, hello) = bridge_start("rpc", user, key_fp, None, older);
+    let line = carried("Asking the host's daemon", &cmd, LinePath::Account)?;
+    Ok(RpcStart { line, hello })
+}
+
+/// Send the line prepared by [`carried`] before opening the channel.
+pub(crate) async fn exec_line(channel: &russh::Channel<russh::client::Msg>, line: impl Into<Vec<u8>>) -> Result<(), String> {
+    channel.exec(true, line).await.map_err(|e| format!("SSH exec: {e}"))
+}
+
+/// Prepare the complete line for the account's shell before opening
+/// an SSH channel. An older bridge carries the person's name and email,
+/// so an error can name the operation but must keep the line private.
+pub(crate) fn carried(what: &str, line: &str, path: LinePath) -> Result<String, String> {
     one_argument(what, by_sh(line, path))
 }
 
@@ -3919,7 +3970,7 @@ impl FollowChannel for Closing {
     type Writer = ClosingWriter;
 
     async fn start(&self, command: &str) -> Result<(), String> {
-        exec_line(self, "A command on the host", command, LinePath::Account).await?;
+        exec_line(self, command.as_bytes()).await?;
         let _ = self.eof().await;
         Ok(())
     }
@@ -4096,13 +4147,14 @@ impl HostShell {
                 result
             }
             HostShell::Ssh(ssh) => {
+                let Ok(line) = carried("A command on the host", command, LinePath::Account) else { return Followed::NotBegun };
                 let opened = tokio::select! {
                     biased;
                     _ = wait_for_follow_stop(stop) => return Followed::NotBegun,
                     opened = ssh.channel_open_session() => opened,
                 };
                 let Ok(channel) = opened else { return Followed::NotBegun };
-                follow_ssh_channel(Closing::new(channel), command, chunk, stop).await
+                follow_ssh_channel(Closing::new(channel), &line, chunk, stop).await
             }
             #[cfg(test)]
             HostShell::Test(answer) => {
@@ -4707,6 +4759,16 @@ mod tests {
         let mut handler = SshClientHandler { host: host.into(), port: 22, unverified: Default::default(), round_trip: None, came: (std::time::Instant::now(), 0), accept_fingerprint: None };
         let leaf = leaf.public_key().to_openssh().unwrap();
         let signer = signer.public_key().to_openssh().unwrap();
+        assert!(!russh::client::Handler::check_server_key(&mut handler, &cert).await.unwrap());
+        let Some(Unverified::Unknown(offer)) = handler.unverified.lock().unwrap().take() else { panic!("no trust question") };
+        let answer = HostKey::in_error(&offer.to_error()).unwrap();
+        let revoked = format!("@revoked {host} {signer}\n");
+        std::fs::write(&path, &revoked).unwrap();
+        answer.trust().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), revoked, "Trust saved a host after its signer was revoked");
+        std::fs::write(&path, "").unwrap();
+        answer.trust().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), format!("{host} {leaf}"));
         for (records, identity, line) in [(format!("@revoked {host} {leaf}\n"), &raw, 1), (format!("{host} {leaf}\n@revoked {host} {signer}\n"), &cert, 2)] {
             std::fs::write(&path, records).unwrap();
             assert!(!russh::client::Handler::check_server_key(&mut handler, identity).await.unwrap());
@@ -5043,6 +5105,16 @@ mod tests {
         let mut more = String::new();
         let read = said.read_line(&mut more).map_err(|e| e.kind());
         assert_eq!(read, Ok(0), "an older daemon's push stream let go wasn't ended: {more:?}");
+    }
+
+    #[test]
+    fn a_command_too_large_after_quoting_opens_no_ssh_channel() {
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        let command = "x".repeat(LINE_MOST);
+        assert!(rt.block_on(ssh_exec(ssh, "A command", &command, LinePath::Account, None, Duration::from_secs(5), |_| {})).is_err());
+        assert!(host.sessions.lock().unwrap().is_empty(), "the host received a channel for a command the app refused");
     }
 
     /// Carrying a line to a host ([`by_sh`]) changes which shell reads it, and nothing else

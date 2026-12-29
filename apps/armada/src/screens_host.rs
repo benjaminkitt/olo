@@ -181,6 +181,7 @@ pub fn follow(shell: &HostShell, following: &Following, run: Option<&str>, mut t
             }
         }
         HostShell::Ssh(ssh) => {
+            let Ok(line) = crate::transport::carried("Olo's screen helper", &command, crate::transport::LinePath::Account) else { return false };
             shell_runtime().block_on(async {
                 let stop_fut = async {
                     loop {
@@ -197,7 +198,7 @@ pub fn follow(shell: &HostShell, following: &Following, run: Option<&str>, mut t
                     () = async {
                         let Ok(channel) = ssh.channel_open_session().await else { return };
                         let mut channel = crate::transport::Closing::new(channel);
-                        if crate::transport::exec_line(&channel, "Olo's screen helper", &command, crate::transport::LinePath::Account).await.is_err() {
+                        if crate::transport::exec_line(&channel, line).await.is_err() {
                             return;
                         }
                         while !following.stopped.load(Ordering::Acquire) {
@@ -345,6 +346,7 @@ impl ArmadaScreens {
             #[cfg(test)]
             HostShell::Test(_) => Err("a test's host runs no screen helper".into()),
             HostShell::Ssh(ssh) => {
+                let line = crate::transport::carried("Olo's screen helper", &command, crate::transport::LinePath::Account)?;
                 let rt = shell_runtime();
                 let ssh = ssh.clone();
                 // The channel is opened before this answers: a host that can't run the
@@ -361,7 +363,7 @@ impl ArmadaScreens {
                         () = cancel_poll => Err("cancelled".to_owned()),
                         res = async {
                             let channel = crate::transport::Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
-                            crate::transport::exec_line(&channel, "Olo's screen helper", &command, crate::transport::LinePath::Account).await?;
+                            crate::transport::exec_line(&channel, line).await?;
                             Ok::<_, String>(channel)
                         } => res,
                     }

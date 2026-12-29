@@ -783,6 +783,7 @@ enum Msg {
     NetworkKnown(bool),
     /// The host's key, never seen before, trusted: remembered, and connected to again.
     TrustHost(Box<crate::transport::HostKey>),
+    TrustResult(u64, Result<(), String>),
     ToggleStandaloneTheme(ThemeMode),
     /// The Olo desktop's `Heard` file presence and newer release tag `Y` (or cleared).
     DesktopHeard { exists: bool, newer: Option<String> },
@@ -9143,13 +9144,27 @@ impl ArmadaApp {
                     }
                 }
             }
-            Msg::TrustHost(key) => match key.trust() {
-                Ok(()) => self.message(Msg::RetryConnect, cx),
-                Err(why) => {
-                    self.connection_error = Some(why);
-                    cx.invalidate();
+            Msg::TrustHost(key) => {
+                if self.connection_error.as_deref().and_then(crate::transport::HostKey::in_error).as_ref() != Some(&*key) {
+                    return;
                 }
-            },
+                let generation = self.connect_generation;
+                self.connection_error = None;
+                self.connecting = true;
+                cx.work(move || key.trust(), move |result| Msg::TrustResult(generation, result));
+                cx.invalidate();
+            }
+            Msg::TrustResult(generation, result) => {
+                if generation != self.connect_generation || !self.connecting || self.connection_error.is_some() {
+                    return;
+                }
+                self.connecting = false;
+                match result {
+                    Ok(()) => self.message(Msg::RetryConnect, cx),
+                    Err(why) => self.connection_error = Some(why),
+                }
+                cx.invalidate();
+            }
             Msg::RetryConnect => {
                 if let Some(hid) = self.config.active_host_id.clone().or_else(|| self.config.hosts.first().map(|h| h.id.clone())) {
                     self.reconnect_host(&hid, false, cx);
