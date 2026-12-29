@@ -9972,6 +9972,9 @@ Bureaublad vlot houden
 Keep the desktop responsive
 Bureaublad vlot houden
 
+Keep the new refresh rate of {}?
+De nieuwe vernieuwingsfrequentie van {} behouden?
+
 Keep the new resolution of {}?
 De nieuwe resolutie van {} behouden?
 
@@ -18806,6 +18809,9 @@ Tik
 
 Tap and drag
 Tikken en slepen
+
+Tap Option (the Super key) on its own for the command palette
+Alleen Option (de Super-toets) indrukken voor het opdrachtenpalet
 
 Tap the Windows key on its own for the command palette
 Alleen de Windows-toets indrukken voor het opdrachtenpalet

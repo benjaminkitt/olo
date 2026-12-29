@@ -9972,6 +9972,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 डेस्कटॉप को फुर्तीला रखें
 
+Keep the new refresh rate of {}?
+{} की नई रिफ़्रेश दर रखें?
+
 Keep the new resolution of {}?
 {} का नया रिज़ॉल्यूशन रखें?
 
@@ -18806,6 +18809,9 @@ Tap
 
 Tap and drag
 टैप करके खींचें
+
+Tap Option (the Super key) on its own for the command palette
+कमांड पैलेट के लिए सिर्फ़ Option (Super कुंजी) दबाएँ
 
 Tap the Windows key on its own for the command palette
 कमांड पैलेट के लिए सिर्फ़ Windows कुंजी दबाएँ

@@ -9898,6 +9898,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 데스크톱 응답성 유지
 
+Keep the new refresh rate of {}?
+{}의 새 주사율을 유지할까요?
+
 Keep the new resolution of {}?
 {}의 새 해상도를 유지할까요?
 
@@ -18714,6 +18717,9 @@ Tap
 
 Tap and drag
 탭하고 드래그
+
+Tap Option (the Super key) on its own for the command palette
+Option(Super 키)만 눌러 명령 팔레트 열기
 
 Tap the Windows key on its own for the command palette
 Windows 키만 눌러 명령 팔레트 열기

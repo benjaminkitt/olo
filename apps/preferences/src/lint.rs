@@ -463,6 +463,22 @@ fn experimental_checkbox_can_be_reverted_reset_and_undone() {
 }
 
 #[test]
+fn the_preferences_search_uses_the_current_profiles_key_names() {
+    crate::test_language::in_language("de", || {
+        use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+        for (platform, key) in [(Platform::Beos, "Option"), (Platform::Windows, "Windows"), (Platform::Mac, "⌘")] {
+            olo_kit_base::keys::set(&KeyboardProfile::builtin(platform));
+            let tap = crate::destinations("Befehlspalette", false);
+            let tap = tap.iter().find(|r| r.panel == "keyboard" && r.name.contains("Befehlspalette")).unwrap();
+            assert!(tap.name.contains(key), "{platform:?} shows {}", tap.name);
+            let shift = crate::destinations("Hyper Umschalt", false);
+            let shift = shift.iter().find(|r| r.panel == "keyboard").unwrap();
+            assert_eq!(shift.name.contains('⇧'), platform == Platform::Mac);
+        }
+    });
+}
+
+#[test]
 fn experimental_is_searchable_before_otalk_is_enabled() {
     let panel = "experimental";
     for enabled in [false, true] {
@@ -605,6 +621,12 @@ fn a_keyboard_profiles_reset_keeps_the_saved_profiles_and_the_platform() {
         let (window, nodes, _) = open(named, change);
         window.close();
         assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Command key")), "{named}: {nodes:?}");
+        let tap = match named {
+            "BeOS" => "Tap Option (the Super key) on its own for the command palette",
+            "Windows" => "Tap the Windows key on its own for the command palette",
+            _ => "Tap ⌘ (the Super key) on its own for the command palette",
+        };
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some(tap)), "{named}: missing {tap}");
         assert!(!nodes.iter().any(|n| n.name.as_deref() == Some("Reset")), "{named}");
     }
 }
@@ -762,6 +784,13 @@ fn ui_lint_bluetooth_points_to_the_airpods_panel_for_airpods_alone() {
     link.shared.lock().unwrap().status = was.clone();
     assert_eq!(unpaired, (false, h, buttons), "AirPods near by, but another person's");
     assert_eq!(none, (false, h, buttons), "other headphones alone");
+
+    let refusal = "Bluetooth couldn’t connect to the Studio headphones in the recording room because the headset refused the connection. Put the headset in pairing mode and choose Connect again.";
+    let saved = link.shared.lock().unwrap().error.replace(refusal.into());
+    let nodes = lint.trees(&options, move |cx| PanelView::new(panel, Settings::default(), cx)).swap_remove(0).1;
+    link.shared.lock().unwrap().error = saved;
+    let message = nodes.iter().find(|n| n.name.as_deref() == Some(refusal)).expect("the Bluetooth refusal");
+    assert!(message.x + message.width <= nodes[0].width && message.height > olo_kit::metrics::CONTROL_HEIGHT, "refusal outside the pane: {message:?}");
 }
 
 /// The menu of a security key's touches offers what app_server knows: one

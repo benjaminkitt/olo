@@ -9972,6 +9972,9 @@ Manter a área de trabalho responsiva
 Keep the desktop responsive
 Manter a área de trabalho responsiva
 
+Keep the new refresh rate of {}?
+Manter a nova taxa de atualização de {}?
+
 Keep the new resolution of {}?
 Manter a nova resolução de {}?
 
@@ -18806,6 +18809,9 @@ Toque
 
 Tap and drag
 Tocar e arrastar
+
+Tap Option (the Super key) on its own for the command palette
+Tocar só em Option (a tecla Super) para abrir a paleta de comandos
 
 Tap the Windows key on its own for the command palette
 Tocar só na tecla Windows para abrir a paleta de comandos

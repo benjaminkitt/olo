@@ -9898,6 +9898,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 デスクトップの応答性を保つ
 
+Keep the new refresh rate of {}?
+{}の新しいリフレッシュレートを維持しますか？
+
 Keep the new resolution of {}?
 {}の新しい解像度を維持しますか？
 
@@ -18714,6 +18717,9 @@ Tap
 
 Tap and drag
 タップしてドラッグ
+
+Tap Option (the Super key) on its own for the command palette
+Option（Superキー）だけを押してコマンドパレットを開く
 
 Tap the Windows key on its own for the command palette
 Windowsキーだけを押してコマンドパレットを開く

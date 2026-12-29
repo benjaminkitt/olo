@@ -357,7 +357,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     ui.add_columns(left, right);
 
     if let Some(e) = error {
-        ui.label(e);
+        ui.problem_note(e);
     }
 }
 
@@ -401,7 +401,7 @@ fn header(ui: &mut Ui, st: &mut State, state: &AirPodsState, a: &AirPods) {
         })
     };
     ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().child(TextControl::new(ui.cx, field).label("Name:"))).child(button));
-    ui.add(StringView::new(format!("{} · {status}", a.model)).dim(true));
+    ui.add(StringView::new(format!("{} · {status}", a.model)).dim(true).wrap(true));
 }
 
 /// What this computer does with them: Olo's settings.

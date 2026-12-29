@@ -9972,6 +9972,9 @@ Garder le bureau réactif
 Keep the desktop responsive
 Garder le bureau réactif
 
+Keep the new refresh rate of {}?
+Garder la nouvelle fréquence de rafraîchissement de {} ?
+
 Keep the new resolution of {}?
 Garder la nouvelle résolution de {} ?
 
@@ -18806,6 +18809,9 @@ Toucher
 
 Tap and drag
 Toucher et glisser
+
+Tap Option (the Super key) on its own for the command palette
+Toucher Option (la touche Super) seule pour la palette de commandes
 
 Tap the Windows key on its own for the command palette
 Toucher la touche Windows seule pour la palette de commandes

@@ -88,6 +88,21 @@ pub fn platform() -> Platform {
     PROFILE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Platform::Mac, |p| p.platform)
 }
 
+/// Preferences indexes controls with the default profile. Keep these
+/// names for opening a control, even when another profile labels it.
+pub const TAP_SUPER: &str = "Tap ⌘ (the Super key) on its own for the command palette";
+pub const HYPER_SHIFT: &str = "The Hyper key (✦) includes ⇧ Shift";
+
+/// The full label for this profile, before translation.
+pub fn setting_name(name: &str, platform: Platform) -> &str {
+    match (name, platform) {
+        (TAP_SUPER, Platform::Beos) => "Tap Option (the Super key) on its own for the command palette",
+        (TAP_SUPER, Platform::Windows) => "Tap the Windows key on its own for the command palette",
+        (HYPER_SHIFT, Platform::Beos | Platform::Windows) => "The Hyper key (✦) includes Shift",
+        _ => name,
+    }
+}
+
 /// The command key is one app_server turns into Ctrl (⌘, or BeOS's Alt),
 /// sending it to terminals as its right Ctrl with Shift. False outside
 /// Olo, and with Windows' keys, where Ctrl is the command key itself.

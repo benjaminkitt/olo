@@ -10120,6 +10120,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 Сохранять отзывчивость рабочего стола
 
+Keep the new refresh rate of {}?
+Сохранить новую частоту обновления для {}?
+
 Keep the new resolution of {}?
 Сохранить новое разрешение для {}?
 
@@ -18990,6 +18993,9 @@ Tap
 
 Tap and drag
 Касание с перетаскиванием
+
+Tap Option (the Super key) on its own for the command palette
+Палитра команд по нажатию одной клавиши Option (Super)
 
 Tap the Windows key on its own for the command palette
 Палитра команд по нажатию одной клавиши Windows

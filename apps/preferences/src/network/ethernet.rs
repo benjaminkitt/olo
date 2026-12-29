@@ -184,7 +184,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             "Leave the DNS servers empty to use the network's. DNS servers set for every link (the DNS tab) take the place of these."
         });
         if let (true, Err(why)) = (changed, &valid) {
-            ui.label(why.clone());
+            ui.problem_note(why.clone());
         }
         let revert = ui.on_click_view(|v, cx| {
             if let Some(st) = state_of(v) {

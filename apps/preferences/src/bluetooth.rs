@@ -471,7 +471,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     }
     ui.add(row);
     if let Some(e) = error {
-        ui.label(e);
+        ui.problem_note(e);
     }
     // app_server tells headphones whether music plays and sends their play
     // and pause to the player (`olo_system::media::Remote::headphones`).
@@ -510,7 +510,7 @@ fn question(ui: &mut Ui, st: &mut State) {
     let code = st.typed.read(ui.cx).text().to_owned();
     let typed_field = &st.typed;
     ui.bbox("Pairing", |ui| {
-        ui.label(q_text);
+        ui.add(StringView::new(q_text).wrap(true));
         if typed {
             ui.add(TextControl::new(ui.cx, typed_field).label("Code:").divider(72.0));
         }

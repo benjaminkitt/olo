@@ -863,7 +863,7 @@ impl View for PanelView {
                             _ => name,
                         };
                     }
-                    let name = setting_label(name).to_owned();
+                    let name = words::setting_label(name, olo_kit_base::keys::platform()).to_owned();
                     cx.after(LIGHT_AFTER, PanelMsg::Light { tab, group, name, tries: 20 });
                 }
             }
@@ -875,7 +875,7 @@ impl View for PanelView {
                 let on_tab = tab.as_deref().is_none_or(|t| t.is_empty() || !olo_kit::spotlight::show_tab(cx, t) || olo_kit::spotlight::tab_selected(cx, t));
                 // Raise Limit… opens this menu for keyboard use. The group
                 // can appear before the memory reading and its menu arrive.
-                let ready = if self.panel == Panel::Browser && name == setting_label("Limit per page") {
+                let ready = if self.panel == Panel::Browser && name == words::setting_label("Limit per page", olo_kit_base::keys::platform()) {
                     if !matches!(self.page(), panel::Page::Browser(browser::Page::Tabs)) {
                         return;
                     }
@@ -970,12 +970,6 @@ const APPLICATIONS: &[Group] = &[
     ("System tools", &[Panel::Doctor, Panel::Updates, Panel::Passwords]),
 ];
 
-/// The index strips a field label's colon. Its translation may still
-/// carry it, with a space before it in French.
-fn setting_label(name: &str) -> &str {
-    words::lookup(&format!("{name}:")).or_else(|| words::lookup(name)).unwrap_or(name).trim_end_matches(':').trim_end()
-}
-
 struct Destination {
     name: SharedString,
     location: SharedString,
@@ -1014,12 +1008,13 @@ fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
             }
         }
     }
+    let platform = olo_kit_base::keys::platform();
     for s in olo_preferences_index::PREFERENCE_SETTINGS {
         let Some(panel) = Panel::from_arg(s.panel) else { continue };
         if !otalk_enabled && panel == Panel::Experimental && s.name == "Enable OTalk" {
             continue;
         }
-        let name = setting_label(s.name);
+        let name = words::setting_label(s.name, platform);
         let mut path = vec![words::tr(panel.title())];
         for level in [s.tab, s.group].into_iter().filter(|l| !l.is_empty()) {
             let text = words::lookup(level).unwrap_or(level);

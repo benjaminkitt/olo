@@ -596,7 +596,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
     if busy {
         ui.note("Working…");
     } else if let Some(e) = error {
-        ui.label(e);
+        ui.problem_note(e);
     } else if let Some(d) = done {
         ui.note(d);
     }

@@ -298,7 +298,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         } else if busy {
             ui.note("Working…");
         } else if let Some(e) = error {
-            ui.add(StringView::new(e).wrap(true));
+            ui.problem_note(e);
         } else if let Some(n) = note {
             ui.note(n);
         }

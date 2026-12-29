@@ -9972,6 +9972,9 @@ Mantieni la scrivania reattiva
 Keep the desktop responsive
 Mantieni la scrivania reattiva
 
+Keep the new refresh rate of {}?
+Mantenere la nuova frequenza di aggiornamento di {}?
+
 Keep the new resolution of {}?
 Mantenere la nuova risoluzione di {}?
 
@@ -18806,6 +18809,9 @@ Tocco
 
 Tap and drag
 Tocca e trascina
+
+Tap Option (the Super key) on its own for the command palette
+Premi solo Opzione (il tasto Super) per la tavolozza dei comandi
 
 Tap the Windows key on its own for the command palette
 Premi solo il tasto Windows per la tavolozza dei comandi

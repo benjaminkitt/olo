@@ -90,7 +90,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         .map(|s| olo_kit::tr!("“{}” isn't an IP address.", s))
         .or_else(|| edited.searches.iter().find(|d| !valid_domain(d)).map(|d| olo_kit::tr!("“{}” isn't a domain.", d)));
     if let Some(why) = &bad {
-        ui.label(why.clone());
+        ui.problem_note(why.clone());
     }
     // What each link asks now.
     let asked: Vec<(String, String)> = status

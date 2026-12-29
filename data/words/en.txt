@@ -3297,6 +3297,7 @@ Keep proportions
 Keep scrolling after a flick
 Keep the Desktop Responsive
 Keep the desktop responsive
+Keep the new refresh rate of {}?
 Keep the new resolution of {}?
 Keep typing…
 Keep until tapped
@@ -6236,6 +6237,7 @@ Taking Control…
 Taking a photo. Press Escape to cancel.
 Tap
 Tap and drag
+Tap Option (the Super key) on its own for the command palette
 Tap the Windows key on its own for the command palette
 Tap to click
 Tap ⌘ (the Super key) on its own for the command palette

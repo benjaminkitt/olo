@@ -132,19 +132,20 @@ impl Recents {
 struct Catalog {
     items: Arc<Vec<Item>>,
     language: &'static str,
+    platform: olo_protocol::Platform,
     version: u64,
 }
 
 impl Catalog {
     fn needs_scan(&self, language: &str, version: u64) -> bool {
-        self.language != language || self.version != version
+        self.language != language || self.platform != olo_kit_base::keys::platform() || self.version != version
     }
 
-    fn publish(&mut self, items: Vec<Item>, language: &'static str, version: u64, current: u64) -> bool {
-        if version != current {
+    fn publish(&mut self, items: Vec<Item>, language: &'static str, platform: olo_protocol::Platform, version: u64, current: u64) -> bool {
+        if version != current || platform != olo_kit_base::keys::platform() {
             return false;
         }
-        *self = Self { items: Arc::new(items), language, version };
+        *self = Self { items: Arc::new(items), language, platform, version };
         true
     }
 
@@ -343,8 +344,8 @@ impl Hub {
         };
         let Ok(found) = message.downcast::<Found>() else { return };
         match *found {
-            Found::Fixed(items, language, version) => {
-                if self.shared.catalog.publish(items, language, version, generation())
+            Found::Fixed(items, language, platform, version) => {
+                if self.shared.catalog.publish(items, language, platform, version, generation())
                     && let Some(w) = self.showing()
                 {
                     w.messenger().send(Msg::Fixed(self.shared.catalog.clone()));
@@ -1507,16 +1508,17 @@ mod tests {
         let mut saved = Catalog::default();
         let pin = app("olo.otalk.0123456789abcdef01234567");
         let ordinary = app("org.example.Notes");
-        assert!(saved.publish(vec![pin.clone(), ordinary.clone()], "en", 1, 1));
+        let platform = olo_kit_base::keys::platform();
+        assert!(saved.publish(vec![pin.clone(), ordinary.clone()], "en", platform, 1, 1));
         let mut open = saved.clone();
         // The user disables OTalk and unregisters the pin before re-enabling it.
         assert!(open.expire(2));
         assert_eq!(open.items.len(), 1);
         assert_eq!(open.items[0].action, ordinary.action);
-        assert!(!saved.publish(vec![ordinary.clone()], "en", 2, 3));
+        assert!(!saved.publish(vec![ordinary.clone()], "en", platform, 2, 3));
         assert!(saved.needs_scan("en", 3));
-        assert!(saved.publish(vec![ordinary.clone()], "en", 3, 3));
-        assert!(!saved.publish(vec![pin], "en", 1, 3));
+        assert!(saved.publish(vec![ordinary.clone()], "en", platform, 3, 3));
+        assert!(!saved.publish(vec![pin], "en", platform, 1, 3));
         assert_eq!(saved.items[0].action, ordinary.action);
         assert!(!saved.needs_scan("en", 3));
         assert!(saved.needs_scan("de", 3));

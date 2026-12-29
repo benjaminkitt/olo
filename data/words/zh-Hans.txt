@@ -9898,6 +9898,9 @@ Keep the Desktop Responsive
 Keep the desktop responsive
 保持桌面流畅
 
+Keep the new refresh rate of {}?
+保留 {} 的新刷新率吗？
+
 Keep the new resolution of {}?
 保留 {} 的新分辨率吗？
 
@@ -18714,6 +18717,9 @@ Tap
 
 Tap and drag
 轻点并拖移
+
+Tap Option (the Super key) on its own for the command palette
+单按 Option（Super 键）打开命令面板
 
 Tap the Windows key on its own for the command palette
 单按 Windows 键打开命令面板

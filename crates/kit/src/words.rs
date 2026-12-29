@@ -35,6 +35,13 @@ pub fn label_name(label: &str) -> &str {
     label.strip_suffix([':', '：']).map_or(label, str::trim_end)
 }
 
+/// A control in the Preferences search index. It was recorded with the
+/// Mac profile and without the colon a translated field label may have.
+pub fn setting_label(name: &str, platform: olo_protocol::Platform) -> &str {
+    let name = olo_kit_base::keys::setting_name(name, platform);
+    label_name(lookup(&format!("{name}:")).or_else(|| lookup(name)).unwrap_or(name))
+}
+
 /// `text` as a widget shows it: a literal in the language chosen (the
 /// same string, in English and where the language has no word for it:
 /// nothing is made); anything else as it is.

@@ -9972,6 +9972,9 @@ Schreibtisch reaktionsschnell halten
 Keep the desktop responsive
 Schreibtisch reaktionsschnell halten
 
+Keep the new refresh rate of {}?
+Die neue Bildwiederholrate von {} behalten?
+
 Keep the new resolution of {}?
 Die neue Auflösung von {} behalten?
 
@@ -18806,6 +18809,9 @@ Tippen
 
 Tap and drag
 Tippen und ziehen
+
+Tap Option (the Super key) on its own for the command palette
+Befehlspalette mit der Option-Taste (Super-Taste) allein öffnen
 
 Tap the Windows key on its own for the command palette
 Befehlspalette mit der Windows-Taste allein öffnen

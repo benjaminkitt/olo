@@ -9972,6 +9972,9 @@ Mantener el escritorio ágil
 Keep the desktop responsive
 Mantener el escritorio ágil
 
+Keep the new refresh rate of {}?
+¿Mantener la nueva frecuencia de actualización de {}?
+
 Keep the new resolution of {}?
 ¿Mantener la nueva resolución de {}?
 
@@ -18806,6 +18809,9 @@ Toque
 
 Tap and drag
 Tocar y arrastrar
+
+Tap Option (the Super key) on its own for the command palette
+Tocar Opción (la tecla Super) sola para la paleta de comandos
 
 Tap the Windows key on its own for the command palette
 Tocar la tecla Windows sola para la paleta de comandos

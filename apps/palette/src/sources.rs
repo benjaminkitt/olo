@@ -182,9 +182,9 @@ impl Item {
 
 /// What a worker found, for the UI thread.
 pub enum Found {
-    /// Applications, preference panels and settings, with the language
-    /// and OTalk setting used to list them.
-    Fixed(Vec<Item>, &'static str, u64),
+    /// Applications, preference panels and settings, with the language,
+    /// keyboard profile's platform and OTalk setting used to list them.
+    Fixed(Vec<Item>, &'static str, olo_protocol::Platform, u64),
     /// The windows and the window in front (before opening).
     Context {
         front: Option<Arc<WindowInfo>>,
@@ -298,18 +298,22 @@ pub fn found_fixed() -> Found {
     let otalk = otalk_enabled();
     let ours: Vec<&str> = OUR_APPS.iter().map(|(bin, _, _)| *bin).filter(|bin| olo_xdg::apps::offered(bin)).collect();
     let mut items = applications(desktop_entry::all_with_otalk(otalk), &ours);
-    preferences(&mut items, otalk);
+    let platform = olo_kit_base::keys::platform();
+    preferences(&mut items, otalk, platform);
     items.push(Item::new(Kind::Setting, "Dark appearance", Action::Theme(true)).icon("appearance").keywords("dark mode theme night"));
     items.push(Item::new(Kind::Setting, "Light appearance", Action::Theme(false)).icon("appearance").keywords("light mode theme day"));
-    Found::Fixed(items, language, version)
+    Found::Fixed(items, language, platform, version)
 }
 
-fn preferences(items: &mut Vec<Item>, otalk: bool) {
+fn preferences(items: &mut Vec<Item>, otalk: bool, platform: olo_protocol::Platform) {
+    use olo_kit::words::{setting_label, tr};
+
+    let preferences = tr("Preferences");
     // The desktop's panels, then the apps' panes (an app's by its name,
     // as the app itself is listed: told apart by what it is, Preferences).
     for (arg, name, icon) in preference_panes() {
         items.push(
-            Item::new(Kind::Preference, *name, Action::Spawn(vec!["olo-preferences".into(), arg.to_string()])).icon(*icon).subtitle("Preferences").keywords(format!("settings preferences {arg}")),
+            Item::new(Kind::Preference, tr(name), Action::Spawn(vec!["olo-preferences".into(), arg.to_string()])).icon(*icon).subtitle(preferences).keywords(format!("settings preferences {arg} {name}")),
         );
     }
     // Every setting in the panels (`olo_preferences_index`, made from them as
@@ -319,9 +323,14 @@ fn preferences(items: &mut Vec<Item>, otalk: bool) {
         // (A choice, or a short name, says what it's of: "Theme: Dark",
         // "Night Mode: Warmth"; by its box's own part, "Syncing with
         // 1Password: Automatically" of "Passwords: Syncing with 1Password".)
-        let of = s.group.rsplit(": ").next().unwrap_or(s.group);
-        let title = if !of.is_empty() && (s.role == "RadioButton" || s.name.chars().count() < 12) { format!("{of}: {}", s.name) } else { s.name.to_owned() };
-        let place = [*panel, s.tab, s.group].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(" ▸ ");
+        let group = if s.group.is_empty() { "" } else { tr(s.group) };
+        let of = group.rsplit([':', '：']).next().unwrap_or(group).trim();
+        let name = setting_label(s.name, platform);
+        let title = if !of.is_empty() && (s.role == "RadioButton" || s.name.chars().count() < 12) { format!("{of}: {name}") } else { name.to_owned() };
+        let tab = if s.tab.is_empty() { "" } else { tr(s.tab) };
+        let place = [tr(panel), tab, group].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ▸ ");
+        // Preferences accepts the stable English identifiers. Keep the
+        // same words searchable after changing languages too.
         let action = Action::Spawn(vec!["olo-preferences".into(), s.panel.into(), "--tab".into(), s.tab.into(), "--group".into(), s.group.into(), "--show".into(), s.name.into()]);
         if !action.available(otalk) {
             continue;
@@ -330,8 +339,8 @@ fn preferences(items: &mut Vec<Item>, otalk: bool) {
         items.push(
             Item::new(Kind::Preference, title, action)
                 .icon(*icon)
-                .subtitle(format!("Preferences ▸ {place}"))
-                .keywords(format!("settings preferences {} {} {} {} {known_as}", s.panel, panel, s.tab, s.group)),
+                .subtitle(format!("{preferences} ▸ {place}"))
+                .keywords(format!("settings preferences {} {} {} {} {} {known_as}", s.panel, panel, s.tab, s.group, s.name)),
         );
     }
 }
@@ -1640,7 +1649,7 @@ mod tests {
     fn experimental_pane_stays_searchable_when_otalk_is_off() {
         for otalk in [false, true] {
             let mut items = Vec::new();
-            preferences(&mut items, otalk);
+            preferences(&mut items, otalk, olo_kit_base::keys::platform());
             let search = |q: &str| ranked(&crate::rank::words(q), items.iter(), |_| 0);
             assert_eq!(search("experimental")[0].1.action, Action::Spawn(vec!["olo-preferences".into(), "experimental".into()]));
             let hits = search("Enable OTalk");
@@ -1653,12 +1662,33 @@ mod tests {
     }
 
     #[test]
+    fn preference_search_translates_the_control_and_path_but_keeps_the_launch_arguments() {
+        super::test_language::in_language("de", || {
+            use olo_protocol::shortcuts::{KeyboardProfile, Platform};
+            olo_kit_base::keys::set(&KeyboardProfile::builtin(Platform::Beos));
+            let mut items = Vec::new();
+            preferences(&mut items, false, olo_kit_base::keys::platform());
+            let action = Action::Spawn(
+                ["olo-preferences", "keyboard", "--tab", "Shortcuts", "--group", "Keyboard Profile", "--show", "The Hyper key (✦) includes ⇧ Shift"].map(String::from).to_vec(),
+            );
+            for query in ["Tastaturprofil Umschalt", "Hyper Shift"] {
+                let hits = ranked(&crate::rank::words(query), items.iter(), |_| 0);
+                let hit = hits.iter().find(|(_, i)| i.action == action).unwrap_or_else(|| panic!("missing {query}"));
+                assert_eq!(hit.1.title, "Die Hyper-Taste (✦) schließt Umschalt ein");
+                assert_eq!(hit.1.subtitle, "Einstellungen ▸ Tastatur ▸ Tastenkürzel ▸ Tastaturprofil");
+            }
+            assert!(items.iter().any(|i| i.title == "Tastatur" && i.subtitle == "Einstellungen"));
+            assert!(items.iter().any(|i| i.title == "Tastaturprofil: Befehlstaste"));
+        });
+    }
+
+    #[test]
     fn settings_by_their_names_and_other_names() {
         for (panel, name, _) in KNOWN_AS {
             assert!(olo_preferences_index::PREFERENCE_SETTINGS.iter().any(|s| s.panel == *panel && (s.name == *name || s.group == *name)), "no setting or box called {name:?} in {panel}");
         }
         let mut items = Vec::new();
-        preferences(&mut items, false);
+        preferences(&mut items, false, olo_kit_base::keys::platform());
         let first = |q: &str| ranked(&crate::rank::words(q), items.iter(), |_| 0).first().map(|(_, i)| (i.title.clone(), i.subtitle.clone()));
         for corner in ["Top left corner", "Top right corner", "Bottom left corner", "Bottom right corner"] {
             assert_eq!(first(&format!("{corner} app overview")), Some((corner.into(), "Preferences ▸ Hot Corners".into())));
