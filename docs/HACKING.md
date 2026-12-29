@@ -23435,7 +23435,12 @@ session started in),
 which `stop` removes and the end of the login takes with the runtime
 folder; an agent screen's frontend is started with the same
 (`own_bus::PORTAL_FRONTEND_ENV`). Its log (`xdg-desktop-portal -v`)
-then shows only Olo's, `none` and the keyring's.
+then shows only Olo's, `none` and the keyring's. The drop-in also takes
+`NIX_XDG_DESKTOP_PORTAL_DIR` away (`UnsetEnvironment=`): NixOS sets it for
+the whole login, and its xdg-desktop-portal then reads backends from that
+folder alone, so it never found `olo.portal`, fell back to GTK's backend
+and offered no ScreenCast, RemoteDesktop, Screenshot or GlobalShortcuts
+at all.
 
 - **Settings** (`settings.rs`, `org.freedesktop.impl.portal.Settings`,
   version 2): what sandboxed programs, and GTK 4, libadwaita, Chrome and

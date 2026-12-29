@@ -78,12 +78,17 @@ org.freedesktop.impl.portal.DynamicLauncher=none
 /// gnome-control-center under it). So while an Olo session runs, the
 /// portal service alone is told the desktop is Olo: a drop-in in the
 /// user's runtime unit folder (`$XDG_RUNTIME_DIR/systemd/user`), gone
-/// with the session (`stop`) or the login.
+/// with the session (`stop`) or the login. It takes
+/// `NIX_XDG_DESKTOP_PORTAL_DIR` away too: NixOS sets it for the whole
+/// login, and its xdg-desktop-portal then looks for backends in that
+/// folder alone, never finding `olo.portal` in the user's data folder.
 const PORTAL_DROP_IN: &str = "\
 # Written by olo-session while an Olo session runs: the portals read
-# Olo's configuration alone (olo-portals.conf), not GNOME's too.
+# Olo's configuration alone (olo-portals.conf), not GNOME's too, and
+# find its backend in the user's data folder on NixOS as well.
 [Service]
 Environment=XDG_CURRENT_DESKTOP=Olo
+UnsetEnvironment=NIX_XDG_DESKTOP_PORTAL_DIR
 ";
 
 /// Every user service started while an Olo session runs uses GIO's own
@@ -738,6 +743,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(gio_drop_in_path(&runtime)).unwrap().lines().filter(|l| l.starts_with("Environment=GIO_USE_")).count(), 2);
         let drop_in = std::fs::read_to_string(portal_drop_in(&runtime)).unwrap();
         assert!(drop_in.contains("[Service]\nEnvironment=XDG_CURRENT_DESKTOP=Olo\n"));
+        // (NixOS's folder of backends would hide the one just written.)
+        assert!(drop_in.contains("\nUnsetEnvironment=NIX_XDG_DESKTOP_PORTAL_DIR\n"));
     }
 
     #[test]
