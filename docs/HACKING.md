@@ -18823,7 +18823,11 @@ started by itself, `run_minutes` after the last input, so that looking at
 a module doesn't ask for the password. While something keeps the computer
 awake or the pointer is in the "Don't fade" corner, no lock comes, and the
 delay starts over once that ends. A saver that ends by itself and is
-started again doesn't put the lock off (`Saver::lock_from`). Unlocking the
+started again doesn't put the lock off (`Saver::lock_from`). On reload,
+app_server passes the elapsed idle and lock times to its replacement
+for the same login (`OLO_SESSION_PID`). The delay includes the time
+spent restarting. An expired deadline locks the screen before the
+saver resumes. Older handovers can omit this state. Unlocking the
 screen ends the saver, during the 1.5 s of grace too, or it would lock the
 screen again. Until 2026-12-26 `lock_minutes` counted whole minutes from
 the last input, as `run_minutes` does. An older Olo still reads it, so
@@ -21650,6 +21654,12 @@ not moved or resized the window. A client drawing a different size
 does not count as a move. A shortcut needs a destination or a change
 of frame. Closing a window or removing its display drops its saved
 frame.
+
+`OutputInfo::rotation` is the angle chosen in Preferences. For the
+picture on screen, Deskbar uses `desktop_frame()` and the portal uses
+`pixel_size()`. These read the live `logical_bounds` and
+`effective_rotation` when available. An older reply uses the configured
+angle, display mode and scale.
 
 ### Brightness
 

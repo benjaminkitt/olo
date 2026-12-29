@@ -32,6 +32,8 @@ fn outputs() -> Vec<OutputInfo> {
         scale,
         position,
         rotation: 0,
+        effective_rotation: None,
+        logical_bounds: None,
         main,
         mirror_of: None,
         off: false,

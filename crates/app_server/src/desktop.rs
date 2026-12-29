@@ -4411,7 +4411,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                 let source = crate::render::mirror_source(o);
                 let _mirror = source.is_some();
                 let placed = source.as_ref().unwrap_or(o);
-                let loc = self.space.output_geometry(placed).map(|g| g.loc).unwrap_or_default();
+                let bounds = self.space.output_geometry(placed);
+                let loc = bounds.map(|g| g.loc).unwrap_or_default();
                 OutputInfo {
                     name: o.name(),
                     key,
@@ -4423,6 +4424,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                     scale: o.current_scale().fractional_scale(),
                     position: (loc.x, loc.y),
                     rotation,
+                    effective_rotation: Some(o.current_transform().invert().degrees() as u16),
+                    logical_bounds: bounds.map(|g| olo_protocol::Frame { x: g.loc.x, y: g.loc.y, width: g.size.w, height: g.size.h }),
                     main: main.as_ref() == Some(o),
                     mirror_of: source.map(|s| s.name()),
                     off: self.displays_off.contains(o),

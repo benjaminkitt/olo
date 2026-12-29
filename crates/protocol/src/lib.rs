@@ -2322,9 +2322,15 @@ pub struct OutputInfo {
     pub current_mode: Option<Mode>,
     pub scale: f64,
     pub position: (i32, i32),
-    /// Clockwise rotation in degrees: 0, 90, 180 or 270.
+    /// Rotation chosen in Preferences, in clockwise degrees.
     #[serde(default)]
     pub rotation: u16,
+    /// Rotation on screen now, including a turn from the accelerometer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_rotation: Option<u16>,
+    /// The rectangle app_server gives this display in the desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_bounds: Option<Frame>,
     /// The main display: the desktop lives here.
     #[serde(default)]
     pub main: bool,
@@ -2442,6 +2448,23 @@ pub fn workspace_name(display: Option<i32>, index: u32) -> String {
 }
 
 impl OutputInfo {
+    /// Size of a captured picture, in pixels, with the display turned.
+    pub fn pixel_size(&self) -> (u32, u32) {
+        let Some(mode) = &self.current_mode else { return (0, 0) };
+        let (w, h) = (mode.width.max(0) as u32, mode.height.max(0) as u32);
+        if self.effective_rotation.unwrap_or(self.rotation) % 180 == 90 { (h, w) } else { (w, h) }
+    }
+
+    /// Where windows fit, in logical pixels. Older servers sent only
+    /// the mode, scale, position and configured rotation.
+    pub fn desktop_frame(&self) -> Frame {
+        self.logical_bounds.unwrap_or_else(|| {
+            let (w, h) = self.pixel_size();
+            let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+            Frame { x: self.position.0, y: self.position.1, width: (f64::from(w) / scale).ceil() as i32, height: (f64::from(h) / scale).ceil() as i32 }
+        })
+    }
+
     /// Part of the desktop, with windows of its own. Mirrors and displays
     /// switched off have none.
     pub fn in_desktop(&self) -> bool {
@@ -6328,6 +6351,8 @@ mod tests {
             scale: 1.0,
             position: (x, 0),
             rotation: 0,
+            effective_rotation: None,
+            logical_bounds: None,
             main: false,
             mirror_of: mirror.map(Into::into),
             off: false,

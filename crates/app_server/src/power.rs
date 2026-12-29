@@ -556,6 +556,11 @@ impl Power {
         self.last_activity
     }
 
+    /// After a reload, keep counting idle time from the last input.
+    pub(crate) fn restore_last_input(&mut self, at: Instant) {
+        self.last_activity = at;
+    }
+
     /// Tests: as if nothing had been touched for `idle`.
     #[cfg(test)]
     pub(crate) fn test_idle_for(&mut self, idle: Duration) {

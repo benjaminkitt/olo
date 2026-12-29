@@ -459,6 +459,14 @@ mod tests {
             state.turned(olo_system::tilt::Up::Left);
             state.lit(0.0);
             assert_ne!(rig.panels[0].current_transform(), normal);
+            let panel = state.output_infos().into_iter().find(|o| o.name == "DSI-1").unwrap();
+            let mode = rig.panels[0].current_mode().unwrap();
+            assert_eq!(panel.pixel_size(), (mode.size.h as u32, mode.size.w as u32), "a shared picture is in portrait");
+            let output = serde_json::to_value(panel).unwrap();
+            assert_eq!(output["rotation"], 0, "Preferences keeps the chosen rotation");
+            assert_eq!(output["effective_rotation"], 90, "clients need the sensor's rotation");
+            let frame = state.space.output_geometry(&rig.panels[0]).unwrap();
+            assert_eq!(output["logical_bounds"], serde_json::json!({"x": frame.loc.x, "y": frame.loc.y, "width": frame.size.w, "height": frame.size.h}));
             assert_eq!(state.sensors.lux, Some(0.0));
             state.lid_changed(true);
         });

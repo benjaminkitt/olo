@@ -131,18 +131,19 @@ pub fn screens() -> Vec<ScreenInfo> {
     use olo_protocol::{Client, Reply, Request};
     let Ok(Reply::Outputs { mut outputs }) = Client::connect().and_then(|mut c| c.request(&Request::Outputs)) else { return Vec::new() };
     outputs.retain(|o| o.in_desktop());
-    outputs.sort_by_key(|o| o.position);
+    outputs.sort_by_key(|o| {
+        let frame = o.desktop_frame();
+        (frame.x, frame.y)
+    });
     let names: Vec<String> = outputs.iter().map(|o| o.display_name()).collect();
     outputs
         .iter()
         .zip(&names)
         .map(|(o, name)| {
-            let (w, h) = o.current_mode.as_ref().map(|m| (m.width.max(0) as u32, m.height.max(0) as u32)).unwrap_or_default();
-            let size = if o.rotation % 180 == 90 { (h, w) } else { (w, h) };
-            let scale = if o.scale > 0.0 { o.scale } else { 1.0 };
+            let frame = o.desktop_frame();
             // Two of the same monitor: told apart by their connectors.
             let label = if names.iter().filter(|n| *n == name).count() > 1 { format!("{name} ({})", o.name) } else { name.clone() };
-            ScreenInfo { output: o.name.clone(), label, size, position: o.position, logical: ((size.0 as f64 / scale).round() as i32, (size.1 as f64 / scale).round() as i32) }
+            ScreenInfo { output: o.name.clone(), label, size: o.pixel_size(), position: (frame.x, frame.y), logical: (frame.width, frame.height) }
         })
         .collect()
 }

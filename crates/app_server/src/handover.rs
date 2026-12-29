@@ -19,6 +19,8 @@ struct Handover {
     caffeinated: bool,
     caffeinated_until: Option<u64>,
     caffeinated_lid: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saver: Option<crate::saver::Saved>,
     /// In Olo Rescue (it goes on): the workspace each display showed
     /// before it, by the display's key.
     #[serde(default)]
@@ -51,10 +53,17 @@ impl<B: Backend + 'static> AnvilState<B> {
             caffeinated,
             caffeinated_until,
             caffeinated_lid,
+            saver: self.saver_handover(),
             rescue: self.rescue.as_ref().map(|r| r.before.clone()),
             keyboard_capture: self.keyboard_capture_kept(),
         };
-        if h.returning.is_empty() && h.keyboard_capture.is_empty() && !h.caffeinated && h.rescue.is_none() && h.simulated_mode.is_none_or(|m| m == olo_protocol::power_mode::Mode::Balanced) {
+        if h.returning.is_empty()
+            && h.keyboard_capture.is_empty()
+            && !h.caffeinated
+            && h.saver.is_none()
+            && h.rescue.is_none()
+            && h.simulated_mode.is_none_or(|m| m == olo_protocol::power_mode::Mode::Balanced)
+        {
             let _ = std::fs::remove_file(&state_path);
             return;
         }
@@ -93,6 +102,9 @@ impl<B: Backend + 'static> AnvilState<B> {
                 None => self.set_caffeinated(true, None, h.caffeinated_lid),
             }
             info!(lid = h.caffeinated_lid, "caffeinated, as before the restart");
+        }
+        if let Some(saver) = h.saver {
+            self.resume_saver(saver);
         }
         if let Some(before) = h.rescue {
             info!("in Olo Rescue, as before the restart");

@@ -965,7 +965,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 None => not_found(),
             },
-            Request::Close { id } => match self.window_by_id(id) {
+            Request::Close { id } => match self.window_by_id(id).filter(|w| w.alive()) {
                 Some(w) => {
                     // Apps may ask before closing; this says who wanted it.
                     info!(id, app_id = w.app_id(), by = %conn.peer(), "asked to close a window");
