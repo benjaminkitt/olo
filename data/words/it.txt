@@ -12261,6 +12261,37 @@ Nuovo link di accesso
 New Signature…
 Nuova firma…
 
+Close {}
+Chiudi {}
+
+Child tabs of {} ({})
+Schede secondarie di {} ({})
+
+Group {}
+Gruppo {}
+
+Tab Width
+Larghezza delle schede
+
+Scroll Bar
+Barra di scorrimento
+
+Scroll Up
+Scorri verso l’alto
+
+Scroll Down
+Scorri verso il basso
+
+Scroll Left
+Scorri a sinistra
+
+Scroll Right
+Scorri a destra
+
+{n} child tabs
+one: {n} scheda secondaria
+other: {n} schede secondarie
+
 New Tab
 Nuova scheda
 

@@ -546,8 +546,21 @@ fn bind(text: &str, offset: u32, program: &Program, english: &Words, language: &
 }
 
 #[cfg(test)]
-#[path = "../../../tools/dev/test_language.rs"]
-pub(crate) mod test_language;
+pub(crate) mod test_language {
+    // Let the Kit supervise the child and its pipes. OTalk forbids
+    // unsafe code, including platform calls in test fixtures.
+    pub fn in_language(language: &str, run: impl FnOnce()) {
+        let thread = std::thread::current();
+        if olo_kit::lint::own_program_with(thread.name().unwrap(), |child| {
+            child.env("OLO_LANGUAGE", language).env("LC_ALL", "en_US.UTF-8").env("TZ", "UTC");
+        })
+        .is_none()
+        {
+            olo_kit::words::set(language);
+            run();
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;

@@ -12261,6 +12261,37 @@ Nieuwe aanmeldlink
 New Signature…
 Nieuwe handtekening…
 
+Close {}
+{} sluiten
+
+Child tabs of {} ({})
+Subtabbladen van {} ({})
+
+Group {}
+Groep {}
+
+Tab Width
+Tabbladbreedte
+
+Scroll Bar
+Schuifbalk
+
+Scroll Up
+Omhoog scrollen
+
+Scroll Down
+Omlaag scrollen
+
+Scroll Left
+Naar links scrollen
+
+Scroll Right
+Naar rechts scrollen
+
+{n} child tabs
+one: {n} subtabblad
+other: {n} subtabbladen
+
 New Tab
 Nieuw tabblad
 

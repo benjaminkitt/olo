@@ -183,7 +183,14 @@ impl IntoElement for SlimScrollBar {
                 g.set_cursor_style(CursorStyle::Arrow, parts.bar);
             }
             let at = (top / room).clamp(0.0, 1.0);
-            g.agent(agent::Node { role: "ScrollBar", name: Some("Scroll Bar".into()), value: Some(SharedString::from(format!("{at:.2}"))), bounds: parts.track, enabled: true, ..Default::default() });
+            g.agent(agent::Node {
+                role: "ScrollBar",
+                name: Some(crate::words::tr("Scroll Bar").into()),
+                value: Some(SharedString::from(format!("{at:.2}"))),
+                bounds: parts.track,
+                enabled: true,
+                ..Default::default()
+            });
         })
         .id(id)
         .paint_key(style::key((top.to_bits(), shown.to_bits(), total.to_bits())))

@@ -365,8 +365,12 @@ fn what_scrolls_passes_its_scroll_bar() {
     arrow.rect = Rect::from_min_max(pos2(18.0, 200.0), pos2(32.0, 214.0));
     let mut clipped = check.clone();
     clipped.clip = Rect::from_min_max(pos2(16.0, 40.0), pos2(380.0, 199.5));
-    let p = Parts { controls: vec![clipped, arrow.clone()], ..Parts::default() };
+    let mut p = Parts { controls: vec![clipped, arrow.clone()], ..Parts::default() };
     assert_eq!(found(&p), 0, "a row scrolled to the bar");
+    crate::test_language::in_language("de", || {
+        p.controls[1].name = "Nach links scrollen".into();
+        assert_eq!(found(&p), 0, "the same scroll arrow in German");
+    });
     let p = Parts { controls: vec![check, arrow], ..Parts::default() };
     assert_eq!(found(&p), 1, "laid out against it");
 }

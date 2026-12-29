@@ -1282,7 +1282,7 @@ mod tests {
         assert!(shows(&nodes, "2 Items Are Incomplete") && shows(&nodes, "“Beta” was not imported"), "{:?}", nodes.iter().map(|n| (&n.name, &n.value)).collect::<Vec<_>>());
         let rows = listed(&nodes);
         assert!(matches!(rows.as_slice(), [a, c] if a.contains("Alpha") && a.contains("Attachments, sections and tags") && c.contains("Gamma") && c.contains("Tags")), "{rows:?}");
-        assert!(!nodes.iter().any(|n| n.name.as_deref() == Some("Scroll Right")), "the card's list scrolls sideways, its bar over the rows");
+        assert!(!nodes.iter().any(|n| n.name.as_deref() == Some(olo_kit::words::tr("Scroll Right"))), "the card's list scrolls sideways, its bar over the rows");
         assert!(shows(&nodes, "To bring the rest, update Olo on Lab and import again. That adds new items, so remove the incomplete ones."));
         assert_eq!(selected(&window), ["Beta"], "only what failed is to be tried again");
 

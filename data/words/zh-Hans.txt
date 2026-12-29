@@ -12178,6 +12178,36 @@ New Sign-In Link
 New Signature…
 新建签名…
 
+Close {}
+关闭{}
+
+Child tabs of {} ({})
+{}的子标签页（{}）
+
+Group {}
+标签组 {}
+
+Tab Width
+标签页宽度
+
+Scroll Bar
+滚动条
+
+Scroll Up
+向上滚动
+
+Scroll Down
+向下滚动
+
+Scroll Left
+向左滚动
+
+Scroll Right
+向右滚动
+
+{n} child tabs
+other: {n} 个子标签页
+
 New Tab
 新建标签页
 

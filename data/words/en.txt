@@ -4057,6 +4057,16 @@ New Section…
 New Session
 New Sign-In Link
 New Signature…
+Close {}
+Child tabs of {} ({})
+Group {}
+Tab Width
+Scroll Bar
+Scroll Up
+Scroll Down
+Scroll Left
+Scroll Right
+{n} child tabs
 New Tab
 New Tab in Group
 New Terminal

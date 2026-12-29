@@ -2070,7 +2070,7 @@ impl MenuPopup {
                 if let Ok(path) = path.build() {
                     g.paint_path(path, style::c(p.menu_item_text));
                 }
-                g.agent(agent::Node::button(if dir < 0.0 { "Scroll Up" } else { "Scroll Down" }, band));
+                g.agent(agent::Node::button(if dir < 0.0 { crate::words::tr("Scroll Up") } else { crate::words::tr("Scroll Down") }, band));
             }
         }
         let mask = ContentMask { bounds: Bounds::from_corners(point(b.left(), items_top), point(b.right(), items_bottom)) };
@@ -4110,7 +4110,7 @@ mod tests {
         });
         for arrow in ["Scroll Down", "Scroll Up"] {
             let nodes = menu_nodes(&window).expect("the menu is open");
-            let band = nodes.iter().find(|n| n.name.as_deref() == Some(arrow)).expect("a scroll arrow");
+            let band = nodes.iter().find(|n| n.name.as_deref() == Some(crate::words::tr(arrow))).expect("a scroll arrow");
             for row in nodes.iter().filter(|n| n.role == "MenuItem") {
                 assert_eq!(row.height, ITEM_HEIGHT, "{:?} cut beside {arrow}", row.name);
             }

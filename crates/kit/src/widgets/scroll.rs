@@ -230,7 +230,14 @@ impl Bar {
         }
         let (offset, _, _) = self.offsets();
         let at = if geo.max > 0.0 { (offset / geo.max).clamp(0.0, 1.0).abs() } else { 0.0 };
-        g.agent(agent::Node { role: "ScrollBar", name: Some("Scroll Bar".into()), value: Some(SharedString::from(format!("{at:.2}"))), bounds: geo.track, enabled, ..Default::default() });
+        g.agent(agent::Node {
+            role: "ScrollBar",
+            name: Some(crate::words::tr("Scroll Bar").into()),
+            value: Some(SharedString::from(format!("{at:.2}"))),
+            bounds: geo.track,
+            enabled,
+            ..Default::default()
+        });
     }
 
     fn measured(&self, forward: bool, page: bool, scale: f32) -> Option<f32> {
@@ -400,10 +407,10 @@ enum Arrow {
 impl Arrow {
     fn name(self) -> &'static str {
         match self {
-            Arrow::Up => "Scroll Up",
-            Arrow::Down => "Scroll Down",
-            Arrow::Left => "Scroll Left",
-            Arrow::Right => "Scroll Right",
+            Arrow::Up => crate::words::tr("Scroll Up"),
+            Arrow::Down => crate::words::tr("Scroll Down"),
+            Arrow::Left => crate::words::tr("Scroll Left"),
+            Arrow::Right => crate::words::tr("Scroll Right"),
         }
     }
 }

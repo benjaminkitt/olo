@@ -12427,6 +12427,39 @@ New Sign-In Link
 New Signature…
 Новая подпись…
 
+Close {}
+Закрыть {}
+
+Child tabs of {} ({})
+Вложенные вкладки {} ({})
+
+Group {}
+Группа {}
+
+Tab Width
+Ширина вкладок
+
+Scroll Bar
+Полоса прокрутки
+
+Scroll Up
+Прокрутить вверх
+
+Scroll Down
+Прокрутить вниз
+
+Scroll Left
+Прокрутить влево
+
+Scroll Right
+Прокрутить вправо
+
+{n} child tabs
+one: {n} вложенная вкладка
+few: {n} вложенные вкладки
+many: {n} вложенных вкладок
+other: {n} вложенной вкладки
+
 New Tab
 Создать вкладку
 

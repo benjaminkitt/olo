@@ -14104,7 +14104,9 @@ mod tree_rows {
                 let in_full = node.height > 2.0 * m::LABEL_ROW;
                 assert_eq!(in_full, height >= 680.0, "{height} tall: {said:?} {}, {} points", if in_full { "in full" } else { "on one line" }, node.height);
             }
-            let (Some(up), Some(down)) = (at("Scroll Up"), at("Scroll Down")) else { panic!("{height} tall: the agents' list has no scroll bar for its 12 rows") };
+            let (Some(up), Some(down)) = (at(olo_kit::words::tr("Scroll Up")), at(olo_kit::words::tr("Scroll Down"))) else {
+                panic!("{height} tall: the agents' list has no scroll bar for its 12 rows")
+            };
             let list = down.y + down.height - up.y;
             assert!(list >= least_rows * 40.0, "{height} tall: the agents' list is {list} points, less than {least_rows} rows");
             if height == 230. {
@@ -14123,7 +14125,7 @@ mod tree_rows {
                     ask(&window, |_, _| ());
                     let nodes = olo_kit::lint::nodes(&window);
                     let at = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap();
-                    assert!(at("Scroll Down").y + at("Scroll Down").height - at("Scroll Up").y >= 80.);
+                    assert!(at(olo_kit::words::tr("Scroll Down")).y + at(olo_kit::words::tr("Scroll Down")).height - at(olo_kit::words::tr("Scroll Up")).y >= 80.);
                     assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Filter")));
                     assert_eq!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("a-stopped"))), shown);
                 }

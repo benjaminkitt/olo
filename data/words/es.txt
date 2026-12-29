@@ -12261,6 +12261,37 @@ Nuevo enlace de inicio de sesión
 New Signature…
 Nueva firma…
 
+Close {}
+Cerrar {}
+
+Child tabs of {} ({})
+Pestañas secundarias de {} ({})
+
+Group {}
+Grupo {}
+
+Tab Width
+Ancho de las pestañas
+
+Scroll Bar
+Barra de desplazamiento
+
+Scroll Up
+Desplazarse hacia arriba
+
+Scroll Down
+Desplazarse hacia abajo
+
+Scroll Left
+Desplazarse a la izquierda
+
+Scroll Right
+Desplazarse a la derecha
+
+{n} child tabs
+one: {n} pestaña secundaria
+other: {n} pestañas secundarias
+
 New Tab
 Nueva pestaña
 

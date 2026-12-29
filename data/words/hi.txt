@@ -12261,6 +12261,37 @@ New Sign-In Link
 New Signature…
 नया हस्ताक्षर…
 
+Close {}
+{} बंद करें
+
+Child tabs of {} ({})
+{} के उप-टैब ({})
+
+Group {}
+समूह {}
+
+Tab Width
+टैब की चौड़ाई
+
+Scroll Bar
+स्क्रॉल बार
+
+Scroll Up
+ऊपर स्क्रॉल करें
+
+Scroll Down
+नीचे स्क्रॉल करें
+
+Scroll Left
+बाईं ओर स्क्रॉल करें
+
+Scroll Right
+दाईं ओर स्क्रॉल करें
+
+{n} child tabs
+one: {n} उप-टैब
+other: {n} उप-टैब
+
 New Tab
 नया टैब
 

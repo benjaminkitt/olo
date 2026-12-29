@@ -12261,6 +12261,37 @@ Neuer Anmeldelink
 New Signature…
 Neue Signatur …
 
+Close {}
+{} schließen
+
+Child tabs of {} ({})
+Untergeordnete Tabs von {} ({})
+
+Group {}
+Gruppe {}
+
+Tab Width
+Tabbreite
+
+Scroll Bar
+Bildlaufleiste
+
+Scroll Up
+Nach oben scrollen
+
+Scroll Down
+Nach unten scrollen
+
+Scroll Left
+Nach links scrollen
+
+Scroll Right
+Nach rechts scrollen
+
+{n} child tabs
+one: {n} untergeordneter Tab
+other: {n} untergeordnete Tabs
+
 New Tab
 Neuer Tab
 

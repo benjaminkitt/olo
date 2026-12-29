@@ -12261,6 +12261,37 @@ Novo link de login
 New Signature…
 Nova assinatura…
 
+Close {}
+Fechar {}
+
+Child tabs of {} ({})
+Abas secundárias de {} ({})
+
+Group {}
+Grupo {}
+
+Tab Width
+Largura das abas
+
+Scroll Bar
+Barra de rolagem
+
+Scroll Up
+Rolar para cima
+
+Scroll Down
+Rolar para baixo
+
+Scroll Left
+Rolar para a esquerda
+
+Scroll Right
+Rolar para a direita
+
+{n} child tabs
+one: {n} aba secundária
+other: {n} abas secundárias
+
 New Tab
 Nova aba
 

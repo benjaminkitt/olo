@@ -272,7 +272,7 @@ fn a_window_waits_for_a_held_scroll_arrow() {
     let _lint = Lint::new();
     let hub = sample(LEVELS);
     let window = &hub.windows[&1];
-    let arrow = at(window, "Scroll Down");
+    let arrow = at(window, olo_kit::words::tr("Scroll Down"));
     motion(window, arrow, false);
     button(window, arrow, true);
     on(window, |w, cx| w.message(Message::Pause(10), cx));

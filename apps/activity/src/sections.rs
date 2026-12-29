@@ -2680,7 +2680,7 @@ mod tests {
             );
             let menu = nodes.iter().find(|n| n.role == "ComboBox" && n.value.as_deref() == Some("Umgebung")).unwrap();
             let row = nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("LANG"))).unwrap();
-            let scroll = nodes.iter().find(|n| n.name.as_deref() == Some("Scroll Left")).unwrap();
+            let scroll = nodes.iter().find(|n| n.name.as_deref() == Some(olo_kit::words::tr("Scroll Left"))).unwrap();
             assert!(menu.y + menu.height <= row.y && row.y + row.height <= scroll.y);
         });
     }

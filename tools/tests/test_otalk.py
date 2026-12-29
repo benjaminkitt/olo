@@ -335,7 +335,7 @@ class PilotTest(unittest.TestCase):
         check = script("otalk-layouts")["form_gap_errors"]
         area = dict(width=330, height=207)
         bar = dict(role="ScrollBar", x=300, y=30, width=14, height=136)
-        down = dict(bar, role="Button", name="Scroll Down", y=166, height=14)
+        down = dict(bar, role="Button", name="Nach unten scrollen", y=166, height=14)
         field = dict(role="TextInput", name="Name", x=16, y=120, width=272, height=24)
         label = dict(role="Label", name="Level", x=272, y=16, width=22, height=16)
         slider = dict(role="Slider", x=16, y=36, width=278, height=20)

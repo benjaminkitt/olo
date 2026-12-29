@@ -613,7 +613,7 @@ fn a_compact_list_keeps_the_visible_job_when_only_the_scale_changes() {
 
     // A thumb drag can leave a partial row. Preserve that position
     // through a scale change and when the window reopens.
-    let bar = part(&top, "ScrollBar", "Scroll Bar");
+    let bar = part(&top, "ScrollBar", olo_kit::words::tr("Scroll Bar"));
     let from = olo_kit::point(px(bar.x + bar.width / 2.), px(bar.y + 6.));
     let to = olo_kit::point(from.x, from.y + px(2.));
     let left = olo_kit::MouseButton::Left;

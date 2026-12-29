@@ -12178,6 +12178,36 @@ New Sign-In Link
 New Signature…
 새 서명…
 
+Close {}
+{} 닫기
+
+Child tabs of {} ({})
+{}의 하위 탭({})
+
+Group {}
+그룹 {}
+
+Tab Width
+탭 너비
+
+Scroll Bar
+스크롤 막대
+
+Scroll Up
+위로 스크롤
+
+Scroll Down
+아래로 스크롤
+
+Scroll Left
+왼쪽으로 스크롤
+
+Scroll Right
+오른쪽으로 스크롤
+
+{n} child tabs
+other: 하위 탭 {n}개
+
 New Tab
 새 탭
 

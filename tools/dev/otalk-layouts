@@ -512,9 +512,15 @@ def track_errors(nodes, content, label, reading, *, full=False):
 
 def form_gap_errors(nodes, content):
     """Check the painted edge of each control beside a form scrollbar."""
-    # The kit reports the track and its optional arrow buttons separately.
-    parts = [n for n in nodes if n["role"] == "ScrollBar"
-             or (n["role"] == "Button" and n.get("name") in ("Scroll Up", "Scroll Down"))]
+    # The optional arrows are square buttons flush with the track.
+    # Their names follow the language of the window.
+    tracks = [n for n in nodes if n["role"] == "ScrollBar" and visible(n, content)]
+    def arrow(n):
+        return (n["role"] == "Button" and abs(n["width"] - n["height"]) < 1
+                and any(abs(n["x"] - t["x"]) < 1 and abs(n["width"] - t["width"]) < 1
+                        and (abs(n["y"] + n["height"] - t["y"]) < 1
+                             or abs(n["y"] - t["y"] - t["height"]) < 1) for t in tracks))
+    parts = tracks + [n for n in nodes if arrow(n)]
     # A wheel stop can leave a few pixels of the preceding row in
     # the tree. Check that row even when it is disabled.
     minimum = {"CheckBox": 23, "TextInput": 23, "ComboBox": 23, "Label": 14}

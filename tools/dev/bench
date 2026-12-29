@@ -517,18 +517,15 @@ def hover(s, rect, seconds=1.5):
 
 
 def scroll_targets(tree, content):
-    """Where to scroll: beside each vertical scroll bar (its arrows), in
-    the list it scrolls; else the middle of the window."""
+    """Aim beside the centre of each visible vertical track, or at the window's middle."""
     cx, cy, cw, ch = content
     nodes = tree.get("nodes", []) if tree else []
-    downs = [n for n in nodes if n.get("name") == "Scroll Down"]
     out = []
-    for d in downs:
-        up = next((n for n in nodes if n.get("name") == "Scroll Up" and abs(n["x"] - d["x"]) < 2 and n["y"] < d["y"]), None)
-        top = up["y"] if up else cy
-        bottom = d["y"] + d["height"]
-        left = max(0, d["x"] - 600)
-        out.append((cx + (left + d["x"]) / 2, cy + (top + bottom) / 2))
+    for bar in nodes:
+        if bar.get("role") != "ScrollBar" or bar.get("offscreen") or bar["height"] <= bar["width"]:
+            continue
+        left = max(0, bar["x"] - 600)
+        out.append((cx + (left + bar["x"]) / 2, cy + bar["y"] + bar["height"] / 2))
     out.sort(key=lambda p: -p[1])
     return out[:2] or [(cx + cw / 2, cy + ch / 2)]
 

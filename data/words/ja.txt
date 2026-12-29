@@ -12178,6 +12178,36 @@ New Sign-In Link
 New Signature…
 新しい署名…
 
+Close {}
+{} を閉じる
+
+Child tabs of {} ({})
+{} の子タブ（{}）
+
+Group {}
+グループ {}
+
+Tab Width
+タブの幅
+
+Scroll Bar
+スクロールバー
+
+Scroll Up
+上にスクロール
+
+Scroll Down
+下にスクロール
+
+Scroll Left
+左にスクロール
+
+Scroll Right
+右にスクロール
+
+{n} child tabs
+other: 子タブ {n} 個
+
 New Tab
 新しいタブ
 

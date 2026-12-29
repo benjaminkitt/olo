@@ -12178,6 +12178,36 @@ New Sign-In Link
 New Signature…
 新增簽名…
 
+Close {}
+關閉{}
+
+Child tabs of {} ({})
+{}的子分頁（{}）
+
+Group {}
+分頁群組 {}
+
+Tab Width
+分頁寬度
+
+Scroll Bar
+捲軸
+
+Scroll Up
+向上捲動
+
+Scroll Down
+向下捲動
+
+Scroll Left
+向左捲動
+
+Scroll Right
+向右捲動
+
+{n} child tabs
+other: {n} 個子分頁
+
 New Tab
 新增分頁
 

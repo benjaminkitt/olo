@@ -12261,6 +12261,37 @@ Nouveau lien de connexion
 New Signature…
 Nouvelle signature…
 
+Close {}
+Fermer {}
+
+Child tabs of {} ({})
+Sous-onglets de {} ({})
+
+Group {}
+Groupe {}
+
+Tab Width
+Largeur des onglets
+
+Scroll Bar
+Barre de défilement
+
+Scroll Up
+Faire défiler vers le haut
+
+Scroll Down
+Faire défiler vers le bas
+
+Scroll Left
+Faire défiler vers la gauche
+
+Scroll Right
+Faire défiler vers la droite
+
+{n} child tabs
+one: {n} sous-onglet
+other: {n} sous-onglets
+
 New Tab
 Nouvel onglet
 
