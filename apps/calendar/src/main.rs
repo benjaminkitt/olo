@@ -1817,8 +1817,12 @@ impl Calendar {
         self.go(to, cx);
     }
 
+    fn can_view(&self) -> bool {
+        self.loading || !self.sources.is_empty()
+    }
+
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Cx<Self>) {
-        if mode != self.settings.mode {
+        if self.can_view() && mode != self.settings.mode {
             self.settings.mode = mode;
             self.save();
             self.place_hours(cx);
@@ -1916,6 +1920,7 @@ impl Calendar {
                 // and what's found is a list, with no next to go to.)
                 .item("Find…", "find")
                 .key("f")
+                .enabled(self.can_view())
                 .separator()
                 .item("Edit Event…", "edit-event")
                 .key("e")
@@ -1941,15 +1946,19 @@ impl Calendar {
                 .item("Day", "mode:day")
                 .key("1")
                 .checked(mode == Mode::Day)
+                .enabled(self.can_view())
                 .item("Week", "mode:week")
                 .key("2")
                 .checked(mode == Mode::Week)
+                .enabled(self.can_view())
                 .item("Month", "mode:month")
                 .key("3")
                 .checked(mode == Mode::Month)
+                .enabled(self.can_view())
                 .item("Agenda", "mode:agenda")
                 .key("4")
                 .checked(mode == Mode::Agenda)
+                .enabled(self.can_view())
                 .separator()
                 .item("Today", "today")
                 .key("t")
@@ -1978,6 +1987,8 @@ impl View for Calendar {
             Msg::Loaded(sources, cals) => {
                 self.sources = sources;
                 self.loading = false;
+                let available = self.can_view();
+                self.search.update(cx, |field, cx| field.set_enabled(available, cx));
                 let order: Vec<String> = self.sources.iter().map(|s| s.account.id()).collect();
                 self.book = Arc::new(Book::new(cals, &order));
                 self.changed(cx);
@@ -2367,7 +2378,7 @@ impl View for Calendar {
                 self.ask_delete(target, None, cx);
             }
             // (⌘F: the caret in the search field.)
-            "find" => self.search.update(cx, |f, cx| f.focus(cx)),
+            "find" if self.can_view() => self.search.update(cx, |f, cx| f.focus(cx)),
             "undo" => self.undo(false, cx),
             "redo" => self.undo(true, cx),
             // (An agent's: a new event at a time, as 2026-11-20T14:00.)
@@ -2450,7 +2461,7 @@ impl View for Calendar {
                     self.ask_guest_save(invitation, GuestEdit { answer: Some(answer), reminder: None }, cx);
                 }
             }
-            c if c.starts_with("mode:") => match Mode::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(&c[5..])) {
+            c if c.starts_with("mode:") && self.can_view() => match Mode::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(&c[5..])) {
                 Some(mode) => self.set_mode(mode, cx),
                 None => return false,
             },
