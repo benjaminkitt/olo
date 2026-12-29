@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-29
 
+### Save keeps the buttons in reach on long paths
+
+*03:58*
+
+Scroll through the path to see where StyledEdit will keep the original file. Cancel and Replace stay in view.
+
+![Save keeps the buttons in reach on long paths](2026-12-29/035846-save-keeps-the-buttons-in-reach-on-long-paths.png)
+
 ### Quick Look after changing scale
 
 *03:32*
