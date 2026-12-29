@@ -91,10 +91,10 @@ impl Para {
             let starts = row_starts(p);
             for (r, &s) in starts.iter().enumerate() {
                 let e = starts.get(r + 1).copied().unwrap_or(p.len());
-                let x0 = p.unwrapped_layout.x_for_index(s);
+                let x0 = p.unwrapped_layout.logical_x_for_index(s);
                 // (A wrap's trailing space isn't the line's.)
                 let end = if r + 1 < starts.len() { p.text[..e].trim_end().len().max(s) } else { e };
-                w = w.max(f32::from(p.unwrapped_layout.x_for_index(end) - x0));
+                w = w.max(f32::from(p.unwrapped_layout.logical_x_for_index(end) - x0));
                 rows += 1;
             }
         }
@@ -163,21 +163,8 @@ impl Para {
     pub fn rects_of(&self, range: std::ops::Range<usize>) -> Vec<Bounds<Pixels>> {
         let mut rects = Vec::new();
         for (p, (start, y)) in self.lines.iter().zip(self.tops()) {
-            if p.is_clipped() {
-                let local = range.start.saturating_sub(start)..range.end.saturating_sub(start);
-                rects.extend(p.range_rects(point(px(0.0), px(y)), px(self.lh), self.align, Some(px(self.w)), local));
-                continue;
-            }
-            let starts = row_starts(p);
-            for (r, &s) in starts.iter().enumerate() {
-                let e = starts.get(r + 1).copied().unwrap_or(p.len());
-                let (from, to) = (range.start.saturating_sub(start).max(s), range.end.saturating_sub(start).min(e));
-                if from < to {
-                    let left = p.unwrapped_layout.x_for_index(s);
-                    let (x0, x1) = (p.unwrapped_layout.x_for_index(from) - left, p.unwrapped_layout.x_for_index(to) - left);
-                    rects.push(Bounds { origin: point(x0, px(y + self.lh * r as f32)), size: size(x1 - x0, px(self.lh)) });
-                }
-            }
+            let local = range.start.saturating_sub(start)..range.end.saturating_sub(start);
+            rects.extend(p.range_rects(point(px(0.0), px(y)), px(self.lh), self.align, Some(px(self.w)), local));
         }
         rects
     }
@@ -186,7 +173,7 @@ impl Para {
     pub fn last_line(&self) -> (f32, f32) {
         let Some(p) = self.lines.last() else { return (0.0, self.h * 0.8) };
         let starts = row_starts(p);
-        let x0 = p.unwrapped_layout.x_for_index(*starts.last().unwrap_or(&0));
+        let x0 = p.unwrapped_layout.logical_x_for_index(*starts.last().unwrap_or(&0));
         let right = f32::from(p.unwrapped_layout.width - x0);
         let (a, d) = (f32::from(p.unwrapped_layout.ascent), f32::from(p.unwrapped_layout.descent));
         (right, self.h - self.lh + (self.lh - a - d) / 2.0 + a)

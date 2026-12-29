@@ -1157,7 +1157,7 @@ impl TextField {
         let p = &paragraphs[k];
         let rows = row_starts(p);
         let row = rows.iter().rposition(|&r| r <= local).unwrap_or(0);
-        let x = p.unwrapped_layout.x_for_index(local) - p.unwrapped_layout.x_for_index(rows[row]);
+        let x = p.unwrapped_layout.x_for_index(local) - p.unwrapped_layout.logical_x_for_index(rows[row]);
         Some(point(x, top + self.line_height.get() * row as f32))
     }
 
@@ -1792,11 +1792,12 @@ impl TextField {
         crate::review::scroll_area(g, bounds);
         g.with_content_mask(Some(ContentMask { bounds }), |g| {
             if !selected.is_empty() {
-                let x0 = left + painted.x_for_index(gap.map_or(selected.start, |g| g.visible(selected.start, false)));
-                let x1 = left + painted.x_for_index(gap.map_or(selected.end, |g| g.visible(selected.end, true)));
-                let sel = Bounds::from_corners(point(x0, top), point(x1, top + height));
-                // The kit's selection: the highlight, see-through.
-                style::fill_rect(g, sel, style::selection_behind(&palette, focused));
+                let start = gap.map_or(selected.start, |g| g.visible(selected.start, false));
+                let end = gap.map_or(selected.end, |g| g.visible(selected.end, true));
+                for span in painted.x_ranges(start..end) {
+                    let sel = Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + height));
+                    style::fill_rect(g, sel, style::selection_behind(&palette, focused));
+                }
             }
             let _ = cut.as_ref().unwrap_or(&line).paint(point(left, top), height, g);
             if cut.is_none() && !bare {
@@ -1888,10 +1889,15 @@ impl TextField {
                     if lo > hi || (lo == hi && !(lo == a && hi < b_nl)) {
                         continue;
                     }
-                    let x = |i: usize| p.unwrapped_layout.x_for_index(i.min(start + p.len()) - start) - p.unwrapped_layout.x_for_index(rs);
-                    let x1 = if hi > b { x(b) + px(4.0) } else { x(hi) };
+                    let left = p.unwrapped_layout.logical_x_for_index(rs);
                     let y = top + lh * r as f32;
-                    bands.push(Bounds::from_corners(point(x(lo), y), point(x1, y + lh)));
+                    for span in p.unwrapped_layout.x_ranges(lo - start..hi.min(b) - start) {
+                        bands.push(Bounds::from_corners(point(span.start - left, y), point(span.end - left, y + lh)));
+                    }
+                    if hi > b {
+                        let end = p.unwrapped_layout.x_for_index(re) - left;
+                        bands.push(Bounds::from_corners(point(end, y), point(end + px(4.0), y + lh)));
+                    }
                 }
             }
         }

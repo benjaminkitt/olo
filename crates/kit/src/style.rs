@@ -599,8 +599,10 @@ fn paint_label(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text:
             let (fill, ink) = find_mark(&p, current);
             let half = px(font_size * LINE_HEIGHT / 2.0);
             for r in &ranges {
-                let mark = snap(g, Bounds::from_corners(point(left + line.x_for_index(r.start), center_y - half), point(left + line.x_for_index(r.end), center_y + half)));
-                fill_rect(g, mark, c(fill));
+                for span in line.x_ranges(r.clone()) {
+                    let mark = snap(g, Bounds::from_corners(point(left + span.start, center_y - half), point(left + span.end, center_y + half)));
+                    fill_rect(g, mark, c(fill));
+                }
             }
             line.inked(&ranges, c(ink))
         }
@@ -650,7 +652,7 @@ fn fit_shaped(text: SharedString, max_width: Pixels, cut: impl Fn(&str, usize) -
         return text;
     }
     let ellipsis = shape("…".into()).width;
-    let mut end = line.index_for_x(max_width - ellipsis).unwrap_or(text.len());
+    let mut end = line.prefix_for_width(max_width - ellipsis);
     // Shaped as a whole, a cut can still come out a little wider (a
     // kern, a ligature taken apart): one character back until it fits.
     loop {
@@ -1704,7 +1706,7 @@ pub fn label_runs_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align
     }
     let ellipsis_run = |r: &TextRun| TextRun { len: "…".len(), background_color: None, ..r.clone() };
     let ellipsis = g.text_system().shape_line("…".into(), px(font_size), &[ellipsis_run(&runs[0])], None).width;
-    let mut end = line.index_for_x(max_width - ellipsis).unwrap_or(text.len());
+    let mut end = line.prefix_for_width(max_width - ellipsis);
     loop {
         let cut = text[..olo_interface::before_number(&text, end)].trim_end();
         // The runs as far as the cut, then the ellipsis.

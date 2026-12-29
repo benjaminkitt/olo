@@ -2006,7 +2006,9 @@ impl PreviewView {
                 for (_, &(i, a, z)) in found.iter().enumerate().skip(from).take_while(|(_, m)| m.0 < last).filter(|&(k, _)| Some(k) != current) {
                     let shaped = Self::shape_text_line(&lines.0[i], font_size);
                     let top = b.top() + px(i as f32 * row_height);
-                    style::fill_rect(g, Bounds::from_corners(point(left + shaped.x_for_index(a), top), point(left + shaped.x_for_index(z), top + px(row_height))), ink);
+                    for span in shaped.x_ranges(a..z) {
+                        style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
+                    }
                 }
             }
             // The selection in view, behind its text (past a line's
@@ -2018,11 +2020,13 @@ impl PreviewView {
                     let shaped = Self::shape_text_line(line, font_size);
                     let from = if i == a.0 { a.1.min(line.len()) } else { 0 };
                     let to = if i == z.0 { z.1.min(line.len()) } else { line.len() };
-                    let x0 = left + shaped.x_for_index(from);
-                    let x1 = left + shaped.x_for_index(to) + if i < z.0 { px(char_w) } else { px(0.0) };
-                    if x1 > x0 {
-                        let top = b.top() + px(i as f32 * row_height);
-                        style::fill_rect(g, Bounds::from_corners(point(x0, top), point(x1, top + px(row_height))), ink);
+                    let top = b.top() + px(i as f32 * row_height);
+                    for span in shaped.x_ranges(from..to) {
+                        style::fill_rect(g, Bounds::from_corners(point(left + span.start, top), point(left + span.end, top + px(row_height))), ink);
+                    }
+                    if i < z.0 {
+                        let end = left + shaped.x_for_index(to);
+                        style::fill_rect(g, Bounds::from_corners(point(end, top), point(end + px(char_w), top + px(row_height))), ink);
                     }
                 }
             }

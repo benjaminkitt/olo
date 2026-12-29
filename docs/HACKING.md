@@ -4873,6 +4873,11 @@ a quotation or a bulleted, numbered or task list, by their marks.
    required parts with `None` and use `label_fit` if they alone
    exceed the available width. Tracker keeps the selection count
    when the free space no longer fits.
+   For a shaped line, `x_ranges` maps a logical UTF-8 range to one
+   or more visual spans. Use those spans for selection and search
+   highlights. `logical_x_for_index` measures a prefix for wrapping.
+   Use `x_for_index` to place a caret. They can differ when a line
+   mixes left-to-right and right-to-left text.
    Fonts: `style::ui_font(weight)` and `style::mono_font(weight)`, at
    `PLAIN_SIZE` (12), `DETAIL_SIZE` (11: a subtitle, a caption, a chip)
    or `SMALL_SIZE` (10.5: graphs' labels, headings in capitals); a

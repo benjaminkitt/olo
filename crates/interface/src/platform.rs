@@ -1099,6 +1099,7 @@ impl PlatformTextSystem for NoopTextSystem {
         LineLayout {
             font_size,
             width: position,
+            bidi: None,
             ascent: font_size * (metrics.ascent / metrics.units_per_em as f32),
             descent: font_size * (metrics.descent / metrics.units_per_em as f32),
             runs,

@@ -119,6 +119,27 @@ fn dragging_right_from_a_shortened_suffix_selects_text_to_the_right() {
 }
 
 #[test]
+fn bidi_field_inserts_at_the_clicked_end_of_the_text() {
+    use olo_interface::{MouseButton, point, px};
+
+    const TEXT: &str = "אב גד";
+    let _lint = crate::lint::Lint::new();
+    for (right, expected) in [(false, "אב גד!"), (true, "!אב גד")] {
+        let window = crate::open_window(crate::WindowOptions::new("Name", 241., 80.), |cx| Form { field: text_field(cx, |f| f.name("Name").with_text(TEXT)), changes: 0 });
+        let line = crate::lint::drawn(&window, crate::review::drawn_text).into_iter().find(|t| t.label == TEXT).unwrap();
+        let x = if right { line.rect.max.x - 0.5 } else { line.rect.min.x + 0.5 };
+        let at = point(px(x), px(line.rect.center().y));
+        let deadline = Instant::now() + crate::lint::DRAWN_GUARD;
+        for down in [true, false] {
+            on(&window, deadline, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+        }
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("!".into())));
+        assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), expected);
+        window.close();
+    }
+}
+
+#[test]
 fn centered_digits_place_the_caret_under_the_pointer() {
     use olo_interface::{MouseButton, point, px};
 

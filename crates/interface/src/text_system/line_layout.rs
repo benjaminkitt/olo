@@ -60,6 +60,7 @@ pub struct LineLayout {
     pub descent: Pixels,
     /// The shaped runs that make up this line
     pub runs: Vec<ShapedRun>,
+    pub(crate) bidi: Option<Arc<super::BidiLayout>>,
     /// The length of the line in utf-8 bytes
     pub len: usize,
     /// Olo: its glyphs as last painted, kept with it: drawn again (the
@@ -110,6 +111,8 @@ impl LineLayout {
     pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
         if x >= self.width {
             None
+        } else if let Some(bidi) = &self.bidi {
+            Some(bidi.hit(x, 0..self.len, false))
         } else {
             for run in self.runs.iter().rev() {
                 for glyph in run.glyphs.iter().rev() {
@@ -124,6 +127,9 @@ impl LineLayout {
 
     /// Return the nearest insertion point as a UTF-8 byte offset.
     pub fn closest_index_for_x(&self, x: Pixels) -> usize {
+        if let Some(bidi) = &self.bidi {
+            return bidi.hit(x, 0..self.len, true);
+        }
         if x >= self.width {
             return self.len;
         }
@@ -153,6 +159,9 @@ impl LineLayout {
 
     /// The x position of the character at the given index
     pub fn x_for_index(&self, index: usize) -> Pixels {
+        if let Some(bidi) = &self.bidi {
+            return bidi.caret(index, false);
+        }
         for run in &self.runs {
             for glyph in &run.glyphs {
                 if glyph.index >= index {
@@ -290,7 +299,8 @@ impl LineLayout {
         self.runs.iter().enumerate().flat_map(move |(run_ix, run)| {
             run.glyphs.iter().enumerate().map(move |(glyph_ix, glyph)| {
                 let character = text[glyph.index..].chars().next().unwrap();
-                (WrapBoundary { run_ix, glyph_ix }, character, glyph.position.x)
+                let boundary = WrapBoundary { run_ix, glyph_ix };
+                (boundary, character, self.wrap_x(boundary))
             })
         })
     }
@@ -406,7 +416,7 @@ impl WrappedLineLayout {
         let mut left = px(0.0);
         self.wrap_boundaries
             .iter()
-            .map(|&at| line.glyph(at).position.x)
+            .map(|&at| line.wrap_x(at))
             .chain([line.width])
             .fold(px(0.0), |width, right| {
                 let row = right - left;
@@ -475,7 +485,7 @@ impl WrappedLineLayout {
             let run = &self.unwrapped_layout.runs[line_start_boundary.run_ix];
             let glyph = &run.glyphs[line_start_boundary.glyph_ix];
             wrapped_line_start_index = glyph.index;
-            wrapped_line_start_x = glyph.position.x;
+            wrapped_line_start_x = self.unwrapped_layout.wrap_x(*line_start_boundary);
         } else {
             wrapped_line_start_index = 0;
             wrapped_line_start_x = Pixels::ZERO;
@@ -489,7 +499,7 @@ impl WrappedLineLayout {
             let run = &self.unwrapped_layout.runs[next_wrap_boundary.run_ix];
             let glyph = &run.glyphs[next_wrap_boundary.glyph_ix];
             wrapped_line_end_index = glyph.index;
-            wrapped_line_end_x = glyph.position.x;
+            wrapped_line_end_x = self.unwrapped_layout.wrap_x(next_wrap_boundary);
         } else {
             wrapped_line_end_index = self.unwrapped_layout.len;
             wrapped_line_end_x = self.clipped_end_x.unwrap_or(self.unwrapped_layout.width);
@@ -497,6 +507,18 @@ impl WrappedLineLayout {
 
         let mut position_in_unwrapped_line = position;
         position_in_unwrapped_line.x += wrapped_line_start_x;
+        if let Some(bidi) = &self.unwrapped_layout.bidi {
+            let x = position_in_unwrapped_line.x;
+            let mut visible = wrapped_line_start_x..wrapped_line_end_x;
+            if bidi.is_rtl() && self.is_clipped() && wrapped_line_ix == self.wrap_boundaries.len() {
+                // The ellipsis takes up the left end of the last row.
+                visible.start += self.unwrapped_layout.width - visible.end;
+                visible.end = self.unwrapped_layout.width;
+            }
+            let outside = !visible.contains(&x);
+            let at = bidi.hit(x, wrapped_line_start_index..wrapped_line_end_index, closest || outside);
+            return if outside { Err(at) } else { Ok(at) };
+        }
         if position_in_unwrapped_line.x < wrapped_line_start_x {
             Err(wrapped_line_start_index)
         } else if position_in_unwrapped_line.x >= wrapped_line_end_x {
@@ -527,8 +549,8 @@ impl WrappedLineLayout {
                 line_start_ix = line_end_ix;
                 continue;
             } else {
-                let line_start_x = self.unwrapped_layout.x_for_index(line_start_ix);
-                let x = self.unwrapped_layout.x_for_index(index) - line_start_x;
+                let line_start_x = self.unwrapped_layout.logical_x_for_index(line_start_ix);
+                let x = self.unwrapped_layout.bidi.as_ref().map_or_else(|| self.unwrapped_layout.x_for_index(index), |bidi| bidi.caret(index, index == line_end_ix)) - line_start_x;
                 return Some(point(x, line_y));
             }
         }
@@ -678,6 +700,11 @@ impl LineLayoutCache {
             let mut layout = WrappedLineLayout { unwrapped_layout, wrap_boundaries, wrap_width, clipped_end_x: None };
             if omitted.is_some() || limit.is_some_and(|limit| limit.following && layout.wrap_boundaries.len() + 1 == limit.rows) {
                 self.clip_with_ellipsis(&mut layout, &text, omitted, runs);
+            } else if !layout.wrap_boundaries.is_empty() && let Some(bidi) = &layout.unwrapped_layout.bidi {
+                let line = &layout.unwrapped_layout;
+                let mut runs = line.runs.clone();
+                let bidi = Some(bidi.wrapped(&mut runs, &layout.wrap_boundaries, line.width, None));
+                layout.unwrapped_layout = Arc::new(LineLayout { font_size, width: line.width, ascent: line.ascent, descent: line.descent, len: line.len, runs, bidi, painted: Default::default() });
             }
             let layout = Arc::new(layout);
             let key = Arc::new(CacheKey { text, font_size, runs: SmallVec::from(runs), wrap_width, force_width: None, limit });
@@ -695,9 +722,9 @@ impl LineLayoutCache {
     fn clip_with_ellipsis(&self, wrapped: &mut WrappedLineLayout, text: &str, omitted: Option<WrapBoundary>, fonts: &[FontRun]) {
         let line = &wrapped.unwrapped_layout;
         let start = wrapped.wrap_boundaries.last().copied().unwrap_or(WrapBoundary { run_ix: 0, glyph_ix: 0 });
-        let start_x = if wrapped.wrap_boundaries.is_empty() { px(0.0) } else { line.glyph(start).position.x };
+        let start_x = if wrapped.wrap_boundaries.is_empty() { px(0.0) } else { line.wrap_x(start) };
         let end = omitted.unwrap_or(WrapBoundary { run_ix: line.runs.len(), glyph_ix: 0 });
-        let end_x = omitted.map_or(line.width, |at| line.glyph(at).position.x);
+        let end_x = omitted.map_or(line.width, |at| line.wrap_x(at));
         let font = line.runs.get(start.run_ix).map(|run| FontRun { len: 3, font_id: run.font_id, size: Some(run.font_size) }).or_else(|| fonts.first().map(|font| FontRun { len: 3, ..*font }));
         let room = wrapped.wrap_width.unwrap_or(Pixels::MAX);
         let ellipsis = font.map(|font| self.layout_line(Lent("…"), line.font_size, &[font], None)).filter(|mark| mark.width <= room && !mark.runs.is_empty());
@@ -716,7 +743,7 @@ impl LineLayoutCache {
                 .scan(None, |previous, (at, glyph)| {
                     let fresh_cluster = *previous != Some(glyph.index);
                     *previous = Some(glyph.index);
-                    Some((at, glyph.position.x, fresh_cluster))
+                    Some((at, line.wrap_x(at), fresh_cluster))
                 })
                 .filter(|&(_, _, fresh)| fresh)
                 .take_while(|&(_, x, _)| x <= available)
@@ -740,7 +767,7 @@ impl LineLayoutCache {
                 break;
             }
             keep = previous;
-            x = glyph.position.x;
+            x = line.wrap_x(previous);
         }
 
         let mut kept = line.runs[..keep.run_ix].to_vec();
@@ -767,7 +794,8 @@ impl LineLayoutCache {
             }));
         }
         wrapped.clipped_end_x = Some(x);
-        wrapped.unwrapped_layout = Arc::new(LineLayout { font_size: line.font_size, width, ascent: line.ascent, descent: line.descent, runs: kept, len: line.len, painted: Default::default() });
+        let bidi = line.bidi.as_ref().map(|b| b.wrapped(&mut kept, &wrapped.wrap_boundaries, width, Some((line.len, x))));
+        wrapped.unwrapped_layout = Arc::new(LineLayout { font_size: line.font_size, width, ascent: line.ascent, descent: line.descent, runs: kept, len: line.len, bidi, painted: Default::default() });
     }
 
     pub fn layout_line<Text>(&self, text: Text, font_size: Pixels, runs: &[FontRun], force_width: Option<Pixels>) -> Arc<LineLayout>
@@ -796,7 +824,7 @@ impl LineLayoutCache {
                 crate::stats::FRAME_WORK.note(&crate::stats::FRAME_WORK.shaped, t);
             }
 
-            if let Some(force_width) = force_width {
+            if let Some(force_width) = force_width && layout.bidi.is_none() {
                 let mut glyph_pos = 0;
                 for run in layout.runs.iter_mut() {
                     for glyph in run.glyphs.iter_mut() {
