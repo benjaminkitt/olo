@@ -2299,6 +2299,7 @@ async fn a_dormant_antigravity_account_is_never_asked_anything() {
     let mut dormant = Account::new("g".into(), "g".into(), Provider::Antigravity);
     dormant.enabled = true;
     dormant.synced = Some(now() - 86_400);
+    dormant.credits.push(olo_token_pool::model::ResetCredit { id: "old".into(), remaining: 1, usable: true, ..Default::default() });
     saved.accounts.push(dormant);
     saved.credentials.insert("g".into(), Credential { access: "tok-g".into(), refresh: Some("r-g".into()), expires_at: Some(now() + 60), account_id: Some("proj".into()) });
     let shared = Shared::new(saved, None, Upstreams::fake(&format!("http://{up_addr}")), || {});
@@ -2310,6 +2311,13 @@ async fn a_dormant_antigravity_account_is_never_asked_anything() {
     shared.sync(None).await;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert!(seen.lock().unwrap().is_empty(), "nothing was asked of Google: {:?}", seen.lock().unwrap());
+
+    // A client from an older version can still know the row ID.
+    shared.pool.lock().unwrap().saved.credentials.get_mut("g").unwrap().expires_at = Some(now() + 3600);
+    let result = shared.redeem("g").await;
+    assert!(seen.lock().unwrap().is_empty(), "a manual reset reached the dormant provider");
+    assert!(result.is_err());
+    assert_eq!(shared.snapshot().account("g").unwrap().credits[0].remaining, 1);
 
     // (The gateway answers nothing for it, either.)
     let client = reqwest::Client::new();

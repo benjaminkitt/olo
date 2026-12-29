@@ -1269,22 +1269,37 @@ async fn a_turn_that_ends_during_a_failed_start_is_counted_once_on_retry() {
     turn_at_handover(Handover::Retry).await;
 }
 
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ends_after_a_burst_of_meter_updates_is_booked() {
+    turn_at_handover(Handover::Burst).await;
+}
+
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ends_with_a_model_name_larger_than_one_pipe_write_is_booked() {
+    turn_at_handover(Handover::LongModel).await;
+}
+
 #[derive(Clone, Copy)]
 enum Handover {
     Retired,
     Starting,
     Refused,
     Retry,
+    Burst,
+    LongModel,
 }
 
 async fn turn_at_handover(when: Handover) {
     const GUARD: std::time::Duration = std::time::Duration::from_secs(60);
     tokio::time::timeout(GUARD, async {
         let (old, mut client, mut host) = one_socket().await;
+        let model = if matches!(when, Handover::LongModel) { "m".repeat(libc::PIPE_BUF + 1) } else { "gpt-5".to_owned() };
         client.write_all(&client_frame(0x1, br#"{"type":"response.create","model":"gpt-5"}"#)).await.unwrap();
         let mut asked = vec![0u8; 64];
         let _ = host.read(&mut asked).await.unwrap();
-        host.write_all(&event(json!({"type": "response.created", "response": {"model": "gpt-5"}}))).await.unwrap();
+        host.write_all(&event(json!({"type": "response.created", "response": {"model": model}}))).await.unwrap();
         heard(&mut client, "response.created").await;
 
         let prepare = || {
@@ -1299,6 +1314,7 @@ async fn turn_at_handover(when: Handover) {
         }
         let until = now() + 600;
         let limits = event(json!({"type": "codex.rate_limits", "rate_limits": {"primary": {"used_percent": 77.0, "window_minutes": 300, "reset_at": now() + 3600}}}));
+        let limits = if matches!(when, Handover::Burst) { limits.repeat(128) } else { limits };
         let refused = matches!(when, Handover::Refused);
         let done = if refused {
             event(json!({"type":"error","status":429,"error":{"type":"usage_limit_reached","resets_at":until}}))
@@ -1316,7 +1332,6 @@ async fn turn_at_handover(when: Handover) {
         }
         let new = Shared::new(saved, None, Upstreams::fake("http://127.0.0.1:0"), || {});
         new.drain.took_over_from(pipe);
-        new.follow_predecessor();
         if !old.drain.retired() {
             old.drain.retire();
             drop(held);
@@ -1326,6 +1341,8 @@ async fn turn_at_handover(when: Handover) {
         let mut changes = new.watch();
         let marker = json!({"late":"seen","id":"test","at":now(),"windows":[],"model_cooldown":["other", until]});
         assert!(old.drain.tell(&marker.to_string()));
+        // A slow starter can leave the pipe full until after retirement.
+        new.follow_predecessor();
         old.drain.finished();
         loop {
             let p = new.snapshot();
@@ -1336,7 +1353,7 @@ async fn turn_at_handover(when: Handover) {
                 } else {
                     assert_eq!((a.total.requests, a.total.input_tokens, a.total.output_tokens), (1, 11, 4));
                     if !matches!(when, Handover::Retry) {
-                        assert!(p.served.iter().any(|s| s.account_id == "test" && s.request.usage.input_tokens == 11));
+                        assert!(p.served.iter().any(|s| s.account_id == "test" && s.request.usage.input_tokens == 11 && s.request.model == model));
                     }
                 }
                 assert!(a.windows.iter().any(|w| (w.used - 77.0).abs() < 0.01), "{:?}", a.windows);

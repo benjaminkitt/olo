@@ -144,7 +144,7 @@ pub struct Pool {
     /// is locked. A restore never replays them onto its new rows.
     before_open: Option<BeforeOpen>,
     /// Records since the last snapshot, until the next copy starts.
-    after_save: Option<Vec<String>>,
+    after_save: Option<String>,
     /// How many times opening them has failed (`error` says why): what a
     /// sign-in kept until they're open watches, so it says why they
     /// didn't open rather than "Opening…" for ever.
@@ -317,8 +317,8 @@ impl Drop for LastSave {
             // renew its own sign-in under the shared file lock.
             writes.closed = false;
             if self.shared.drain.retired() {
-                for line in late {
-                    self.shared.forward(&line);
+                for line in late.lines() {
+                    self.shared.forward(line);
                 }
             } else {
                 // Include bookkeeping that arrived while spawn failed.
@@ -2044,7 +2044,7 @@ impl Shared {
             // earlier responses. Only send what came after that save.
             let writes = self.writes.lock().unwrap();
             if writes.finishing && !writes.closed {
-                p.after_save = Some(Vec::new());
+                p.after_save = Some(String::new());
             }
             drop(writes);
             (p.saved.clone(), p.unsaved.iter().map(|(id, n)| (id.clone(), *n)).collect::<Vec<_>>(), !p.renewed_here.is_empty())
@@ -2160,7 +2160,7 @@ impl Shared {
         if self.drain.retired() {
             return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
         }
-        let provider = self.pool.lock().unwrap().account(id).map(|a| a.provider).ok_or_else(|| Claimed::NotNow("No such account.".into()))?;
+        let provider = self.pool.lock().unwrap().account(id).map(|a| a.provider).filter(|p| p.is_served()).ok_or_else(|| Claimed::NotNow("No such account.".into()))?;
         let _work = crate::ownership::admit(provider).map_err(Claimed::NotNow)?;
         let gate = self.claims_gate(provider);
         let _gate = gate.lock().await;
@@ -5344,8 +5344,9 @@ impl Shared {
             return;
         };
         if let Some(pending) = p.after_save.as_mut() {
-            if pending.len() < 128 && line.len() < libc::PIPE_BUF {
-                pending.push(line);
+            if line.len() < crate::drain::HANDOVER_BYTES - pending.len() {
+                pending.push_str(&line);
+                pending.push('\n');
             } else {
                 let mut writes = self.writes.lock().unwrap();
                 if !writes.closed {
@@ -5363,7 +5364,7 @@ impl Shared {
 
     fn forward(&self, line: &str) {
         if !self.drain.tell(line) {
-            tracing::info!("pool: couldn’t forward a response to the new copy");
+            tracing::warn!("pool: couldn’t forward a response to the new copy");
         }
     }
 
@@ -5442,26 +5443,45 @@ impl Shared {
             })
         };
         let _ = std::thread::Builder::new().name("pool-late".into()).spawn(move || {
-            use std::io::BufRead as _;
-            for line in std::io::BufReader::new(std::fs::File::from(pipe)).lines() {
-                let (Ok(line), Some(s)) = (line, weak.upgrade()) else { break };
+            use std::io::{BufRead as _, Read as _};
+            let mut reader = std::io::BufReader::new(std::fs::File::from(pipe));
+            let mut line = String::new();
+            let mut queued_bytes = 0;
+            loop {
+                line.clear();
+                match (&mut reader).take(crate::drain::HANDOVER_BYTES as u64).read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) if line.ends_with('\n') => {}
+                    Ok(_) => {
+                        tracing::warn!("pool: incomplete or oversized handover line");
+                        break;
+                    }
+                    Err(e) => {
+                        tracing::warn!("pool: reading the handover pipe: {e}");
+                        break;
+                    }
+                }
+                let Some(s) = weak.upgrade() else { break };
                 match serde_json::from_str::<Late>(&line) {
                     Ok(late) => {
                         if let Some(wait) = &opening {
                             let mut p = s.pool.lock().unwrap();
                             if let Some(early) = p.before_open.as_mut() {
-                                early.records.push(late);
-                                // Read ahead up to 128 atomic pipe messages.
-                                // Then let the pipe limit further arrivals.
-                                if early.records.len() < 128 {
+                                if line.len() <= crate::drain::HANDOVER_BYTES - queued_bytes {
+                                    early.records.push(late);
+                                    queued_bytes += line.len();
                                     continue;
                                 }
+                                // The next record stays on this reader until
+                                // the vault opens or the pool drops the sender.
                                 drop(p);
                                 drop(s);
                                 if wait.recv().is_err() {
                                     break;
                                 }
                                 opening = None;
+                                let Some(opened) = weak.upgrade() else { break };
+                                opened.book_late(late);
                                 continue;
                             }
                             opening = None;
