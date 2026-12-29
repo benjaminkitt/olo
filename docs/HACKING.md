@@ -65,6 +65,13 @@ for prose in code, catalogs, docs and messages. Apply the
 before review. Check the finished text against the source so facts,
 commands and names stay accurate. The lead reads the prose during review.
 
+Translate the graphical interface. Commands, flags, help, command-line
+output and diagnostics stay in English regardless of the desktop
+language. Keep filenames, account names and other user data intact.
+When the same operation serves a window and a command, pass structured
+results to both and translate the message in the window. Backup's
+`--only` accepts the same part names in every language.
+
 The project carries [humanizer 4.0.0](https://github.com/blader/humanizer/tree/a32f24407364c74c812b43c15926d638bee1e072)
 under the MIT license. Claude Code reads it from `.claude/skills`.
 Codex reaches the same file through `.agents/skills`.
