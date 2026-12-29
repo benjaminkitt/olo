@@ -730,6 +730,22 @@ pub fn hide(cx: &mut WindowCx) {
     }
 }
 
+/// A key can move focus or replace the view under a stationary pointer.
+/// Retire this window's text tips, leaving interactive cards alone.
+pub(crate) fn key_down(cx: &mut WindowCx) {
+    let window = cx.window_id();
+    let Some(tips) = cx.looper().state_mut::<Tips>() else { return };
+    tips.over.retain(|o| o.window != window || !matches!(o.body, Body::Text(_)));
+    let waiting = tips.waiting.take_if(|w| w.window == window && matches!(w.body, Body::Text(_)));
+    if let Some(shown) = tips.shown.take_if(|s| s.window == window && !s.card) {
+        tips.hidden_at = Some(Instant::now());
+        shown.tip.close(cx);
+    }
+    if let Some(w) = waiting {
+        cx.looper().cancel(w.timer);
+    }
+}
+
 /// A drag starts or a menu opens. Hide the tip and cancel any pending
 /// one until the pointer returns to the widget. [`hide`] keeps a pending
 /// tip for the next widget.
@@ -915,6 +931,46 @@ mod tests {
             drawn(&host, move |cx| cx.headless_button(peer, olo_interface::MouseButton::Left, down)).recv_timeout(Duration::from_secs(10)).unwrap();
         }
         assert_eq!(receive.recv_timeout(Duration::from_secs(10)).unwrap(), "sync");
+    }
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn navigating_with_tab_puts_away_the_previous_controls_tip() {
+        use crate::{
+            lint::{self, drawn},
+            widgets::Button,
+        };
+        struct Actions;
+        impl View for Actions {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().size_full().flex().child(Button::new("Details")).child(Button::new("Close")).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let host = crate::open_window(crate::WindowOptions::new("Files", 320., 100.), |_| Actions);
+        let tab = || drawn(&host, |cx| cx.headless_key("tab")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        tab();
+        let tip = drawn(&host, |cx| {
+            let first = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.focused).expect("the first button has focus");
+            show_now(cx, "details", "Show the selected document’s details", first.bounds);
+            let local = tips(cx).shown.as_ref().unwrap().tip;
+            local.handle(cx)
+        });
+        for scale in [2., 1.75, 1.5, 1.25, 1.] {
+            lint::on(&tip, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&tip, "the text tip at its new scale", move |_, cx| cx.scale_factor() == scale);
+            assert!(drawn(&tip, |cx| cx.cut_texts().is_empty()), "the tip is clipped at {scale}×");
+        }
+        tab();
+        let (focused, active) = drawn(&host, |cx| {
+            let name = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.focused).and_then(|n| n.name);
+            (name, shown(cx))
+        });
+        host.close();
+        assert_eq!(focused.as_ref().map(|s| s.as_str()), Some(crate::words::tr("Close")));
+        assert!(active.is_none(), "the old tip stayed over the next control");
     }
 
     #[cfg(feature = "lint")]
