@@ -6012,8 +6012,9 @@ impl Service {
     /// Independent verification for a pathless primary folder-trust prompt:
     /// requires a verified current **foreground** PID (never falling back to
     /// outer launch shell `child.pid` or cached `live.pid`) and readable
-    /// `/proc/{pid}/cwd` matching `primary`. Fails closed (`false`) on RPC
-    /// error, missing foreground PID, or unreadable procfs cwd.
+    /// `/proc/{pid}/cwd` matching `primary` in the control connection's
+    /// PID namespace. If any of that evidence is missing, leave the
+    /// prompt for the person.
     async fn process_cwd_matches_primary(&self, entry: &NativeSubagent, primary: Option<&str>, deadline: tokio::time::Instant) -> bool {
         let Some(primary_norm) = primary.and_then(norm_dir) else { return false };
         let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -6026,7 +6027,14 @@ impl Service {
         let Some(pid) = p["foreground"]["pid"].as_i64().and_then(|v| i32::try_from(v).ok()).filter(|v| *v > 0) else {
             return false;
         };
-        let Ok(proc_cwd) = std::fs::read_link(format!("/proc/{pid}/cwd")) else {
+        #[cfg(test)]
+        let proc_root = self.paths.dir.join("proc");
+        #[cfg(not(test))]
+        let proc_root = std::path::Path::new("/proc");
+        if !self.rex.shares_proc_pids(&proc_root) {
+            return false;
+        }
+        let Ok(proc_cwd) = std::fs::read_link(proc_root.join(format!("{pid}/cwd"))) else {
             return false;
         };
         if norm_dir(&proc_cwd.to_string_lossy()).as_deref() == Some(primary_norm.as_str()) {
@@ -9053,6 +9061,22 @@ mod box_tests {
         _scratch: tempfile::TempDir,
     }
 
+    impl MockRex {
+        // The private socket's peer runs in this process. Give the
+        // service its own view of procfs, including the peer's namespace.
+        fn process_view(&self) -> String {
+            let root = self.service.paths.dir.join("proc");
+            let pid = std::process::id();
+            std::fs::create_dir_all(root.join("self/ns")).unwrap();
+            std::fs::create_dir_all(root.join(format!("{pid}/ns"))).unwrap();
+            std::fs::write(root.join("self/status"), format!("NStgid:\t{pid}\n")).unwrap();
+            std::fs::write(root.join("self/ns/pid"), "").unwrap();
+            std::fs::hard_link(root.join("self/ns/pid"), root.join(format!("{pid}/ns/pid"))).unwrap();
+            std::os::unix::fs::symlink(&self.service.paths.dir, root.join(format!("{pid}/cwd"))).unwrap();
+            self.service.paths.dir.display().to_string()
+        }
+    }
+
     impl Drop for MockRex {
         fn drop(&mut self) {
             self._task.abort();
@@ -10799,7 +10823,7 @@ mod box_tests {
         // A4 / N5: `process_cwd_matches_primary` fails closed on RPC error, missing PID, and dead PID
         //          (even when cached `live.pid` is set to our own PID!).
         let cwd_entry = test_entry("sa-cwd", "cwd");
-        let self_cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let self_cwd = mock.process_view();
         {
             let mut st = mock.service.lock();
             st.reg.register(cwd_entry.clone());
@@ -10816,6 +10840,20 @@ mod box_tests {
         assert!(!mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "unreadable /proc/pid/cwd must fail closed");
         proc_mode.store(3, std::sync::atomic::Ordering::SeqCst);
         assert!(mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "matching live /proc/pid/cwd must pass");
+        // A pathless prompt must not use a matching directory under a
+        // reused foreground PID from another PID namespace. Older Rex
+        // replies give only the PID and can still pass the first check.
+        let root = mock.service.paths.dir.join("proc");
+        let pid = std::process::id();
+        let peer_ns = root.join(format!("{pid}/ns/pid"));
+        std::fs::remove_file(&peer_ns).unwrap();
+        std::fs::write(&peer_ns, "").unwrap();
+        assert!(!mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "Rex runs in a different PID namespace");
+        std::fs::remove_file(&peer_ns).unwrap();
+        assert!(!mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "the peer namespace cannot be read");
+        std::fs::hard_link(root.join("self/ns/pid"), &peer_ns).unwrap();
+        std::fs::write(root.join("self/status"), format!("NStgid:\t{pid}\t{pid}\n")).unwrap();
+        assert!(!mock.service.process_cwd_matches_primary(&cwd_entry, Some(&self_cwd), dl).await, "the sandbox sees its parent's procfs");
 
         // A1: `adopt` returns error (NO "Took over"!) when persistence fails, and writes durably on success.
         let live_adopt = test_entry("sa-live-adopt", "live-adopt");
@@ -12291,7 +12329,7 @@ mod box_tests {
         assert!(!conf_resp.ok && !conf_resp.stdout.contains("Took over"), "A5: conflicting duplicate ID must error: {conf_resp:?}");
 
         // 2. A10: `process_cwd_matches_primary` fails closed when ONLY `child.pid` is returned (no `foreground.pid`).
-        let self_cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let self_cwd = mock.process_view();
         let dl = tokio::time::Instant::now() + Duration::from_secs(2);
         proc_child_only.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(!mock.service.process_cwd_matches_primary(&live_child, Some(&self_cwd), dl).await, "A10: child.pid without foreground.pid must fail closed");

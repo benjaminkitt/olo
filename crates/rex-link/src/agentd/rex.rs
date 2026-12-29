@@ -96,6 +96,7 @@ pub struct Rex {
     next: AtomicU64,
     socket: PathBuf,
     max_message: usize,
+    control_pid: Option<i32>,
 }
 
 async fn upgraded(socket: &Path, path: &str, protocol: &str) -> Result<WebSocketStream<UnixStream>, RexErr> {
@@ -151,10 +152,28 @@ impl Rex {
             return Err(RexErr::Protocol(format!("protocol {}", welcome["protocol"])));
         }
         let max_message = welcome["limits"]["max_message_bytes"].as_u64().unwrap_or(1 << 20) as usize;
+        let control_pid = ws.get_ref().peer_cred().ok().and_then(|peer| peer.pid()).filter(|pid| *pid > 0);
         let (tx, rx) = mpsc::unbounded_channel();
         let (events_tx, events) = mpsc::unbounded_channel();
         tokio::spawn(run(ws, rx, events_tx));
-        Ok((Arc::new(Self { tx, next: AtomicU64::new(1), socket: socket.to_owned(), max_message }), events))
+        Ok((Arc::new(Self { tx, next: AtomicU64::new(1), socket: socket.to_owned(), max_message, control_pid }), events))
+    }
+
+    /// A PID reported by Rex is a local procfs index only if the
+    /// control peer and the service share a PID namespace and procfs
+    /// uses its numbering. A sandbox may mount its parent's procfs.
+    pub(super) fn shares_proc_pids(&self, root: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let Some(pid) = self.control_pid else { return false };
+        let Ok(status) = std::fs::read_to_string(root.join("self/status")) else { return false };
+        let Some(ids) = status.lines().find_map(|line| line.strip_prefix("NStgid:")) else { return false };
+        // One ID per namespace from the procfs mount to this process.
+        if ids.trim().parse::<u32>().ok() != Some(std::process::id()) {
+            return false;
+        }
+        let Ok(ours) = std::fs::metadata(root.join("self/ns/pid")) else { return false };
+        let Ok(peer) = std::fs::metadata(root.join(format!("{pid}/ns/pid"))) else { return false };
+        (peer.dev(), peer.ino()) == (ours.dev(), ours.ino())
     }
 
     /// One request and its answer's payload.
