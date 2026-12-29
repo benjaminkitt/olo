@@ -545,6 +545,16 @@ impl WindowCore {
             if another {
                 node.hovered = false;
             }
+            // It had the keyboard, and stands for another focus handle now
+            // or for none (`moved_focus`).
+            let handle = |i: &Option<Box<Interactivity>>| i.as_ref().and_then(|i| i.focus_handle);
+            if self.focus == Some(id)
+                && let Some(was) = handle(&node.inter)
+                && handle(&inter) != Some(was)
+                && self.moved_focus.is_none_or(|(at, _)| at != id)
+            {
+                self.moved_focus = Some((id, was));
+            }
             node.inter = inter;
             if another {
                 self.left_behind.extend(left);

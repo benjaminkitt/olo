@@ -1083,6 +1083,8 @@ impl WindowCx<'_> {
         if to.is_some() {
             self.core.pending_focus_handle = None;
             self.core.pending_focus = None;
+            // (Nor does what stood where it is: given to the new one.)
+            self.core.moved_focus = None;
         }
         if from == to {
             return;

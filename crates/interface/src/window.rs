@@ -281,6 +281,9 @@ pub(crate) struct WindowCore {
     /// What had the keyboard as it was taken out of the tree (by its
     /// focus handle): made again in the same pass, it has it still.
     pub(crate) lost_focus: Option<u64>,
+    /// The element with the keyboard, made another thing in this pass, and
+    /// the focus handle it had: what has that handle now has the keyboard.
+    pub(crate) moved_focus: Option<(NodeId, u64)>,
     /// An element to be given it once it's shown, if nothing has it
     /// then.
     pub(crate) fallback_focus: Option<u64>,
@@ -841,6 +844,7 @@ impl WindowCore {
             pending_focus: None,
             pending_focus_handle: None,
             lost_focus: None,
+            moved_focus: None,
             fallback_focus: None,
             text_input_told: None,
             window_listeners: Vec::new(),
@@ -2060,6 +2064,25 @@ impl<'a> WindowCx<'a> {
             {
                 self.core.pending_focus_handle = None;
                 self.focus_node(Some(node));
+            }
+            // (What had the keyboard gave its place to another thing: a
+            // banner shown above a list and made as the list is takes the
+            // list's place, and the list is made again after it. The
+            // keyboard is the list's still, by its focus handle. With the
+            // handle nowhere, what stands there is the same thing with a
+            // new handle, as a row that makes one in each `body`, and keeps
+            // the keyboard. With no handle it takes no keys: nothing has
+            // the keyboard then.)
+            if let Some((place, handle)) = self.core.moved_focus.take()
+                && self.core.focus.is_none_or(|at| at == place)
+            {
+                let made = self.core.nodes.iter().find(|(id, n)| n.inter.as_ref().is_some_and(|i| i.focus_handle == Some(handle) && !i.disabled) && self.core.is_attached(*id)).map(|(id, _)| id);
+                let renewed = self.core.nodes.get(place).is_some_and(|n| n.inter.as_ref().is_some_and(|i| i.focus_handle.is_some()));
+                if made.is_some() || !renewed {
+                    let waiting = (self.core.pending_focus, self.core.pending_focus_handle);
+                    self.focus_node(made);
+                    (self.core.pending_focus, self.core.pending_focus_handle) = waiting;
+                }
             }
             // (What had the keyboard, made again in this pass in another
             // place among what holds it, has it still: by its focus handle,
