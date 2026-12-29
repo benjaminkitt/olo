@@ -66,7 +66,7 @@ pub fn unique(dir: &Path, name: impl AsRef<OsStr>) -> PathBuf {
 /// "Makefile" and ".bashrc" have no ending. By its bytes, as they are: a
 /// name that isn't UTF-8 keeps every one of them (told as text it came back
 /// with U+FFFD in it, at another path: BUG-26).
-fn split(name: &[u8]) -> (&[u8], &[u8]) {
+pub(crate) fn split(name: &[u8]) -> (&[u8], &[u8]) {
     match name.iter().rposition(|&b| b == b'.') {
         Some(dot) if dot > 0 => name.split_at(dot),
         _ => (name, &[]),
@@ -399,7 +399,7 @@ pub fn move_to_trash_in(
     check: impl FnMut() -> io::Result<()>,
     move_into: impl FnMut(&Path, &Path) -> Result<(), Moved>,
 ) -> io::Result<PathBuf> {
-    place(trash, from, name.as_ref(), origin, check, move_into).map(|(slot, _, ())| slot.target)
+    place(trash, from, name.as_ref(), origin, check, move_into).map(|(slot, _, (), _held)| slot.target)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -489,12 +489,10 @@ impl Receipt {
 /// ([`hold_folders`]): an emptying that had taken the item with them would
 /// give it back changed, and nothing would find it by its receipt. `check`
 /// is asked while an emptying has them.
-pub fn move_to_trash_recorded(trash: &Path, from: &Path, origin: &Path, mut check: impl FnMut() -> io::Result<()>, move_into: impl FnMut(&Path, &Path) -> Result<File, Moved>) -> io::Result<Receipt> {
+pub fn move_to_trash_recorded(trash: &Path, from: &Path, origin: &Path, check: impl FnMut() -> io::Result<()>, move_into: impl FnMut(&Path, &Path) -> Result<File, Moved>) -> io::Result<Receipt> {
     let name = origin.file_name().unwrap_or_default();
     let origin = std::path::absolute(origin)?;
-    fs::create_dir_all(trash.join("info"))?;
-    let _held = hold_folders(&File::open(trash)?, Folders::Stay, &mut check)?;
-    let (slot, there, published) = place(trash, from, name, &origin, check, move_into)?;
+    let (slot, there, published, _held) = place(trash, from, name, &origin, check, move_into)?;
     let metadata = published.metadata()?;
     let item = Identity::of(&metadata);
     if item != Identity::of(&there) {
@@ -511,13 +509,17 @@ fn place<T>(
     origin: &Path,
     mut check: impl FnMut() -> io::Result<()>,
     mut move_into: impl FnMut(&Path, &Path) -> Result<T, Moved>,
-) -> io::Result<(Slot, fs::Metadata, T)> {
+) -> io::Result<(Slot, fs::Metadata, T, FoldersHeld)> {
     let name = check_name(name)?;
+    check()?;
+    // Every writer needs the same folders from reservation through
+    // publication. Keep the hold for callers that also issue a receipt.
+    fs::create_dir_all(trash.join("info"))?;
+    let held = hold_folders(&File::open(trash)?, Folders::Stay, &mut check)?;
     // (As a person reads it, in what is said of it.)
     let said = name.to_string_lossy();
     let mut next = 1;
     loop {
-        check()?;
         let slot = reserve(trash, name, origin, &mut next, &mut check)?;
         match move_into(from, &slot.target) {
             Ok(published) => {
@@ -537,7 +539,7 @@ fn place<T>(
                 }
                 match hold {
                     Hold::Ours => match fs::symlink_metadata(&slot.target) {
-                        Ok(there) => return Ok((slot, there, published)),
+                        Ok(there) => return Ok((slot, there, published, held)),
                         // (Nothing there is not the same as nothing to be seen:
                         // a lookup that fails for another reason is said as it
                         // is, never taken for the item having gone.)
@@ -634,19 +636,121 @@ fn made_free<T>(dir: &Path, name: &OsStr, mut make: impl FnMut(&Path) -> io::Res
     }
 }
 
-/// `bytes` as a new file called `name` in `dir`, or the next free numbered
-/// name: never over a file that is there, or comes to be as this writes.
-/// Where it is. (What it couldn't finish writing is taken away again: it
-/// is this call's own.)
-pub fn write_new(dir: &Path, name: impl AsRef<OsStr>, bytes: &[u8]) -> io::Result<PathBuf> {
-    use std::io::Write as _;
-    let (to, mut file) = made_free(dir, name.as_ref(), |to| fs::OpenOptions::new().write(true).create_new(true).open(to))?;
-    if let Err(e) = file.write_all(bytes) {
-        drop(file);
-        let _ = fs::remove_file(&to);
-        return Err(e);
+/// A clipping can take the next free name. A copy whose caller already
+/// chose its path must report a collision there.
+pub(crate) enum Collision {
+    Number,
+    Refuse,
+}
+
+#[cfg(test)]
+thread_local! {
+    static NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Finish the file privately on the destination volume. No failed
+/// writer ever unlinks the final name, which another file can take.
+pub(crate) fn save_new(dir: &Path, name: &OsStr, collision: Collision, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<PathBuf> {
+    let name = check_name(name)?;
+    let parent = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let destination = File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(parent)?;
+    let base = held_path(&destination);
+    if matches!(collision, Collision::Refuse) && fs::symlink_metadata(base.join(name)).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
     }
-    Ok(to)
+    let finish = |file: &mut File, stage: Option<&Path>| {
+        write(file)?;
+        if !same_file(&destination, &fs::metadata(parent)?) {
+            return Err(io::Error::other("the destination folder was replaced"));
+        }
+        let publish = |to: &Path| {
+            if let Some(from) = stage {
+                if !owns_file(file, from) {
+                    return Err(io::Error::other("the temporary file was replaced"));
+                }
+                return crate::file::publish_new(from, to).map(|_| ());
+            }
+            let from = CString::new(held_path(file).as_os_str().as_bytes())?;
+            let leaf = CString::new(leaf(to).as_bytes())?;
+            // SAFETY: both names are terminated. The file and destination
+            // descriptors remain held until the link is made.
+            if unsafe { libc::linkat(libc::AT_FDCWD, from.as_ptr(), destination.as_raw_fd(), leaf.as_ptr(), libc::AT_SYMLINK_FOLLOW) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+        };
+        let to = match collision {
+            Collision::Number => made_free(&base, name, publish)?.0,
+            Collision::Refuse => {
+                let to = base.join(name);
+                publish(&to)?;
+                to
+            }
+        };
+        let saved = dir.join(leaf(&to));
+        if !owns_file(file, &saved) {
+            return Err(io::Error::other("the new file was moved or replaced"));
+        }
+        Ok(saved)
+    };
+    let unnamed = File::options().write(true).custom_flags(libc::O_TMPFILE).mode(0o666).open(&base);
+    #[cfg(test)]
+    let unnamed = if NAMED.get() { Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP)) } else { unnamed };
+    match unnamed {
+        Ok(mut file) => finish(&mut file, None),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EOPNOTSUPP | libc::EISDIR | libc::EINVAL)) => in_private_folder(&base, |file, from| finish(file, Some(from))),
+        Err(e) => Err(e),
+    }
+}
+
+fn held_path(file: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+fn same_file(file: &File, m: &fs::Metadata) -> bool {
+    file.metadata().is_ok_and(|ours| (ours.dev(), ours.ino()) == (m.dev(), m.ino()))
+}
+
+fn owns_file(file: &File, path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| same_file(file, &m))
+}
+
+/// On a volume without unnamed files, keep the file in a directory
+/// only this user can open. Use the held folder for cleanup too.
+fn in_private_folder(base: &Path, finish: impl FnOnce(&mut File, &Path) -> io::Result<PathBuf>) -> io::Result<PathBuf> {
+    use std::{
+        os::unix::fs::DirBuilderExt as _,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tmp = format!(".olo-save-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let (path, ()) = made_free(base, OsStr::new(&tmp), |p| fs::DirBuilder::new().mode(0o700).create(p))?;
+    let made = fs::symlink_metadata(&path)?;
+    let stage = match File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW).open(&path) {
+        Ok(stage) if same_file(&stage, &made) => stage,
+        Ok(_) => return Err(io::Error::other("the temporary folder was replaced")),
+        Err(error) => {
+            if fs::symlink_metadata(&path).is_ok_and(|m| (m.dev(), m.ino()) == (made.dev(), made.ino())) {
+                let _ = fs::remove_dir(path);
+            }
+            return Err(error);
+        }
+    };
+    let from = held_path(&stage).join("item");
+    let result = File::options().write(true).create_new(true).open(&from).and_then(|mut file| {
+        let result = finish(&mut file, &from);
+        if owns_file(&file, &from) {
+            let _ = fs::remove_file(&from);
+        }
+        result
+    });
+    if owns_file(&stage, &path) {
+        let _ = fs::remove_dir(path);
+    }
+    result
+}
+
+/// Write the bytes to a new file, numbering its name if taken.
+pub fn write_new(dir: &Path, name: impl AsRef<OsStr>, bytes: &[u8]) -> io::Result<PathBuf> {
+    save_new(dir, name.as_ref(), Collision::Number, |file| file.write_all(bytes))
 }
 
 /// A copy of the file `from` as a new file called `name` in `dir`, or the
@@ -655,13 +759,10 @@ pub fn write_new(dir: &Path, name: impl AsRef<OsStr>, bytes: &[u8]) -> io::Resul
 pub fn copy_new(from: &Path, dir: &Path, name: impl AsRef<OsStr>) -> io::Result<PathBuf> {
     let mut source = fs::File::open(from)?;
     let permissions = source.metadata()?.permissions();
-    let (to, mut file) = made_free(dir, name.as_ref(), |to| fs::OpenOptions::new().write(true).create_new(true).open(to))?;
-    if let Err(e) = io::copy(&mut source, &mut file).and_then(|_| file.set_permissions(permissions)) {
-        drop(file);
-        let _ = fs::remove_file(&to);
-        return Err(e);
-    }
-    Ok(to)
+    save_new(dir, name.as_ref(), Collision::Number, |file| {
+        io::copy(&mut source, file)?;
+        file.set_permissions(permissions)
+    })
 }
 
 /// Put `item` (in the Trash) back where it came from, by its .trashinfo: its
@@ -689,6 +790,8 @@ pub struct Claim {
     info: PathBuf,
     record: File,
     origin: PathBuf,
+    /// Empty Trash can swap a folder even with a locked record in it.
+    _folders: FoldersHeld,
 }
 
 /// [`Claim`] `item` (a path in a Trash's `files`): an error where it isn't
@@ -697,6 +800,8 @@ pub fn claim(item: &Path) -> io::Result<Claim> {
     use std::os::fd::AsRawFd as _;
     let said = item.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let gone = || io::Error::other(format!("“{said}” isn't in the Trash any more"));
+    let trash = item.parent().and_then(Path::parent).ok_or_else(gone)?;
+    let folders = hold_folders(&File::open(trash)?, Folders::Stay, &mut || Err(io::Error::new(io::ErrorKind::WouldBlock, "the Trash is being emptied")))?;
     if fs::symlink_metadata(item).is_err() {
         return Err(gone());
     }
@@ -709,7 +814,7 @@ pub fn claim(item: &Path) -> io::Result<Claim> {
         let e = io::Error::last_os_error();
         return Err(if e.kind() == io::ErrorKind::WouldBlock { io::Error::other(format!("“{said}” is being put back already")) } else { e });
     }
-    let held = Claim { info, record, origin: PathBuf::new() };
+    let held = Claim { info, record, origin: PathBuf::new(), _folders: folders };
     // (The record that is there now, and the item still under it: one that
     // was put back between the look and the lock is another's, or gone.)
     if !held.is_there() || fs::symlink_metadata(item).is_err() {
@@ -1282,6 +1387,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn empty_trash_cannot_swap_the_folders_during_an_ordinary_delete() {
+        let scratch = crate::test_dir::new("trash-swap-");
+        let trash = scratch.path().join("Trash");
+        let note = scratch.path().join("Notes");
+        fs::write(&note, "notes").unwrap();
+        let swap = || hold_folders(&File::open(&trash).unwrap(), Folders::Change, &mut || Err(io::ErrorKind::WouldBlock.into())).map(drop);
+        let moved = move_to_trash_in(
+            &trash,
+            &note,
+            "Notes",
+            &note,
+            || Ok(()),
+            |from, to| {
+                // The record is present. Empty Trash must not be allowed
+                // to take it away before the file lands beside it.
+                assert_eq!(swap().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+                rename_new(from, to).map_err(Moved::Nowhere)
+            },
+        )
+        .unwrap();
+        swap().unwrap();
+        assert_eq!(put_back(&moved).unwrap(), note);
+        assert_eq!(fs::read(note).unwrap(), b"notes");
+    }
+
+    #[test]
+    fn empty_trash_waits_for_every_item_being_put_back() {
+        let s = Scratch::new("trash-restore-lock-");
+        let trash = s.trash();
+        let (one, two) = (s.path("one"), s.path("two"));
+        fs::write(&one, "one").unwrap();
+        fs::write(&two, "two").unwrap();
+        let (a, b) = (s.trash_it(&one).unwrap(), s.trash_it(&two).unwrap());
+        let swap = || hold_folders(&File::open(&trash).unwrap(), Folders::Change, &mut || Err(io::ErrorKind::WouldBlock.into()));
+        let emptying = swap().unwrap();
+        assert!(matches!(claim(&a), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+        drop(emptying);
+        // Restorers may hold several items at once. Only an emptying
+        // needs to wait for all of them.
+        let first = claim(&a).unwrap();
+        let second = claim(&b).unwrap();
+        drop(first);
+        assert!(matches!(swap(), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+        drop(second);
+        drop(swap().unwrap());
+        assert_eq!(put_back(&a).unwrap(), one);
+        assert_eq!(put_back(&b).unwrap(), two);
+    }
+
     /// Where the lock on a Trash's folders can't be had nobody is told that they stay as they are, nor
     /// that they may be swapped. Only a disk with no locks at all lets an item be moved without one: no
     /// emptying can have its turn there. (Fault: whatever failed, both went on with no lock, and an
@@ -1335,6 +1490,28 @@ mod tests {
             give_back(scratch.path(), &mut Kept::default(), 9).unwrap();
             assert_eq!(mode_of(&locked), 0o700, "{done} of {} bytes", was.len());
         }
+    }
+
+    #[test]
+    fn a_file_taking_the_name_during_a_copy_keeps_its_bytes_and_gets_no_receipt() {
+        let scratch = crate::test_dir::new("clipping-copy-");
+        let dir = scratch.path().to_owned();
+        let expected = dir.join("Notes.txt");
+        let replacement = dir.join("other");
+        fs::write(&replacement, "Someone else's notes").unwrap();
+        let (saved, body) = crate::copy::tests::during_copy(
+            move |from| {
+                // Exercise the fallback for volumes without O_TMPFILE.
+                NAMED.set(true);
+                copy_new(from, &dir, "Notes.txt")
+            },
+            || fs::rename(replacement, &expected).unwrap(),
+        );
+        let saved = saved.unwrap();
+        assert_eq!(fs::read_to_string(&expected).unwrap(), "Someone else's notes");
+        assert_eq!(saved, scratch.path().join("Notes 2.txt"));
+        assert_eq!(fs::read(saved).unwrap(), body);
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 2);
     }
 
     /// Several writers of one name at one moment each keep their own file:

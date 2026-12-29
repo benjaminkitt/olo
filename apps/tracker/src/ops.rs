@@ -6275,6 +6275,33 @@ mod tests {
         assert!(!dir.join("a/x copy.txt").exists());
     }
 
+    #[test]
+    fn copy_and_duplicate_keep_byte_names_distinct_from_replacement_characters() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let scratch = crate::test_dir::new("tracker-copy-bytes-");
+        let dir = scratch.path();
+        let into = dir.join("Copies");
+        sfs::create_dir(&into).unwrap();
+        let bytes = OsStr::from_bytes(b"caf\xe9.txt");
+        let literal = "caf\u{fffd}.txt";
+        sfs::write(dir.join(bytes), "one").unwrap();
+        sfs::write(dir.join(literal), "two").unwrap();
+        let sources = vec![dir.join(bytes), dir.join(literal)];
+        let copied = run(Kind::Copy, sources.clone(), Some(into.clone()));
+        let duplicate = run(Kind::Duplicate, sources.clone(), None);
+        let again = run(Kind::Duplicate, duplicate.created.clone(), None);
+        for result in [&copied, &duplicate, &again] {
+            assert!(result.error.is_none(), "{result:?}");
+            assert_eq!(result.created.len(), 2);
+            assert_eq!(sfs::read_to_string(&result.created[0]).unwrap(), "one");
+            assert_eq!(sfs::read_to_string(&result.created[1]).unwrap(), "two");
+        }
+        assert_eq!(copied.created, [into.join(bytes), into.join(literal)]);
+        assert_eq!(duplicate.created, [dir.join(OsStr::from_bytes(b"caf\xe9 copy.txt")), dir.join("caf\u{fffd} copy.txt")]);
+        assert_eq!(again.created, [dir.join(OsStr::from_bytes(b"caf\xe9 copy 2.txt")), dir.join("caf\u{fffd} copy 2.txt")]);
+    }
+
     /// A name that isn't UTF-8 keeps its bytes through the Trash and back:
     /// trashed, then restored, it is at the path it came from. (Told as
     /// text on the way, a byte that isn't UTF-8 came back as U+FFFD: another
