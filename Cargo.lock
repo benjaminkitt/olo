@@ -8721,6 +8721,7 @@ name = "olo-diskbackup-ui"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "libc",
  "olo-diskbackup",
  "olo-kit",
  "olo-protocol",
@@ -10167,6 +10168,7 @@ name = "olo-rex-panels"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "libc",
  "olo-diskbackup",
  "olo-diskbackup-ui",
  "olo-kit",
