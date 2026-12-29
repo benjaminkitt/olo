@@ -15236,6 +15236,18 @@ Programma’s op ‘{}’ mogen deze computer via Olo Rex Client gebruiken volge
 Programs’ Secrets
 Geheimen van programma’s
 
+Programs’ secrets are locked
+De geheimen van programma’s zijn vergrendeld
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+Programma’s kunnen hun aanmeldgegevens, sleutels en wifiwachtwoorden pas lezen als u die ontgrendelt met uw aanmeldwachtwoord.
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+Olo kan niet om uw aanmeldwachtwoord vragen omdat de dienst Authenticatie niet actief is. Start deze in Voorkeuren ▸ Diensten.
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo kon de sleutelbos niet openen. Zie Voorkeuren ▸ Beveiliging ▸ Codes en geheimen voor meer informatie.
+
 Programs’ secrets are locked: {}.
 De geheimen van programma’s zijn vergrendeld: {}.
 

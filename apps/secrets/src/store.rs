@@ -989,6 +989,7 @@ pub fn new_key() -> Zeroizing<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::private_bus::private_keyring;
 
     fn item(attrs: &[(&str, &str)], secret: &[u8]) -> Item {
         Item {
@@ -1529,39 +1530,6 @@ mod tests {
             }
         }
         assert_eq!(outcomes, [(1, true, 1, true); 4], "login collisions select the plain newer or tied item in either scan order");
-    }
-
-    /// All clients, including Olo's GitHub token lookup, use the child's
-    /// own bus. Only the parent owns the folder and the hang guard.
-    fn private_keyring(test: &str) -> Option<(PathBuf, String, smol::Task<()>)> {
-        use std::{
-            process::Command,
-            time::{Duration, Instant},
-        };
-        let invocation = crate::test_invocation::Invocation { marker: "OLO_TEST_SECRETS_BUS", test, args: &["--exact", test, "--nocapture"] };
-        if !invocation.is_child() {
-            let folder = crate::test_dir::with_limit("keyring-", 102);
-            let dir = folder.path();
-            let mut child = invocation
-                .prepare(Command::new(std::env::current_exe().unwrap()).env_clear())
-                .env("HOME", dir)
-                .env("TMPDIR", dir)
-                .env("XDG_CONFIG_HOME", dir)
-                .env("XDG_RUNTIME_DIR", dir)
-                .env("WAYLAND_DISPLAY", "test-display")
-                .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
-                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", dir.display()))
-                .spawn()
-                .unwrap();
-            assert!(crate::test_child::wait(&mut child, Instant::now() + Duration::from_secs(75)).success());
-            return None;
-        }
-        let dir = PathBuf::from(std::env::var_os("HOME").unwrap());
-        let address = format!("unix:path={}/bus", dir.display());
-        assert_eq!(std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(), address);
-        let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
-        let task = smol::spawn(async move { bus.run().await.unwrap() });
-        Some((dir, address, task))
     }
 
     #[test]

@@ -15400,6 +15400,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 Programs’ Secrets
 Секреты программ
 
+Programs’ secrets are locked
+Секреты программ заблокированы
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+Программы не смогут прочитать данные для входа, ключи и пароли Wi-Fi, пока вы не разблокируете их паролем для входа.
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+Olo не может запросить пароль для входа, так как служба «Аутентификация» не запущена. Запустите её в разделе «Настройки ▸ Службы».
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo не удалось открыть связку ключей. Подробности в разделе «Настройки ▸ Безопасность ▸ Коды и секреты».
+
 Programs’ secrets are locked: {}.
 Секреты программ заблокированы: {}.
 

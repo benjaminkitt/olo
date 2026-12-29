@@ -34,14 +34,11 @@
 //! `OLO_SECRETS_STORE` puts the store elsewhere.
 
 #[cfg(test)]
-#[path = "../../../tools/dev/test_child.rs"]
-mod test_child;
+#[path = "../tests/support/private_bus.rs"]
+mod private_bus;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
-#[cfg(test)]
-#[path = "../../../tools/dev/test_invocation.rs"]
-mod test_invocation;
 
 mod activated;
 mod gnome;

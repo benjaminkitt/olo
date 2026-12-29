@@ -15154,6 +15154,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 Programs’ Secrets
 프로그램의 비밀 정보
 
+Programs’ secrets are locked
+프로그램의 비밀 정보가 잠겨 있습니다
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+로그인 암호로 잠금을 해제해야 프로그램이 로그인 정보, 키, Wi-Fi 암호를 읽을 수 있습니다.
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+인증 서비스가 실행 중이 아니어서 Olo에서 로그인 암호를 요청할 수 없습니다. 환경설정 ▸ 서비스에서 인증을 시작하세요.
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo에서 키 모음을 열 수 없습니다. 자세한 내용은 환경설정 ▸ 보안 ▸ 코드 및 비밀 정보를 확인하세요.
+
 Programs’ secrets are locked: {}.
 프로그램의 비밀 정보가 잠겨 있습니다: {}.
 

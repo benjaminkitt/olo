@@ -15154,6 +15154,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 Programs’ Secrets
 程序的机密信息
 
+Programs’ secrets are locked
+程序的机密信息已锁定
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+用登录密码解锁后，程序才能读取登录信息、密钥和 Wi-Fi 密码。
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+身份验证服务未运行，Olo 无法提示你输入登录密码。请在“偏好设置 ▸ 服务”中启动身份验证。
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo 无法打开密钥环。请前往“偏好设置 ▸ 安全性 ▸ 验证码与机密”查看详情。
+
 Programs’ secrets are locked: {}.
 程序的机密信息已锁定：{}。
 

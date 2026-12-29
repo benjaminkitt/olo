@@ -16,13 +16,16 @@
 //! 5. The next login, with the key PAM gives for that password, opens it
 //!    without asking.
 
+#[path = "support/private_bus.rs"]
+mod private_bus;
+#[allow(dead_code)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
 use std::{
     collections::HashMap,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -66,6 +69,7 @@ fn olo_secrets(dir: &Path, bus: &str, args: &[&str], extra: &[(&str, &Path)]) ->
         .env("OLO_SECRETS_SERVE", "1")
         .env("OLO_SECRETS_STORE", dir.join("secrets.store"))
         .env("OLO_SECRETS_TEST_PASSWORD", PASSWORD)
+        .env("OLO_LANGUAGE", "en")
         .env_remove("OLO_SECRETS_KEYFILE")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("OLO_SOCKET")
@@ -106,49 +110,20 @@ impl Notifications {
     async fn action_invoked(emitter: &zbus::object_server::SignalEmitter<'_>, id: u32, key: &str) -> zbus::Result<()>;
 }
 
-#[ignore = "live: secrets, a private bus daemon"]
+#[ignore = "live: Secrets on a private Olo bus"]
 #[test]
 fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
-    let folder = test_dir::new("bus-");
-    let dir = folder.path().to_owned();
+    let Some((dir, bus, _broker)) = private_bus::private_keyring("locked_is_said_and_unlocked_and_moved_from_gnome_natively") else { return };
     std::fs::create_dir_all(dir.join("run")).unwrap();
     std::fs::create_dir_all(dir.join("data/keyrings")).unwrap();
     std::fs::write(dir.join("data/keyrings/login.keyring"), include_bytes!("data/gnome-login.keyring")).unwrap();
-    std::fs::write(
-        dir.join("bus.conf"),
-        format!(
-            "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig><type>session</type><listen>unix:path={}/bus</listen><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>\n",
-            dir.display()
-        ),
-    )
-    .unwrap();
-    // (No bus to run on: said, never passed by; skipped only where that's
-    // asked for, and said so. Astra's second review, 2026-11-28, #49.)
-    let mut daemon = match Command::new("dbus-daemon").arg(format!("--config-file={}", dir.join("bus.conf").display())).arg("--nofork").stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-        Ok(d) => d,
-        Err(e) => {
-            // (A machine without dbus-daemon can't run a private bus of its
-            // own: said, and passed over — TODO #41 has one provided where
-            // the suite runs. It used to fail the suite here, which made a
-            // missing tool look like a broken Olo.)
-            eprintln!("skipped: no dbus-daemon to run a private bus on ({e}; TODO #41)");
-            return;
-        }
-    };
-    wait_for("the bus", || dir.join("bus").exists());
-    let bus = format!("unix:path={}/bus", dir.display());
-    // (This test's own prompter and notifications are on that bus: the
-    // only test in this program, so nothing else reads the variable.)
-    // SAFETY: set before any thread of this test uses the environment.
-    unsafe { std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &bus) };
 
     // An earlier version's store, its key the one in GNOME's file.
     let keyfile = dir.join("keyfile");
     std::fs::write(&keyfile, KEY).unwrap();
-    let mut first = olo_secrets(&dir, &bus, &[], &[("OLO_SECRETS_KEYFILE", &keyfile)]).spawn().unwrap();
+    let first = private_bus::Running(olo_secrets(&dir, &bus, &[], &[("OLO_SECRETS_KEYFILE", &keyfile)]).spawn().unwrap());
     wait_for("the earlier version's store", || status(&dir)["serving"] == true);
-    let _ = first.kill();
-    let _ = first.wait();
+    drop(first);
     std::fs::remove_file(&keyfile).unwrap();
     assert!(dir.join("secrets.store").exists() && !dir.join("secrets.login").exists());
 
@@ -171,7 +146,7 @@ fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
 
     // 1. Not sealed, no key from PAM: asked; Not Now.
     join_new_session_keyring();
-    let mut olo: Child = olo_secrets(&dir, &bus, &[], &[]).spawn().unwrap();
+    let olo = private_bus::Running(olo_secrets(&dir, &bus, &[], &[]).spawn().unwrap());
     let (id, description) = shown.recv_timeout(Duration::from_secs(15)).expect("the password asked for");
     assert!(description.contains("GNOME Keyring"), "{description}");
     // Asked to unlock as that prompt shows (an import of Token Manager's, as
@@ -195,27 +170,18 @@ fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
             let _ = meanwhile_tx.send(p.call::<_, _, bool>("Unlock", &(true,)).unwrap());
         }
     });
-    if queued.recv_timeout(Duration::from_secs(10)).is_err() {
-        let _ = olo.kill();
-        let _ = daemon.kill();
-        panic!("the unlock asked meanwhile never waited its turn");
-    }
+    queued.recv_timeout(Duration::from_secs(10)).expect("the unlock asked meanwhile never waited its turn");
     prompter.answer(id, Answer::Cancel, false);
     let answered = meanwhile.recv_timeout(Duration::from_secs(10));
-    if answered.is_err() {
-        let _ = olo.kill();
-        let _ = daemon.kill();
-    }
     assert_eq!(answered, Ok(false), "an unlock asked meanwhile wasn't given that prompt's Not Now (asked again?)");
     assert!(shown.recv_timeout(Duration::from_secs(2)).is_err(), "asked again after Not Now for an unlock asked meanwhile");
     wait_for("locked", || status(&dir)["locked"] == true);
     wait_for("the notification", || told.lock().unwrap().shown.iter().any(|(s, _)| s.contains("locked")));
 
     // 2. A program's request a moment later: not asked again.
-    let started = Instant::now();
-    let stand_in = olo_secrets(&dir, &bus, &["--activated"], &[]).status().unwrap();
-    assert!(!stand_in.success());
-    assert!(started.elapsed() < Duration::from_secs(5), "the stand-in waited {:?}", started.elapsed());
+    let mut stand_in = private_bus::Running(olo_secrets(&dir, &bus, &["--activated"], &[]).spawn().unwrap());
+    let ended = private_bus::test_child::wait(&mut stand_in.0, Instant::now() + Duration::from_secs(5));
+    assert!(!ended.success());
     assert!(shown.try_recv().is_err(), "asked again right after Not Now");
 
     // 3. The notification's Unlock: asked, opened from GNOME's file,
@@ -238,22 +204,18 @@ fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
     let open: bool = p.call("Unlock", &(false,)).unwrap();
     assert!(open);
     assert!(shown.try_recv().is_err());
-    let _ = olo.kill();
-    let _ = olo.wait();
+    drop(olo);
 
     // 5. The next login: PAM's key for that password opens it, unasked.
     join_new_session_keyring();
     let uid = unsafe { libc::getuid() };
     give_login_key(&olo_login_key::login_key(PASSWORD.as_bytes(), uid, &olo_login_key::machine_id()));
     let _ = std::fs::remove_file(dir.join("run/olo-secrets.json"));
-    let mut next = olo_secrets(&dir, &bus, &[], &[]).spawn().unwrap();
+    let next = private_bus::Running(olo_secrets(&dir, &bus, &[], &[]).spawn().unwrap());
     wait_for("the next login's serving", || status(&dir)["serving"] == true || status(&dir).get("error").is_some());
     assert_eq!(status(&dir)["serving"], true, "{}", status(&dir));
     assert!(shown.try_recv().is_err(), "the next login asked");
-    let _ = next.kill();
-    let _ = next.wait();
+    drop(next);
 
     drop(prompter);
-    let _ = daemon.kill();
-    let _ = daemon.wait();
 }

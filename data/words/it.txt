@@ -15236,6 +15236,18 @@ I programmi su “{}” possono usare questo computer tramite Olo Rex Client, se
 Programs’ Secrets
 Segreti dei programmi
 
+Programs’ secrets are locked
+I segreti dei programmi sono bloccati
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+I programmi non possono leggere le credenziali, le chiavi e le password Wi-Fi finché non le sblocchi con la password di accesso.
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+Olo non può chiederti la password di accesso perché il servizio Autenticazione non è in esecuzione. Avvialo in Preferenze ▸ Servizi.
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo non ha potuto aprire il portachiavi. Per i dettagli, vedi Preferenze ▸ Sicurezza ▸ Codici e segreti.
+
 Programs’ secrets are locked: {}.
 I segreti dei programmi sono bloccati: {}.
 

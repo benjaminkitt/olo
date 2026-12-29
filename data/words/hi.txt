@@ -15236,6 +15236,18 @@ Programs on “{}” may use this computer through Olo Rex Client, as its permis
 Programs’ Secrets
 प्रोग्राम की गोपनीय जानकारी
 
+Programs’ secrets are locked
+प्रोग्राम की गोपनीय जानकारी लॉक है
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+जब तक आप अपने लॉगिन पासवर्ड से लॉक नहीं खोलते, प्रोग्राम अपने लॉगिन विवरण, कुंजियाँ और वाई-फ़ाई पासवर्ड नहीं पढ़ सकते।
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+प्रमाणीकरण सेवा नहीं चल रही है, इसलिए Olo आपका लॉगिन पासवर्ड नहीं माँग सकता। इसे वरीयताएँ ▸ सेवाएँ में शुरू करें।
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo कीरिंग नहीं खोल सका। विवरण के लिए वरीयताएँ ▸ सुरक्षा ▸ कोड और गोपनीय जानकारी देखें।
+
 Programs’ secrets are locked: {}.
 प्रोग्राम की गोपनीय जानकारी लॉक है: {}।
 

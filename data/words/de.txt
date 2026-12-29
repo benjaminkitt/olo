@@ -15236,6 +15236,18 @@ Programme auf „{}“ dürfen diesen Computer gemäß ihren Berechtigungen übe
 Programs’ Secrets
 Geheimnisse von Programmen
 
+Programs’ secrets are locked
+Die Geheimnisse der Programme sind gesperrt
+
+Programs can’t read their sign-ins, keys and Wi-Fi passwords until you unlock them with your login password.
+Programme können erst auf ihre Zugangsdaten, Schlüssel und WLAN-Passwörter zugreifen, wenn Sie sie mit Ihrem Anmeldepasswort entsperren.
+
+Olo can’t ask for your login password because Authentication isn’t running. Start it in Preferences ▸ Services.
+Olo kann nicht nach Ihrem Anmeldepasswort fragen, weil die Authentifizierung nicht läuft. Starten Sie sie unter Einstellungen ▸ Dienste.
+
+Olo couldn’t open the keyring. See Preferences ▸ Security ▸ Codes & Secrets for details.
+Olo konnte den Schlüsselbund nicht öffnen. Einzelheiten finden Sie unter Einstellungen ▸ Sicherheit ▸ Codes und Geheimnisse.
+
 Programs’ secrets are locked: {}.
 Die Geheimnisse der Programme sind gesperrt: {}.
 
