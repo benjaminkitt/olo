@@ -124,7 +124,7 @@ pub type Order = Option<(SortKey, bool)>;
 /// A download stays with its destination kind as its percentage changes.
 /// Links and launchers sort by the description in the Kind column.
 fn shown_kind<'a>(e: &'a Entry, name: &mut impl FnMut(fs::Kind) -> &'static str) -> &'a str {
-    if e.broken || e.launcher.is_some() || e.leads_out.is_some() { e.shown().kind.as_str() } else { name(e.kind) }
+    if e.broken || e.launcher.is_some() || e.leads_out.is_some() { e.shown().kind.as_str() } else { e.file_kind(name) }
 }
 
 pub fn sort_entries(entries: &mut [Entry], order: Order) {
@@ -853,6 +853,7 @@ mod tests {
             let name = document.file_name().unwrap().to_string_lossy();
             assert_eq!(name, text.file_name().unwrap().to_string_lossy());
             let image = path.join("b.png");
+            let remote = |name: &str| Entry { path: PathBuf::from(format!("armada://box/~/Downloads/{name}")), kind: olo_kit_base::files::kind_for_name(name, false, 0o644), ..item(name, false, 1) };
             let entries = vec![
                 Entry { kind: fs::Kind::Document, path: document.clone(), ..item(&name, false, 1) },
                 Entry { is_link: true, broken: true, leads_out: Some("/etc".into()), ..item("outside", false, 0) },
@@ -860,6 +861,8 @@ mod tests {
                 Entry { kind: fs::Kind::Archive, ..item("c.zip", false, 1) },
                 Entry { kind: fs::Kind::Pdf, downloading: Some(Some(100)), ..item("d.pdf.part", false, 5) },
                 Entry { path: text.clone(), ..item(&name, false, 1) },
+                remote("Reader.desktop"),
+                remote("Z.zip.crdownload"),
             ];
             let (restored, selection) = mpsc::channel();
             let (image_row, text_row) = (image.clone(), text.clone());
@@ -888,14 +891,16 @@ mod tests {
                 },
             );
             let rows = nodes.iter().filter(|node| node.role == "Row").collect::<Vec<_>>();
-            let expected = ["Archiv", "Bild", "Dokument", "Link zu /etc", "Wird heruntergeladen, 5\u{a0}%", "Text"];
+            let expected = ["Archiv", "Bild", "Dokument", "Link zu /etc", "Wird heruntergeladen, 5\u{a0}%", "Starter", "Text", "Wird heruntergeladen"];
             assert_eq!(rows.len(), expected.len());
             for (row, kind) in rows.iter().zip(expected) {
                 assert!(row.name.as_deref().unwrap().ends_with(kind), "expected {kind} in {:?}", row.name);
             }
             assert_eq!(rows[1].selected, Some(true));
             assert_eq!(rows[2].selected, Some(true));
-            assert_ne!(rows[5].selected, Some(true));
+            assert!(rows[5].name.as_deref().unwrap().contains("Reader.desktop"));
+            assert_ne!(rows[6].selected, Some(true));
+            assert!(rows[7].name.as_deref().unwrap().contains("Z.zip.crdownload"));
             assert_eq!(selection.try_recv().unwrap(), (vec![image, document.clone()], Some(document), Some(text)));
         });
     }

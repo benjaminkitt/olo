@@ -147,7 +147,7 @@ impl Entry {
     pub fn shown(&self) -> &ShownTexts {
         self.shown.texts.get_or_init(|| {
             let kind = match (self.downloading, self.broken) {
-                (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.kind.display_name()),
+                (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.file_kind(Kind::display_name)),
                 _ => self.kind_text().into(),
             };
             let name = display_basename(self.label().as_ref()).into();
@@ -211,6 +211,19 @@ impl Entry {
         size.clone()
     }
 
+    /// A remote listing supplies only a name and metadata. Classify these
+    /// names for the Kind column without changing the filename or giving
+    /// a remote file a local launch action.
+    pub(crate) fn file_kind(&self, ordinary: impl FnOnce(Kind) -> &'static str) -> &'static str {
+        if !self.is_dir {
+            let launcher = self.name.strip_suffix(".desktop").is_some_and(|stem| !stem.is_empty());
+            if (launcher || download_name(&self.name).is_some()) && is_remote(&self.path) {
+                return if launcher { olo_kit::tr!("Launcher") } else { olo_kit::words::tr_keyed("File Downloading", "Downloading") };
+            }
+        }
+        ordinary(self.kind)
+    }
+
     /// Its Kind column: "Downloading, 31%" for a download, "Broken Link"
     /// for a link whose target is gone, "Link to /etc" for one leading out
     /// of what the view may show.
@@ -228,7 +241,7 @@ impl Entry {
         match (self.downloading, self.progress()) {
             (Some(_), Some(p)) => olo_kit::tr!("Downloading, {}", olo_kit::style::percent(f64::from((p * 100.0).floor()), 0)),
             (Some(_), None) => olo_kit::words::tr_keyed("File Downloading", "Downloading").into(),
-            (None, _) => self.kind.display_name().into(),
+            (None, _) => self.file_kind(Kind::display_name).into(),
         }
     }
 
