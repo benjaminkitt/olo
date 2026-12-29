@@ -1177,21 +1177,25 @@ fn turn_on_ms() -> u64 {
     std::env::var("OLO_REX_AGENTS_TURN_ON_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(state::TURN_ON_MS)
 }
 
+fn transcript_metadata(entry: &NativeSubagent, info: Option<&Value>) -> Option<std::fs::Metadata> {
+    let path = info.and_then(|v| v["transcript_path"].as_str()).or(entry.transcript_path.as_deref())?;
+    if entry.cli == olo_rex_link::agents::AgentCli::Agy
+        && let Some((_, meta)) = crate::agent::agy_full_transcript(std::path::Path::new(path))
+    {
+        return Some(meta);
+    }
+    std::fs::metadata(path).ok()
+}
+
 /// When a child's conversation file was last written (0: not known).
 fn transcript_written_ms(entry: &NativeSubagent, info: Option<&Value>) -> u64 {
-    info.and_then(|v| v["transcript_path"].as_str())
-        .or(entry.transcript_path.as_deref())
-        .and_then(|p| std::fs::metadata(p).ok())
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as u64)
+    transcript_metadata(entry, info).and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// A cursorless watch and a confirmed event use the same evidence
 /// that the turn started and finished between two screen reads.
 fn written_turn(entry: &NativeSubagent, info: Option<&Value>) -> Option<state::Written> {
-    let path = info.and_then(|v| v["transcript_path"].as_str()).or(entry.transcript_path.as_deref())?;
-    let file = std::fs::metadata(path).ok()?;
+    let file = transcript_metadata(entry, info)?;
     Some(state::Written {
         len: file.len(),
         over: matches!(info.and_then(|v| v["transcript_state"].as_str()), Some("done" | "idle" | "waiting" | "aborted")),
@@ -3265,7 +3269,7 @@ impl Service {
     pub fn expect_work(&self, entry: &NativeSubagent, cursor: u64, within: Duration, transcript_known: bool) {
         // (How long its conversation's file is now, where it has one:
         // grown later, with its turn over, a turn was there unseen.)
-        let transcript_len = transcript_known.then(|| entry.transcript_path.as_deref().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len()));
+        let transcript_len = transcript_known.then(|| transcript_metadata(entry, None).map_or(0, |m| m.len()));
         if let Some(live) = self.lock().live.get_mut(&entry.id) {
             let now = now_unix_ms();
             // (A prompt at its start: its turn can have begun from the
@@ -4548,7 +4552,11 @@ impl Service {
                 service.poke(&id);
                 return;
             }
-            let (inspected, rollout) = service.inspect_watching(std::slice::from_ref(&entry), watch_questions || (turn_screen.is_some() && !again.reports)).await;
+            // A short turn can fit between screen reads. Its final
+            // record can arrive after this idle prompt, with no other
+            // output and no pending send to check again for an answer.
+            let watch_answer = again.cls.state == SubagentLiveState::Idle && (entry.cli != olo_rex_link::agents::AgentCli::Codex || !again.reports);
+            let (inspected, rollout) = service.inspect_watching(std::slice::from_ref(&entry), watch_questions || watch_answer).await;
             // (What took a while to read may have been overtaken.)
             if !current(&service) {
                 return;
@@ -9987,6 +9995,58 @@ mod box_tests {
         let next = target.ask("watch", &["worker", "--since", &previous.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
         assert!(next.ok && next.data["last_message"] == "Final answer", "{next:?}");
         service.exit(&entry.id, None);
+    }
+
+    #[tokio::test]
+    async fn a_watch_gets_a_late_final_record_on_a_quiet_claude_or_antigravity_tab() {
+        use olo_rex_link::agents::AgentCli;
+        const AGY_PROMPT: &str = "────────────────────\n>\n────────────────────\n? for shortcuts\n";
+        let mut missed = Vec::new();
+        for cli in [AgentCli::Claude, AgentCli::Agy] {
+            let target = MessageTarget::new(cli, (cli == AgentCli::Agy).then_some(AGY_PROMPT)).await;
+            let service = &target.mock.service;
+            let known = service.paths.dir.join("transcript.jsonl");
+            let (file, prompt, done) = if cli == AgentCli::Claude {
+                let prompt = json!({"type":"user","message":{"role":"user","content":"Check the port"}});
+                let done = json!({"type":"assistant","message":{"id":"a","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Port checked."}]}});
+                (known.clone(), prompt, done)
+            } else {
+                *target.screen.lock().unwrap() = json!({"content":AGY_PROMPT});
+                let prompt = json!({"type":"USER_INPUT","content":"Check the port"});
+                std::fs::write(&known, format!("{prompt}\n")).unwrap();
+                (known.with_file_name("transcript_full.jsonl"), prompt, json!({"type":"PLANNER_RESPONSE","response":"Port checked."}))
+            };
+            std::fs::write(&file, format!("{prompt}\n")).unwrap();
+            let entry = {
+                let mut st = service.lock();
+                let worker = &mut st.reg.entries[0];
+                worker.transcript_path = Some(known.display().to_string());
+                worker.clone()
+            };
+            // The turn fit between two screen reads. No pending send
+            // or status request will check the conversation again.
+            service.watch_child(&entry);
+            service.poke(&entry.id);
+            let idle = target.ask("watch", &["worker", "--since", "0", "--on", "idle", "--timeout", "3", "--json"]).await;
+            assert!(idle.ok && idle.data["state"] == "idle", "{cli:?} {idle:?}");
+            std::fs::write(&file, format!("{prompt}\n{done}\n")).unwrap();
+            let answer = target.ask("watch", &["worker", "--since", &idle.data["cursor"].to_string(), "--on", "done", "--timeout", "2", "--json"]).await;
+            if !answer.ok || answer.data["last_message"] != "Port checked." {
+                missed.push((cli, answer));
+            } else if cli == AgentCli::Agy {
+                // A pending send compares the length of the same full
+                // transcript. The compact copy still has only the prompt.
+                let sent = target.ask("send", &["worker", "Check the host", "--enter", "--json"]).await;
+                assert!(sent.ok && sent.data["began_turn"] == true, "{sent:?}");
+                let question = json!({"type":"USER_INPUT","content":"Check the host"});
+                let reply = json!({"type":"PLANNER_RESPONSE","response":"Host checked."});
+                std::fs::write(&file, format!("{prompt}\n{done}\n{question}\n{reply}\n")).unwrap();
+                let next = target.ask("watch", &["worker", "--since", &sent.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+                assert!(next.ok && next.data["last_message"] == "Host checked." && next.data["answers"] == sent.data["cursor"], "{next:?}");
+            }
+            service.exit(&entry.id, None);
+        }
+        assert!(missed.is_empty(), "{missed:?}");
     }
 
     #[tokio::test]

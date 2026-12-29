@@ -1246,9 +1246,22 @@ fn extract_claude_text(v: &Value) -> Option<String> {
 }
 
 fn inspect_agy_transcript(path: &Path) -> TranscriptInspection {
-    // Prefer `transcript_full.jsonl` beside `transcript.jsonl` if available so long messages/commands are NEVER truncated!
-    let full_path = path.with_file_name("transcript_full.jsonl");
-    let read_path = if full_path.exists() { full_path.as_path() } else { path };
+    inspect_agy_watching(path, |_| {})
+}
+
+/// Antigravity can append a long answer while its compact transcript
+/// stays unchanged. Use the same file for the watch and both length
+/// checks around a send.
+pub(crate) fn agy_full_transcript(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
+    let full = path.with_file_name("transcript_full.jsonl");
+    let meta = std::fs::metadata(&full).ok()?;
+    meta.is_file().then_some((full, meta))
+}
+
+fn inspect_agy_watching(path: &Path, before_read: impl FnOnce(&Path)) -> TranscriptInspection {
+    let full = agy_full_transcript(path);
+    let read_path = full.as_ref().map_or(path, |(p, _)| p.as_path());
+    before_read(read_path);
     let tail = read_tail_text(read_path, 512 * 1024);
 
     let mut state: &'static str = "unknown";
@@ -1614,7 +1627,7 @@ pub(crate) fn inspect_items(items: &[InspectItemRequest]) -> Vec<InspectItemResu
 /// The service can first learn the file's name during this inspection.
 /// Give it the actual path before the read so a later write wakes it.
 pub(crate) fn inspect_watching(items: &[InspectItemRequest], mut before_read: impl FnMut(Option<&Path>) -> Option<TranscriptReader>) -> Vec<InspectItemResult> {
-    inspect_items_with(items, Places::here(), |cli, path| read_for_worker(cli, path, before_read(path)))
+    inspect_items_with(items, Places::here(), |cli, path| read_for_worker(cli, path, &mut before_read))
 }
 
 /// A mock service has a private rollout directory and no host daemon.
@@ -1630,12 +1643,17 @@ pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path, mu
     }
     inspect_items_with(&items, places, |cli, path| {
         let path = path.filter(|p| p.starts_with(dir));
-        read_for_worker(cli, path, before_read(path))
+        read_for_worker(cli, path, &mut before_read)
     })
 }
 
-fn read_for_worker(cli: &str, path: Option<&Path>, reader: Option<TranscriptReader>) -> TranscriptInspection {
-    if let (Some(path), Some(reader)) = (path, reader) {
+fn read_for_worker(cli: &str, path: Option<&Path>, before_read: impl FnOnce(Option<&Path>) -> Option<TranscriptReader>) -> TranscriptInspection {
+    if let ("agy", Some(path)) = (cli, path) {
+        return inspect_agy_watching(path, |file| {
+            before_read(Some(file));
+        });
+    }
+    if let (Some(path), Some(reader)) = (path, before_read(path)) {
         let mut cursor = reader.lock().unwrap_or_else(|e| e.into_inner());
         match cli {
             "claude" => return inspect_claude_with_cursor(path, &mut cursor),
