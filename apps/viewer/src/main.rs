@@ -100,7 +100,14 @@ fn pdf_info_fits(room: f32, page: f32, note: f32) -> (bool, bool) {
 
 /// What a window asks of the app (through the proxy, to its looper).
 enum ToHub {
-    Copied(u64, u64, Option<Result<olo_kit::ClipboardItem, edit::CopyError>>),
+    Copied {
+        window: u64,
+        id: u64,
+        /// A Find field's context menu copies through the kit without
+        /// sending the window a Copy command.
+        clipboard_at_start: u64,
+        result: Option<Result<olo_kit::ClipboardItem, edit::CopyError>>,
+    },
     CopyChanged,
     /// A file to show in a window of its own (or its window forward).
     Open(PathBuf),
@@ -756,11 +763,12 @@ impl Hub {
         let Ok(msg) = message.downcast::<ToHub>() else { return };
         match *msg {
             ToHub::CopyChanged => self.tell_all(|| DocMsg::CopyChanged),
-            ToHub::Copied(window, id, result) => {
+            ToHub::Copied { window, id, clipboard_at_start, result } => {
                 // Write before releasing a pending close. The kit keeps
                 // serving our clipboard after the last window closes.
                 let mut error = None;
                 if self.shared.copies.current(id)
+                    && olo_kit::clipboard::copies() == clipboard_at_start
                     && let Some(result) = result
                 {
                     match result {
@@ -2162,9 +2170,10 @@ impl Doc {
                 self.ensure_editor(cx);
                 if let Some(edit) = &self.edit {
                     let window = self.id;
+                    let clipboard_at_start = olo_kit::clipboard::copies();
                     self.copying = Some(self.shared.copies.copy(&edit.editor, move |id, result| {
-                        let item = result.map(|r| r.map(|png| olo_kit::ClipboardItem::new_data("image/png", png)));
-                        to_hub(ToHub::Copied(window, id, item));
+                        let result = result.map(|r| r.map(|png| olo_kit::ClipboardItem::new_data("image/png", png)));
+                        to_hub(ToHub::Copied { window, id, clipboard_at_start, result });
                     }));
                     self.check_watch(cx);
                     to_hub(ToHub::CopyChanged);
@@ -2815,11 +2824,13 @@ impl Doc {
                     }
                 }),
             );
-        // Crop and Cancel, floating at the bottom.
+        // The crop frame treats a click outside the selection as a request
+        // to clear it. Keep presses on the buttons out of that handler.
         let has_sel = crop.sel.is_some();
         let bw = m::BUTTON_MIN_WIDTH;
         let buttons = div().absolute().bottom(px(m::SPACING)).left_0().right_0().flex().justify_center().child(
             div()
+                .occlude()
                 .flex()
                 .gap(px(m::SPACING))
                 .p(px(6.0))
@@ -4611,6 +4622,37 @@ mod key_tests {
         deliver(saved);
         assert_eq!(shown_document(&window), ("look-save-as-destination.png".into(), true));
         assert_eq!(answer_alert("Save changes to “look-save-as-destination.png” before closing?", "Cancel"), 1);
+        window.close();
+    }
+
+    #[test]
+    fn the_crop_button_applies_the_dragged_selection() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Crop.png");
+        image::RgbaImage::from_pixel(320, 200, image::Rgba([110, 50, 20, 255])).save(&path).unwrap();
+        let window = open(path.clone(), false);
+        loaded(&window, "Crop.png");
+        window.update(|d, cx| d.run("crop", cx));
+        olo_kit::lint::settle(&window);
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            let Content::Other(p) = &d.content else { panic!("no picture") };
+            tx.send(p.read(cx).image_view().read(cx).picture_bounds().unwrap().0).unwrap();
+        });
+        let bounds = rx.recv_timeout(HANG_GUARD).unwrap();
+        let at = |f: f32| point(bounds.left() + bounds.size.width * f, bounds.top() + bounds.size.height * f);
+        let (start, end) = (at(0.25), at(0.75));
+        ask(&window, Box::new(move |cx| cx.headless_button(start, MouseButton::Left, true)));
+        ask(&window, Box::new(move |cx| cx.headless_move(end, Some(MouseButton::Left), Default::default())));
+        ask(&window, Box::new(move |cx| cx.headless_button(end, MouseButton::Left, false)));
+        olo_kit::lint::settle(&window);
+        assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Crop") && n.enabled));
+        click_on(&window, "Button", "Crop");
+        assert!(shown_document(&window).1, "clicking Crop left the picture unchanged");
+        window.update(|d, cx| d.run("save", cx));
+        olo_kit::lint::until_drawn(&window, "saved the cropped picture", |d, cx| !d.dirty(cx) && !d.writes_pending());
+        assert_eq!(image::image_dimensions(&path).unwrap(), (160, 100));
         window.close();
     }
 

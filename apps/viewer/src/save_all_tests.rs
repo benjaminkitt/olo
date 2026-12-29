@@ -1118,6 +1118,40 @@ fn a_reveal_tracker_never_answers_lets_viewer_end_in_time() {
     std::mem::forget(reveal);
 }
 
+#[test]
+fn a_late_picture_copy_leaves_a_text_fields_newer_copy_alone() {
+    if !own_program("a_late_picture_copy_leaves_a_text_fields_newer_copy_alone") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("Harbour.png");
+    picture_fixture(&path);
+    let window = opened(&path);
+    // Hold the previous reply so Copy Picture waits in the queue.
+    let (release, wait) = mpsc::channel();
+    let first = Editor::new(path, (30, 10), |_| {});
+    hub(|h| h.shared.copies.clone()).copy(&first, move |_, _| wait.recv_timeout(HANG_GUARD).expect("the first copy was never released"));
+    window.update(|d, cx| {
+        d.run("copy", cx);
+        // A field's context menu copies directly, bypassing the window's Edit menu.
+        let find = text_field(cx, |f| f.hint("Find"));
+        find.update(cx, |f, cx| {
+            f.set_text("Harbour", cx);
+            f.select_all_text(cx);
+            f.copy_to_clipboard();
+        });
+    });
+    olo_kit::lint::until_drawn(&window, "Copy Picture waiting", |d, _| d.copying.is_some());
+    release.send(()).unwrap();
+    olo_kit::lint::until_drawn(&window, "Copy Picture finished", |d, _| d.copying.is_none());
+    let (tx, rx) = mpsc::channel();
+    olo_kit::clipboard::paste_item(move |item| tx.send(item.and_then(|i| i.text())).unwrap());
+    assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap().as_deref(), Some("Harbour"));
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn't end with its last window");
+}
+
 /// The picture shown is what its edits are made on. Replaced by another
 /// program as the first edit is made, before the editor has read it,
 /// the editor says the picture changed outside its window, and Quit's
