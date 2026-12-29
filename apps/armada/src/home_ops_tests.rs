@@ -796,6 +796,35 @@ fn a_move_that_replaced_a_file_is_undone_and_done_again() {
     window.close();
 }
 
+#[test]
+fn a_file_conflict_gets_the_keyboard_and_escape_leaves_both_files_alone() {
+    if !alone("a_file_conflict_gets_the_keyboard_and_escape_leaves_both_files_alone") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = TestDir::new("ops");
+    let host = Host::quiet(&dir);
+    host.put("note.txt", "new");
+    host.put("to/note.txt", "original");
+    let id = "ops-keys";
+    let (window, win) = file_manager(id, &host, "note.txt");
+    for (kind, title) in [(JobKind::Copy, "Copy Name Conflicts"), (JobKind::Move, "Move Name Conflicts")] {
+        job(&window, win, kind, &[armada_path(id, "~/note.txt")], Some(armada_path(id, "~/to")));
+        question(&window, title);
+        let parent = ask(&window, |_, cx| cx.asked_forward());
+        let alert = olo_kit::ask_windows(HANG_GUARD, move |cx| cx.window_title().starts_with(title).then(|| cx.asked_forward()));
+        assert_eq!(alert.len(), 1);
+        assert!(alert[0] > parent, "{title} lost the keyboard to its parent");
+        let key = olo_kit::ask_windows(HANG_GUARD, move |cx| cx.window_title().starts_with(title).then(|| cx.headless_key("escape")));
+        key.into_iter().next().unwrap().recv_timeout(HANG_GUARD).unwrap();
+        olo_kit::lint::until_drawn(&window, "Escape to stop the transfer", |app, _| app.home_ops.is_empty());
+        assert_eq!(host.read("note.txt").as_deref(), Some("new"));
+        assert_eq!(host.read("to/note.txt").as_deref(), Some("original"));
+        assert_eq!(names(&host.home.join("to")), ["note.txt"]);
+    }
+    window.close();
+}
+
 /// Undo asked while another change runs, then stopped before its turn: the step is still
 /// there to undo. (Fault: it left the history as it was asked, so nothing could take the
 /// change back.)

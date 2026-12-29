@@ -1262,6 +1262,9 @@ impl ArmadaApp {
                     message.push_str(&format!("\n\n{}", olo_kit::tr!("Replace applies to files only. It skips the other conflicts.")));
                 }
                 let to = cx.messenger();
+                // A desktop drop can start behind another window. Bring
+                // Armada forward first so the alert gets the keyboard.
+                cx.activate_window();
                 op.alert = olo_kit::widgets::open_alert(cx, op.doing.conflicts(), "warning", &message, &["Stop", "Skip", "Replace", "Keep Both"], move |answer, _| {
                     let choice = match answer {
                         Some(1) => Choice::Skip,
@@ -1274,8 +1277,6 @@ impl ArmadaApp {
                 if op.alert.is_none() {
                     op.gate.choose(Choice::Stop);
                 }
-                // (Its window in front: a drop on the desktop asked from here.)
-                cx.activate_window();
             }
             Told::Choice(_, choice) => {
                 op.alert.take();
