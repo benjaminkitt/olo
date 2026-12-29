@@ -9318,6 +9318,7 @@ dependencies = [
  "olo-system",
  "olo-watch",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

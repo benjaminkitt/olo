@@ -3,6 +3,7 @@
 //! stack as in `flow.rs`): this test plays the greeter, the person's
 //! Remote Desktop service and the login screen's app_server.
 
+mod support;
 #[path = "../../../tools/dev/test_faillock.rs"]
 mod test_faillock;
 
@@ -22,6 +23,7 @@ use olo_greet::{
     Event, PromptKind, Request, Way,
     remote::{FromLogin, Refusal, RemoteDevice, ToLogin},
 };
+use support::Daemon;
 
 /// Only ends a broken test.
 const HANG_GUARD: Duration = Duration::from_secs(75);
@@ -188,17 +190,6 @@ impl Greeter {
     }
 }
 
-/// The daemon, and its folder: gone when the test ends, whichever way.
-struct Daemon(std::process::Child, PathBuf);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-        let _ = std::fs::remove_dir_all(&self.1);
-    }
-}
-
 /// The daemon in a folder of its own, with this test as its greeter, the
 /// login screen's app_server and the person's service. Whatever it
 /// started ends with it, whichever way the test ends.
@@ -241,8 +232,8 @@ impl Rig {
     /// PAM speaks English).
     fn start(name: &str, olo: bool, login_screens: Option<&str>, program: &Path, env: &[(&str, &str)]) -> Rig {
         let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = PathBuf::from(format!("/var/tmp/olo-login-remote-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let folder = support::folder(&format!("login-{name}-"));
+        let dir = folder.path().to_owned();
         let (user, uid) = me();
         let check = dir.join("check.sh");
         write(&check, &format!("#!/bin/sh\nread -r p\n[ \"$p\" = \"{RIGHT}\" ]\n"));
@@ -266,7 +257,7 @@ impl Rig {
             std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let login_screen = UnixListener::bind(dir.join("remote-greeter.sock")).unwrap();
-        let daemon = Daemon(std::process::Command::new(program).args(["--daemon", "--test"]).arg(&dir).env("LC_ALL", "C").envs(env.iter().copied()).spawn().unwrap(), dir.clone());
+        let daemon = Daemon::start(program, folder, env);
         assert!(wait_for(&dir.join("remote-desktop.sock")), "the daemon's socket");
         Rig { g: Greeter::connect(&dir), dir, login_screen, user, daemon, end, gate, quit, screens: 0 }
     }
@@ -386,8 +377,9 @@ impl Drop for Rig {
 /// the login screen's own user, who can't log in.
 fn people(dir: &Path, me_too: bool) {
     let (user, uid) = me();
-    let mine = if me_too { format!("{user}:x:{uid}:{uid}:The Tester:/var/tmp:/bin/sh\n") } else { String::new() };
-    write(&dir.join("root/etc/passwd"), &format!("{mine}{OTHER}:x:{o}:{o}:Someone Else:/var/tmp:/bin/sh\nolo-greeter:x:{uid}:{uid}::/var/tmp:/usr/sbin/nologin\n", o = uid + 1));
+    let home = dir.display();
+    let mine = if me_too { format!("{user}:x:{uid}:{uid}:The Tester:{home}:/bin/sh\n") } else { String::new() };
+    write(&dir.join("root/etc/passwd"), &format!("{mine}{OTHER}:x:{o}:{o}:Someone Else:{home}:/bin/sh\nolo-greeter:x:{uid}:{uid}::{home}:/usr/sbin/nologin\n", o = uid + 1));
 }
 
 /// Session `id`'s entry under `dir`'s root: it says whether it began held
@@ -676,7 +668,7 @@ fn a_session_that_doesnt_start_brings_the_login_screen_back_with_the_reason() {
 
     // Its worker ends without a word, before the greeter has gone.
     start(&mut rig);
-    let daemon = rig.daemon.0.id();
+    let daemon = rig.daemon.child.id();
     let children = std::fs::read_to_string(format!("/proc/{daemon}/task/{daemon}/children")).unwrap();
     let is_login = |pid: &i32| std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| c.split(|b| *b == 0).any(|a| a == b"password"));
     let worker = children.split_whitespace().map(|pid| pid.parse().unwrap()).find(is_login).expect("the login's worker");
@@ -735,7 +727,7 @@ fn a_daemon_that_cant_start_the_login_screen_ends() {
     // (Its end closes the greeter's connection, which nobody else has.)
     let ended = rig.g.lines.read_to_string(&mut String::new());
     assert!(ended.is_ok(), "the daemon runs on without a login screen: {ended:?}");
-    assert_eq!(rig.daemon.0.wait().unwrap().code(), Some(1));
+    assert_eq!(rig.daemon.child.wait().unwrap().code(), Some(1));
 }
 
 /// olo-login and olo-session are replaced one after the other, and an
@@ -764,6 +756,45 @@ fn pam_asks() -> String {
     let module = Path::new(OLO_LOGIN).with_file_name("examples").join("libpam_asks.so");
     assert!(module.exists(), "{} isn't there: test the whole package (jato cargo test -p olo-login)", module.display());
     module.display().to_string()
+}
+
+#[test]
+fn only_an_expired_password_can_be_changed_before_sign_in() {
+    let mut rig = Rig::new("expired", true);
+    let module = pam_asks();
+    let secret = |text: &str| Event::Prompt { login: None, by: Way::Password, kind: PromptKind::Secret, text: text.into() };
+    let answer = |text: Option<&str>| Request::Answer { login: None, text: text.map(Into::into) };
+    for (account, confirm) in [("acct_expired", None), ("new_authtok_reqd", None), ("new_authtok_reqd", Some("different")), ("new_authtok_reqd", Some("second"))] {
+        write(
+            &rig.dir.join("pam/olo-login"),
+            &format!(
+                "auth required {module} hidden [asks=Password:] want=first\n\
+                 account required pam_debug.so acct={account}\n\
+                 password requisite {module} hidden [asks=New password:] want=second\n\
+                 password required {module} hidden [asks=Retype new password:] want=second\n\
+                 session required pam_permit.so\n"
+            ),
+        );
+        rig.g.ask(&Request::Begin { login: None, user: rig.user.clone() });
+        assert_eq!(rig.g.next(), secret("Password: "));
+        rig.g.ask(&answer(Some("first")));
+        // pam_debug announces the result it was asked to return.
+        assert!(matches!(rig.g.next(), Event::Prompt { kind: PromptKind::Info, .. }));
+        if account == "new_authtok_reqd" {
+            assert_eq!(rig.g.next(), secret("New password:"));
+            rig.g.ask(&answer(Some("second")));
+            assert_eq!(rig.g.next(), secret("Retype new password:"));
+            rig.g.ask(&answer(confirm));
+        }
+        if confirm == Some("second") {
+            assert_eq!(rig.g.next(), Event::Authenticated { login: None, by: Way::Password });
+            rig.g.ask(&Request::Start { login: None, session: "olo".into() });
+            assert_eq!(rig.g.next(), Event::Started);
+            rig.end_session();
+        } else {
+            assert!(matches!(rig.g.next(), Event::Failed { wrong: Some(false), .. }));
+        }
+    }
 }
 
 /// A module that asks something as the session opens gets no answer: the
@@ -973,11 +1004,11 @@ fn pam_speaks_the_computers_language() {
     if !installed || !Path::new("/usr/share/locale/de/LC_MESSAGES/Linux-PAM.mo").exists() {
         return eprintln!("no locale or no German words of PAM's here: its language isn't checked");
     }
-    let german = ("Authentifizierungstoken ist nicht mehr gültig; neues erforderlich", "gesperrt");
-    let english = ("Authentication token is no longer valid; new one required", "locked");
+    let german = ("Benutzerkonto ist abgelaufen", "gesperrt");
+    let english = ("User account has expired", "locked");
     for (locale, (expired, locked)) in [("en_US.UTF-8", german), ("xx_XX.UTF-8", english)] {
         let mut rig = Rig::start("language", false, None, Path::new(OLO_LOGIN), &[("LC_ALL", locale), ("LANGUAGE", "de")]);
-        rig.pam("pam_debug.so acct=new_authtok_reqd", "pam_permit.so");
+        rig.pam("pam_debug.so acct=acct_expired", "pam_permit.so");
         rig.g.ask(&Request::Begin { login: None, user: rig.user.clone() });
         assert_eq!(rig.g.next(), Event::Prompt { login: None, by: Way::Password, kind: PromptKind::Secret, text: "Password: ".into() });
         rig.g.ask(&Request::Answer { login: None, text: Some(RIGHT.into()) });
