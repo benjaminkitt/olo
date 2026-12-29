@@ -360,6 +360,30 @@ fn account_pool_window(name: &str, row: Arc<std::sync::Mutex<serde_json::Value>>
 }
 
 #[test]
+fn the_program_and_sign_in_keys_open_the_controls_on_the_page() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (window, home) = account_pool_window("provider-keys", Arc::new(std::sync::Mutex::new(json!({}))), 1060.);
+    let open = |command: &'static str| {
+        let opened = ask(&window, move |app, cx| app.command(command, cx));
+        let field = olo_kit::lint::drawn(&window, |cx| {
+            let field = olo_kit::menu::shown(cx).is_some();
+            olo_kit::menu::put_away(cx);
+            field
+        });
+        (opened, field)
+    };
+    drawn_sized(&window, 630., 350., |nodes| nodes.iter().any(account_row));
+    let short = [open("providers.program"), open("providers.mode")];
+    drawn_sized(&window, 1060., 680., |nodes| nodes.iter().any(account_row));
+    // The tall page shows the table, so Program still uses View.
+    let tall = [open("providers.program"), open("providers.mode")];
+    window.close();
+    drop(home);
+    assert_eq!(short, [(true, true), (true, true)]);
+    assert_eq!(tall, [(true, false), (true, true)]);
+}
+
+#[test]
 fn adding_an_account_uses_the_terminal_text_size_for_the_sign_in_grid() {
     use olo_armada_proto::account_login::{HEADER, KEY_BYTES, Kind};
     use olo_rex_term::settings::TEXT_SIZES;

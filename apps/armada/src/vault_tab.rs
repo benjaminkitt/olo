@@ -29,12 +29,12 @@ impl ShareChoice {
     }
 }
 
-fn share_menu(enabled: bool) -> Menu {
+fn share_menu(enabled: bool, shared: bool) -> Menu {
     Menu::new("Share")
         .item("Share", "vault.share.on")
         .enabled(enabled)
         .item("Stop Sharing", "vault.share.off")
-        .enabled(enabled)
+        .enabled(enabled && shared)
         .separator()
         .item("Share for 15 Minutes", "vault.share.15m")
         .enabled(enabled)
@@ -60,6 +60,7 @@ struct ImportWindow {
 pub struct VaultPane {
     pub(crate) items: ListModel,
     pub(crate) search: Child<SearchField>,
+    share_button: Option<Bounds<Pixels>>,
     query: String,
     rows: Vec<usize>,
     /// Only items that share a title need a label of their own.
@@ -147,6 +148,7 @@ impl VaultPane {
         });
         VaultPane {
             search,
+            share_button: None,
             query: String::new(),
             rows: Vec::new(),
             distinct_titles: HashMap::new(),
@@ -405,8 +407,18 @@ impl ArmadaApp {
         cx.invalidate();
     }
 
+    fn selection_has_a_live_share(&self) -> bool {
+        let now = chrono::Utc::now().timestamp_millis();
+        let selected: HashSet<_> = self.selected_vault_items.iter().collect();
+        self.vault.items.iter().any(|item| item.share.allows(now) && selected.contains(&item.item_id))
+    }
+
     pub(crate) fn choose_vault_share(&mut self, choice: ShareChoice, cx: &mut Cx<Self>) {
         if self.vault.storage != VaultStorage::Service || self.selected_vault_items.is_empty() || self.pending_confirm.is_some() {
+            return;
+        }
+        // A timed share can expire while the menu is open.
+        if matches!(choice, ShareChoice::Off) && !self.selection_has_a_live_share() {
             return;
         }
         let Some(tree) = self.active_tree.clone() else { return };
@@ -588,7 +600,7 @@ impl ArmadaApp {
             menu = menu.item("Edit…", "edit").enabled(idle && self.selected_vault_items.len() == 1);
         }
         if self.vault.storage == VaultStorage::Service && idle {
-            menu = menu.submenu(share_menu(true));
+            menu = menu.submenu(share_menu(true, self.selection_has_a_live_share()));
         }
         let menu = menu.item(self.remove_vault_label(), "remove").enabled(idle).separator().item("Copy Reference", "reference");
         let view = cx.view_ref();
@@ -605,14 +617,32 @@ impl ArmadaApp {
         cx.invalidate();
     }
 
-    pub(super) fn vault_actions(&self, mut menu: Menu) -> Menu {
-        let available = self.pending_confirm.is_none()
+    fn vault_selection_available(&self) -> bool {
+        self.pending_confirm.is_none()
             && self.sheet == InlineSheet::None
             && !self.selected_vault_items.is_empty()
             && !self.vault.items.is_empty()
-            && !matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable);
+            && !matches!(self.vault.storage, VaultStorage::Moving | VaultStorage::Unavailable)
+    }
+
+    pub(super) fn open_vault_share_menu(&self, cx: &mut Cx<Self>) -> bool {
+        let Some(bounds) = self.vault_pane.share_button else { return false };
+        if self.vault.storage != VaultStorage::Service || !self.vault_selection_available() {
+            return false;
+        }
+        let view = cx.view_ref();
+        olo_kit::menu::popup(cx, share_menu(true, self.selection_has_a_live_share()), bounds, olo_kit::Corner::BottomLeft, move |command, wcx| {
+            if let Some(choice) = ShareChoice::from_command(command) {
+                view.send(wcx, Msg::VaultShareChoice(choice));
+            }
+        })
+        .is_some()
+    }
+
+    pub(super) fn vault_actions(&self, mut menu: Menu) -> Menu {
+        let available = self.vault_selection_available();
         if self.vault.storage == VaultStorage::Service {
-            menu = menu.submenu(share_menu(available).open_with("Share…", "vault.share"));
+            menu = menu.submenu(share_menu(available, available && self.selection_has_a_live_share()).open_with("Share…", "vault.share"));
         }
         if self.vault.supports_key_use {
             menu = menu.item("Edit…", "vault.edit").enabled(available && self.selected_vault_items.len() == 1);
@@ -947,15 +977,17 @@ impl ArmadaApp {
         let remove = import.as_ref().and_then(|_| fit(Button::new(self.remove_vault_label()).enabled(has_item && idle).on_click(cx.msg(Msg::RemoveSelectedVaultItem))));
         let mut footer = div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0().child(add).children(edit).children(import);
         if let Some(share) = share {
-            let view = cx.view_ref();
-            footer = footer.child(share.on_click(move |_, wcx| {
-                let bounds = wcx.listener_bounds();
-                olo_kit::menu::popup(wcx, share_menu(true), bounds, olo_kit::Corner::BottomLeft, move |command, wcx| {
-                    if let Some(choice) = ShareChoice::from_command(command) {
-                        view.send(wcx, Msg::VaultShareChoice(choice));
-                    }
-                });
-            }));
+            let button = share
+                .on_click(cx.listener(|app, _, cx| {
+                    app.open_vault_share_menu(cx);
+                }))
+                .into_element()
+                .on_bounds_changed(cx.listener(|app, bounds: &Bounds<Pixels>, _| {
+                    app.vault_pane.share_button = Some(*bounds);
+                }));
+            footer = footer.child(button);
+        } else {
+            self.vault_pane.share_button = None;
         }
         if let Some(remove) = remove {
             footer = footer.child(remove);
@@ -1032,6 +1064,44 @@ impl View for CustomShare {
 mod tests {
     use super::*;
     use crate::projects::test_host::{ask, columns, folded_and_not};
+
+    #[test]
+    fn stop_sharing_requires_a_live_share_in_the_selection() {
+        let _lint = olo_kit::lint::Lint::new();
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = open_window(WindowOptions::new("Olo Agent Armada", 1060., 680.), move |cx| ArmadaApp::with_config(None, config, cx));
+        let choices = ask(&window, |app, cx| {
+            let item = |id, share: VaultShare| {
+                serde_json::from_value(serde_json::json!({
+                    "item_id": id, "tree_id": "t", "title": id, "share": share,
+                    "category": "login", "created_by": "sam", "created_at": 0, "updated_at": 0
+                }))
+                .unwrap()
+            };
+            app.connecting = true;
+            app.active_tree = Some("t".into());
+            app.tab = MainTab::Vault;
+            app.vault = VaultSnapshot {
+                tree_id: "t".into(),
+                storage: VaultStorage::Service,
+                items: vec![item("private", VaultShare::Off), item("expired", VaultShare::Until(1)), item("shared", VaultShare::On)],
+                ..Default::default()
+            };
+            app.vault_changed();
+            cx.invalidate();
+            [vec!["private"], vec!["expired"], vec!["private", "shared"]].map(|ids| {
+                app.select_vault_items(ids.into_iter().map(str::to_owned).collect());
+                let menus = app.menus(cx);
+                ["vault.share.on", "vault.share.off"].map(|command| menus.iter().find_map(|m| m.find_action(command)).unwrap().enabled)
+            })
+        });
+        assert_eq!(choices, [[true, false], [true, false], [true, true]]);
+        olo_kit::lint::settle(&window);
+        assert!(ask(&window, |app, cx| app.command("vault.share", cx)));
+        let popup = olo_kit::lint::drawn(&window, olo_kit::menu::shown).expect("Share opens at the button");
+        assert!(popup.find_action("vault.share.off").is_some_and(|a| a.enabled));
+        window.close();
+    }
 
     #[test]
     fn reimported_vault_items_keep_distinct_names_through_search_and_remove() {

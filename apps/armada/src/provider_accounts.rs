@@ -548,6 +548,7 @@ impl ArmadaApp {
         }
         let visit = self.connect_generation;
         let mut field = MenuField::new("armada-program-signs-in-with", options, selected)
+            .opener(&self.pool_pane.mode_menu)
             .enabled(enabled)
             .on_change(cx.msg_with(move |i: &usize| choices.get(*i).map_or_else(|| event(Event::Refresh), |&target| Self::mode_message(visit, cli, mode, target))));
         let title = olo_kit::tr!("{} signs in with:", cli.display_name());

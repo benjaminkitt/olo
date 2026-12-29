@@ -80,6 +80,8 @@ const WIDE: f32 = 620.0;
 /// is being done to it.
 #[derive(Default)]
 pub(crate) struct PoolPane {
+    pub(super) program_menu: olo_kit::widgets::menu_field::Opener,
+    pub(super) mode_menu: olo_kit::widgets::menu_field::Opener,
     /// What the probe said (none: not asked yet, or being asked).
     pub stands: Option<Result<PoolStands, String>>,
     /// "Installing…", while it is.
@@ -973,7 +975,9 @@ impl ArmadaApp {
         let can_sign_in = chosen.as_ref().is_some_and(|c| c.cli_available && matches!(c.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity));
         let with_idx = usize::from(!chosen.as_ref().is_some_and(|c| c.use_token_pool));
         let with_label = chosen.as_ref().map_or_else(|| olo_kit::words::tr("Signs in with:").to_owned(), |c| olo_kit::tr!("{} signs in with:", c.display_name));
-        let mut with_field = MenuField::new("armada-program-signs-in-with", vec![SharedString::from("Token Manager"), SharedString::from("Its own sign-in")], with_idx).enabled(can_choose);
+        let mut with_field = MenuField::new("armada-program-signs-in-with", vec![SharedString::from("Token Manager"), SharedString::from("Its own sign-in")], with_idx)
+            .opener(&self.pool_pane.mode_menu)
+            .enabled(can_choose);
         // (Its words before it where there is room for them and its longest choice whole:
         // "Its own sign…" in a third of the screen's width. Named for agents either way.)
         with_field = if programs_w >= 400.0 { with_field.label(with_label) } else { with_field.name(with_label) };
@@ -981,7 +985,9 @@ impl ArmadaApp {
             with_field = with_field.on_change(cx.msg_with(move |i: &usize| Msg::SetProviderPool(cli, *i == 0)));
         }
         let modes = selected.filter(|cli| *cli != CliKind::Pi && self.account_capable());
-        if let Some(cli) = modes { with_field = self.account_mode_field(cli, programs_w, cx); }
+        if let Some(cli) = modes {
+            with_field = self.account_mode_field(cli, programs_w, cx);
+        }
         let why_not: Option<&str> = match &chosen {
             None => Some("Select a program."),
             Some(c) if !c.cli_available => Some("Install the program on the host first."),
@@ -1079,6 +1085,7 @@ impl ArmadaApp {
                 let names = PROGRAMS.iter().map(|c| SharedString::from(c.display_name())).collect::<Vec<_>>();
                 let selected = PROGRAMS.iter().position(|&c| c == cli).unwrap_or_default();
                 let menu = MenuField::new("account-program", names, selected)
+                    .opener(&self.pool_pane.program_menu)
                     .on_change(cx.msg_with(|i: &usize| provider_accounts::event(provider_accounts::Event::Program(*i))));
                 let menu = if inner_w >= 460. {
                     let mode = olo_kit::tr!("{} signs in with:", cli.display_name());

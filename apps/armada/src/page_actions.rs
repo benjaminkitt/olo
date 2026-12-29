@@ -126,7 +126,20 @@ impl ArmadaApp {
                     self.notice_key.focus(cx);
                 }
             }
-            "fleet.choose" | "vault.share" | "integrations.scope" | "providers.program" | "providers.mode" => return menu::open_submenu(cx, command),
+            "fleet.choose" => return menu::open_submenu(cx, command),
+            "vault.share" | "integrations.scope" | "providers.program" | "providers.mode" => {
+                // A shortcut opens the same menu as a click. Keep View’s
+                // submenu when the field gives way to a table or a narrow
+                // window leaves out the button.
+                let opened = match (page, command) {
+                    (Page::Vault, "vault.share") => self.open_vault_share_menu(cx),
+                    (Page::Integrations, "integrations.scope") => self.integrations.open_scope(cx),
+                    (Page::Providers, "providers.program") => self.pool_pane.program_menu.open(cx),
+                    (Page::Providers, "providers.mode") => self.pool_pane.mode_menu.open(cx),
+                    _ => false,
+                };
+                return opened || menu::open_submenu(cx, command);
+            }
             // Recheck the selection and the host when a menu left open
             // across an update sends its command.
             _ if !self.menus(cx).iter().any(|m| m.find_action(command).is_some_and(|a| a.enabled)) => return false,
